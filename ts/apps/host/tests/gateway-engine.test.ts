@@ -26,8 +26,7 @@ import { inferenceDerivations } from "../src/engine/inference-secrets.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
-import { setSendAuditSink, unrecordedSendCount } from "../src/engine/diagnostic.ts";
-import { getHostStatus } from "../src/local-ops.ts";
+import { setSendAuditSink } from "../src/engine/diagnostic.ts";
 import { deliveryReceipts } from "../src/engine/delivery-receipts.ts";
 
 const gateway = "https://gateway.test";
@@ -703,10 +702,9 @@ for (const settle of ["timeout", "scope closed", "authorization error"] as const
   });
 }
 
-effectTest("a failed send audit write is reported in host status and cannot strand the send", () =>
+effectTest("a failed send audit write refuses without launching and the draft can be retried", () =>
   Effect.gen(function* () {
     const touched: string[] = [];
-    const before = unrecordedSendCount();
     setSendAuditSink((line) => {
       touched.push(JSON.parse(line.slice(4)).phase);
       throw Error("Fixture log failure");
@@ -714,18 +712,24 @@ effectTest("a failed send audit write is reported in host status and cannot stra
     yield* Effect.addFinalizer(() => Effect.sync(() => setSendAuditSink(undefined)));
     const { engine, launch } = yield* engineFixture();
     yield* firstCatalog(engine);
-    const sent = yield* engine.handle.send({
+    const draft = {
       model: choice(original, false),
       draftRevision: "audit-write-failure",
-      delivery: { kind: "send" },
+      delivery: { kind: "send" as const },
       text: "Fixture",
       attachments: [],
       context: {},
+    };
+    expect(yield* engine.handle.send(draft)).toMatchObject({
+      ok: false,
+      refusal: "unavailable",
+      detail: expect.stringContaining("could not write the payer record"),
     });
-    expect(sent.ok).toBe(true);
-    expect(launch).toHaveBeenCalledTimes(1);
+    expect(launch).not.toHaveBeenCalled();
     expect(touched).toEqual(["attempt"]);
-    expect((yield* getHostStatus({ connected: false })).unrecordedSends).toBe(before + 1);
+    setSendAuditSink(undefined);
+    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledOnce();
   }),
 );
 

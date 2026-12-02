@@ -84,6 +84,17 @@ const readOrNull = (path: string): Buffer | null => {
     }
 };
 
+function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) {
+  writeFileSync(file, bytes);
+  if (sync) {
+    try {
+      fsyncSync(file);
+    } catch {
+      // Best effort: a synced drive may refuse a flush and publication is still atomic.
+    }
+  }
+}
+
 /**
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
@@ -95,12 +106,7 @@ function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false
   try {
     const file = openSync(temporary, "wx", 0o600);
     try {
-      writeFileSync(file, bytes);
-      try {
-        fsyncSync(file);
-      } catch {
-        // Best effort: a synced drive may refuse a flush, and the rename is still atomic.
-      }
+      writeOpenFile(file, bytes, true);
     } finally {
       closeSync(file);
     }
@@ -323,7 +329,7 @@ function appendStoredLine(path: string, line: string): string {
     // ponytail: one write call per line, as before; two processes appending at once can still
     // interleave on a network drive. These logs are machine state on a local disk.
     const text = `${torn ? "\n" : ""}${line}\n`;
-    writeFileSync(file, text);
+    writeOpenFile(file, text, false);
     return text;
   } finally {
     closeSync(file);

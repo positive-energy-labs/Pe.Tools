@@ -32,6 +32,7 @@ import { RunRegistry } from "../src/run-registry.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 import { journalFixture } from "./storage.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
+import { releaseCredential } from "@pe/host-contracts/credential-read";
 import { exportThread } from "../src/thread-export.ts";
 
 const root = { thread: "T", turn: "R" };
@@ -260,7 +261,11 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         { kind: "turn", phase: "started" },
         { requestId: crypto.randomUUID(), threadId },
       );
-      const exported = await exportThread(session, journal);
+      readCredential("fixture:download", () => "V4q9mT2sx");
+      const exported = await exportThread({ ...session, title: "echo V4q9mT2sx" }, journal).finally(
+        () => releaseCredential("fixture:download"),
+      );
+      expect(await exported.clone().text()).not.toContain("V4q9mT2sx");
       expect(exported.headers.get("content-disposition")).toMatch(
         /^attachment; filename="session-/,
       );

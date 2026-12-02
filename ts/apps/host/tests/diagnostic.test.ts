@@ -365,11 +365,11 @@ test("a nine-character admitted provider key is masked in unlabelled text", () =
   expect(redactDiagnosticText(`provider returned ${key}`)).toBe("provider returned [redacted]");
 });
 
-test("serialized web and log output mask the same registered value in every display field", async () => {
+test("local web output preserves credential-shaped fields and the log masks them", async () => {
   const secret = "V4q9mT2sx";
   const unregistered = "sk-fixture-unregistered-case";
   readCredential("fixture:output-frame", () => secret);
-  readCredential("fixture:escape-boundary", () => "n9v3mZ7qx");
+  readCredential("fixture:protocol-name", () => "snapshot");
   const request = { kind: "machine" } as const;
   const value = {
     title: secret,
@@ -391,19 +391,20 @@ test("serialized web and log output mask the same registered value in every disp
   const writer = diagnosticLineWriter((line) => output.push(line));
   try {
     const frame = new TextDecoder().decode((await reader.read()).value);
+    releaseCredential("fixture:protocol-name");
     writer.push(JSON.stringify(value));
     releaseCredential("fixture:output-frame");
     writer.flush();
-    expect(frame).not.toContain(secret);
-    expect(frame).not.toContain(unregistered);
-    expect(frame.match(/\[redacted\]/g)).toHaveLength(6);
-    expect(JSON.parse(frame.slice("data: ".length))).toMatchObject({ value: { safe } });
+    expect(JSON.parse(frame.slice("data: ".length))).toMatchObject({
+      kind: "snapshot",
+      value: { ...value, safe },
+    });
     expect(output.join("")).not.toContain(secret);
     expect(output.join("")).not.toContain(unregistered);
     expect(output.join("").match(/\[redacted\]/g)).toHaveLength(6);
   } finally {
     releaseCredential("fixture:output-frame");
-    releaseCredential("fixture:escape-boundary");
+    releaseCredential("fixture:protocol-name");
     await reader.cancel();
   }
 });
@@ -423,3 +424,19 @@ test.each([false, true])(
     expect(output.join("")).toBe("provider returned [redacted]\n");
   },
 );
+
+test("the log masks a longer multiline credential before its shorter prefix", () => {
+  readCredential("fixture:overlap-short", () => "cat-on-table");
+  readCredential("fixture:overlap-long", () => "cat-on-table\nlonger-fixture");
+  const output: string[] = [];
+  const writer = diagnosticLineWriter((line) => output.push(line));
+  try {
+    writer.push("provider returned cat-on-table\n");
+    writer.push("longer-fixture\n");
+    writer.flush();
+    expect(output.join("")).toBe("provider returned [redacted]\n");
+  } finally {
+    releaseCredential("fixture:overlap-short");
+    releaseCredential("fixture:overlap-long");
+  }
+});

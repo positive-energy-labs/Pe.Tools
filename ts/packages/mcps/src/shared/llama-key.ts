@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
 /**
  * The node-only half of a hosted parse: the key lookup and the send notice. `llama-parse.ts` holds
@@ -18,15 +19,25 @@ import { LLAMA_CLOUD_KEY_VAR, type LlamaSend } from "./llama-parse.ts";
  * the same `productRoot` of the same owner, under the `PE_TOOLS_PRODUCT_HOME` the host hands the
  * agent process it starts.
  */
+type LlamaPayer = "personal-key" | "firm-key";
+
 export const noteLlamaSend =
-  (machine: StateRoot) =>
-  ({ jobId, fileName, pages }: LlamaSend): void =>
-    recordOutwardSend(machine, {
-      id: jobId,
-      service: "LlamaCloud",
-      file: fileName,
-      pages: String(pages),
-    });
+  (machine: StateRoot, payer: LlamaPayer) =>
+  ({ fileName, pages }: LlamaSend): void => {
+    try {
+      recordOutwardSend(machine, {
+        id: randomUUID(),
+        service: "LlamaCloud",
+        file: fileName,
+        pages,
+        payer,
+      });
+    } catch {
+      throw new Error(
+        "Pea could not write the payer record. The document was not uploaded. Try again.",
+      );
+    }
+  };
 /** This runtime's machine state, for a caller that is not the host. */
 export const runtimeMachine = () => stateTree(runtimeRoot());
 
@@ -35,16 +46,19 @@ export const runtimeMachine = () => stateTree(runtimeRoot());
  * rule 9), else a refusal that says where it looked and never quotes a key. The machine state root
  * is read only when no own key is set.
  */
-export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): Secret {
+export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): {
+  value: Secret;
+  payer: LlamaPayer;
+} {
   const own = readCredential(
     "provider:local:llamaparse.api-key",
     () => env[LLAMA_CLOUD_KEY_VAR]?.trim() || undefined,
   );
-  if (own) return own;
+  if (own) return { value: own, payer: "personal-key" };
   const key = resolveKey(null, "llamaparse.api-key", runtimeMachine());
   if ("refused" in key)
     throw new Error(
       `${keyRefusalText(key.refused, "llamaparse.api-key")} ${LLAMA_CLOUD_KEY_VAR} is not set in the host environment either.`,
     );
-  return key.value;
+  return { value: key.value, payer: "firm-key" };
 }

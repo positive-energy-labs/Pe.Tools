@@ -1,4 +1,3 @@
-import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
 import type { z } from "zod";
 import {
   READING_MAX_FRAME_BYTES,
@@ -295,9 +294,10 @@ export function resourceResponse(
   if (connection && registry.has(connection))
     return Response.json({ error: "Connection already exists" }, { status: 409 });
   let controller: ReadableStreamDefaultController<Uint8Array>;
+  // Local readings preserve the protocol verbatim. Masking belongs at export boundaries.
   const encode = (frame: ReadingFrame) =>
     encoder.encode(
-      `${"id" in frame && frame.id !== undefined ? `id: ${frame.id}\n` : ""}data: ${maskSerializedSecrets(JSON.stringify(frame))}\n\n`,
+      `${"id" in frame && frame.id !== undefined ? `id: ${frame.id}\n` : ""}data: ${JSON.stringify(frame)}\n\n`,
     );
   const rejected = new Map(
     [...requested.keys()].map((key) => [

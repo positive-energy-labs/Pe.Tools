@@ -55,8 +55,7 @@ function redactRun(run: string) {
 }
 
 function redactKnownValues(text: string, knownValues: Iterable<string>, encoded = false) {
-  for (const value of knownValues) {
-    if (value.length < minimumKnownCredentialLength) continue;
+  for (const value of orderedSecrets(knownValues)) {
     text = text
       .replaceAll(value, redacted)
       .replaceAll(JSON.stringify(value).slice(1, -1), redacted);
@@ -119,21 +118,33 @@ function redactTokens(text: string) {
   return text;
 }
 
-/** Mask a complete JSON envelope without truncating the protocol frame. */
+/** Mask a serialized outbound JSON payload without cutting escapes or producing invalid JSON. */
 export function maskSerializedSecrets(json: string): string {
-  const known = [...currentDiagnosticSecrets()]
+  const known = orderedSecrets(currentDiagnosticSecrets());
+  const exact = new Set(known);
+  return json.replace(
+    /"(?:\\.|[^"\\])*"|[\[,:]\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
+    (literal, number?: string) => {
+      if (number !== undefined)
+        return exact.has(number)
+          ? literal.slice(0, -number.length) + JSON.stringify(redacted)
+          : literal;
+      const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
+      if (typeof decoded !== "string") return literal;
+      const masked = redactOutputPatterns(maskLiterals(decoded, known));
+      return masked === decoded ? literal : JSON.stringify(masked);
+    },
+  );
+}
+
+const orderedSecrets = (values: Iterable<string>) =>
+  [...values]
     .filter((value) => value.length >= minimumKnownCredentialLength)
-    .filter((value) => json.includes(JSON.stringify(value).slice(1, -1)))
     .sort((left, right) => right.length - left.length);
-  // Match complete JSON strings so a replacement cannot cut an escape sequence in half.
-  return json.replace(/"(?:\\.|[^"\\])*"/g, (literal) => {
-    const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
-    if (typeof decoded !== "string") return literal;
-    let text = decoded;
-    for (const value of known) text = text.replaceAll(value, redacted);
-    text = redactOutputPatterns(text);
-    return text === decoded ? literal : JSON.stringify(text);
-  });
+
+function maskLiterals(text: string, known: readonly string[]) {
+  for (const value of known) text = text.replaceAll(value, redacted);
+  return text;
 }
 
 const redactOutputPatterns = (text: string) =>
@@ -288,12 +299,9 @@ export function diagnosticLineWriter(write: (line: string) => void) {
     push(chunk: string) {
       const known = currentDiagnosticSecrets();
       for (const value of heldSecrets) known.add(value);
-      // Check exact literals before separating lines. Retain only a possible split match.
-      let text = held + chunk;
-      for (const value of [...known].sort((left, right) => right.length - left.length))
-        if (value.length >= minimumKnownCredentialLength) text = text.replaceAll(value, redacted);
+      // Find incomplete matches in the raw text before replacing any overlapping shorter value.
+      const text = held + chunk;
       let end = text.length;
-      const candidates: string[] = [];
       for (const value of known) {
         if (value.length < minimumKnownCredentialLength || !value.includes("\n")) continue;
         const first = value.charAt(0);
@@ -302,16 +310,15 @@ export function diagnosticLineWriter(write: (line: string) => void) {
           start = text.indexOf(first, start + 1);
         }
         if (start !== -1) {
-          candidates.push(value);
           end = Math.min(end, start);
         }
       }
       held = text.slice(end);
-      heldSecrets = candidates;
-      enqueue(text.slice(0, end), known);
+      heldSecrets = held ? [...known] : [];
+      enqueue(maskLiterals(text.slice(0, end), orderedSecrets(known)), known);
     },
     flush(ending = "\n") {
-      enqueue(held, heldSecrets);
+      enqueue(maskLiterals(held, orderedSecrets(heldSecrets)), heldSecrets);
       held = "";
       heldSecrets = [];
       if (pending) finish(ending);

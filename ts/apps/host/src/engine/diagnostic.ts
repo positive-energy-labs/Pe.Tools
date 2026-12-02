@@ -233,13 +233,8 @@ const projectedFrame = Brand.nominal<ProjectedDiagnostic<"frame">>();
 type SendSink = (line: ProjectedDiagnostic<"event">) => void;
 export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
-let unrecordedSends = 0;
 export const setSendAuditSink = (sink: SendSink | undefined) => {
   sendSink = sink;
-};
-export const unrecordedSendCount = () => unrecordedSends;
-export const countUnrecordedSend = () => {
-  unrecordedSends++;
 };
 
 export const catalogModelForAudit = (
@@ -306,6 +301,7 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
         const text = projectText(value, secrets);
         return kind === "event" ? boundDiagnosticText(text, 300) : text;
       }
+      if (typeof value === "number" && secrets.includes(String(value))) return redacted;
       if (Array.isArray(value)) return value.map(visit);
       if (!value || typeof value !== "object") return value;
       const entries: [string, unknown][] = Object.entries(value);
@@ -322,7 +318,10 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
           if (kind === "event") {
             const idShape = idShapes[key];
             if (idShape) return [key, validateId(idShape, entry, secrets)];
-            return [key, typedEventFields.has(key) ? entry : visit(entry)];
+            return [
+              key,
+              typedEventFields.has(key) && typeof entry !== "number" ? entry : visit(entry),
+            ];
           }
           const hidden =
             entry != null &&

@@ -320,7 +320,10 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
           verb: "sent",
           what: send.file,
           where: send.service,
-          says: "Sent " + send.file + " to " + send.service + " (" + send.pages + ").",
+          says:
+            send.payer === "unknown"
+              ? `Sent ${send.file} to ${send.service} (${send.pages}).`
+              : `Attempted to send ${send.file} to ${send.service} (${send.pages}). Payer: ${send.payer === "firm-key" ? "firm key" : "personal key"}.`,
           at: send.at,
           url: null,
         }),

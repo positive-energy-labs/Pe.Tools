@@ -255,10 +255,11 @@ $knownKeyPath = Join-Path $state 'keys.json'
 $short = 'xqz'
 $lowEntropy = 'aaaaaaaaaabaaaaaa'
 $displaySecret = 'V4q9mT2sx'
+$displayDigits = '719284657'
 $marker = '<redacted>'
 $guaranteed = @($probes.Values)
 Put $knownKeyPath (@{ 'openai.api-key' = $storeKey; testOutput = $probes.username; exception = $probes.stderr
-  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker; display = $displaySecret } | ConvertTo-Json)
+  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker; display = $displaySecret; numeric = $displayDigits } | ConvertTo-Json)
 $foldedBlob = (Encoded ('abc' + $probes['t3-key'] + [char]1)).TrimEnd('=').Replace('+','-').Replace('/','_')
 $encodedUrl = (Encoded ('prefix:' + $probes['aps-token'] + '/~?')).TrimEnd('=').Replace('+','-').Replace('/','_')
 $folded = [regex]::Replace($foldedBlob, '.{10}(?=.)', ('$0' + " `t"))
@@ -269,6 +270,7 @@ $displayFields = @{
   assistant = @{ text = $displaySecret }
   tool = @{ title = $displaySecret; output = $displaySecret }
   plan = @{ steps = @($displaySecret) }
+  number = [int]$displayDigits
 } | ConvertTo-Json -Depth 4 -Compress
 Put (Join-Path $product ('logs\host-' + $probes.username + '.log')) @"
 Inventory values:
@@ -428,8 +430,11 @@ if ($safeLog -notmatch [regex]::Escape("ordinary detail $short and $shortEncoded
 }
 if (!($export -match 'Skipped a short or previously masked value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
 $displayLine = ($safeLog -split '\r?\n' | Where-Object { $_.StartsWith('Display fields: ') })
-if ([regex]::Matches($displayLine, '<redacted>').Count -ne 5 -or $displayLine.Contains($displaySecret)) {
+if ([regex]::Matches($displayLine, '<redacted>').Count -ne 6 -or $displayLine.Contains($displaySecret) -or $displayLine.Contains($displayDigits)) {
   throw 'The exported display fields did not all mask the registered credential.'
+}
+if ((ConvertFrom-Json $displayLine.Substring('Display fields: '.Length)).number -cne '<redacted>') {
+  throw 'The masked number did not remain valid JSON.'
 }
 $configFiles = Get-ChildItem -LiteralPath (Join-Path $expanded 'config') -File
 $shapes = @($configFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })

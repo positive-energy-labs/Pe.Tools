@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -7,7 +7,7 @@ import http from "node:http";
 import https from "node:https";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { withInvocationContext } from "@pe/runtime/context";
-import { readOutwardSends } from "@pe/host-contracts/outward-sends";
+import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { runReadDocument } from "../src/shared/read-document.ts";
@@ -233,6 +233,8 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
     const secret = "llx-test-key-never-printed";
     const calls: string[] = [];
     let sentKey = false;
+    let attemptsAtUpload = 0;
+    let rejectUpload = false;
     let polls = 0;
     // Only the network is mocked: the host's hold door, and LlamaCloud's upload and poll routes.
     vi.stubGlobal(
@@ -243,6 +245,8 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
         const method = init?.method ?? request?.method ?? "GET";
         calls.push(`${method} ${url.pathname}${url.search}`);
         if (method === "POST") {
+          attemptsAtUpload = readOutwardSends(stateTree(runtimeRoot())).length;
+          if (rejectUpload) return Response.json({ detail: "Refused fixture" }, { status: 401 });
           sentKey = new Headers(init?.headers).get("authorization") === `Bearer ${secret}`;
           return Response.json({ id: "job-1", project_id: "p", status: "PENDING" });
         }
@@ -270,12 +274,13 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
     const direct = await read({ path: file, pages: "1", parser: "llamaparse" });
     expect(direct.text).not.toContain("Held");
     expect(readOutwardSends(stateTree(runtimeRoot()))).toMatchObject([
-      { file: "schedule.pdf", service: "LlamaCloud" },
+      { file: "schedule.pdf", service: "LlamaCloud", payer: "personal-key" },
     ]);
     expect(JSON.stringify(readOutwardSends(stateTree(runtimeRoot())))).not.toContain(secret);
     expect(uploads().some((call) => call.startsWith("POST /api/v2/parse/upload"))).toBe(true);
     expect(calls.some((call) => call.includes("expand=markdown"))).toBe(true);
     expect(sentKey).toBe(true);
+    expect(attemptsAtUpload).toBe(1);
     expect(polls).toBe(2);
     expect(uploads()).toHaveLength(1);
     const sent = uploads().length;
@@ -290,6 +295,20 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
     expect(llama.text).toContain("parsed by LlamaParse (agentic_plus, markdown)");
     expect(llama.text).not.toContain(secret);
     expect(llama.images).toEqual([]);
+    rejectUpload = true;
+    await expect(read({ path: file, pages: "2", parser: "llamaparse" })).rejects.toThrow(/401/);
+    expect(attemptsAtUpload).toBe(2);
+    expect(readOutwardSends(stateTree(runtimeRoot()))).toMatchObject([
+      { pages: "1", payer: "personal-key" },
+      { pages: "2", payer: "personal-key" },
+    ]);
+    const outward = outwardSendsKind.in(stateTree(runtimeRoot())).path;
+    rmSync(outward);
+    mkdirSync(outward);
+    await expect(read({ path: file, pages: "3", parser: "llamaparse" })).rejects.toThrow(
+      /could not write the payer record/i,
+    );
+    expect(uploads()).toHaveLength(2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

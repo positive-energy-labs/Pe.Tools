@@ -11,8 +11,8 @@ test("LlamaParse uses the person's own key, then the firm keys.json, and refuses
   const shared = mkdtempSync(join(tmpdir(), "pe-llama-firm-"));
   writeFileSync(join(shared, "keys.json"), JSON.stringify({ "llamaparse.api-key": "llx-firm" }));
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", shared);
-  expect(reveal(requireLlamaCloudKey({}))).toBe("llx-firm");
-  expect(reveal(requireLlamaCloudKey({ LLAMA_CLOUD_API_KEY: "llx-mine" }))).toBe("llx-mine");
+  expect(reveal(requireLlamaCloudKey({}).value)).toBe("llx-firm");
+  expect(reveal(requireLlamaCloudKey({ LLAMA_CLOUD_API_KEY: "llx-mine" }).value)).toBe("llx-mine");
   writeFileSync(join(shared, "keys.json"), "{}");
   expect(() => requireLlamaCloudKey({})).toThrow(/llamaparse\.api-key.*LLAMA_CLOUD_API_KEY/s);
 });

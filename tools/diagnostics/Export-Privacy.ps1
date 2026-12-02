@@ -71,6 +71,17 @@ function Remember-Credential([string]$value, [string]$source) {
 }
 
 function Mask-Known([string]$text) {
+  # Keep JSON numbers valid when replacing an exact registered value with a string.
+  if ($knownValues | Where-Object { $_ -match '^-?\d' } | Select-Object -First 1) {
+    $text = [regex]::Replace($text, '"(?:\\.|[^"\\])*"|(?<prefix>[\[,:]\s*)(?<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])', [Text.RegularExpressions.MatchEvaluator]{
+      param($match)
+      $number = $match.Groups['number']
+      if ($number.Success -and $knownValues.Contains($number.Value)) {
+        return $match.Groups['prefix'].Value + '"<redacted>"'
+      }
+      return $match.Value
+    })
+  }
   [PeDiagnostics.ExactSecrets]::Mask($text, [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)), $false)
 }
 

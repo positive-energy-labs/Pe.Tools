@@ -54,7 +54,6 @@ import {
 } from "./lanes.ts";
 import {
   catalogModelForAudit,
-  countUnrecordedSend,
   makeEngineDiagnostics,
   unknownEvidence,
   versionEvidence,
@@ -155,13 +154,15 @@ type PreDispatchRefusal =
       outcome: Outcome<never>;
     }
   | { kind: "setup-unavailable" }
-  | { kind: "browser-grant-refused" };
+  | { kind: "browser-grant-refused" }
+  | { kind: "payer-record-unavailable" };
 const receiptDisposition = {
   "target-busy": "clear",
   "target-changed": "clear",
   "target-not-interruptible": "clear",
   "setup-unavailable": "clear",
   "browser-grant-refused": "clear",
+  "payer-record-unavailable": "clear",
 } satisfies Record<PreDispatchRefusal["kind"], "clear" | "keep">;
 type TargetRefusal = Extract<PreDispatchRefusal, { outcome: Outcome<never> }>;
 
@@ -169,6 +170,13 @@ class BrowserGrantRefused extends Schema.TaggedError<BrowserGrantRefused>()(
   "BrowserGrantRefused",
   {},
 ) {}
+
+class PayerRecordUnavailable extends Schema.TaggedError<PayerRecordUnavailable>()(
+  "PayerRecordUnavailable",
+  {},
+) {}
+const payerRecordRefusal =
+  "Pea could not write the payer record. The message was not sent. Try again.";
 
 class ActUnavailable extends Schema.TaggedError<ActUnavailable>()("ActUnavailable", {
   refusal: Schema.Literals(["missing", "refused", "unavailable"]),
@@ -425,7 +433,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
       if (state.queueContinuation) {
         const messageId = stableId("resume-queue", session, state.queueContinuation);
-        yield* dispatchTurn(
+        const continuation = yield* dispatchTurn(
           {
             type: "message.dispatch",
             threadId: session,
@@ -448,7 +456,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               options.diagnosticSecrets?.(),
             ),
           },
-        ).pipe(Effect.mapError(commandFailure));
+        ).pipe(Effect.result);
+        if (Result.isFailure(continuation)) {
+          if (continuation.failure instanceof PayerRecordUnavailable)
+            return refuse("unavailable", payerRecordRefusal);
+          return yield* commandFailure(continuation.failure);
+        }
         watchBinding(session, true);
       }
     }
@@ -824,7 +837,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
 
   let routes = options.lanes;
   const membershipObservers = new Set<(changed: ReadonlySet<string>) => void>();
-  const identities = new Map(options.retiredLanes?.map((lane) => [lane.id as string, lane]));
+  const identities = new Map<string, LaneIdentity>(
+    options.retiredLanes?.map((lane) => [lane.id, lane]),
+  );
   const sessionLane = (id: string) => {
     const route = byInstance(id)?.lane;
     const retired = identities.get(id);
@@ -1447,19 +1462,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           savedSetup,
         });
         onAttempt?.();
-        if (!recorded) countUnrecordedSend();
+        if (!recorded) return yield* new PayerRecordUnavailable();
         return yield* restore(Effect.suspend(send)).pipe(
           Effect.onExit((exit) =>
-            recorded
-              ? Effect.gen(function* () {
-                  yield* diagnostics.send({
-                    phase: "outcome",
-                    attemptId,
-                    observedAt: yield* Clock.currentTimeMillis,
-                    outcome: Exit.isSuccess(exit) ? "accepted" : "unknown",
-                  });
-                })
-              : Effect.void,
+            Effect.gen(function* () {
+              yield* diagnostics.send({
+                phase: "outcome",
+                attemptId,
+                observedAt: yield* Clock.currentTimeMillis,
+                outcome: Exit.isSuccess(exit) ? "accepted" : "unknown",
+              });
+            }),
           ),
         );
       }),
@@ -1763,6 +1776,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           },
         ).pipe(Effect.result);
         if (Result.isFailure(result)) {
+          if (result.failure instanceof PayerRecordUnavailable) {
+            refused = { kind: "payer-record-unavailable" };
+            return decline("unavailable", payerRecordRefusal, "unclassified");
+          }
           if (result.failure instanceof BrowserGrantRefused)
             return decline(
               "unavailable",

@@ -187,9 +187,10 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   let kept: ParsedPages | null = readDerivedJson(store, key, parsedPagesSchema);
   if (!kept) {
     if (hosted) {
+      const { value, payer } = requireLlamaCloudKey();
       const result = await parseWithLlamaCloud({
-        apiKey: reveal(requireLlamaCloudKey()),
-        sent: noteLlamaSend(runtimeMachine()),
+        apiKey: reveal(value),
+        recordAttempt: noteLlamaSend(runtimeMachine(), payer),
         file: new File([new Uint8Array(bytes)], path.basename(file)),
         targetPages: input.pages,
         expand: ["markdown"],

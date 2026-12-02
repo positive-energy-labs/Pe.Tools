@@ -4,46 +4,27 @@ import { isCredentialName } from "@pe/agent-contracts/diagnostic-redaction";
 import {
   agentSettingsSpecSchema,
   type AgentSettingsAct,
-  type AgentSettingsField,
   type AgentSettingsSnapshot,
   type AgentSettingsValue,
   type ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";
-import { projectGatewayOrigin, type GatewayDisplay } from "@pe/agent-contracts/gateway";
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics, safeKeyFingerprint } from "./diagnostic.ts";
-
-const instance = Schema.StructWithRest(
-  Schema.Struct({
-    driver: Schema.String,
-    displayName: Schema.optionalKey(Schema.String),
-    config: Schema.optionalKey(Schema.Json),
-    enabled: Schema.optionalKey(Schema.Boolean),
-    environment: Schema.optionalKey(
-      Schema.Array(
-        Schema.StructWithRest(
-          Schema.Struct({
-            name: Schema.String,
-            value: Schema.optionalKey(Schema.String),
-            sensitive: Schema.optionalKey(Schema.Boolean),
-            valueRedacted: Schema.optionalKey(Schema.Boolean),
-          }),
-          [Schema.JsonObject],
-        ),
-      ),
-    ),
-  }),
-  [Schema.JsonObject],
-);
-const serverSettings = Schema.StructWithRest(
-  Schema.Struct({ providerInstances: Schema.Record(Schema.String, instance) }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-);
-type Instance = typeof instance.Type;
+import {
+  AgentSettingsRefusal,
+  checkedField,
+  gatewayField,
+  projectValues,
+  publicGatewayField,
+  serverSettings,
+  type Instance,
+} from "./agent-settings-fields.ts";
+export { AgentSettingsRefusal } from "./agent-settings-fields.ts";
 
 type ProviderInstanceMutation =
   | { operation: "upsert"; instanceId: string; instance: Instance }
@@ -58,13 +39,6 @@ export interface T3SettingsClient<E = unknown> {
   }): Effect.Effect<unknown, E>;
 }
 
-export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusal>()(
-  "AgentSettingsRefusal",
-  {
-    problem: Schema.Literals(["invalid-act", "invalid-field", "missing-instance", "busy"]),
-  },
-) {}
-
 class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailable>()(
   "AgentSettingsUnavailable",
   { operation: Schema.Literals(["read", "update"]), offline: Schema.Boolean },
@@ -72,76 +46,6 @@ class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailab
 const offline = Schema.is(Schema.Struct({ _tag: Schema.Literal("EngineUnavailable") }));
 const settingsFailure = (operation: "read" | "update") => (cause: unknown) =>
   new AgentSettingsUnavailable({ operation, offline: offline(cause) });
-
-const objectValue = (value: unknown, key: string): unknown =>
-  typeof value === "object" && value !== null && Object.hasOwn(value, key)
-    ? Reflect.get(value, key)
-    : undefined;
-
-function admits(field: AgentSettingsField, value: AgentSettingsValue) {
-  if (value === null && field.nullable) return true;
-  if (field.type === "number")
-    return (
-      typeof value === "number" &&
-      value >= (field.minimum ?? -Infinity) &&
-      value <= (field.maximum ?? Infinity)
-    );
-  if (field.type === "choice") return field.choices.some((choice) => choice.value === value);
-  if (field.type === "json") return true;
-  return typeof value === field.type;
-}
-
-const decodeValue = Schema.decodeUnknownOption(Schema.Json);
-function projectValues(
-  fields: readonly AgentSettingsField[],
-  values: unknown,
-  throughGateway = false,
-) {
-  return Object.fromEntries(
-    fields.flatMap((field) => {
-      if (field.hidden) return [];
-      const value = field.path.reduce(objectValue, values);
-      const key = field.path.join(".");
-      if (key === "inferenceGateway") return [];
-      // The engine's launch arguments contain its private gateway address in several options.
-      if (throughGateway && key === "launchArgs") return [];
-      if (field.secret) return [[key, value !== undefined && value !== null && value !== ""]];
-      const parsed = decodeValue(value);
-      return Option.isSome(parsed) && admits(field, parsed.value) ? [[key, parsed.value]] : [];
-    }),
-  );
-}
-
-function checkedField(
-  fields: readonly AgentSettingsField[],
-  act: Extract<AgentSettingsAct, { kind: "field" }>,
-) {
-  const field = fields.find(
-    (field) =>
-      !field.hidden &&
-      field.path.length === act.path.length &&
-      field.path.every((key, index) => key === act.path[index]),
-  );
-  return field && admits(field, act.value)
-    ? Effect.succeed(field)
-    : new AgentSettingsRefusal({ problem: "invalid-field" });
-}
-
-const gatewayField: AgentSettingsField = {
-  path: ["inferenceGateway"],
-  type: "string",
-  title: "Inference gateway URL",
-  description:
-    "Adds gateway choices for new chats. Leave blank to use the firm gateway, or enter direct to prefer a direct connection.",
-  choices: [],
-  default: "",
-  secret: false,
-  driver: null,
-  hidden: false,
-  placeholder: "https://aperture.example.ts.net",
-};
-const publicGatewayField = (firm?: GatewayDisplay): AgentSettingsField =>
-  firm ? { ...gatewayField, placeholder: firm } : gatewayField;
 
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,

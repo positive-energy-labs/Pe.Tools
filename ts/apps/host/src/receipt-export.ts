@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
 import {
@@ -418,6 +419,7 @@ export function createReceiptExport(options: {
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
   // A send holds its capacity until it settles. Its deadline aborts it; it is never abandoned running.
+  const outboundProperties = z.record(z.string(), z.unknown());
   const withDeadline = async (
     event: ExportEvent,
     run: (event: ExportEvent, signal: AbortSignal) => Promise<void>,
@@ -425,7 +427,10 @@ export function createReceiptExport(options: {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(Error("Telemetry deadline exceeded")), deadlineMs);
     try {
-      await run(event, abort.signal);
+      const properties = outboundProperties.parse(
+        JSON.parse(maskSerializedSecrets(JSON.stringify(event.properties))),
+      );
+      await run({ ...event, properties }, abort.signal);
     } finally {
       clearTimeout(timer);
     }

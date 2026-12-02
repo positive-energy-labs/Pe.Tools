@@ -300,6 +300,9 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
       if ($name -cin 'bearer_token_env_var','bearerTokenEnvVar') {
         if ($node -match '^[A-Za-z_][A-Za-z0-9_]*$') { $null = $mcpVariables.Add($node) }
       } elseif ($path -ccontains 'headers' -or $path -ccontains 'http_headers' -or $path -ccontains 'env') {
+        # Some Claude configs include the policy setting among their environment entries.
+        if ($path[-2] -ceq 'env' -and $name -ceq 'defaultMode' -and
+            $node -cin 'plan','acceptEdits','dontAsk','bypassPermissions','default','on-request') { return }
         Remember-Credential $node 'MCP configuration'
         if ($node -match '^(?:Bearer|Basic)\s+(.+)$') { Remember-Credential $Matches[1] 'MCP configuration' }
       }
