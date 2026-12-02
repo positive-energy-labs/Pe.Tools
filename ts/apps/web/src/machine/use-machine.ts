@@ -3,16 +3,15 @@
  * (`?fixture=<name>`) the reading is a recorded fixture and nothing reaches a host; a mutation there
  * is refused with that reason instead of being sent.
  */
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import type { Machine, Reading } from "@pe/agent-contracts";
 
 import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
-import { dirty } from "#/host/resource-stream";
+import { useSurfaceHost } from "#/navigation/surface-host";
 
 import { useAction } from "#/actions/use-action";
 
-import { setAccepting } from "./accepting";
 import { planWaits } from "@pe/agent-contracts";
 import { machineOf } from "./model";
 
@@ -32,17 +31,9 @@ export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S 
  */
 export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
   const machine = machineOf(reading);
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const run = useCallback(async (planId: string) => {
-    setAccepting(true);
-    try {
-      return await acknowledgeUpdate(planId);
-    } finally {
-      setAccepting(false);
-      dirty({ kind: "machine" });
-    }
-  }, []);
-  const apply = useAction(run, setRequestId);
+  const { surface } = useSurfaceHost();
+  const run = useCallback((planId: string) => acknowledgeUpdate(planId, surface), [surface]);
+  const apply = useAction(run);
   const waiting = machine ? planWaits(machine) : null;
   const refusal = fixture
     ? SEED_REFUSAL
@@ -52,15 +43,11 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
         ? "No update plan waits for consent."
         : waiting.blockers.length
           ? "Resolve the issue above before installing the update."
-          : requestId && machine?.update.requestId === requestId && machine.update.receipt === null
-            ? "Starting the update…"
-            : null;
+          : null;
   return {
     plan: waiting,
     refusal,
-    requestId,
     pending: apply.isPending,
-    error: apply.error,
     consent: () => waiting && refusal === null && apply.mutate(waiting.planId),
   };
 }

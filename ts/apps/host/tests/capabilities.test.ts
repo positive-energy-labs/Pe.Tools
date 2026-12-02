@@ -52,6 +52,8 @@ vi.mock("../src/machine.ts", async (original) => {
           current: () => value.update,
           refresh: async () => value.update,
           automaticPending: () => false,
+          observe: () => () => {},
+          stopping: () => {},
           apply: async () => value.update,
         },
       };
