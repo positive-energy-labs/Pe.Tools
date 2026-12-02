@@ -4,7 +4,8 @@
  * While the host is gone the strip says the honest gap: the last confirmed leg, then
  * "disconnected"; the successor host reads the receipt and the strip resumes (ruling 6).
  */
-import type { Machine, Reading } from "@pe/agent-contracts";
+import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
+import { useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import { LegStrip } from "#/components/lang/leg-strip";
@@ -61,10 +62,28 @@ export function AutomaticUpdates({
   );
 }
 
-function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
+function Receipt({
+  machine,
+  gap,
+  timings,
+}: {
+  machine: Machine;
+  gap: boolean;
+  timings: UpdateTimingReport | null;
+}) {
   const receipt = machine.update.receipt;
   const { requestId, receiptLeg } = machine.update;
   if (!receipt && !requestId && !receiptLeg.error) return null;
+  const report = timings?.requestId === requestId ? timings : null;
+  const timingDetails = report?.timings.map((time) => {
+    const phase = time.phase
+      .replaceAll("-", " ")
+      .replace(/^revit sdk/, "Revit SDK")
+      .replace(/^revit add in/, "Pe.Tools add-in");
+    const seconds =
+      time.durationMs === null ? "" : " " + (time.durationMs / 1_000).toFixed(3) + " s";
+    return [phase, time.status + seconds, time.detail].filter(Boolean).join(" · ");
+  });
   const last = receipt?.legs.at(-1);
   const restorationFailed =
     receipt?.state === "ok" &&
@@ -99,7 +118,14 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
         <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
       ) : null}
       <OutcomeDetails
-        detail={[requestId, last?.name, last?.observedAtUtc, last?.detail, receiptLeg.error]
+        detail={[
+          requestId,
+          last?.name,
+          last?.observedAtUtc,
+          last?.detail,
+          receiptLeg.error,
+          ...(timingDetails ?? []),
+        ]
           .filter(Boolean)
           .join("\n")}
       />
@@ -124,9 +150,10 @@ export function UpdateGroup({
 }) {
   const machine = machineOf(reading);
   const consent = useUpdateConsent(reading, fixture);
+  const [timings, setTimings] = useState<UpdateTimingReport | null>(null);
   const check = useAction<void, void>(async () => {
     try {
-      await recheckUpdate();
+      setTimings(await recheckUpdate());
     } finally {
       dirty({ kind: "machine" });
     }
@@ -195,7 +222,7 @@ export function UpdateGroup({
           />
         ) : null}
         <AutomaticUpdates reading={reading} fixture={fixture} />
-        <Receipt machine={machine} gap={gap} />
+        <Receipt machine={machine} gap={gap} timings={timings} />
       </div>
     );
   }
@@ -214,7 +241,7 @@ export function UpdateGroup({
           <span className="ml-auto">{recheck}</span>
         </span>
         <AutomaticUpdates reading={reading} fixture={fixture} />
-        <Receipt machine={machine} gap={gap} />
+        <Receipt machine={machine} gap={gap} timings={timings} />
       </div>
     );
   const plan = status.plan;
@@ -303,7 +330,7 @@ export function UpdateGroup({
         />
       ) : null}
       <AutomaticUpdates reading={reading} fixture={fixture} />
-      <Receipt machine={machine} gap={gap} />
+      <Receipt machine={machine} gap={gap} timings={timings} />
     </div>
   );
 }

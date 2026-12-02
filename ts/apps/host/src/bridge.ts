@@ -41,6 +41,7 @@ import { ActionJournalService } from "./receipt-services.ts";
 import { receiptProducerSchema, type OpenFence, type ReceiptProducer } from "@pe/agent-contracts";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
+import { recordRevitConnection } from "./update-startup.ts";
 /** Decode native inventory once: detached PathName values are labels, not file addresses. */
 export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSnapshot => ({
   ...state,
@@ -465,6 +466,7 @@ export const RevitBridgeLive = Layer.effect(
               kind: "RegistrationAck",
               registrationAck: { accepted: true, sessionId },
             });
+            recordRevitConnection(attachment.sdkSessionId);
             yield* emit({
               sessionId,
               kind: "connected",

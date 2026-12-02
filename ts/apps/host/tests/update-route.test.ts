@@ -62,7 +62,6 @@ const receipt = (requestId: string, state = "running"): UpdateReceipt => ({
   reopen: ["C:/saved.rvt"],
   restartYears: [2025],
   stub: null,
-  timings: [],
   legs: [
     {
       name: state === "ok" ? "done" : "handoff",
@@ -115,13 +114,14 @@ async function fixture() {
     return envelope(confirmed, 4);
   });
   const facts: UpdateFact[] = [];
-  const make = (runner = run) =>
+  const make = (runner = run, serviceFile?: string) =>
     createUpdateReader({
       file: updateFixture(path),
       run: runner,
       installed: true,
       pid: 123,
       manifest: MANIFEST,
+      serviceFile,
       fact: (fact) => facts.push(fact),
     });
   return {
@@ -287,6 +287,83 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     await successor.apply(plan.planId);
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     expect(f.calls.some(({ args }) => args[0] === "op" && args[1] === "list")).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("timings and successor observations can arrive after an old-format receipt settles", async () => {
+  const f = await fixture();
+  try {
+    await f.reader.refresh();
+    const admitted = await f.reader.apply(plan.planId);
+    const id = admitted.requestId!;
+    const receiptPath = join(f.dir, `${id}.123-456.started.json`);
+    const serviceFile = join(f.dir, "host.json");
+    const terminal = { ...receipt(id, "ok"), receiptPath };
+    f.confirm(terminal);
+    const reader = f.make(f.run, serviceFile);
+    expect((await reader.refresh()).receipt).toEqual(terminal);
+    expect(await reader.timings()).toBeNull();
+
+    const instanceId = "16cc23d7-4ac3-4889-925d-634cc7eb64fd";
+    const timingPath = receiptPath + ".timings.json";
+    const record = {
+      requestId: id,
+      timings: [],
+      installerActions: [{ name: "InstallFiles", durationMs: 10 }],
+      successor: {
+        pid: 321,
+        instanceId,
+        hostStartedUtc: "2026-12-01T00:00:00Z",
+        hostStartedTicks: "1000000",
+        frequency: 1000,
+        pageRequested: true,
+        revitSessions: ["test-revit"],
+      },
+    };
+    await writeFile(timingPath, JSON.stringify({ ...record, requestId: instanceId }));
+    expect(await reader.timings()).toBeNull();
+    await writeFile(timingPath, JSON.stringify(record));
+    expect((await reader.timings())?.timings.map((time) => time.status)).toEqual([
+      "unobserved",
+      "unobserved",
+      "unobserved",
+    ]);
+    await Promise.all([
+      writeFile(
+        serviceFile + ".321.unpack.json",
+        JSON.stringify({
+          pid: 321,
+          status: "skipped",
+          observedAtUtc: "2026-12-01T00:00:00.100Z",
+          durationMs: null,
+          detail: null,
+        }),
+      ),
+      writeFile(
+        serviceFile + `.${instanceId}.renderer.json`,
+        JSON.stringify({
+          instanceId,
+          status: "ready",
+          timestamp: "1000450",
+          detail: null,
+        }),
+      ),
+      writeFile(
+        serviceFile + ".321.revit.json",
+        JSON.stringify({
+          pid: 321,
+          connections: { "test-revit": "2026-12-01T00:00:00.620Z" },
+        }),
+      ),
+    ]);
+    expect((await reader.timings())?.timings).toMatchObject([
+      { phase: "first-run-unpack", status: "skipped", durationMs: null },
+      { phase: "first-page-ready", status: "measured", durationMs: 450 },
+      { phase: "revit-add-in-ready", status: "measured", durationMs: 620 },
+    ]);
+    expect(reader.current().receipt).toEqual(terminal);
   } finally {
     await f.close();
   }

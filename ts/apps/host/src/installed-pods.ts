@@ -19,6 +19,7 @@ import { sha256Hex, validatePageHtml, writeArtifact } from "./page-artifacts.ts"
 import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
 import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/service-identity";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { recordStartup } from "./update-startup.ts";
 import {
   archiveId,
   preparePodExport,
@@ -119,12 +120,6 @@ export const ledgerKind = stateKind<z.infer<typeof ledgerSchema>, [name?: string
   segments: (name: string = "shipped-pods.json") => [name],
 });
 
-const unpackTimingKind = stateKind({
-  schema: z.unknown(),
-  place: (_service: string) => "Shipped example import timing",
-  segments: (service: string) => ["service", `${service}.json.unpack.json`],
-});
-
 let firstRun: Promise<ShippedPodsReport> | undefined;
 
 /**
@@ -178,25 +173,17 @@ async function timedImport(options: TransferOptions): Promise<ShippedPodsReport>
       const unpacked = report.outcomes.some(
         (row) => row.outcome === "imported" || row.outcome === "updated",
       );
-      status = unpacked ? "measured" : "not-applicable";
+      status = unpacked ? "measured" : "skipped";
       detail = unpacked ? "Shipped example import." : "No shipped examples needed unpacking.";
     }
     return report;
   } finally {
-    try {
-      writeState(
-        unpackTimingKind.in(hostState(), hostOwnership.serviceName),
-        JSON.stringify({
-          pid: process.pid,
-          observedAtUtc: new Date().toISOString(),
-          status,
-          durationMs: status === "not-applicable" ? null : Math.round(performance.now() - started),
-          detail,
-        }),
-      );
-    } catch (error) {
-      console.warn(`Could not record shipped example import timing: ${String(error)}`);
-    }
+    recordStartup("unpack", {
+      observedAtUtc: new Date().toISOString(),
+      status,
+      durationMs: status === "skipped" ? null : Math.round(performance.now() - started),
+      detail,
+    });
   }
 }
 

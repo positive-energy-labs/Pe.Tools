@@ -2,6 +2,7 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { peClient } from "./pe-client";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
+import { updateTimingReportSchema, type UpdateTimingReport } from "@pe/agent-contracts";
 /** Update mutation only. Machine owns checks and durable receipt recovery. */
 export async function acknowledgeUpdate(planId: string): Promise<string> {
   const response = await hostFetch("/host/update", {
@@ -21,11 +22,16 @@ export async function acknowledgeUpdate(planId: string): Promise<string> {
   return body.requestId;
 }
 
-export async function recheckUpdate(): Promise<void> {
+export async function recheckUpdate(): Promise<UpdateTimingReport | null> {
   const response = await hostFetch("/host/update?recheck=1");
-  const body = (await response.json()) as { planLeg?: { error: string | null } };
+  const body = (await response.json()) as {
+    planLeg?: { error: string | null };
+    updateTimings?: unknown;
+  };
   if (!response.ok || body.planLeg?.error)
     throw Error(body.planLeg?.error ?? `Update check failed (${response.status}).`);
+  const timings = updateTimingReportSchema.safeParse(body.updateTimings);
+  return timings.success ? timings.data : null;
 }
 
 export type SuccessorProbe = "down" | "same" | "successor";

@@ -14,6 +14,7 @@ import {
   type UpdateReceipt,
 } from "@pe/host-contracts/pe-revit-contract";
 import { read as readFile, writeState, stateKind } from "@pe/host-contracts/kinds";
+import { readUpdateTimings } from "./update-timings.ts";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
@@ -24,14 +25,6 @@ const leg = z.object({
   detail: z.string().nullable(),
   exitCode: z.number().int().nullable(),
 });
-const timing = z.object({
-  phase: z.string(),
-  status: z.string(),
-  observedAtUtc: z.string(),
-  durationMs: z.number().int().nonnegative().nullable(),
-  detail: z.string().nullable(),
-  fileCount: z.number().int().nonnegative().nullable(),
-});
 const receiptSchema: z.ZodType<UpdateReceipt> = z.object({
   state: z.string(),
   requestId: z.string().min(1),
@@ -40,7 +33,6 @@ const receiptSchema: z.ZodType<UpdateReceipt> = z.object({
   reopen: z.array(z.string()),
   restartYears: z.array(z.number().int()),
   legs: z.array(leg),
-  timings: z.array(timing).default([]),
   // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable().default(null),
 });
@@ -171,6 +163,7 @@ export function createUpdateReader(options: {
   readonly pid: number;
   /** The installed product manifest; the SDK resolves the install root from it (`update.not-installed` otherwise). */
   readonly manifest?: string;
+  readonly serviceFile?: string;
   /** Present means automatic updates are off; absent (the default) means on. */
   readonly automaticOffPath?: string;
   /** The spine's intake for update facts; absent in tests that do not observe them. */
@@ -482,6 +475,7 @@ export function createUpdateReader(options: {
     setAutomatic,
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current: () => (value = { ...value, automatic: automaticOn() }),
+    timings: () => readUpdateTimings(value.receipt, options.serviceFile),
     automaticPending: () => automaticPending,
   };
 }

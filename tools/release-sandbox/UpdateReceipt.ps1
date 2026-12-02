@@ -10,7 +10,12 @@ function Read-GateUpdateReceipt([string]$Directory, [string]$RequestId, [string]
     [IO.Directory]::CreateDirectory($Output) | Out-Null
     [IO.File]::Copy($startedPath, (Join-Path $Output 'started.json'), $true)
     $legs = @($started.body.legs)
-    $timings = @($started.body.timings | Where-Object { $_ })
+    $timingPath = $startedPath + '.timings.json'
+    if ([IO.File]::Exists($timingPath)) {
+        $timings = [IO.File]::ReadAllText($timingPath) | ConvertFrom-Json
+        if ($timings.requestId -ne $RequestId) { throw 'Update timing record identity mismatch' }
+        [IO.File]::Copy($timingPath, (Join-Path $Output 'timings.json'), $true)
+    }
     if ([IO.File]::Exists($startedPath + '.msi.log')) {
         [IO.File]::Copy($startedPath + '.msi.log', (Join-Path $Output 'update.msi.log'), $true)
     }
@@ -25,17 +30,12 @@ function Read-GateUpdateReceipt([string]$Directory, [string]$RequestId, [string]
         for ($index = 0; $index -lt $lines.Length - 1; $index++) {
             if (!$lines[$index].Trim()) { continue }
             $leg = $lines[$index] | ConvertFrom-Json
-            if ($leg.phase) {
-                $timings += $leg
-                continue
-            }
-            if (!$leg.name -or $leg.status -notin 'started', 'ok', 'failed', 'refused', 'warning') { throw 'Malformed updater leg' }
+            if (!$leg.name -or $leg.status -notin 'started', 'ok', 'failed', 'refused', 'warning', 'waiting', 'unproven') { throw 'Malformed updater leg' }
             $legs += $leg
         }
     }
     $receipt = $started.body
     $receipt.legs = $legs
-    $receipt | Add-Member -NotePropertyName timings -NotePropertyValue $timings -Force
     $receipt.state = 'running'
     if (@($legs | Where-Object status -in 'failed', 'refused', 'warning').Count) { $receipt.state = 'failed' }
     elseif (@($legs | Where-Object { $_.name -eq 'done' -and $_.status -eq 'ok' }).Count) { $receipt.state = 'ok' }

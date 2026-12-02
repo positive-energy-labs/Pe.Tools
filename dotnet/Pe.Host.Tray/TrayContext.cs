@@ -375,19 +375,19 @@ internal sealed class TrayContext : ApplicationContext {
     }
 
     private void RecordFirstRenderer(string status, string? detail = null) {
-        if (_launch.IsDev || _rendererObservationWritten || !IsOriginalService()) return;
-        var path = _launch.ServiceFile + ".renderer.json";
-        var temp = path + "." + Environment.ProcessId + ".tmp";
-        try {
-            File.WriteAllText(temp, JsonSerializer.Serialize(new {
-                instanceId = _service.InstanceId, status, detail, timestamp = Stopwatch.GetTimestamp()
-            }));
-            File.Move(temp, path, overwrite: true);
-            _rendererObservationWritten = true;
-        } catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) {
-            try { File.Delete(temp); }
-            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException) { }
-        }
+        if (_launch.IsDev || _rendererObservationWritten) return;
+        var path = _launch.ServiceFile + "." + _service.InstanceId + ".renderer.json";
+        var observation = new { instanceId = _service.InstanceId, status, detail,
+            timestamp = Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        _rendererObservationWritten = true;
+        _ = Task.Run(async () => {
+            var temp = path + "." + Environment.ProcessId + ".tmp";
+            try {
+                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(observation)).ConfigureAwait(false);
+                File.Move(temp, path, overwrite: true);
+            } catch (Exception) { }
+            finally { try { File.Delete(temp); } catch (Exception) { } }
+        });
     }
 
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
