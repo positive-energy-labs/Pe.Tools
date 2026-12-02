@@ -16,15 +16,7 @@ import {
   toMermaid,
   type DiagramSpec,
 } from "@pe/agent-contracts";
-import {
-  Check,
-  ChevronRight,
-  CircleAlert,
-  Copy,
-  LoaderCircle,
-  MessageSquarePlus,
-  Wrench,
-} from "lucide-react";
+import { Check, ChevronRight, Copy, MessageSquarePlus } from "lucide-react";
 import { useCurrentThreadView } from "./thread-view";
 import {
   readRecord,
@@ -463,9 +455,8 @@ function ToolRunFold({
     const timer = setTimeout(() => setNewCall(false), 1400);
     return () => clearTimeout(timer);
   }, [latest.id]);
-  // One outcome, one voice: only the glyph is toned; the count says how many failed, and the label
-  // names the first failed call once the run settles (the latest while it works).
-  const Glyph = working ? LoaderCircle : failed ? CircleAlert : Wrench;
+  // One outcome, one voice: the shared run mark carries the state; the count says how many failed, and
+  // the label names the first failed call once the run settles (the latest while it works).
   const named = (!working && failures[0]) || latest;
   const summary = toolDetail(named)?.text ?? named.label;
   return (
@@ -477,12 +468,7 @@ function ToolRunFold({
       }}
     >
       <summary className="dl-tool-run-summary" data-new-call={newCall ? "" : undefined}>
-        <Glyph
-          size={13}
-          data-tone={failed ? "caution" : undefined}
-          aria-hidden="true"
-          className={working ? "animate-spin" : undefined}
-        />
+        <ToolStatus state={working ? "working" : failed ? "failed" : "done"} />
         <span className="face-mono">
           {calls.length} {calls.length === 1 ? "tool" : "tools"}
           {thoughts > 0 ? ` · ${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : ""}
@@ -491,7 +477,6 @@ function ToolRunFold({
         <TooltipHint content={summary}>
           <span className="dl-tool-run-latest">{summary}</span>
         </TooltipHint>
-        {working ? <span className="sr-only">Running</span> : null}
       </summary>
       {children}
     </details>

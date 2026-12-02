@@ -334,10 +334,11 @@
   border-bottom: 1px solid var(--pe-line);
 }
 @container (max-width: 720px) {
+  /* The place word drops; a chat run's provider logo stays beside its mark. */
   [data-run-row] {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  [data-run-row] > :nth-child(3) {
+  [data-run-row] > :nth-child(3):not([data-provider]) {
     display: none;
   }
   [data-run-row] > :nth-child(4) {

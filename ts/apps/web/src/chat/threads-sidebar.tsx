@@ -40,26 +40,32 @@ const needsAttention = (row: SessionRow) =>
 /** A row's lead mark. A read, settled chat is calm and draws nothing; the row prints no status word. */
 function rowState(row: SessionRow, unread: boolean) {
   const state = runState(row.phase === "idle" ? "completed" : row.phase, unread);
-  return state === "done" || state === "stopped" ? null : state;
+  return state === "done" ? null : state;
 }
 
-/** Chats whose finished run the Register holds unread: the one read fact Threads and the Desk share. */
-export function useUnreadThreads(): ReadonlySet<string> {
+/** What the Register says of each chat's latest run: whether it is unread (the one read fact
+ *  Threads and the Desk share) and, for a run that failed or stopped, why in words. */
+export function useThreadRegister() {
   const register = currentRegister(useShellCut());
-  return useMemo(
-    () =>
-      new Set(
-        register?.rows.flatMap((row) =>
-          row.threadId &&
-          row.key.startsWith("thread:") &&
-          row.group === "unread" &&
-          isUnseen(register, row)
-            ? [row.threadId]
-            : [],
-        ) ?? [],
+  return useMemo(() => {
+    const rows = (register?.rows ?? []).filter(
+      (row) => row.threadId !== null && row.key === `thread:${row.threadId}`,
+    );
+    return {
+      unread: new Set(
+        rows.flatMap((row) =>
+          row.group === "unread" && register && isUnseen(register, row) ? [row.threadId!] : [],
+        ),
       ),
-    [register],
-  );
+      reasons: new Map(
+        rows.flatMap((row) =>
+          (row.group === "failed" || row.group === "interrupted") && row.says
+            ? [[row.threadId!, row.says] as const]
+            : [],
+        ),
+      ),
+    };
+  }, [register]);
 }
 
 const STAMP = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -92,19 +98,22 @@ type ThreadPage = Pick<ChatHandle["page"], "query"> & {
 export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
-  const unread = useUnreadThreads();
+  const { unread, reasons } = useThreadRegister();
   const navigation = useShellNavigation();
   const [refusals, setRefusals] = useState(new Map<SessionRef, string>());
   const rowWork = (row: SessionRow): Partial<ListRowParts> & { hint?: string } => {
     const work = works.of.get(row.ref);
     if (!work) return {};
-    if (work.unreadable)
-      return {
-        lines: 2,
-        sub: <span className="truncate text-ink-2">Its saved Work couldn’t be read</span>,
-      };
+    const gap = work.gaps?.links
+      ? "Its saved Work links couldn’t be read"
+      : work.gaps?.setAside
+        ? `${work.gaps.setAside} saved Work ${work.gaps.setAside === 1 ? "record" : "records"} couldn’t be read and ${work.gaps.setAside === 1 ? "was" : "were"} set aside`
+        : null;
     const lead = leadWork(work);
     const documentLabel = documentsLabel(work);
+    // A gap takes the second line when nothing else would; beside listed Work it joins the hover.
+    if (gap && !lead && !documentLabel)
+      return { lines: 2, hint: gap, sub: <span className="truncate text-ink-2">{gap}</span> };
     const press = async () => {
       if (!lead || !navigation) return;
       const document = work.documents.find(({ id }) => id === lead.documentId);
@@ -132,7 +141,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
     };
     return {
       // The hint joins the row's own hover (title, state, time) rather than replacing it.
-      hint: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" · "),
+      hint: [workHint(work, row.title), gap, refusals.get(row.ref)].filter(Boolean).join(" · "),
       lines: documentLabel || (lead && navigation) ? 2 : 1,
       sub: (
         <>
@@ -171,6 +180,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
         rows={rows}
         rowWork={rowWork}
         unread={unread}
+        reasons={reasons}
         selected={ref}
         onPick={pick}
         canOrganize={remote && reading.state === "ready"}
@@ -192,11 +202,14 @@ export function SessionList({
   persist,
   rowWork,
   unread = new Set(),
+  reasons = new Map(),
   canOrganize = false,
 }: {
   rows: readonly SessionRow[];
-  /** Chats with an unread finished run (`useUnreadThreads`). */
+  /** Chats with an unread finished run (`useThreadRegister`). */
   unread?: ReadonlySet<string>;
+  /** Why a chat's latest run failed or stopped, in words (`useThreadRegister`). */
+  reasons?: ReadonlyMap<string, string>;
   selected?: SessionRef;
   onPick: (session: SessionRef) => void;
   rowWork?: (row: SessionRow) => Partial<ListRowParts> & { hint?: string };
@@ -271,6 +284,9 @@ export function SessionList({
         row={(row) => {
           const state = rowState(row, unread.has(row.ref));
           const { hint, ...work } = rowWork?.(row) ?? {};
+          // Why the run failed or stopped, in words under the mark; listed Work keeps the second line.
+          const reason =
+            state === "failed" || state === "stopped" ? reasons.get(row.ref) : undefined;
           return {
             label: row.title,
             // The kind is identity, not state; archived rows sit in their own group.
@@ -279,6 +295,7 @@ export function SessionList({
               row.title,
               state && runSays(state),
               STAMP.format(DateTime.toDate(row.updatedAt)),
+              reason,
               hint,
             ]
               .filter(Boolean)
@@ -292,6 +309,9 @@ export function SessionList({
               </span>
             ),
             ...work,
+            ...(reason && !work.sub
+              ? { lines: 2, sub: <span className="truncate text-ink-2">{reason}</span> }
+              : {}),
             ...(canOrganize
               ? {
                   onContextMenu: (event) => {
