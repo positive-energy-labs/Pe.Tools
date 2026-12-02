@@ -442,7 +442,7 @@ test("an expired browser open renews once without showing a refusal", async () =
     });
     expect(attempts[1]).toMatchObject({ kind: "place-saved" });
     expect(attempts[1]!.hostStart).not.toBe(priorPlaceHostStart);
-    expect(attempts[1]!.requestId).not.toBe(attempts[0]!.requestId);
+    expect(attempts[1]!.requestId).toBe(attempts[0]!.requestId);
     expect(await p.read("window.openFailuresDrawn")).toEqual([]);
     expect((await savedRows()).filter(({ route }) => route === "settings")).toMatchObject([
       { id: settings },
@@ -451,15 +451,15 @@ test("an expired browser open renews once without showing a refusal", async () =
 
     await p.send("Runtime.evaluate", { expression: "window.expireCount = 2" });
     await find(p, "/ops");
-    await p.until(() => p.has(/^Try again$/), "a second refusal ends with Try again");
-    expect(await p.text()).toContain("The host restarted before this tool opened.");
+    await p.until(() => p.has(/^Open again$/), "a second refusal ends with Open again");
+    expect(await p.text()).toContain("Couldn't confirm this opened.");
     expect(await p.text()).not.toContain("open-expired");
     expect(await p.read("window.openAttempts.length")).toBe(4);
     await p.dump(evidence, "expired-open-twice");
-    await p.click(/^Try again$/);
+    await p.click(/^Open again$/);
     await p.until(
       async () => new URL(await p.url()).pathname === "/ops" && (await place(p)),
-      "Try again opens Ops",
+      "Open again opens Ops",
     );
     await writeFile(
       process.env.E2E_RESULT_PATH!,
@@ -506,6 +506,7 @@ test("an abandoned open is not renewed after Back", async () => {
       "the host's stale reply is held",
     );
     expect(await p.read("window.opsRefusal")).toBe("open-expired");
+    const reads = await p.read("window.renewalReads");
     await history(p, -1);
     await at(p, settings);
     await p.evaluate(() => {
@@ -513,7 +514,7 @@ test("an abandoned open is not renewed after Back", async () => {
       return new Promise((resolve) => setTimeout(() => resolve(true), 300));
     });
     expect(await p.read("window.opsRequests")).toBe(1);
-    expect(await p.read("window.renewalReads")).toBe(0);
+    expect(await p.read("window.renewalReads")).toBe(reads);
     expect((await savedRows()).filter(({ route }) => route === "ops")).toEqual([]);
     await at(p, settings);
     await p.dump(evidence, "abandoned-open");

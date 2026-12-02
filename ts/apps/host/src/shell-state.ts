@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type {
   DocumentActTarget,
   DocumentKey,
@@ -283,24 +283,26 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
   }
 
   const opened = new Map<
-    string,
+    number,
     {
       request: OpenPlaceAct;
       result: ShellActResult;
     }
   >();
-  // Keep 512 full receipts. A fixed-size Bloom filter rejects evicted IDs, including false
-  // positives, so forgetting a receipt never grants another write.
-  const retired = new Uint8Array(128 * 1024);
-  const positions = (id: string) => {
-    const hash = createHash("sha256").update(id).digest();
-    return [0, 4, 8, 12].map((offset) => hash.readUInt32LE(offset) % (retired.length * 8));
+  // Tickets are ordered when issued, so unused tickets in the last 512 can arrive out of order.
+  const ticketWindow = 512;
+  let lastTicket = 0;
+  const issuePlaceTicket = () => {
+    const ticket = ++lastTicket;
+    opened.delete(ticket - ticketWindow);
+    return { hostStart, ticket };
   };
   function act(request: ShellAct, showPlace?: ShownPlace) {
-    let bits: number[] | undefined;
     if (request.kind === "open-place") {
       if (request.hostStart !== hostStart) return refuse("open-expired");
-      const previous = opened.get(request.requestId);
+      if (request.ticket <= lastTicket - ticketWindow || request.ticket > lastTicket)
+        return refuse("open-forgotten");
+      const previous = opened.get(request.ticket);
       if (previous) {
         if (!isDeepStrictEqual(previous.request, request)) return refuse("open-conflict");
         const result = previous.result;
@@ -311,24 +313,21 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
           return refuse("missing");
         return result;
       }
-      bits = positions(request.requestId);
-      if (bits.every((bit) => (retired[bit >>> 3]! & (1 << (bit & 7))) !== 0))
-        return refuse("open-forgotten");
+      if (
+        [...opened.values()].some(
+          ({ request: accepted }) => accepted.requestId === request.requestId,
+        )
+      )
+        return refuse("open-conflict");
     }
     const before = bases;
     const result = apply(request);
     if (result.kind !== "held") {
       if (request.kind === "open-place") {
-        opened.set(request.requestId, {
+        opened.set(request.ticket, {
           request: immutable(structuredClone(request)),
           result: immutable(result),
         });
-        if (opened.size > 512) {
-          const oldest = opened.keys().next().value!;
-          for (const bit of positions(oldest))
-            retired[bit >>> 3] = retired[bit >>> 3]! | (1 << (bit & 7));
-          opened.delete(oldest);
-        }
         if (
           result.kind === "place-saved" &&
           "show" in request.destination &&
@@ -429,6 +428,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     }
   }
   return {
+    issuePlaceTicket,
     hostStart,
     full,
     read: () => cut,

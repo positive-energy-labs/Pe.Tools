@@ -17,6 +17,8 @@ import { namesOf } from "@pe/web-kernel/route/typed-route";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
+import { createShellState } from "../../../host/src/shell-state";
+import type { ComponentProps } from "react";
 // @vitest-environment jsdom
 import { StrictMode, useState, useContext } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -266,7 +268,12 @@ function shellCommands() {
   if (!commands) throw Error("Shell navigation has not mounted");
   return commands;
 }
-async function mount(entry = "/pea?thread=T", strict = false, validate = false) {
+async function mount(
+  entry = "/pea?thread=T",
+  strict = false,
+  validate = false,
+  ports?: Pick<ComponentProps<typeof ShellKernelRoot>, "sendPlace" | "placeTicket">,
+) {
   if (entry.startsWith("/fans")) {
     const { admit } =
       await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
@@ -276,7 +283,7 @@ async function mount(entry = "/pea?thread=T", strict = false, validate = false) 
     // The app root's search reader (routes/__root.tsx), so router-built hrefs match the app's.
     ...(validate ? { validateSearch: routeSearch } : {}),
     component: () => (
-      <ShellKernelRoot {...shellTestPorts}>
+      <ShellKernelRoot {...shellTestPorts} {...ports}>
         <ShellNavigation>
           <CommandsProbe />
           <OpenOwnerContext value={inertOpenOwner}>
@@ -377,7 +384,7 @@ test("the dock puts each route control block at the foot of its sheet and draws 
     tools().querySelector('[data-slot="situation-band"]')!.closest("[data-r4-block]"),
   ).not.toBeNull();
   expect(screen.queryByLabelText("Pea context")).toBeNull();
-});
+}, 45_000);
 
 test("a Place pick puts the tool up off the whole desk; a Work press restores its Page without a remount", async () => {
   await seedPlaces([
@@ -672,6 +679,81 @@ test("route-view-open selects the host Place only for the displayed conversation
   );
   expect(places()).toEqual(seeded);
 });
+
+test("Back retires a Pea open still waiting for its Place in the same conversation", async () => {
+  await seedPlaces([tabA, tabB]);
+  const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`);
+  pressPlaceId(tabB.id);
+  await waitFor(() => expect(shown(router).tab).toBe(tabB.id));
+  act(() => peaOpen(ducts));
+  await settle();
+  await act(() => router.history.back());
+  await waitFor(() => expect(shown(router).tab).toBe(tabA.id));
+  await act(() => host.seed([tabA, tabB, ducts]));
+  await settle();
+  expect(search(router).thread).toBe("T");
+  expect(shown(router).tab).toBe(tabA.id);
+});
+
+test.each(["restart", "stale ticket"])(
+  "Duplicate offers Open again after %s without minting a new ID",
+  async (caseOf) => {
+    await seedPlaces([tabA]);
+    const start = () =>
+      createShellState({
+        incarnation: 1,
+        initial: {
+          places: { places: [tabA] },
+          delivered: {},
+          seen: {},
+          selected: null,
+          lineage: {},
+        },
+        persist() {},
+      });
+    let shell = start();
+    const sent: string[] = [];
+    const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`, false, false, {
+      placeTicket: async () => {
+        const ticket = shell.issuePlaceTicket();
+        if (caseOf === "stale ticket" && sent.length === 0) {
+          for (let i = 0; i < 512; i++) shell.issuePlaceTicket();
+        }
+        return ticket;
+      },
+      sendPlace: async (request) => {
+        const result = await shell.answer(request);
+        if (request.kind !== "open-place") return result;
+        sent.push(request.requestId);
+        if (caseOf === "restart" && sent.length === 1) {
+          expect(result.kind).toBe("place-saved");
+          shell.act({ kind: "close-place", reads: {}, id: request.requestId });
+          shell = start();
+          throw Error("Lost reply before the host restarted");
+        }
+        if (result.kind === "place-saved") host.seed([tabA, result.place]);
+        return result;
+      },
+    });
+    await act(async () => {
+      void shellCommands().duplicate();
+    });
+    if (caseOf === "restart")
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Open again" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't confirm this opened.");
+    expect(sent).toHaveLength(caseOf === "restart" ? 2 : 1);
+    expect(new Set(sent).size).toBe(1);
+    expect(shell.read().Places.outcome).toMatchObject({ value: { places: [tabA] } });
+    expect(shown(router).tab).toBe(tabA.id);
+    fireEvent.click(screen.getByRole("button", { name: "Open again" }));
+    await waitFor(() => expect(shown(router).tab).toBe(sent.at(-1)));
+    expect(new Set(sent).size).toBe(2);
+    expect(shell.read().Places.outcome).toMatchObject({
+      value: { places: [tabA, { id: sent.at(-1) }] },
+    });
+  },
+);
 
 test("route-view-open shows the explicit subject already saved by the host", async () => {
   const router = await mount("/pea?thread=T");

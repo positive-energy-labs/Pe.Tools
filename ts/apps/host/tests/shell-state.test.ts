@@ -65,7 +65,7 @@ const tab = {
 const openRequest = (shell: ShellState, { id, at: _, ...place }: Place = tab) => ({
   kind: "open-place" as const,
   reads: {},
-  hostStart: shell.hostStart,
+  ...shell.issuePlaceTicket(),
   requestId: id,
   destination: place,
 });
@@ -594,6 +594,7 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   const open = openRequest(shell, original);
   const invalid = await put({
     ...open,
+    ...shell.issuePlaceTicket(),
     requestId: crypto.randomUUID(),
     destination: { ...open.destination, fields: { facing: "settings" } },
   });

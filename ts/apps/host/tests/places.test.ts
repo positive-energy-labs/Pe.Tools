@@ -89,7 +89,7 @@ test.each([
 
   writeFileSync(file.path, bytes);
   expect(read(file).kind).toBe("set-aside");
-  expect(shell.act({ ...open, hostStart: shell.hostStart }).kind).toBe("place-saved");
+  expect(shell.act({ ...open, ...shell.issuePlaceTicket() }).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
     ...current,
     places: [{ ...places[0], at: expect.any(String) }],
@@ -196,7 +196,7 @@ test("an incomplete registry preserves a Place until its route registers", () =>
   expect(
     shell.act({
       ...open,
-      hostStart: shell.hostStart,
+      ...shell.issuePlaceTicket(),
       destination: { ...open.destination, route: later.route },
       requestId: "00000000-0000-4000-8000-000000000002",
     }),
@@ -221,7 +221,7 @@ test("fixed and backward clocks cannot repeat a host start, even with a read-onl
   const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
   try {
     const shell = openShellState(root);
-    const request = { ...open, hostStart: shell.hostStart };
+    const request = { ...open, ...shell.issuePlaceTicket() };
     expect(shell.act(request).kind).toBe("place-saved");
     shell.act({ kind: "close-place", reads: {}, id: open.requestId });
     const second = openShellState(root);
@@ -285,7 +285,7 @@ test("the Register persists delivery and opening separately across host restarts
 test("undecodable Places bytes are kept once", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act({ ...open, hostStart: shell.hostStart });
+  shell.act({ ...open, ...shell.issuePlaceTicket() });
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);

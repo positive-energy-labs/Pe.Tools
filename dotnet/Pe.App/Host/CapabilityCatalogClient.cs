@@ -99,7 +99,8 @@ internal static class CapabilityCatalogClient {
             var places = await SendAsync(reading, ct).ConfigureAwait(false);
             body["opening"] = new JObject {
                 ["requestId"] = id.ToString(),
-                ["hostStart"] = places.Value<string>("hostStart")
+                ["hostStart"] = places.Value<string>("hostStart"),
+                ["ticket"] = places.Value<long>("ticket")
             };
         }
         using var request = Request(HttpMethod.Post, new(host, "/pe/do"), target);

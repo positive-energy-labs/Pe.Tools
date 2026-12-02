@@ -56,7 +56,7 @@ test("explicit Pea opens travel live through world and cannot address another co
           body: JSON.stringify({
             thread,
             requestId: randomUUID(),
-            hostStart: shell.hostStart,
+            ...shell.issuePlaceTicket(),
             ...extra,
           }),
         }),
@@ -84,7 +84,7 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect(foreignSet.status).toBe(403);
     // An unregistered name never reaches the view store: the host's registration gate refuses it.
     expect((await open("selected-chat", "acme-unregistered")).status).toBe(404);
-    const identity = { requestId: randomUUID() };
+    const identity = { requestId: randomUUID(), ...shell.issuePlaceTicket() };
     const response = await open("self", "families", identity);
     expect(response.status).toBe(200);
     // The host opens the Place itself and answers with it; the world names it for a window.

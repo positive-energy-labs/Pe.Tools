@@ -52,6 +52,7 @@ function page(
   }: { framed?: boolean; html?: string; document?: string; setup?: (window: Window) => void } = {},
 ) {
   const address = `http://127.0.0.1:5180/pages/todo/${document ? `?target=${encodeURIComponent(document)}` : ""}`;
+  const openTicket = { hostStart: crypto.randomUUID(), ticket: 1 };
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: address,
     runScripts: "outside-only",
@@ -70,6 +71,8 @@ function page(
       url: url.pathname + url.search,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
+    if (url.pathname === "/pages/todo/state" && url.searchParams.get("opening") === "1")
+      return Response.json(openTicket);
     return (await answer(url, init)) ?? new Response(null, { status: 404 });
   };
   const streams: { url: string; listeners: Map<string, () => void> }[] = [];

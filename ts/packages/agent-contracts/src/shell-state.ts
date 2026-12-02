@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { jsonValue, placeSchema, THREAD_TABS_MAX } from "./places.ts";
+import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -30,9 +30,8 @@ export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 const placeReads = z.strictObject({});
 const placeId = placeSchema.shape.id;
 const at = placeSchema.shape.at;
-export const placeOpenIdentitySchema = z.strictObject({
+export const placeOpenIdentitySchema = placeOpenTicketSchema.extend({
   requestId: placeId,
-  hostStart: z.uuid(),
 });
 export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
 export const openPlaceActSchema = placeOpenIdentitySchema.extend({

@@ -266,7 +266,9 @@ export class PeaCliCommands {
           ...(capabilityOpensPlace(doKey) && {
             opening: {
               requestId: context.actionId ?? crypto.randomUUID(),
-              hostStart: (await client.call("places.get", {})).hostStart,
+              ...(await client
+                .call("places.get", {})
+                .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
             },
           }),
           target: context.documentKey

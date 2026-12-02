@@ -462,7 +462,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const { outcome } = shell.read().Places;
       return outcome.kind === "success"
         ? Response.json(
-            { ...outcome.value, hostStart: shell.hostStart },
+            { ...outcome.value, ...shell.issuePlaceTicket() },
             {
               headers: { "cache-control": "no-store" },
             },
@@ -822,9 +822,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const { requestId, hostStart } = parsed.data;
+        const { requestId, hostStart, ticket } = parsed.data;
         const result = await openPlace(
-          { requestId, hostStart },
+          { requestId, hostStart, ticket },
           route,
           document,
           fields.fields,

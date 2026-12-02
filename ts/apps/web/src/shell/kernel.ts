@@ -84,6 +84,7 @@ export interface RouteHandle extends AdmissionPort {
 }
 
 export interface RootHandle {
+  placeTicket(signal: AbortSignal): Promise<import("@pe/agent-contracts").PlaceOpenTicket>;
   offer(cut: ShellCut | null, fresh: boolean): void;
   reach(entry: string): void;
   actPlace(
@@ -104,6 +105,7 @@ export interface RootHandle {
 
 export function createShellKernel(options: {
   sendPlace(act: PlaceAct, signal?: AbortSignal): Promise<ShellActResult>;
+  placeTicket?: RootHandle["placeTicket"];
   /** A fixture shell admits Work on the document its route admitted, outside the host roster. */
   fixtureDocuments?: boolean;
 }) {
@@ -118,6 +120,8 @@ export function createShellKernel(options: {
     for (const listener of routeListeners) listener();
   };
   let host: NativeBasis = { cut: null, fresh: false };
+  let fixtureTicket = 0;
+  const fixtureStart = crypto.randomUUID();
   let admissionBasis = {};
   let places: readonly Place[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
@@ -229,6 +233,12 @@ export function createShellKernel(options: {
             : null;
       publish();
     },
+    placeTicket:
+      options.placeTicket ??
+      (async () => ({
+        hostStart: host.cut?.Places.hostStart ?? fixtureStart,
+        ticket: ++fixtureTicket,
+      })),
     async actPlace(act, signal) {
       // An open with a host incarnation can replay while the stream catches up.
       if (!ready && act.kind !== "open-place")

@@ -17,7 +17,10 @@ test.each([
     const native = Object.assign(new window.EventTarget(), { postMessage: vi.fn() });
     const popup = vi.fn();
     const fetch = vi.fn((input: RequestInfo | URL) => {
-      const path = new URL(input instanceof Request ? input.url : input, stripUrl).pathname;
+      const url = new URL(input instanceof Request ? input.url : input, stripUrl);
+      const path = url.pathname;
+      if (path.endsWith("/state") && url.searchParams.get("opening") === "1")
+        return Response.json({ hostStart: crypto.randomUUID(), ticket: 1 });
       // The opening read (the summary call) names no opening; the Page's find door answers the row.
       if (path.endsWith("/call")) return Response.json({});
       if (path.endsWith("/find"))

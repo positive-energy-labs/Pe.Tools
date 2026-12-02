@@ -164,7 +164,7 @@ const pageGlyphs = () => {
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
   });
 };
-const servedPe = (hostStart?: string) => {
+const servedPe = () => {
   const source = asset("pe.js");
   if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
   const rendered = source
@@ -176,7 +176,6 @@ const servedPe = (hostStart?: string) => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
-        hostStart,
         load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
       }),
     );
@@ -1248,21 +1247,7 @@ export function createPagesHandler(
         ? listPage(await list(requestWait))
         : json({ root: [root].flat(), pages: await list(requestWait) });
     const [, slug = "", ...rest] = parts;
-    const library =
-      request.method === "GET"
-        ? url.pathname === "/pages/pe.js"
-          ? servedPe(
-              await live
-                .forward(placesPath, {})
-                .then(async (response) =>
-                  response.ok
-                    ? placesReadingSchema.safeParse(await response.json()).data?.hostStart
-                    : undefined,
-                )
-                .catch(() => undefined),
-            )
-          : pageLibrary(url.pathname)
-        : null;
+    const library = request.method === "GET" ? pageLibrary(url.pathname) : null;
     if (library !== null)
       return new Response(library, {
         headers: {
@@ -1338,6 +1323,12 @@ export function createPagesHandler(
       }
     }
     if (verb === "state" && request.method === "GET") {
+      if (url.searchParams.get("opening") === "1") {
+        const response = await live.forward(placesPath, {});
+        if (!response.ok) return problem(503, "The host can't prepare an open right now.");
+        const { hostStart, ticket } = placesReadingSchema.parse(await response.json());
+        return Response.json({ hostStart, ticket }, { headers: { "cache-control": "no-store" } });
+      }
       let agent = {};
       let agentError;
       try {

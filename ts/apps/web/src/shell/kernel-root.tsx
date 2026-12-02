@@ -30,7 +30,7 @@ import { createShellKernel, type PlacePublication, type RouteHandle } from "./ke
 import { KernelContext } from "./kernel-scope";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { localPlaces } from "./local-places";
-import { placeOf, PublishedPlace, sendHostPlace } from "./places-navigation";
+import { placeOf, PublishedPlace, readHostPlaceTicket, sendHostPlace } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
 
@@ -51,12 +51,17 @@ export function ShellKernelRoot({
   children: ReactNode;
   readings?: ReturnType<typeof shellReadings>;
   sendPlace?: Parameters<typeof createShellKernel>[0]["sendPlace"];
+  placeTicket?: Parameters<typeof createShellKernel>[0]["placeTicket"];
 }) {
   const router = useRouter();
   // ponytail: chosen once per load; `fixture` is retained on every in-app move, so it never flips.
-  const [{ readings, sendPlace }] = useState(() => ({ ...windowPorts(), ...given }));
+  const [{ readings, sendPlace, placeTicket }] = useState(() => ({ ...windowPorts(), ...given }));
   const [kernel] = useState(() =>
-    createShellKernel({ sendPlace, fixtureDocuments: sendPlace !== sendHostPlace }),
+    createShellKernel({
+      sendPlace,
+      placeTicket: placeTicket ?? (sendPlace === sendHostPlace ? readHostPlaceTicket : undefined),
+      fixtureDocuments: sendPlace !== sendHostPlace,
+    }),
   );
   useLayoutEffect(() => readings.subscribe(kernel.root.offer), [kernel, readings]);
   useLayoutEffect(() => {

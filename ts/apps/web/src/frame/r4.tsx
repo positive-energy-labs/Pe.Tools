@@ -88,10 +88,10 @@ export function R4Frame(props: FrameProps) {
                       <Button
                         kind="nav"
                         direction="forward"
-                        label="Try again"
+                        label={navigation.retryLabel ?? "Try again"}
                         onPress={navigation.retry}
                       >
-                        Try again
+                        {navigation.retryLabel ?? "Try again"}
                       </Button>
                     )}
                   </div>

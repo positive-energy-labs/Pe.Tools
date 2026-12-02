@@ -97,11 +97,13 @@ async function openToolPlace(
 ): Promise<
   { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
+  const { hostStart, ticket } = await client.call("places.get", {});
   const opened = await client.response("view.open", {
     params: { route },
     body: {
       requestId: crypto.randomUUID(),
-      hostStart: (await client.call("places.get", {})).hostStart,
+      hostStart,
+      ticket,
       thread,
       ...(target ? { target: target.key } : {}),
       ...(subject ? { subject } : {}),
@@ -341,7 +343,9 @@ export const peDo = createTool({
         ...(capabilityOpensPlace(key) && {
           opening: {
             requestId: id,
-            hostStart: (await client.call("places.get", {})).hostStart,
+            ...(await client
+              .call("places.get", {})
+              .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
           },
         }),
         target: documentKey

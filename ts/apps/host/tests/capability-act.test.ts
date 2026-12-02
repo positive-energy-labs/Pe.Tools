@@ -76,7 +76,7 @@ const keys = {
 } as const;
 const openIdentity = (shell: ReturnType<typeof createShellState>) => ({
   requestId: randomUUID(),
-  hostStart: shell.hostStart,
+  ...shell.issuePlaceTicket(),
 });
 const key = fixtureDocumentKey("opening");
 const fence = fixtureFence({ incarnationId: "S1", openId: "A" });

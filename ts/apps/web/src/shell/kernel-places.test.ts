@@ -46,7 +46,7 @@ test("a second client on the host stream sees a Place added by the first", async
       kind: "open-place",
       reads: {},
       requestId: id,
-      hostStart: host.hostStart,
+      ...(await a.root.placeTicket(new AbortController().signal)),
       destination: place,
     });
     expect(result.kind).toBe("place-saved");
