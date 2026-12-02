@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { updateSurfaceSchema } from "@pe/agent-contracts";
+import { updateFailure, updateSurfaceSchema } from "@pe/agent-contracts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
@@ -13,6 +13,7 @@ import {
   UpdateReader,
   UpdateLaunchFailure,
   UpdateAbandoned,
+  UpdateResponseRefusal,
   type UpdateFact,
   type UpdateRunner,
 } from "./update-reader.ts";
@@ -133,10 +134,23 @@ export const updateRoutes = Layer.mergeAll(
       const reader = yield* UpdateReader;
       if (body?.action === "resume" && typeof body.version === "string") {
         const version = body.version;
-        return yield* Effect.tryPromise(() => reader.resumeAutomatic(version)).pipe(
+        return yield* Effect.tryPromise({
+          try: () => reader.resumeAutomatic(version),
+          catch: (error) => error,
+        }).pipe(
           Effect.map(() => Response.jsonUnsafe({ accepted: true })),
           Effect.catch((error) =>
-            Effect.succeed(Response.jsonUnsafe({ error: error.message }, { status: 409 })),
+            Effect.succeed(
+              Response.jsonUnsafe(
+                {
+                  error:
+                    error instanceof UpdateResponseRefusal
+                      ? error.message
+                      : "Pe.Tools could not save the update response.",
+                },
+                { status: 409 },
+              ),
+            ),
           ),
         );
       }
@@ -145,10 +159,23 @@ export const updateRoutes = Layer.mergeAll(
         isUpdatePlanId(body.requestId)
       ) {
         const { requestId, action } = body;
-        return yield* Effect.tryPromise(() => reader.respond(requestId, action)).pipe(
+        return yield* Effect.tryPromise({
+          try: () => reader.respond(requestId, action),
+          catch: (error) => error,
+        }).pipe(
           Effect.map(() => Response.jsonUnsafe({ accepted: true })),
           Effect.catch((error) =>
-            Effect.succeed(Response.jsonUnsafe({ error: error.message }, { status: 409 })),
+            Effect.succeed(
+              Response.jsonUnsafe(
+                {
+                  error:
+                    error instanceof UpdateResponseRefusal
+                      ? error.message
+                      : "Pe.Tools could not save the update response.",
+                },
+                { status: 409 },
+              ),
+            ),
           ),
         );
       }
@@ -184,15 +211,17 @@ export const updateRoutes = Layer.mergeAll(
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
       const result = outcome.lifecycle.state === "result" ? outcome.lifecycle.evidence : null;
-      const error =
-        result?.reason ??
-        (result?.kind === "attempted" && result.installation === "failed"
-          ? "The installer could not install the update."
-          : null);
+      const error = result ? updateFailure(result) : null;
       return Response.jsonUnsafe(
         {
           accepted: !error,
-          status: receipt?.state ?? (error ? "failed" : "pending"),
+          status: error
+            ? receipt?.state === "refused"
+              ? "refused"
+              : "failed"
+            : result
+              ? "ok"
+              : (receipt?.state ?? "pending"),
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,

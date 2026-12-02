@@ -287,11 +287,25 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
 /* What waits on the person in the Machine, in words: the notice feed's machine rows (host) and the
    Settings body (web) say the same sentences. */
 
+/** The SDK only offers a release when it has a version to install. */
+export type OfferedUpdatePlan = UpdatePlan & { available: true; latest: string };
+export function isOfferedUpdate(plan: UpdatePlan): plan is OfferedUpdatePlan {
+  return plan.available && !!plan.latest;
+}
+
+export const INSTALL_FAILED = "The installer could not install the update.";
+export function updateFailure(evidence: UpdateEvidence): string | null {
+  return (
+    evidence.reason ??
+    (evidence.kind === "attempted" && evidence.installation === "failed" ? INSTALL_FAILED : null)
+  );
+}
+
 /** A plan that waits on this person: available, not yet admitted, nothing applying. */
-export const planWaits = (machine: Machine): UpdatePlan | null => {
+export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
   const plan = machine.update.plan;
-  return plan?.available &&
-    plan.latest &&
+  return plan &&
+    isOfferedUpdate(plan) &&
     machine.update.admittedPlanId !== plan.planId &&
     !updateInProgress(machine.update.lifecycle) &&
     machine.update.lifecycle.state !== "unavailable"
@@ -329,9 +343,7 @@ export function attention(machine: Machine): string[] {
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
   else if (
     machine.update.lifecycle.state === "result" &&
-    (machine.update.lifecycle.evidence.reason !== null ||
-      (machine.update.lifecycle.evidence.kind === "attempted" &&
-        machine.update.lifecycle.evidence.installation === "failed"))
+    updateFailure(machine.update.lifecycle.evidence)
   )
     out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])

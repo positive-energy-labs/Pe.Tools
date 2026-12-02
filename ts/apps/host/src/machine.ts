@@ -17,6 +17,7 @@ import {
   documentLineageEventSchema,
   keptMachineLegAt,
   updateInProgress,
+  isOfferedUpdate,
 } from "@pe/agent-contracts";
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
@@ -545,7 +546,8 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       const plan = update.plan;
       const candidate = plan?.latest ?? plan?.planId ?? "";
       if (
-        plan?.available &&
+        plan &&
+        isOfferedUpdate(plan) &&
         !plan.revits.length &&
         !plan.blockers.length &&
         !update.planLeg.error &&

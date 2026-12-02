@@ -17,6 +17,7 @@ import { LaneId } from "@pe/agent-contracts/pea-session";
 import * as agentLanes from "#/host/agent-lanes";
 import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
+import { updateSaid } from "./update-state";
 import { UpdateGroup, UpdateResultLine } from "./update";
 import { OpenOwnerContext, type OpenOwner } from "./context";
 
@@ -122,6 +123,35 @@ test("frozen Settings does not open a host transport for lifecycle controls", as
   expect(screen.getByRole("group", { name: "Settings sections" })).toBeTruthy();
   expect(source).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a failed download never reads as current or starting beside the original plan", () => {
+  const machine = machineOf(MACHINE_SEEDS["waiting-plan"])!;
+  const update = machine.update;
+  const observation: Machine = {
+    ...machine,
+    update: {
+      ...update,
+      admittedPlanId: update.plan!.planId,
+      lifecycle: {
+        state: "result",
+        requestId: "download-failure",
+        version: "0.7.38",
+        source: "web",
+        startedAtUtc: "2026-10-10T00:00:00Z",
+        finishedAtUtc: "2026-10-10T00:01:00Z",
+        evidence: {
+          kind: "not-attempted",
+          closure: [],
+          reason: "Tools could not download or verify the update.",
+        },
+      },
+    },
+  };
+  render(<UpdateGroup fixture={false} reading={{ state: "ready", observation }} />);
+  expect(screen.getByText("Tools could not download or verify the update.")).toBeTruthy();
+  expect(screen.queryByText(/up to date|starting/i)).toBeNull();
+  expect(updateSaid(observation)).toEqual({ text: "Update stopped", tone: "caution" });
 });
 
 describe("consent", () => {
@@ -369,7 +399,7 @@ test.each([
     },
     sentences: [
       "Updated to 0.7.38.",
-      "One or more Revit sessions did not start.",
+      "One or more Revit sessions did not become ready.",
       "Revit documents reopened.",
       "Pe.Tools restarted but did not become ready.",
     ],

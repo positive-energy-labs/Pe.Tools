@@ -292,6 +292,59 @@ test("a failed MSI does not stop recovery of later restoration evidence", async 
   }
 });
 
+test("a later apply handoff beats an earlier journal download, and a refusal settles", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  const handoff = vi.fn();
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "apply") {
+        started.resolve(args[args.indexOf("--request-id") + 1]!);
+        return reply.promise;
+      }
+      return f.run(args);
+    },
+    { handoff },
+  );
+  try {
+    const waiting = reader.apply(plan.planId);
+    const id = await started.promise;
+    const running = receipt(id);
+    const leg = running.legs[0]!;
+    const download = { ...running, legs: [{ ...leg, name: "download" }] };
+    f.confirm(download);
+    expect((await reader.refresh(false)).lifecycle.state).toBe("preparing");
+    reply.resolve(envelope(running, 4));
+    expect((await waiting).lifecycle.state).toBe("handing-off");
+    expect(handoff).toHaveBeenCalledExactlyOnceWith(id, 0);
+    f.confirm(download);
+    expect((await reader.refresh(false)).receipt?.legs.at(-1)?.name).toBe("handoff");
+    f.confirm({
+      ...running,
+      state: "failed",
+      legs: [
+        ...running.legs,
+        {
+          ...leg,
+          name: "install",
+          status: "refused",
+          detail: "Processes still running after 120 seconds",
+        },
+      ],
+    });
+    expect(await reader.refresh(false)).toMatchObject({
+      showUpdateResult: true,
+      lifecycle: {
+        state: "result",
+        evidence: { kind: "not-attempted", reason: "The installer declined to start the update." },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test("a journal handoff is read while the apply reply is still outstanding", async () => {
   const f = await fixture();
   const started = Promise.withResolvers<string>();
@@ -437,6 +490,8 @@ test.each(["failed", "running"])(
       expect(successor.current().showUpdateResult).toBe(true);
       clock++;
       expect(successor.current().showUpdateResult).toBe(false);
+      const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
+      expect((await restarted.refresh(false)).showUpdateResult).toBe(false);
     } finally {
       await f.close();
     }
@@ -842,6 +897,44 @@ test("a confirmed failure to launch the updater is durable without a fabricated 
       return f.run(args, detached);
     });
     await reader.refresh();
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, reader),
+            Layer.succeed(HostLifecycle, await hostLifecycle()),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    const post = (body: object) =>
+      web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        Context.empty() as never,
+      );
+    try {
+      for (const action of ["dismiss", "abandon"]) {
+        const premature = await post({ action, requestId: crypto.randomUUID() });
+        expect(premature.status).toBe(409);
+        expect(await premature.json()).toEqual({
+          error: "The update changed. Check its current status in Settings.",
+        });
+      }
+      const failed = await post({ planId: plan.planId, surface: "web" });
+      expect(failed.status).toBe(409);
+      expect(await failed.json()).toMatchObject({
+        accepted: false,
+        status: "failed",
+        error: "Tools could not start the updater.",
+      });
+    } finally {
+      await web.dispose();
+    }
     const { lifecycle } = await reader.apply(plan.planId, "web");
     expect(lifecycle).toMatchObject({
       state: "result",

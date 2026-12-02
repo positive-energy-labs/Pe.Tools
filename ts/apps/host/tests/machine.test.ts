@@ -119,6 +119,7 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     lifecycle: { state: "idle" as const },
     showUpdateResult: false,
     automatic: true,
+    pausedVersion: null,
   };
   const sources: PromiseMachineSources = {
     actions: vi.fn(async (): Promise<readonly ActionReceipt[]> => []),
@@ -370,7 +371,7 @@ test("automatic update requires two continuous Revit-free minutes and waits for 
   const machine = machineOwner(f.sources, {
     automaticUpdates: { peaActive: () => busy },
   });
-  const plan = { planId: "idle-plan", available: true, blockers: [], revits: [] };
+  const plan = { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] };
   Object.assign(f.sources.update.current(), { plan });
   vi.mocked(f.sources.sessions).mockResolvedValue([]);
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
@@ -403,7 +404,7 @@ test("failed absence observations reset the automatic wait and a Pea turn starti
     automaticUpdates: { peaActive: () => busy },
   });
   Object.assign(f.sources.update.current(), {
-    plan: { planId: "idle-plan", available: true, blockers: [], revits: [] },
+    plan: { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] },
   });
   vi.mocked(f.sources.sessions).mockResolvedValue([]);
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
@@ -658,7 +659,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
       related: [],
     });
   Object.assign(f.sources.update.current(), {
-    plan: { planId: "idle-plan", available: true, blockers: [], revits: [] },
+    plan: { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] },
   });
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
   sdkRun.mockResolvedValue(census());

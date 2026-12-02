@@ -14,6 +14,7 @@ import {
   type UpdateEvidence,
   type UpdateResult,
   updateInProgress,
+  isOfferedUpdate,
   type UpdateVerdict,
 } from "@pe/agent-contracts";
 import {
@@ -129,7 +130,9 @@ const planSchema: z.ZodType<UpdatePlan> = z.object({
 
 /** Validate without projecting: all confirmed SDK fields survive unchanged. */
 function validateUpdatePlan(value: unknown): UpdatePlan {
-  planSchema.parse(value);
+  const plan = planSchema.parse(value);
+  if (plan.available && !isOfferedUpdate(plan))
+    throw Error("An available update must name its version.");
   return value as UpdatePlan;
 }
 function validateReceipt(value: unknown, requestId: string, planId: string): Receipt {
@@ -153,6 +156,7 @@ const admissionSchema = z.object({
   revits: z.array(z.object({ pid: z.number(), label: z.string() })),
   reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
   receiptObservedAtUtc: z.string().nullable(),
+  bannerShownAtUtc: z.iso.datetime().optional(),
   receipt: receiptSchema.nullable(),
   receiptError: z.string().nullable(),
   /** The version this request installs, read from the plan it was admitted against. */
@@ -183,6 +187,7 @@ const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(valid
 export type UpdateRunner = (args: string[], detached?: boolean) => Promise<Envelope<unknown>>;
 export class UpdateLaunchFailure extends Error {}
 class UpdateApplyRefusal extends Error {}
+export class UpdateResponseRefusal extends Error {}
 export class UpdateAbandoned extends Error {
   constructor(readonly requestId: string) {
     super(
@@ -256,8 +261,10 @@ export function createUpdateReader(options: {
   let dismissed = false;
   let pausedVersion: string | null = null;
   let previous: HistoryEntry[] = [];
-  const shown = new Map<string, number>();
-  const shownPrevious = new Map<string, { result: UpdateResult; abandoned: boolean }>();
+  const shownPrevious = new Map<
+    string,
+    { result: UpdateResult; abandoned: boolean; shownAt: string }
+  >();
   let applyRefusal: string | null = null;
   let unavailable = false;
   // Only the host that admitted the request can exit for it. A successor can find the same
@@ -286,14 +293,12 @@ export function createUpdateReader(options: {
       }),
     );
   };
-  const bannerVisible = (id: string, at: number) => at - (shown.get(id) ?? at) < RESULT_MS;
+  const bannerVisible = (shownAt: string | undefined, at: number) =>
+    !shownAt || at - Date.parse(shownAt) < RESULT_MS;
   const current = (): MachineUpdate => {
     const at = Date.parse(now());
-    for (const id of shownPrevious.keys()) {
-      if (!bannerVisible(id, at)) {
-        shownPrevious.delete(id);
-        shown.delete(id);
-      }
+    for (const [id, item] of shownPrevious) {
+      if (!bannerVisible(item.shownAt, at)) shownPrevious.delete(id);
     }
     const state: UpdateLifecycle = unavailable
       ? { state: "unavailable", reason: UNREADABLE }
@@ -314,8 +319,8 @@ export function createUpdateReader(options: {
         ...previous.flatMap(({ record, abandoned }) =>
           settledState(record) ? [{ result: resultOf(record), abandoned }] : [],
         ),
-      ].filter(({ result }) => bannerVisible(result.requestId, at)),
-      showUpdateResult: state.state === "result" && bannerVisible(state.requestId, at),
+      ],
+      showUpdateResult: state.state === "result" && bannerVisible(admission?.bannerShownAtUtc, at),
     };
   };
 
@@ -388,12 +393,11 @@ export function createUpdateReader(options: {
       prior &&
       prior.requestId !== record.requestId &&
       settledState(prior) &&
-      !shown.has(prior.requestId)
+      !prior.bannerShownAtUtc
         ? [...previous, { record: prior, abandoned: false }]
         : previous;
     save(record, history);
     previous = history;
-    if (prior && prior.requestId !== record.requestId) shown.delete(prior.requestId);
     const before = admission?.requestId === record.requestId ? settledState(admission) : null;
     admission = record;
     const after = settledState(record);
@@ -450,18 +454,9 @@ export function createUpdateReader(options: {
       const latest = active
         ? admission!
         : previous.find(({ record: item }) => item.requestId === record.requestId)?.record;
-      if (
-        !latest ||
-        settledState(latest) ||
-        (latest !== record && (latest.receipt?.legs.length ?? 0) > receipt.legs.length)
-      )
-        return;
-      if (
-        JSON.stringify(receipt) === JSON.stringify(latest.receipt) &&
-        error === latest.receiptError
-      )
-        return;
-      const next = withReceipt(latest, receipt, now(), error);
+      if (!latest) return;
+      const next = mergeReceipt(latest, receipt, now(), error);
+      if (next === latest) return;
       if (active) persist(next, attemptedAtUtc);
       else {
         const history = previous.map((item) =>
@@ -557,7 +552,7 @@ export function createUpdateReader(options: {
           "An update is still being checked. Wait for its result or abandon it in Settings.",
         );
       const admittedPlan = value.plan?.planId === planId ? value.plan : null;
-      const candidate = admittedPlan?.available ? admittedPlan.latest : null;
+      const candidate = admittedPlan && isOfferedUpdate(admittedPlan) ? admittedPlan.latest : null;
       if (noShortcutArgs && pausedVersion && candidate === pausedVersion)
         throw new UpdateApplyRefusal("Automatic updates are paused for this version.");
       if (source !== "command" && !candidate)
@@ -629,13 +624,13 @@ export function createUpdateReader(options: {
           cancelApply.signal,
         );
         if (admission?.requestId !== record.requestId) throw new UpdateAbandoned(record.requestId);
-        if (admission.receipt) return current();
         if (envelope.diagnostics.some(({ code }) => code === "update.not-installed"))
           throw new UpdateLaunchFailure("Tools could not find its installed updater.");
         const receipt = validateReceipt(envelope.result, record.requestId, planId);
         const observedAtUtc = now();
         const receiptError = failureDiagnostic(receipt, envelope);
-        persist(withReceipt(record, receipt, observedAtUtc, receiptError), attemptedAtUtc);
+        const next = mergeReceipt(admission, receipt, observedAtUtc, receiptError);
+        if (next !== admission) persist(next, attemptedAtUtc);
       } catch (error) {
         if (admission?.requestId !== record.requestId) throw new UpdateAbandoned(record.requestId);
         if (admission.receipt) return current();
@@ -669,7 +664,7 @@ export function createUpdateReader(options: {
     if (!loaded) await load();
     const state = current().lifecycle;
     if (action === "shown") {
-      if (shown.has(requestId)) return current();
+      const shownAt = now();
       const item = previous.find(
         ({ record }) => record.requestId === requestId && settledState(record),
       );
@@ -677,9 +672,20 @@ export function createUpdateReader(options: {
         const history = previous.filter((entry) => entry !== item);
         save(admission, history);
         previous = history;
-        shownPrevious.set(requestId, { result: resultOf(item.record), abandoned: item.abandoned });
-      } else if (state.state !== "result" || state.requestId !== requestId) return current();
-      shown.set(requestId, Date.parse(now()));
+        shownPrevious.set(requestId, {
+          result: resultOf(item.record),
+          abandoned: item.abandoned,
+          shownAt,
+        });
+      } else if (
+        admission?.requestId === requestId &&
+        state.state === "result" &&
+        !admission.bannerShownAtUtc
+      ) {
+        const next = { ...admission, bannerShownAtUtc: shownAt };
+        save(next);
+        admission = next;
+      } else return current();
       return publish();
     }
     if (
@@ -688,7 +694,7 @@ export function createUpdateReader(options: {
       state.requestId !== requestId ||
       !admission
     )
-      throw Error("The update changed. Check its current status in Settings.");
+      throw new UpdateResponseRefusal("The update changed. Check its current status in Settings.");
     if (action === "dismiss") {
       dismissed = true;
       return publish();
@@ -715,7 +721,7 @@ export function createUpdateReader(options: {
   async function resumeAutomatic(version: string) {
     if (!loaded) await load();
     if (unavailable || pausedVersion !== version)
-      throw Error("The automatic update pause changed.");
+      throw new UpdateResponseRefusal("The automatic update pause changed.");
     save(admission, previous, null);
     pausedVersion = null;
     return publish();
@@ -785,12 +791,49 @@ function shortenWait(record: Admission, at: string): Admission {
   };
 }
 
-function withReceipt(
+// Both the apply reply and journal carry snapshots of the same request.
+const stages = [
+  "download",
+  "admission",
+  "stop",
+  "failure",
+  "handoff",
+  "install",
+  "recovery",
+  "successor",
+  "done",
+];
+function receiptStage(receipt: Receipt) {
+  return Math.max(
+    -1,
+    ...receipt.legs.map(({ name }) => {
+      const stage = name.split(":")[0]!;
+      return stages.indexOf(stage === "reopen" || stage === "relaunch" ? "recovery" : stage);
+    }),
+  );
+}
+
+function mergeReceipt(
   record: Admission,
   receipt: Receipt,
   at: string,
   receiptError: string | null,
 ): Admission {
+  const held = record.receipt;
+  if (held) {
+    const incoming = { ...record, receipt };
+    const final = settledState(record);
+    const incomingFinal = settledState(incoming);
+    if (final && !incomingFinal) return record;
+    const stage = receiptStage(receipt) - receiptStage(held);
+    if (
+      stage < 0 ||
+      (stage === 0 && receipt.legs.length < held.legs.length && (!incomingFinal || final))
+    )
+      return record;
+    if (JSON.stringify(held) === JSON.stringify(receipt) && record.receiptError === receiptError)
+      return record;
+  }
   return { ...record, receipt, receiptObservedAtUtc: at, receiptError };
 }
 
@@ -809,6 +852,7 @@ function settledState(record: Admission): "ok" | "failed" | "refused" | null {
   const state = record.receipt?.state;
   const legs = record.receipt?.legs ?? [];
   const install = legs.findLast(({ name }) => name === "install");
+  if (install?.status === "refused") return "refused";
   // The SDK marks a failed MSI immediately, before its worker attempts recovery.
   // The successor leg follows all Revit restoration, including after MSI failure.
   if (legs.some(({ name }) => name === "successor"))
@@ -851,7 +895,9 @@ function evidence(record: Admission): UpdateEvidence {
         record.reopenNames.find(({ source }) => source === name)?.title ??
         basename(name.replaceAll("\\", "/")),
     );
-  let reason = record.launchFailure;
+  let reason =
+    record.launchFailure ??
+    (install === "refused" ? "The installer declined to start the update." : null);
   if (!reason && !install) {
     if (receipt?.state === "refused") reason = "The installer declined to start the update.";
     else if (status("download") === "failed")
@@ -860,6 +906,7 @@ function evidence(record: Admission): UpdateEvidence {
       reason = "Tools could not finish preparing Revit for the update.";
     else if (receipt?.state === "abandoned")
       reason = "The installer stopped before reporting all results.";
+    else if (receipt?.state === "failed") reason = "Pe.Tools could not prepare the update.";
   }
   const context = { closure, reason };
   if (install === "refused" || (!handedOff(receipt) && !install))
@@ -882,7 +929,9 @@ function evidence(record: Admission): UpdateEvidence {
       : "not-confirmed",
     revitStart: relaunch.some(({ status }) => status === "failed")
       ? "failed"
-      : legVerdict(relaunch.at(-1)?.status),
+      : !relaunch.length && (receipt?.restartYears.length || sources.length)
+        ? "not-confirmed"
+        : legVerdict(relaunch.at(-1)?.status),
     reopening: documents.length
       ? { verdict: "failed", documents: [...new Set(documents)] }
       : {

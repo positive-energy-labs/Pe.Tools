@@ -10,12 +10,18 @@
 import type { Machine } from "@pe/agent-contracts";
 import type { UpdatePlan } from "@pe/host-contracts/pe-revit-contract";
 
-import { planWaits, updateInProgress } from "@pe/agent-contracts";
+import {
+  planWaits,
+  updateFailure,
+  updateInProgress,
+  type UpdateEvidence,
+} from "@pe/agent-contracts";
 import { updateProgressWords, type Said } from "./model";
 
 export type UpdateStatus =
   | { readonly state: "idle"; readonly current: string | null; readonly checkError: string | null }
   | { readonly state: "checking" }
+  | { readonly state: "result"; readonly evidence: UpdateEvidence }
   | { readonly state: "available"; readonly plan: UpdatePlan }
   | { readonly state: "ready"; readonly plan: UpdatePlan }
   | { readonly state: "applying"; readonly label: string }
@@ -41,6 +47,12 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
     return waiting.blockers.length || waiting.revits.some((revit) => revit.blockers.length)
       ? { state: "available", plan: waiting }
       : { state: "ready", plan: waiting };
+  if (lifecycle.state === "result") {
+    const message = updateFailure(lifecycle.evidence);
+    return message
+      ? { state: "failed", during: "apply", message }
+      : { state: "result", evidence: lifecycle.evidence };
+  }
   if (!plan && planLeg.error) return { state: "failed", during: "check", message: planLeg.error };
   return { state: "idle", current: plan?.current ?? null, checkError: planLeg.error };
 }
@@ -61,11 +73,14 @@ export function updateSaid(machine: Machine, checking = false): Said {
       return { text: `${status.plan.latest} · blocked`, tone: "caution" };
     case "ready":
       return { text: `${status.plan.latest} · waits for you`, tone: "caution" };
+    case "result":
+      if (status.evidence.kind === "up-to-date") return { text: "up to date" };
+      if (status.evidence.kind === "attempted" && status.evidence.installation === "succeeded")
+        return { text: "Update installed" };
+      return { text: "Update result", tone: "caution" };
     case "idle":
-      return machine.update.plan?.available
-        ? { text: `Starting ${machine.update.plan.latest}…` }
-        : machine.update.plan
-          ? { text: `up to date · ${status.current}` }
-          : { text: "unread" };
+      return status.current && !machine.update.plan?.available
+        ? { text: `up to date ? ${status.current}` }
+        : { text: status.current ? "Update check needed" : "unread" };
   }
 }

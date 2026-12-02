@@ -9,7 +9,13 @@ import { useAction } from "#/actions/use-action";
 import { recheckUpdate, respondToUpdate, resumeAutomaticUpdate } from "#/host/install";
 import { automaticUpdatesRpc } from "../../../../packages/mcps/src/shared/rpc-client";
 
-import { blockersOf, type UpdateEvidence, type UpdateVerdict } from "@pe/agent-contracts";
+import {
+  blockersOf,
+  INSTALL_FAILED,
+  updateFailure,
+  type UpdateEvidence,
+  type UpdateVerdict,
+} from "@pe/agent-contracts";
 import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { SEED_REFUSAL, useUpdateConsent } from "./use-machine";
@@ -90,7 +96,7 @@ export function UpdateResultLine({
         ? "No installation was attempted."
         : {
             succeeded: version ? `Updated to ${version}.` : "The update was installed.",
-            failed: "The installer could not install the update.",
+            failed: INSTALL_FAILED,
             "not-confirmed": "Installation has not been confirmed.",
           }[evidence.installation];
   const recovery = evidence.kind === "attempted" ? evidence : null;
@@ -98,7 +104,7 @@ export function UpdateResultLine({
     recovery &&
     {
       succeeded: "Revit started.",
-      failed: "One or more Revit sessions did not start.",
+      failed: "One or more Revit sessions did not become ready.",
       "not-confirmed": "Revit startup has not been confirmed.",
       "not-attempted": "The update did not attempt to start Revit.",
     }[recovery.revitStart];
@@ -124,7 +130,7 @@ export function UpdateResultLine({
     <div role="status">
       <OutcomeLine
         kind={
-          recovery?.installation === "failed" || evidence.reason
+          updateFailure(evidence)
             ? "error"
             : evidence.kind === "up-to-date" || recovery?.installation === "succeeded"
               ? "receipt"
@@ -226,7 +232,12 @@ export function UpdateGroup({
       {check.error ? <OutcomeLine kind="error" label="The update check failed." /> : null}
     </>
   );
-  if (status.state === "idle" || status.state === "checking" || status.state === "failed") {
+  if (
+    status.state === "idle" ||
+    status.state === "checking" ||
+    status.state === "failed" ||
+    status.state === "result"
+  ) {
     // Nothing waits on this person: up to date, unread, a check in flight, or a failure to read.
     const plan = machine.update.plan;
     return (
@@ -239,7 +250,7 @@ export function UpdateGroup({
             status.during === "check" ? (
               <OutcomeLine kind="error" label="Update information is unavailable." />
             ) : null
-          ) : status.state === "idle" && plan ? (
+          ) : status.state === "idle" && plan && !plan.available ? (
             <>
               <span>
                 Pe.Tools is up to date. <span className="face-mono">{plan.current}</span>
