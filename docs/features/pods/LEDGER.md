@@ -6,6 +6,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 
 ## Decided
 
+- 2026-12-01, Pod discovery logs failures and fired deadlines at their existing decision sites, with child details capped at 32 per scan plus an overflow count. Use the timestamp and root to read related lines in a field log.
+
 - 2026-11-16, kaitpw: "pls copy there". Copied Pod `295d5b2c` to `G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools\Pods\mep-edit`; all 33 mounted-drive files match the tested archive. PROVEN[artifact, `.artifacts/runs/mep-edit-port-20261115/shared-drive-copy.json`, `295d5b2c`, 2026-11-16]. Cloud synchronization and coworker installation remain UNPROVEN.
 
 - 2026-09-16: A pod is one folder of plain source: scripts with declared entrypoints, JSON members, assets. Typed JSON is reusable data. A library owns the operation and the domain validation; storage knows no domain rules.
@@ -92,6 +94,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 - 2026-11-13, the owner said, “frozen fixture idea is cool but i dont want it right now at least.” Defer frozen release fixtures.
 
 ## Owed
+
+- Collect an installed cold-start trace with local and shared Pod folders. Revisit explicit scan-to-caller correlation if timestamps and roots prove insufficient. The parked `t3/pod-scan-outcome-correlated` branch at `05450717` preserves the design and its promise-settlement tradeoff.
 
 - MEP edit shared-Pod field test: Pod-only port and feedback are complete at `pods/mep-edit-20261115` / `295d5b2c`; ten entrypoints compile and representative native reads pass. Owed: remaining successful operation/category cases and Undo, then installed shared-drive use and coworker changes with/without Pea. No host/kernel changes, ScriptTimings or shared-drive distribution retained. Findings and artifact identity: [MEP-EDIT-PHASE1.md](MEP-EDIT-PHASE1.md#authorized-pod-only-port-2026-11-15).
 - MEP-HOST-ROLLBACK: an arbitrary script-owned failure preprocessor can clear failures before the host observer sees them, so `Succeeded` with empty `failures` does not certify a commit. The Pod checks its own transaction status and captures Revit's words. Host coverage repair is deferred by kaitpw; evidence: `.artifacts/accept/mep-edit-phase1-20261115/ev/rollback-probe.json`.

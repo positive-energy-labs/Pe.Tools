@@ -1,10 +1,13 @@
 import {
   type AgentHandle,
   type AssetPort,
+  AssetRef,
   MessageDraft,
   LaneChoice,
   SendInput,
   type RunRef,
+  type RunningAttempt,
+  type SendDelivery,
   type SessionRef,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
@@ -12,11 +15,13 @@ import { Schema, type Effect } from "effect";
 
 const Editor = Schema.Struct({
   ...MessageDraft.fields,
+  attachments: Schema.Array(Schema.Struct({ ref: AssetRef, name: Schema.NonEmptyString })),
   revision: Schema.String,
   model: Schema.optionalKey(LaneChoice),
   chooseSetup: Schema.optionalKey(Schema.Boolean),
 });
 const Draft = Schema.Struct({
+  version: Schema.Literal(1),
   normal: Editor,
   submission: Schema.optionalKey(SendInput),
 });
@@ -37,8 +42,14 @@ type Intent =
    *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
   | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice; chooseSetup?: boolean }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
-  | { kind: "stop"; run: RunRef };
+  | {
+      kind: "submit";
+      delivery: SendDelivery;
+      context?: MessageDraft["context"];
+      model?: LaneChoice;
+    }
+  | { kind: "cancelQueued"; run: RunRef }
+  | { kind: "stop"; target: RunningAttempt };
 
 const editor = (
   value: Omit<Editor, "revision"> = { text: "", attachments: [], context: {} },
@@ -71,6 +82,7 @@ export function createComposer(deps: {
     stopping?: boolean;
     staging?: boolean;
     error?: string;
+    missingAttachments?: readonly (typeof AssetRef.Type)[];
   };
   const slots = new Map<string, Slot>();
   const listeners = new Set<() => void>();
@@ -91,7 +103,7 @@ export function createComposer(deps: {
     const id = keyOf(key);
     const current = slots.get(id);
     if (current) return current;
-    const next: Slot = { draft: stored(key) ?? { normal: editor() } };
+    const next: Slot = { draft: stored(key) ?? { version: 1, normal: editor() } };
     slots.set(id, next);
     return next;
   };
@@ -116,25 +128,42 @@ export function createComposer(deps: {
     const slot = slotOf(key);
     const session = deps.readSession(key);
     const { normal } = slot.draft;
-    const busy = Boolean(session?.delivery.busy || slot.stopping);
-    const primary = busy ? "stop" : "send";
+    const activeRun = session?.delivery.busy ? session.delivery.run : undefined;
+    const attempt = session?.delivery.busy ? session.delivery.attempt : undefined;
+    const interruptible =
+      attempt &&
+      session?.runs.some(({ ref, phase }) => ref.turn === activeRun?.turn && phase === "running");
+    const content = hasContent(normal);
+    const primary = slot.stopping
+      ? "stop"
+      : activeRun
+        ? content && interruptible
+          ? "interrupt"
+          : "stop"
+        : "send";
     const refusal = slot.stopping
       ? "Waiting for Pea to stop"
-      : busy
-        ? undefined
-        : "session" in key && !session
-          ? "Waiting for the session reading"
-          : slot.pending
-            ? "Waiting for the host"
-            : slot.staging
-              ? "Staging attachments"
-              : !hasContent(normal)
-                ? "Enter a message or attach a file"
-                : undefined;
+      : "session" in key && !session
+        ? "Loading this chat"
+        : slot.pending
+          ? "Waiting for the host"
+          : slot.staging
+            ? "Staging attachments"
+            : !content
+              ? "Enter a message or attach a file"
+              : undefined;
     return {
       editor: normal,
       primary,
-      stopRun: session?.delivery.busy && !slot.stopping ? session.delivery.run : undefined,
+      stopRun:
+        !slot.stopping && !slot.pending && activeRun && attempt
+          ? { run: activeRun, attempt }
+          : undefined,
+      busy: Boolean(activeRun),
+      queued: session?.queued ?? [],
+      resumeQueue: session?.resumeQueue,
+      missingAttachments: slot.missingAttachments ?? [],
+      unconfirmed: slot.pending ? undefined : slot.draft.submission?.delivery,
       disabled: refusal !== undefined,
       refusal,
       error: slot.error,
@@ -204,7 +233,7 @@ export function createComposer(deps: {
         const { model: previousModel, ...previousEditor } = into.normal;
         const carried = keyOf(key) !== keyOf(intent.to) && hasContent(normal);
         const saved = write(intent.to, target, {
-          ...(intent.chooseSetup ? {} : into),
+          ...(intent.chooseSetup ? { version: 1 } : into),
           normal: editor({
             ...previousEditor,
             ...(intent.chooseSetup
@@ -253,43 +282,83 @@ export function createComposer(deps: {
               }),
             );
             if (!stillCurrent(key, slot, slot.draft.normal)) return;
-            patch(key, slot, { attachments: [...slot.draft.normal.attachments, asset] });
+            patch(key, slot, {
+              attachments: [...slot.draft.normal.attachments, { ref: asset, name: file.name }],
+            });
           }
         });
       case "stop":
-        if ("session" in key && !slot.stopping)
+        if ("session" in key && !slot.stopping && !slot.pending)
           await run(slot, "stopping", async () => {
-            requireAccepted(await deps.agent.cancel({ session: key.session, run: intent.run }));
+            requireAccepted(
+              await deps.agent.cancel({ session: key.session, target: intent.target }),
+            );
+          });
+        return;
+      case "cancelQueued":
+        if ("session" in key && !slot.pending)
+          return run(slot, "pending", async () => {
+            requireAccepted(await deps.agent.cancel({ session: key.session, queued: intent.run }));
           });
         return;
       case "submit": {
         if ("local" in key && normal.chooseSetup) return;
-        const face = view(key);
-        if (face.primary !== "send" || face.disabled) return;
-        const { text, attachments, context, revision: draftRevision } = normal;
-        const input = { text: text.trim(), attachments, context, draftRevision };
+        if (view(key).disabled) return;
+        const previous = slot.draft.submission;
+        const { delivery } = intent;
+        const retry =
+          previous?.delivery.kind === delivery.kind &&
+          (delivery.kind !== "interrupt" ||
+            (previous.delivery.kind === "interrupt" &&
+              previous.delivery.run.thread === delivery.run.thread &&
+              previous.delivery.run.turn === delivery.run.turn &&
+              previous.delivery.attempt === delivery.attempt));
+        const captured = normal;
+        const { text, attachments, context, revision: draftRevision } = captured;
+        const input = {
+          text: text.trim(),
+          attachments: attachments.map(({ ref }) => ref),
+          context,
+          draftRevision,
+        };
         return run(slot, "pending", async () => {
           const fields = { ...input, context: { ...context, ...intent.context } };
           const submission: typeof SendInput.Type | undefined =
-            slot.draft.submission ??
+            (retry
+              ? previous
+              : previous && "session" in key
+                ? { ...previous, session: key.session, model: undefined, delivery }
+                : undefined) ??
             ("session" in key
-              ? { ...fields, session: key.session }
-              : intent.model
-                ? { ...fields, model: intent.model }
+              ? { ...fields, session: key.session, delivery: intent.delivery }
+              : intent.model && intent.delivery.kind === "send"
+                ? { ...fields, model: intent.model, delivery: intent.delivery }
                 : undefined);
           if (!submission) throw Error("Choose a model before starting a thread.");
-          if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });
+          if (!retry) write(key, slot, { version: 1, normal: captured, submission });
           const response = await deps.agent.send(submission);
           if (
             !response.ok &&
             response.refusal !== "unavailable" &&
-            stillCurrent(key, slot, normal)
+            stillCurrent(key, slot, captured)
           ) {
             const { submission: _declined, ...draft } = slot.draft;
             write(key, slot, draft);
           }
+          if (
+            !response.ok &&
+            "missingAttachments" in response &&
+            stillCurrent(key, slot, captured)
+          ) {
+            slot.missingAttachments = response.missingAttachments;
+            const names = attachments
+              .filter(({ ref }) => response.missingAttachments.includes(ref))
+              .map(({ name }) => name);
+            throw Error(`Add again or remove to send: ${names.join(", ")}.`);
+          }
           const outcome = requireAccepted(response);
-          if (stillCurrent(key, slot, normal)) write(key, slot, { normal: editor() });
+          slot.missingAttachments = undefined;
+          if (stillCurrent(key, slot, captured)) write(key, slot, { version: 1, normal: editor() });
           deps.onSent?.(outcome.run);
           if ("local" in key) {
             const destinationKey = { session: outcome.session };
@@ -299,7 +368,7 @@ export function createComposer(deps: {
               const { model: _draftModel, ...continued } = latest;
               write(destinationKey, nextSlot, { ...nextSlot.draft, normal: continued });
               if (slot.draft.normal.revision === latest.revision)
-                write(key, slot, { normal: editor() });
+                write(key, slot, { version: 1, normal: editor() });
             }
             deps.onCreated(key, outcome.session);
           }

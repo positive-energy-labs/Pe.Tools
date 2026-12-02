@@ -176,6 +176,7 @@ test("administration doors refuse every principal except a human", async () => {
       token(host.terminal),
       {
         draftRevision: "fixture",
+        delivery: { kind: "send" as const },
         text: "hello",
         model: { lane: "fixture-lane", model: "fixture" },
         attachments: [],

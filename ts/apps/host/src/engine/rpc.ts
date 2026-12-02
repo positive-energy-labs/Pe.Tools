@@ -142,6 +142,9 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
         headers: { authorization: `Bearer ${sidecar.bearer}` },
         maxPayload: 64 * 1024 * 1024,
       });
+      // Effect removes its listeners before closing the socket. Closing a
+      // connecting Node socket can then emit an error on the next tick.
+      ws.on("error", () => undefined);
       if (recordFrame)
         ws.on("message", (frame) => {
           const bytes = Array.isArray(frame)

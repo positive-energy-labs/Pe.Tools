@@ -208,6 +208,26 @@ test("an installed host binds a free port when a foreign process holds 5180", as
   );
 });
 
+test.each([true, false])("successor waits for the update origin, released=%s", async (released) => {
+  const oldPort = 54812;
+  const held = new Map([
+    [oldPort, "foreign.exe"],
+    [installedPort, "foreign.exe"],
+  ]);
+  let elapsed = 0;
+  const dependencies = {
+    ...machine(held),
+    sleep: async (ms: number) => {
+      elapsed += ms;
+      if (released && elapsed === 1_500) held.delete(oldPort);
+    },
+  };
+  expect(
+    await prepareHostBinding(false, "0.8.0", owner("installed", temp()), dependencies, oldPort),
+  ).toBe(released ? oldPort : 0);
+  expect(elapsed).toBe(released ? 1_500 : 5_000);
+});
+
 test("an installed launch binds a free port when the owner census fails", async () => {
   const dependencies = {
     ...machine(new Map([[installedPort, "foreign.exe"]])),

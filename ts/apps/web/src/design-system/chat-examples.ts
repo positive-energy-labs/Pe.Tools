@@ -79,6 +79,7 @@ const view = (items: Item[], running = false): SessionView => ({
   delivery: running ? { busy: true, run } : { busy: false },
   children: [],
   background: [],
+  queued: [],
   items,
 });
 const REVIEW = {

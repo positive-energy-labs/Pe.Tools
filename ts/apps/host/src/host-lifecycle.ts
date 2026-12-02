@@ -163,6 +163,7 @@ export async function prepareHostBinding(
   version: string,
   ownership: HostOwnership = hostOwnership,
   dependencies = bindingDependencies,
+  updatePort: number | null = null,
 ): Promise<number | ServiceFile> {
   const appBase = ownership.rootPath;
   let live =
@@ -246,6 +247,17 @@ export async function prepareHostBinding(
       await dependencies.sleep(1_000);
     }
   }
+  if (updatePort !== null) {
+    // The installer waits for the predecessor PID. Anything still listening here has a
+    // separate lifetime. Give it five seconds to leave without evicting a foreign listener.
+    for (let attempt = 0; attempt <= 10; attempt++) {
+      if (await dependencies.portAvailable(updatePort)) return updatePort;
+      if (attempt < 10) await dependencies.sleep(500);
+    }
+    console.warn(
+      `pe-host: update origin port ${updatePort} is still occupied; choosing a different address.`,
+    );
+  }
   if (await dependencies.portAvailable(installedPort)) return installedPort;
   let detail: string;
   try {
@@ -279,6 +291,7 @@ export class HostLifecycle extends Context.Service<
   {
     readonly latch: Deferred.Deferred<void>;
     readonly handle: Deferred.Deferred<ServiceHostHandle>;
+    readonly onBound?: (port: number) => void;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
   }
 >()("pe/HostLifecycle") {}
@@ -346,7 +359,7 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
 export const ServiceFileLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* HttpServer.HttpServer;
-    const { handle: handleDeferred, startTray } = yield* HostLifecycle;
+    const { handle: handleDeferred, startTray, onBound } = yield* HostLifecycle;
     const address = server.address;
     const port = address._tag === "UnixPathAddress" ? 0 : address.port;
     const appBase = hostOwnership.rootPath;
@@ -436,6 +449,7 @@ export const ServiceFileLive = Layer.effectDiscard(
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
+    onBound?.(port);
     if (hostOwnership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),

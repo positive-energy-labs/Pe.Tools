@@ -8,7 +8,7 @@ import {
   projectActionReceipt,
   persistActionReceipt,
 } from "./action-receipts.ts";
-import { identityRefusalCodes, refusalCodes } from "./caller.ts";
+import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
 
 const uuid = z.uuid();
 const token = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
@@ -208,7 +208,7 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("document-read"),
     target: documentActTargetSchema,
-    run: z.strictObject({ thread: z.string(), turn: z.string() }),
+    run: callerRunRefSchema,
   }),
   // No writer: the session engine is the one record of runs. Kept so retained journals decode.
   z.strictObject({

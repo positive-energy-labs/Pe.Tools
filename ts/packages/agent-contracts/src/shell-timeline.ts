@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { shellTimelineActorSchema } from "./caller.ts";
+import { callerRunRefSchema, shellTimelineActorSchema } from "./caller.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { RunPhase } from "./pea-session.ts";
 import { workKeySchema } from "./route-state.ts";
@@ -66,7 +66,7 @@ export const shellTimelineEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("pea-run"),
     lane: z.literal("pea"),
     /** The same `{thread, turn}` a receipt carries in `caller.run`. */
-    run: z.strictObject({ thread: z.string(), turn: z.string() }),
+    run: callerRunRefSchema,
     phase: z.enum([...RunPhase.literals, "unknown"]),
     /** Null while the run is open or if its end is unknown. */
     endedAt: z.number().nullable(),

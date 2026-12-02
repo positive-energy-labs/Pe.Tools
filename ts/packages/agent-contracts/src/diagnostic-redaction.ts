@@ -177,3 +177,30 @@ export const redactDiagnosticLines = (text: string) => {
     .map((line) => redactDiagnosticText(line, known))
     .join("\n");
 };
+
+/** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
+export function diagnosticLineWriter(write: (line: string) => void) {
+  let pending = "";
+  const finish = (ending: string) => {
+    const line = pending;
+    pending = "";
+    write(redactDiagnosticText(line) + ending);
+  };
+  return {
+    push(text: string) {
+      let offset = 0;
+      while (offset < text.length) {
+        const newline = text.indexOf("\n", offset);
+        const end = newline === -1 ? text.length : newline;
+        // Retain one character beyond the limit so the redactor can identify a cut token.
+        pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
+        if (newline === -1) return;
+        finish("\n");
+        offset = newline + 1;
+      }
+    },
+    flush() {
+      if (pending) finish("\n");
+    },
+  };
+}

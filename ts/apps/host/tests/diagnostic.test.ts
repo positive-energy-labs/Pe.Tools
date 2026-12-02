@@ -1,6 +1,7 @@
 import { Effect, References } from "effect";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import {
+  diagnosticLineWriter,
   redactDiagnosticLines,
   redactDiagnosticText,
   registerDiagnosticSecrets,
@@ -63,6 +64,16 @@ test("a one MiB adversarial Bearer field is redacted within 50 ms", () => {
   expect(duration).toBeLessThan(50);
   expect(output.endsWith("[truncated]")).toBe(true);
   expect(output.length).toBeLessThan(8_300);
+});
+
+test("stdio redaction handles credentials split across writes", () => {
+  const lines: string[] = [];
+  const tee = diagnosticLineWriter((line) => lines.push(line));
+  tee.push("Provider 403 api_key=fixture-");
+  expect(lines).toEqual([]);
+  tee.push("secret-part\nstack line");
+  tee.flush();
+  expect(lines).toEqual(["Provider 403 api_key=[redacted]\n", "stack line\n"]);
 });
 
 effectTest("each diagnostic writer projects credentials out before writing", () => {

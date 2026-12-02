@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { Effect, Option, Schema } from "effect";
-import type { Lane, LaneIdentity, LaneNeed } from "@pe/agent-contracts/pea-session";
+import type { Lane, LaneIdentity, LaneNeed, SendDelivery } from "@pe/agent-contracts/pea-session";
 import type { AgentSettingsAct, ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import {
   boundDiagnosticText,
@@ -22,15 +22,19 @@ declare const fingerprint: unique symbol;
 type KeyFingerprint = string & { readonly [fingerprint]: true };
 declare const auditedModel: unique symbol;
 export type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
-type DiagnosticReason =
+export type DiagnosticReason =
   | LaneNeed
   | "active-work"
   | "activity-unknown"
+  | "archived"
   | "authenticate"
   | "busy"
   | "checksum"
+  | "checking"
   | "claude-startup-timeout"
   | "closed"
+  | "delivery-unconfirmed"
+  | "draft-revision-required"
   | "engine-unavailable"
   | "http"
   | "installer"
@@ -40,15 +44,23 @@ type DiagnosticReason =
   | "launch"
   | "missing"
   | "missing-instance"
+  | "model-required"
+  | "model-unavailable"
+  | "off"
   | "read"
   | "ready"
   | "refused"
+  | "replayed"
+  | "run-changed"
+  | "setup-unavailable"
   | "source-changed"
   | "stale"
   | "stop"
   | "timeout"
   | "transport"
+  | "turn-not-interruptible"
   | "unclassified"
+  | "unknown"
   | "unexpected"
   | "update";
 
@@ -113,6 +125,7 @@ type DiagnosticFields = {
 type DiagnosticEvent =
   | "claude-startup"
   | "settings-debug"
+  | "send-watch-abandoned"
   | "settings-act"
   | "setup-state"
   | "provider-diagnostic"
@@ -157,6 +170,7 @@ type SendAudit =
       dispatchAt: number;
       sessionId: string;
       messageId: string;
+      delivery?: SendDelivery["kind"];
       requested: {
         setupId: LaneIdentity["id"];
         model: AuditedModel;
@@ -167,7 +181,17 @@ type SendAudit =
       savedSetup: SavedSetupEvidence;
     }
   | { phase: "outcome"; attemptId: string; outcome: SendOutcome; observedAt: number }
-  | { phase: "local"; sessionId: string; messageId: string; outcome: SendOutcome };
+  | {
+      phase: "local";
+      sessionId: string;
+      messageId: string;
+      delivery: SendDelivery["kind"];
+      setupId?: string;
+      model: AuditedModel;
+      runId?: string;
+      cause?: DiagnosticReason;
+      outcome: SendOutcome;
+    };
 
 type DiagnosticRecord =
   | ({ event: DiagnosticEvent | "send" } & DiagnosticFields)
@@ -178,6 +202,7 @@ const typedEventFields = new Set([
   "event",
   "act",
   "phase",
+  "delivery",
   "engine",
   "payer",
   "route",
