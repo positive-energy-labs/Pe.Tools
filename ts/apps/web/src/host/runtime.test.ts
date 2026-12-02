@@ -132,7 +132,7 @@ test("a navigation that mints no context falls back to one reload per 30 seconds
   }
 });
 
-test("GET and other refusal codes never reload", async () => {
+test("a GET renews once without reloading, and other refusals skip renewal", async () => {
   const reload = vi.fn();
   const fetcher = vi.fn(async () =>
     Response.json({ error: { code: "context.missing" } }, { status: 403 }),
@@ -141,8 +141,10 @@ test("GET and other refusal codes never reload", async () => {
   vi.stubGlobal("fetch", fetcher);
   sessionStorage.clear();
   try {
-    await hostFetch("/pe/threads");
-    await hostFetch("/pe/threads", { method: "GET" });
+    const read = hostFetch("/pe/threads");
+    await answerNavigation();
+    expect((await read).status).toBe(403);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     fetcher.mockImplementation(async () =>
       Response.json({ error: { code: "grant.missing" } }, { status: 403 }),
     );

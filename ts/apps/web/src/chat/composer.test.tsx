@@ -17,7 +17,6 @@ import {
   type Lanes,
   type Model,
   type ComposerCommands,
-  type MessageDraft,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { peReadings } from "../host/resource-stream";
@@ -68,7 +67,10 @@ function mount({
   localKeys = ["new"],
   model = instance,
 }: {
-  draft?: MessageDraft;
+  draft?: Pick<
+    ReturnType<ReturnType<typeof createComposer>["view"]>["editor"],
+    "text" | "attachments" | "context"
+  >;
   busy?: boolean;
   catalog?: Lanes;
   engine?: ComposerCommands;
@@ -110,17 +112,18 @@ function mount({
     lineage: { root: ref },
     model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
-    delivery: busy ? { busy: true, run } : { busy: false },
+    delivery: busy ? { busy: true, run, attempt: "attempt" } : { busy: false },
     items: [],
     children: [],
     background: [],
+    queued: [],
   };
   const agent = {
     send: vi.fn().mockResolvedValue({ ok: true, value: { session: ref } }),
     setModel: vi.fn().mockResolvedValue({ ok: true, value: instance }),
     cancel: vi.fn().mockResolvedValue({ ok: true, value: { stopped: [run] } }),
   };
-  const stored = JSON.stringify({ normal: { ...draft, revision: "seed" } });
+  const stored = JSON.stringify({ version: 1, normal: { ...draft, revision: "seed" } });
   const controller = createComposer({
     readSession: () => (isNew ? undefined : session),
     agent,
@@ -236,7 +239,7 @@ test("a draft's pick stays with that draft and never moves where new chats start
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
   const draft = {
     text: "Check @Model A",
-    attachments: [AssetRef.make("plan.pdf")],
+    attachments: [{ ref: AssetRef.make("plan.pdf"), name: "plan.pdf" }],
     context: { mentions: [doc] },
   };
   const { message, editor } = mount({ draft, engine: [{ kind: "command", name: "compact" }] });
@@ -251,7 +254,7 @@ test("a status prefill never costs the draft: only composer commands are offered
   fireEvent.keyDown(message, { key: "Escape" });
   await waitFor(() => expect(message.value).toBe("Check @Model A"));
   expect(screen.getByRole("button", { name: "Remove @Model A" })).toBeTruthy();
-  expect(screen.getByText("Attachment 1")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove plan.pdf" })).toBeTruthy();
   expect(editor()).toMatchObject(draft);
 });
 

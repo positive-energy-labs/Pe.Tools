@@ -237,6 +237,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     items: [],
     children: [],
     background: [],
+    queued: [],
     delivery: { busy: false },
     ...extra,
   });
@@ -355,8 +356,14 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       return { ok: true, value: choice };
     }
     if (id === "agent-session.send") {
+      if (body.delivery.kind !== "send")
+        return {
+          ok: false,
+          refusal: "stale",
+          detail: "Pea’s turn changed. Your draft stayed here.",
+        };
       publish({
-        delivery: { busy: true, run },
+        delivery: { busy: true, run, attempt: "attempt" },
         runs: [{ ref: run, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
@@ -379,7 +386,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       return { ok: true, value: { session: parent, run } };
     }
     if (id === "agent-session.cancel") {
-      expect(body).toEqual({ session: parent, run });
+      expect(body).toEqual({ session: parent, target: { run, attempt: "attempt" } });
       publish({ delivery: { busy: false }, runs: [{ ref: run, phase: "interrupted" }] });
       return { ok: true, value: { stopped: [run] } };
     }
@@ -463,9 +470,20 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     fireEvent.change(message, { target: { value: "Unsent parent draft" } });
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    const canInterrupt = () =>
+      expect(
+        screen.getByRole("button", { name: "Interrupt and send" }).getAttribute("aria-disabled"),
+      ).toBeNull();
     fireEvent.keyDown(message, { key: "Enter" });
+    await waitFor(canInterrupt);
+    expect(door).toHaveBeenLastCalledWith("agent-session.send", {
+      body: expect.objectContaining({ delivery: { kind: "interrupt", run, attempt: "attempt" } }),
+    });
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
-    expect(door.mock.calls.filter(([id]) => id === "agent-session.send")).toHaveLength(1);
+    await waitFor(canInterrupt);
+    expect(door).toHaveBeenLastCalledWith("agent-session.send", {
+      body: expect.objectContaining({ delivery: { kind: "queue" } }),
+    });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await screen.findByRole("button", { name: "Send" });
     expect((message as HTMLTextAreaElement).value).toBe("Unsent parent draft");
@@ -530,6 +548,8 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     expect(door.mock.calls.map(([id]) => id).filter((id) => id !== "agent-settings.get")).toEqual([
       "agent-session.set-model",
       "agent-session.send",
+      "agent-session.send",
+      "agent-session.send",
       "agent-session.cancel",
       // A draft's picks stay with the draft: none reaches the host.
       "agent-session.send",
@@ -573,11 +593,12 @@ test("running thread and pending/failed first send keep composer and Stop when n
     environment: "fixture-env",
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
-    delivery: { busy: true, run },
+    delivery: { busy: true, run, attempt: "attempt" },
     runs: [{ ref: run, phase: "running" }],
     items: [],
     children: [],
     background: [],
+    queued: [],
   };
 
   type Accept = Parameters<Readings["subscribe"]>[1];

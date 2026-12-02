@@ -26,6 +26,7 @@ export async function seedT3Sessions(
   const provider = await fixtureProvider(home, "codex");
   const providerEnv = {
     ...provider.env,
+    PE_TEST_CODEX_PRODUCT_HOME: home,
     PATH: [dirname(provider.binaryPath), process.env.PATH].join(delimiter),
   };
   if (sessions.some(({ retired }) => retired)) {

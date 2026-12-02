@@ -27,6 +27,10 @@ export interface OpenBrowserOptions {
   args?: string[];
   timeoutMs?: number;
   lifetime?: "caller" | "session";
+  /** Caller-owned browser and keeper use inherited pipes exclusively. */
+  privateControl?: boolean;
+  /** Private caller-owned browsing with device and document permissions reduced. */
+  restrictedContent?: boolean;
 }
 export interface AttachBrowserOptions {
   endpoint?: string | number;
@@ -133,7 +137,11 @@ async function start(
     : spawn(worker.command, worker.args, {
         detached: true,
         windowsHide: true,
-        stdio: [config.lifetime === "caller" ? "pipe" : "ignore", "ignore", "pipe"],
+        stdio: [
+          config.lifetime === "caller" ? "pipe" : "ignore",
+          config.open?.privateControl ? "pipe" : "ignore",
+          "pipe",
+        ],
       });
   let stderr = "";
   let spawnError: Error | undefined;
@@ -169,7 +177,9 @@ async function start(
           { outcome: "not-sent", data: receipt.errorData },
         );
       if (receipt?.status === "active") {
-        const session = await SessionClient.connect(receipt, config.attach?.clientId);
+        const session = config.open?.privateControl
+          ? await SessionClient.connectPipe(receipt, child!.stdout!, child!.stdin!)
+          : await SessionClient.connect(receipt, config.attach?.clientId);
         if (config.lifetime === "caller") session.onDisconnected = () => child?.stdin?.end();
         child?.unref();
         child?.stderr?.destroy();
@@ -193,6 +203,13 @@ async function start(
   }
 }
 export async function openBrowser(options: OpenBrowserOptions = {}): Promise<BrowserSession> {
+  if (options.restrictedContent && !options.privateControl)
+    throw new BrowserError(
+      "InvalidOptions",
+      "Restricted content requires private browser control.",
+    );
+  if (options.privateControl && options.lifetime === "session")
+    throw new BrowserError("InvalidOptions", "Private browser control requires a caller.");
   if (options.app !== undefined) {
     const url = URL.parse(options.app);
     if (!url || !["http:", "https:"].includes(url.protocol) || options.mode === "headless")
@@ -263,7 +280,7 @@ export async function listBrowsers(options: { home?: string } = {}): Promise<Ses
       result.push(session.info);
     } catch (error) {
       if (
-        !["ENOENT", "ENOTDIR", "ECONNREFUSED", "SessionClosed"].includes(
+        !["ENOENT", "ENOTDIR", "ECONNREFUSED", "SessionClosed", "PrivateControl"].includes(
           (error as { code?: string }).code ?? "",
         )
       )

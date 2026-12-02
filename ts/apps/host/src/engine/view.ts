@@ -130,7 +130,6 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
     ...(snoozedUntil ? { snoozedUntil } : {}),
     autoSettle: thread.autoSettleDisabledAt == null,
     ...(archiveBlocked ? { archiveBlocked: true } : {}),
-    ...(thread.titleRegeneration ? { regeneratingTitle: true } : {}),
   };
 };
 
@@ -318,6 +317,22 @@ export class ThreadView {
     return [...targets];
   }
 
+  get latestExecutedRun() {
+    return [...this.runs.values()]
+      .filter(
+        ({ status }) => status !== "queued" && status !== "cancelled" && status !== "rolled_back",
+      )
+      .sort((left, right) => left.ordinal - right.ordinal)
+      .at(-1);
+  }
+
+  get queueContinuation() {
+    const latest = this.latestExecutedRun;
+    return latest?.status === "failed" && this.failureOf(latest.id)?.raw.class === "usage_limit"
+      ? latest.id
+      : undefined;
+  }
+
   get archived() {
     return this.thread.archivedAt !== null;
   }
@@ -327,7 +342,13 @@ export class ThreadView {
   }
   get delivery(): Delivery {
     const run = this.activeRun;
-    return run ? { busy: true, run: runRef(this.thread.id, run.id) } : { busy: false };
+    return run
+      ? {
+          busy: true,
+          run: runRef(this.thread.id, run.id),
+          ...(run.activeAttemptId ? { attempt: run.activeAttemptId } : {}),
+        }
+      : { busy: false };
   }
 
   ownsDelegatedRun(taskId: string, run: Run) {
@@ -525,6 +546,23 @@ export class ThreadView {
         };
       }),
       delivery: this.delivery,
+      resumeQueue:
+        !this.activeRun &&
+        runs.some(({ status }) => status === "queued") &&
+        (runs.some(({ status, queueHeld }) => status === "queued" && queueHeld) ||
+          this.latestExecutedRun?.status === "failed"),
+      queued: runs
+        .filter(({ status }) => status === "queued")
+        .sort(
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+        )
+        .flatMap((run) => {
+          const message = this.messages.get(run.userMessageId);
+          return message?.role === "user" && message.createdBy === "user"
+            ? [{ ...draftOf(message), run: runRef(ref, run.id), held: run.queueHeld === true }]
+            : [];
+        }),
       items,
       children: [...this.subagents.values()].flatMap((agent) =>
         agent.childThreadId

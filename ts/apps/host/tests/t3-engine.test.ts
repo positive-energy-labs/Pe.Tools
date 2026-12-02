@@ -6,11 +6,18 @@ import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
+import * as BrowserLaunch from "../src/chat-browser-launch.ts";
+import {
+  checkEngineBrowserPolicy,
+  stageDisabledEngineBrowser,
+} from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import * as filesystem from "node:fs/promises";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import {
   Clock,
@@ -31,7 +38,7 @@ import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import {
   fixtureChoice,
@@ -62,7 +69,7 @@ import {
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { ReadOwner } from "../src/builtin-inputs.ts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { callerOf, exchangeT3Context, mintBrowserContext } from "../src/control.ts";
 import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import {
@@ -80,6 +87,10 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+}));
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -157,7 +168,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     const { projection } = snapshot;
     const source = projection.runs[0];
     if (!source) return yield* Effect.die("Missing T3 run");
-    const run = { ...source, status: "running" as const };
+    const run = { ...source, status: "running" as const, activeAttemptId: "observed-attempt" };
     const session = projection.thread.id;
     const child = SessionRef.make("child-session");
     const delegated = {
@@ -169,7 +180,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       status: "running" as const,
     };
     const before = { ...projection, runs: [run], subagents: [delegated] };
-    const childRun = { ...run, id: "child-run" };
+    const childRun = { ...run, id: "child-run", activeAttemptId: "child-attempt" };
     const childView = {
       ...projection,
       thread: { ...projection.thread, id: child },
@@ -180,7 +191,6 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       .fn()
       .mockReturnValueOnce(Effect.succeed(before))
       .mockReturnValueOnce(Effect.succeed(childView))
-      .mockReturnValueOnce(Effect.succeed(before))
       .mockReturnValueOnce(Effect.succeed({ ...projection, runs: [], subagents: [] }));
     const dispatch = vi.fn(() => Effect.succeed({ sequence: 1 }));
     const fence = vi.fn(() => Effect.void);
@@ -229,7 +239,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     );
     const engine = yield* openEngineOnSidecar(
       {
-        baseDir: "",
+        baseDir: mkdtempSync(join(tmpdir(), "pe-t3-engine-")),
         workspaceRoot: "",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
@@ -237,9 +247,12 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined, environment: "fixture-env" },
     );
     expect(
-      yield* engine.handle.cancel({ session, run: { thread: session, turn: run.id } }),
+      yield* engine.handle.cancel({
+        session,
+        target: { run: { thread: session, turn: run.id }, attempt: run.activeAttemptId },
+      }),
     ).toMatchObject({ ok: false, refusal: "stale" });
-    expect(get).toHaveBeenCalledTimes(4);
+    expect(get).toHaveBeenCalledTimes(3);
     expect(fence).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
 
@@ -247,14 +260,16 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     get
       .mockReturnValueOnce(Effect.succeed(idle))
       .mockReturnValueOnce(Effect.succeed(childView))
-      .mockReturnValueOnce(Effect.succeed(idle))
       .mockReturnValueOnce(Effect.succeed(idle));
     const stopped = [
       { thread: session, turn: run.id },
       { thread: child, turn: childRun.id },
     ];
     expect(yield* engine.handle.cancel({ session })).toEqual({ ok: true, value: { stopped } });
-    expect(fence.mock.calls).toEqual(stopped.map((ref) => [ref]));
+    expect(fence.mock.calls).toEqual([
+      [{ ...stopped[0], attempt: run.activeAttemptId }],
+      [{ ...stopped[1], attempt: childRun.activeAttemptId }],
+    ]);
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ threadId: session, runId: run.id, type: "run.interrupt" }),
     );
@@ -286,6 +301,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         yield* engine.handle.send({
           session,
           draftRevision: `after-retirement-${instanceId}`,
+          delivery: { kind: "send" as const },
           text: "Continue here",
           attachments: [],
           context: {},
@@ -567,6 +583,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
   options?: Partial<EngineOptions>,
+  initialSettings?: object | ((workspaceRoot: string) => object),
 ) {
   const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
   const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
@@ -581,7 +598,25 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
         lanes: fixtureLanes,
         ...options,
       };
-      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      if (initialSettings) {
+        const userdata = join(engineOptions.baseDir, "userdata");
+        yield* Effect.tryPromise(async () => {
+          await mkdir(userdata, { recursive: true });
+          await writeFile(
+            join(userdata, "settings.json"),
+            JSON.stringify(
+              typeof initialSettings === "function"
+                ? initialSettings(engineOptions.workspaceRoot)
+                : initialSettings,
+            ),
+          );
+        });
+      }
+      const sidecar = yield* startSidecar(
+        engineOptions.baseDir,
+        engineOptions.env,
+        engineOptions.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
@@ -592,7 +627,8 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   ).pipe(
     Effect.ensuring(
       Effect.promise(async () => {
-        expect([...pids].filter(running)).toEqual([]);
+        // On Windows a provider child can still be exiting when its parent exits.
+        await expect.poll(() => [...pids].filter(running), { timeout: 5_000 }).toEqual([]);
         if (origin)
           await expect(fetch(origin, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
       }),
@@ -686,6 +722,541 @@ const waitView = (
       return yield* Deferred.await(ready).pipe(Effect.timeout("60 seconds"));
     }),
   );
+const activeAttempt = (engine: SessionEngine, run: RunRef) =>
+  waitView(
+    engine,
+    run.thread,
+    ({ delivery }) =>
+      delivery.busy && delivery.run.turn === run.turn && delivery.attempt !== undefined,
+  ).pipe(
+    Effect.map(({ delivery }) => {
+      if (!delivery.busy || !delivery.attempt) throw Error("No observed attempt");
+      return { run: delivery.run, attempt: delivery.attempt };
+    }),
+  );
+
+effectTest(
+  "pinned send observes quota after its caller leaves before the command reply",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Caller interruption");
+          yield* settledFixture(engine, root);
+          const session = root.thread;
+          const rpc = yield* connectT3(sidecar);
+          const dispatch = rpc["orchestration.dispatchCommand"];
+          const subscribe = rpc["orchestration.subscribeThread"];
+          const accepted = yield* Deferred.make<void>();
+          const reply = yield* Deferred.make<void>();
+          const ended = yield* Deferred.make<void>();
+          let subscriptions = 0;
+          const wrapped = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(
+            Effect.succeed({
+              ...rpc,
+              "orchestration.dispatchCommand": (command) =>
+                Effect.gen(function* () {
+                  const result = yield* dispatch(command);
+                  yield* Deferred.succeed(accepted, undefined);
+                  yield* Deferred.await(reply);
+                  return result;
+                }),
+              "orchestration.subscribeThread": (input) => {
+                subscriptions++;
+                return subscribe(input).pipe(Stream.ensuring(Deferred.succeed(ended, undefined)));
+              },
+            }),
+          );
+          const peer = yield* openEngineOnSidecar(
+            {
+              baseDir: join(dirname(binaryPath), "t3"),
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          ).pipe(Effect.ensuring(Effect.sync(() => wrapped.mockRestore())));
+          yield* waitForFixtureLane(peer, fixtureChoice.lane);
+          const draft = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "interrupted-caller",
+            text: "fixture-quota",
+            attachments: [],
+            context: {},
+          };
+          const blocked = yield* Deferred.make<void>();
+          const unobserve = peer.observeLanes((catalog) => {
+            if (
+              !("error" in catalog) &&
+              catalog.lanes.some(
+                ({ id, state }) =>
+                  id === fixtureChoice.lane &&
+                  state.is === "needs" &&
+                  state.why === "quota-exhausted",
+              )
+            )
+              Deferred.doneUnsafe(blocked, Effect.void);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(unobserve));
+          const caller = yield* peer.handle.send(draft).pipe(Effect.forkScoped);
+          yield* Deferred.await(accepted).pipe(Effect.timeout("15 seconds"));
+          yield* Fiber.interrupt(caller);
+          expect(yield* peer.handle.send(draft)).toMatchObject({ ok: false, refusal: "refused" });
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          yield* Deferred.await(blocked).pipe(Effect.timeout("10 seconds"));
+          yield* Deferred.await(ended);
+          expect(subscriptions).toBe(1);
+          const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          const failed = (yield* state()).runs.at(-1);
+          expect(failed?.status).toBe("failed");
+
+          yield* Deferred.succeed(reply, undefined);
+          const replay = yield* Effect.gen(function* () {
+            const outcome = yield* peer.handle.send(draft);
+            if (!outcome.ok) return yield* Effect.fail(outcome);
+            return outcome;
+          }).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("100 millis") }));
+          expect(replay).toEqual({
+            ok: true,
+            value: { session, run: { thread: session, turn: failed?.id } },
+          });
+          expect((yield* state()).runs.at(-1)?.ordinal).toBe(failed?.ordinal);
+          expect(subscriptions).toBe(1);
+        }),
+      ),
+    ),
+  100_000,
+);
+
+effectTest(
+  "pinned send rechecks after receipt rename and watches even when finalization fails",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Receipt ordering");
+          yield* settledFixture(engine, root);
+          const session = root.thread;
+          const rpc = yield* connectT3(sidecar);
+          const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          const rename = filesystem.rename;
+          let retire: "before" | "after" | undefined;
+          let writeDenied = false;
+          const fault = vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
+            if (String(to).includes("delivery-receipts")) {
+              const entries: unknown = JSON.parse(await readFile(from, "utf8"));
+              const pending =
+                Schema.decodeUnknownSync(
+                  Schema.Array(
+                    Schema.Struct({
+                      accepted: Schema.Boolean,
+                    }),
+                  ),
+                )(entries).at(-1)?.accepted === false;
+              if (retire && pending) {
+                const when = retire;
+                retire = undefined;
+                if (when === "before") engine.replaceLanes([]);
+                await rename(from, to);
+                if (when === "after") engine.replaceLanes([]);
+                return;
+              } else if (!pending && !writeDenied && armed) {
+                writeDenied = true;
+                throw Object.assign(Error("Fixture denied receipt finalization"), {
+                  code: "EACCES",
+                });
+              }
+            }
+            return rename(from, to);
+          });
+          let armed = false;
+          yield* Effect.addFinalizer(() => Effect.sync(() => fault.mockRestore()));
+          const draft = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "retiring-setup",
+            text: "Keep this draft",
+            attachments: [],
+            context: {},
+          };
+          const before = (yield* state()).runs.at(-1)?.ordinal;
+          for (const when of ["before", "after"] as const) {
+            retire = when;
+            expect(yield* engine.handle.send(draft)).toMatchObject({
+              ok: false,
+              refusal: "refused",
+            });
+            expect(retire).toBeUndefined();
+            expect((yield* state()).runs.at(-1)?.ordinal).toBe(before);
+            engine.replaceLanes(fixtureLanes);
+            yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          }
+          const retry = yield* engine.handle.send(draft);
+          if (!retry.ok || !retry.value.run) return yield* Effect.fail(retry);
+          yield* settledFixture(engine, retry.value.run);
+
+          armed = true;
+          const quota = { ...draft, draftRevision: "receipt-eacces", text: "fixture-quota" };
+          expect(yield* engine.handle.send(quota)).toMatchObject({
+            ok: false,
+            refusal: "unavailable",
+          });
+          expect(writeDenied).toBe(true);
+          const accepted = (yield* state()).runs.at(-1);
+          if (!accepted) return yield* Effect.fail("The fixture never accepted the quota turn");
+          const blocked = yield* Deferred.make<void>();
+          const release = engine.observeLanes((catalog) => {
+            if (
+              !("error" in catalog) &&
+              catalog.lanes.some(
+                ({ id, state }) =>
+                  id === fixtureChoice.lane &&
+                  state.is === "needs" &&
+                  state.why === "quota-exhausted",
+              )
+            )
+              Deferred.doneUnsafe(blocked, Effect.void);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(release));
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          // Prove that acceptance started the watcher even before the client retries.
+          yield* Deferred.await(blocked).pipe(Effect.timeout("20 seconds"));
+          expect(yield* engine.handle.send(quota)).toEqual({
+            ok: true,
+            value: { session, run: { thread: session, turn: accepted.id } },
+          });
+          expect((yield* state()).runs.at(-1)?.ordinal).toBe(accepted.ordinal);
+        }),
+      ),
+    ),
+  100_000,
+);
+
+effectTest(
+  "pinned delivery replays outside the transcript window and protects held messages and uploads",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const first = {
+            model: fixtureChoice,
+            delivery: { kind: "send" as const },
+            draftRevision: "durable",
+            text: "First saved draft",
+            attachments: [],
+            context: { viewer: { path: "/ops", title: "Before" } },
+          };
+          const accepted = yield* engine.handle.send(first);
+          if (!accepted.ok || !accepted.value.run) return yield* Effect.fail(accepted);
+          const { session } = accepted.value;
+          expect(
+            yield* engine.handle.send({
+              ...first,
+              context: { viewer: { path: "/ops", title: "After" } },
+            }),
+          ).toEqual(accepted);
+          const enqueue = (text: string) =>
+            engine.handle.send({
+              session,
+              delivery: { kind: "queue" },
+              draftRevision: text,
+              text,
+              attachments: [],
+              context: {},
+            });
+          yield* settledFixture(engine, accepted.value.run);
+          for (let index = 0; index < 13; index++) {
+            const run = yield* sendFixture(engine, `Follow-up ${index}`, session);
+            yield* settledFixture(engine, run);
+          }
+          const rpc = yield* connectT3(sidecar);
+          const snapshot = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          const before = yield* snapshot();
+          expect(before.messages.some(({ text }) => text.includes("First saved draft"))).toBe(
+            false,
+          );
+          expect(before.runs.at(-1)?.ordinal).toBe(14);
+          const baseDir = join(dirname(binaryPath), "t3");
+          const reopened = yield* openEngineOnSidecar(
+            {
+              baseDir,
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          );
+          expect(yield* reopened.handle.send(first)).toEqual(accepted);
+          expect((yield* snapshot()).runs.at(-1)?.ordinal).toBe(14);
+
+          const files = yield* Effect.forEach(["same.txt", "same.txt"], (name) =>
+            engine.assets.stage({ name, mimeType: "text/plain", bytes: new Uint8Array([1]) }),
+          );
+          const attachments = files.flatMap((result) => (result.ok ? [result.value] : []));
+          expect(attachments).toHaveLength(2);
+          const uploads = join(baseDir, "userdata", "attachments");
+          const leaves = yield* Effect.tryPromise(() => readdir(uploads));
+          const removed = leaves.find((leaf) => leaf.startsWith(attachments[0]! + "."));
+          if (!removed) return yield* Effect.fail("Fixture upload missing before deletion");
+          yield* Effect.tryPromise(() => unlink(join(uploads, removed)));
+          const withFiles = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "deleted-file",
+            text: "Keep this draft",
+            attachments,
+            context: {},
+          };
+          expect(
+            yield* act(engine, "agent-session.send", withFiles).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            ),
+          ).toMatchObject({ ok: false, refusal: "missing", missingAttachments: [attachments[0]] });
+
+          const running = yield* sendFixture(engine, "Keep running until stopped", session);
+          const target = yield* activeAttempt(engine, running);
+          expect((yield* enqueue("Leave this queued")).ok).toBe(true);
+          expect((yield* engine.handle.cancel({ session, target })).ok).toBe(true);
+          yield* waitView(engine, session, (v) => v.resumeQueue === true);
+          const signedOut = join(dirname(binaryPath), "fixture-signed-out");
+          const refresh = () =>
+            rpc["server.refreshProviders"]({
+              instanceId: fixtureModel.instanceId,
+              fresh: true,
+              workspaceSnapshotsOnDemand: true,
+            });
+          yield* Effect.tryPromise(() => writeFile(signedOut, ""));
+          expect(
+            (yield* refresh()).providers.find((row) => row.instanceId === fixtureModel.instanceId)
+              ?.auth?.status,
+          ).toBe("unknown");
+          const waitForBlockedSetup = (cause?: string) =>
+            Effect.gen(function* () {
+              const selected = yield* Deferred.make<void>();
+              const release = engine.observeLanes((catalog) => {
+                if (
+                  !("error" in catalog) &&
+                  catalog.lanes.some(
+                    ({ id, state }) =>
+                      id === fixtureChoice.lane &&
+                      state.is === "needs" &&
+                      (cause === undefined || state.why === cause),
+                  )
+                )
+                  Deferred.doneUnsafe(selected, Effect.void);
+              });
+              yield* Deferred.await(selected).pipe(
+                Effect.timeout("15 seconds"),
+                Effect.ensuring(Effect.sync(release)),
+              );
+            });
+          yield* waitForBlockedSetup();
+          const rejected = yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } });
+          expect(rejected).toMatchObject({ ok: false, refusal: "refused" });
+          expect((yield* engine.readSession(session)).queued).toMatchObject([
+            { text: "Leave this queued", held: true },
+          ]);
+          yield* Effect.tryPromise(() => unlink(signedOut));
+          yield* refresh();
+          yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          expect(
+            (yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).ok,
+          ).toBe(true);
+          yield* waitView(
+            engine,
+            session,
+            (v) =>
+              !v.delivery.busy &&
+              !v.queued.length &&
+              v.items.some((item) => item.kind === "user" && item.text === "Leave this queued"),
+          );
+          const quota = yield* sendFixture(engine, "fixture-quota", session);
+          yield* activeAttempt(engine, quota);
+          expect((yield* enqueue("Send this after quota recovery")).ok).toBe(true);
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          yield* waitView(engine, session, (v) => v.resumeQueue === true);
+          yield* waitForBlockedSetup("quota-exhausted");
+          expect(
+            (yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).ok,
+          ).toBe(true);
+          yield* waitView(
+            engine,
+            session,
+            (v) =>
+              !v.queued.length &&
+              v.items.some(
+                (item) => item.kind === "user" && item.text === "Send this after quota recovery",
+              ),
+          );
+        }),
+      ),
+    ),
+  160_000,
+);
+
+effectTest(
+  "the pinned engine delivers an interrupt that reaches it after completion as a new turn",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Keep running until released");
+          yield* waitView(engine, root.thread, (v) =>
+            v.runs.some(({ ref, phase }) => ref.turn === root.turn && phase === "running"),
+          );
+          const target = yield* activeAttempt(engine, root);
+          const rpc = yield* connectT3(sidecar);
+          const release = join(dirname(binaryPath), "send-fixture-release");
+          let reached = yield* Deferred.make<void>();
+          let continueAct = yield* Deferred.make<void>();
+          const dispatch = rpc["orchestration.dispatchCommand"];
+          const wrapped = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(
+            Effect.succeed({
+              ...rpc,
+              "orchestration.dispatchCommand": (command) =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(reached, undefined);
+                  yield* Deferred.await(continueAct);
+                  return yield* dispatch(command);
+                }),
+            }),
+          );
+          const peer = yield* openEngineOnSidecar(
+            {
+              baseDir: join(dirname(binaryPath), "t3"),
+              workspaceRoot: join(dirname(binaryPath), "world"),
+              lanes: fixtureLanes,
+            },
+            sidecar,
+          ).pipe(Effect.ensuring(Effect.sync(() => wrapped.mockRestore())));
+          yield* waitForFixtureLane(peer, fixtureChoice.lane);
+          const replacement = {
+            session: root.thread,
+            draftRevision: "late-restart",
+            text: "Send after natural completion",
+            attachments: [],
+            context: {},
+            delivery: { kind: "interrupt" as const, ...target },
+          };
+          const pending = yield* peer.handle.send(replacement).pipe(Effect.forkScoped);
+          yield* Deferred.await(reached).pipe(
+            Effect.raceFirst(
+              Fiber.join(pending).pipe(
+                Effect.flatMap((outcome) =>
+                  Effect.fail({
+                    probe: "interrupt did not reach dispatch",
+                    outcome,
+                  }),
+                ),
+              ),
+            ),
+            Effect.timeout("15 seconds"),
+          );
+          expect(
+            yield* peer.handle.send({ ...replacement, draftRevision: "competing" }),
+          ).toMatchObject({
+            ok: false,
+            refusal: "refused",
+          });
+          expect(yield* peer.handle.cancel({ session: root.thread, target })).toMatchObject({
+            ok: false,
+            refusal: "refused",
+          });
+          yield* Effect.tryPromise(() => writeFile(release, ""));
+          yield* waitView(engine, root.thread, (v) => !v.delivery.busy);
+          yield* Deferred.succeed(continueAct, undefined);
+          const result = yield* Fiber.join(pending);
+          expect(result).toMatchObject({ ok: true, value: { run: { turn: expect.any(String) } } });
+          if (!result.ok || !result.value.run) return yield* Effect.fail(result);
+          expect(result.value.run.turn).not.toBe(root.turn);
+          const settled = yield* settledFixture(engine, result.value.run);
+          expect(settled.runs.map(({ phase }) => phase)).toEqual(["completed", "completed"]);
+          expect(settled.items.filter(({ kind }) => kind === "user")).toHaveLength(2);
+
+          // A second host process would also lose its in-memory table of staged uploads.
+          const files = yield* Effect.forEach(["first.txt", "second.txt"], (name) =>
+            engine.assets.stage({ name, mimeType: "text/plain", bytes: new Uint8Array([1]) }),
+          );
+          const attachments = files.flatMap((file) => (file.ok ? [file.value] : []));
+          expect(attachments).toHaveLength(2);
+          const draft = {
+            ...replacement,
+            text: "Keep the draft",
+            draftRevision: "lost-assets",
+            delivery: { kind: "send" as const },
+            attachments,
+          };
+          expect(
+            yield* act(peer, "agent-session.send", draft).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            ),
+          ).toMatchObject({ ok: false, refusal: "missing", missingAttachments: attachments });
+          const withoutFiles = yield* peer.handle.send({ ...draft, attachments: [] });
+          if (!withoutFiles.ok || !withoutFiles.value.run) return yield* Effect.fail(withoutFiles);
+          yield* settledFixture(engine, withoutFiles.value.run);
+          const changedText = yield* peer.handle.send({
+            ...draft,
+            text: "Edited under the same revision",
+            attachments: [],
+          });
+          if (!changedText.ok || !changedText.value.run) return yield* Effect.fail(changedText);
+          expect(changedText.value.run.turn).not.toBe(withoutFiles.value.run.turn);
+          expect((yield* settledFixture(engine, changedText.value.run)).items).toContainEqual(
+            expect.objectContaining({ kind: "user", text: "Edited under the same revision" }),
+          );
+
+          reached = yield* Deferred.make<void>();
+          continueAct = yield* Deferred.make<void>();
+          yield* Effect.tryPromise(() => unlink(release));
+          const stopping = yield* sendFixture(
+            engine,
+            "Keep running until released for Stop",
+            root.thread,
+          );
+          const stopTarget = yield* activeAttempt(engine, stopping);
+          const stop = yield* peer.handle
+            .cancel({ session: root.thread, target: stopTarget })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(reached).pipe(
+            Effect.raceFirst(
+              Fiber.join(stop).pipe(
+                Effect.flatMap((outcome) =>
+                  Effect.fail({
+                    probe: "Stop did not reach dispatch",
+                    outcome,
+                  }),
+                ),
+              ),
+            ),
+            Effect.timeout("15 seconds"),
+          );
+          yield* Effect.tryPromise(() => writeFile(release, ""));
+          yield* settledFixture(engine, stopping);
+          yield* Deferred.succeed(continueAct, undefined);
+          expect(yield* Fiber.join(stop)).toMatchObject({ ok: false, refusal: "refused" });
+          expect((yield* engine.readSession(root.thread)).runs.at(-1)?.phase).toBe("completed");
+
+          yield* engine.settings.updateSettings({
+            patch: { textGenerationModelSelection: fixtureModel },
+          });
+          const compact = yield* sendFixture(engine, "/compact");
+          expect((yield* settledFixture(engine, compact)).title).toBe("/compact");
+          yield* sendFixture(engine, "Ordinary follow-up", compact.thread);
+          yield* waitView(engine, compact.thread, (v) => v.title === "Duct sizing summary");
+        }),
+      ),
+    ),
+  120_000,
+);
 effectTest(
   "production repairs partial gateway writes, fences delegation, and drains private state",
   () =>
@@ -719,7 +1290,11 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
-            const started = yield* startSidecar(options.baseDir, { ...options.env, ...env });
+            const started = yield* startSidecar(
+              options.baseDir,
+              { ...options.env, ...env },
+              options.browserPolicy,
+            );
             sidecar = started;
             const rpc = yield* connectT3(started);
             yield* rpc.settings
@@ -829,6 +1404,7 @@ effectTest(
 
         const draft = (text: string) => ({
           draftRevision: crypto.randomUUID(),
+          delivery: { kind: "send" as const },
           text,
           attachments: [],
           context: {},
@@ -890,9 +1466,10 @@ effectTest(
         expect(withGateway.default).toEqual(fixtureChoice);
         expect(engine.pid).toBe(pid);
         expect(running(pid)).toBe(true);
+        const subscriptionTarget = yield* activeAttempt(engine, keep.value.run);
         expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
           busy: true,
-          run: keep.value.run,
+          ...subscriptionTarget,
         });
         const routed = withGateway.lanes.find((lane) => lane.pays === "gateway-key")!;
         const gatewayChoice = { lane: routed.id, model: fixtureModel.model };
@@ -909,6 +1486,7 @@ effectTest(
         const activeGateway = yield* start("Keep running gateway", gatewayChoice);
         if (!activeGateway.run) throw Error("Gateway turn did not start");
         yield* waitView(engine, activeGateway.session, (v) => v.runs.at(-1)?.phase === "running");
+        const gatewayTarget = yield* activeAttempt(engine, activeGateway.run);
 
         yield* door.act({ kind: "field", path: ["inferenceGateway"], value: "" });
         expect(
@@ -917,11 +1495,11 @@ effectTest(
         ).toEqual(fixtureChoice);
         expect((yield* engine.readSession(subscription.session)).delivery).toEqual({
           busy: true,
-          run: keep.value.run,
+          ...subscriptionTarget,
         });
         expect((yield* engine.readSession(activeGateway.session)).delivery).toEqual({
           busy: true,
-          run: activeGateway.run,
+          ...gatewayTarget,
         });
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).toHaveProperty(
           routed.id,
@@ -952,7 +1530,10 @@ effectTest(
             ),
           );
         expect(yield* exists(routeEvidence.sqlite)).toBe(true);
-        yield* engine.handle.cancel({ session: activeGateway.session, run: activeGateway.run });
+        yield* engine.handle.cancel({
+          session: activeGateway.session,
+          target: gatewayTarget,
+        });
         yield* waitView(engine, activeGateway.session, (v) => !v.delivery.busy);
         yield* engine.reconcile();
         expect(settings(yield* rpc.settings.getSettings()).providerInstances).not.toHaveProperty(
@@ -961,7 +1542,10 @@ effectTest(
         expect.soft(yield* exists(routeEvidence.sqlite)).toBe(false);
         expect(yield* exists(subEvidence.home)).toBe(true);
 
-        yield* engine.handle.cancel({ session: subscription.session, run: keep.value.run });
+        yield* engine.handle.cancel({
+          session: subscription.session,
+          target: subscriptionTarget,
+        });
         yield* waitView(engine, subscription.session, (v) => !v.delivery.busy);
         expect(yield* engine.handle.setModel(firmChoice)).toMatchObject({ ok: true });
         expect((yield* lanes((catalog) => catalog.default?.lane === firm.id)).default).toEqual(
@@ -1112,11 +1696,9 @@ effectTest(
       isolatedEngine((engine, binaryPath, sidecar) =>
         Effect.gen(function* () {
           yield* activateFixture(engine, binaryPath);
-          yield* engine.settings.updateSettings({
-            patch: { textGenerationModelSelection: fixtureModel },
-          });
           const sent = yield* act(engine, "agent-session.send", {
             draftRevision: "roster",
+            delivery: { kind: "send" as const },
             model: fixtureChoice,
             text: "Summarize the duct sizing work",
             context: {},
@@ -1186,12 +1768,6 @@ effectTest(
             { kind: "rename", title: "Duct review" },
             (row) => row.title === "Duct review",
           );
-          yield* roundTrip({ kind: "regenerateTitle" }, (row) => row.regeneratingTitle === true);
-          const finished = yield* waitForRow(
-            rows.findLastIndex((row) => row.regeneratingTitle) + 1,
-            (row) => !row.regeneratingTitle,
-          );
-          expect(finished?.title).toBe("Duct sizing summary");
           yield* roundTrip({ kind: "autoSettle", enabled: false }, (row) => !row.autoSettle);
           yield* roundTrip({ kind: "autoSettle", enabled: true }, (row) => row.autoSettle);
           yield* roundTrip({ kind: "archive" }, (row) => row.archived);
@@ -1227,6 +1803,7 @@ effectTest(
           Effect.gen(function* () {
             const message = {
               draftRevision: "no-model",
+              delivery: { kind: "send" as const },
               text: "Start a session",
               context: {},
               attachments: [],
@@ -1454,6 +2031,7 @@ effectTest(
             const first = yield* act(engine, "agent-session.send", {
               ...message,
               draftRevision: "another-draft",
+              delivery: { kind: "send" as const },
               model: fixtureChoice,
             });
             const next = Schema.decodeUnknownSync(SendOutcome)(first);
@@ -1613,7 +2191,11 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
           PE_TEST_CODEX_PRODUCT_HOME: productHome,
         },
       };
-      const sidecar = yield* startSidecar(configured.baseDir, configured.env);
+      const sidecar = yield* startSidecar(
+        configured.baseDir,
+        configured.env,
+        configured.browserPolicy,
+      );
       const engine = yield* openEngineOnSidecar(configured, sidecar);
       yield* Deferred.succeed(ready, {
         engine,
@@ -1701,6 +2283,7 @@ const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
   const sent = yield* engine.handle.send({
     ...(session ? { session } : { model: fixtureChoice }),
     draftRevision: text,
+    delivery: { kind: "send" as const },
     text,
     attachments: [],
     context: {},
@@ -1720,6 +2303,258 @@ const toolReply = (view: SessionView, run: RunRef) => {
   );
   return item?.kind === "assistant" ? item.text : undefined;
 };
+
+effectTest(
+  "local browser authority is tied to the sender and Settings clears an idle profile",
+  () =>
+    TestClock.withLive(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { engine, host } = yield* hostFixture();
+          const request = (path: string, body?: object, cookie?: string) =>
+            Effect.tryPromise(() =>
+              fetch(host.base + path, {
+                method: body ? "POST" : "GET",
+                headers:
+                  body || cookie
+                    ? {
+                        "content-type": "application/json",
+                        "sec-fetch-site": "same-origin",
+                        referer: host.base + "/",
+                        origin: host.base,
+                        [HOST_RUNTIME_SERVICE_HEADER]: Ownership.hostOwnership.serviceName,
+                        ...(cookie && { cookie }),
+                      }
+                    : {
+                        accept: "text/html",
+                        "sec-fetch-mode": "navigate",
+                        "sec-fetch-site": "none",
+                      },
+                body: body ? JSON.stringify(body) : undefined,
+                signal: AbortSignal.timeout(15_000),
+              }),
+            );
+          const parse = (response: Response) => Effect.tryPromise(() => response.json());
+          const local = mintBrowserContext({ kind: "local" }).split(";", 1)[0];
+          const pairing = yield* request("/pe/share/pair", { audience: "browser" }, local);
+          expect(pairing.status).toBe(200);
+          const { code } = yield* parse(pairing);
+          const claimed = yield* request("/pe/pair", { code, label: "Paired fixture" });
+          expect(claimed.status).toBe(200);
+          const paired = claimed.headers.get("set-cookie")?.split(";", 1)[0];
+          expect(paired).toBeTruthy();
+          const text = "fixture-browser snapshot";
+          for (const [source, cookie, result] of [
+            ["local", local, "Open Pea's browser first"],
+            ["paired", paired, "requires a turn sent by the person at this computer"],
+          ]) {
+            const response = yield* request(
+              "/pe/agent-sessions/send",
+              {
+                model: fixtureChoice,
+                delivery: { kind: "send" },
+                draftRevision: `browser-${source}`,
+                text,
+                attachments: [],
+                context: {},
+              },
+              cookie,
+            );
+            expect(response.status).toBe(200);
+            const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+            if (!sent.ok) throw Error(sent.detail);
+            const view = yield* waitView(engine, sent.value.session, (view) =>
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            );
+            expect(
+              view.items.some((item) => item.kind === "assistant" && item.text.includes(result!)),
+            ).toBe(true);
+          }
+          const profile = Ownership.hostState().directory("browser", "pea-profile").path;
+          const fixture = join(profile, "fixture-profile");
+          yield* Effect.tryPromise(async () => {
+            await mkdir(profile, { recursive: true });
+            await writeFile(fixture, "fixture data");
+            await writeFile(profile + ".pe-browser.lock", "fixture lease", { flag: "wx" });
+          });
+          const signOut = (cookie?: string) => request("/pe/browser/sign-out", {}, cookie);
+          expect((yield* signOut(paired)).status).toBe(403);
+          expect(yield* parse(yield* signOut(local))).toMatchObject({
+            ok: false,
+            text: expect.stringContaining("Close"),
+          });
+          yield* Effect.tryPromise(() => access(fixture));
+          yield* Effect.tryPromise(() => rm(profile + ".pe-browser.lock"));
+          expect(yield* parse(yield* signOut(local))).toMatchObject({ ok: true });
+          const removal = yield* Effect.result(Effect.tryPromise(() => access(profile)));
+          expect(removal._tag).toBe("Failure");
+
+          const page = {
+            targetId: "fixture-tab",
+            send: vi.fn(async () => ({})),
+            release: vi.fn(async () => {}),
+          };
+          const browser = {
+            page: vi.fn(async () => page),
+            targets: vi.fn(async () => [{ id: page.targetId, url: "http://browser.fixture/" }]),
+            close: vi.fn(async () => {}),
+          };
+          const launch = vi
+            .spyOn(BrowserLaunch, "launchContentBrowser")
+            .mockResolvedValue({ browser, page } as unknown as Awaited<
+              ReturnType<typeof BrowserLaunch.launchContentBrowser>
+            >);
+          yield* Effect.addFinalizer(() => Effect.sync(() => launch.mockRestore()));
+          const response = yield* request(
+            "/pe/agent-sessions/send",
+            {
+              model: fixtureChoice,
+              delivery: { kind: "send" },
+              draftRevision: "handoff-fixture",
+              text: "fixture-browser takeover",
+              attachments: [],
+              context: {},
+            },
+            local,
+          );
+          const sent = Schema.decodeUnknownSync(SendOutcome)(yield* parse(response));
+          if (!sent.ok) throw Error(sent.detail);
+          const { session: thread } = sent.value;
+          const first = yield* waitView(
+            engine,
+            thread,
+            (view) =>
+              view.items.some(
+                (item) => item.kind === "assistant" && item.text.includes("the person has control"),
+              ) && view.runs.some((run) => run.endedAt !== undefined),
+          );
+          const turn = first.runs[0]?.ref.turn;
+          expect(turn).toBeTruthy();
+          const discover = yield* parse(
+            yield* request(`/pe/browser/handoff?thread=${thread}&turn=${turn}`, undefined, local),
+          );
+          expect(discover.state).toBe("the person has control");
+          const handoff = discover.request.handoff;
+          expect(
+            yield* parse(yield* request("/pe/browser/handback", { thread, handoff }, local)),
+          ).toEqual({ state: "handed back" });
+          yield* waitView(engine, thread, (view) =>
+            view.items.some(
+              (item) => item.kind === "assistant" && item.text.includes("the agent has control"),
+            ),
+          );
+          expect(
+            yield* parse(
+              yield* request(
+                `/pe/browser/handoff?thread=${thread}&handoff=${handoff}`,
+                undefined,
+                local,
+              ),
+            ),
+          ).toMatchObject({ state: "handed back", request: { handoff } });
+        }),
+      ),
+    ),
+  120_000,
+);
+
+const legacyBrowserSettings = (workspaceRoot: string) => ({
+  enableAgentBrowserAccess: true,
+  projectAgentBrowserAccessOverrides: {
+    [createHash("sha256")
+      .update(JSON.stringify(["Pea workspace", normalize(workspaceRoot)]))
+      .digest("hex")]: true,
+  },
+});
+
+effectTest(
+  "the pinned engine reads Pea browser policy at startup and refuses exact browser calls",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              yield* activateFixture(engine, binaryPath);
+              const first = yield* sendFixture(engine, "browser-policy-evidence enabled");
+              const baseline = toolReply(yield* settledFixture(engine, first), first);
+              expect(JSON.parse(baseline!).results).toContainEqual(
+                expect.objectContaining({ name: "t3_preview_list", refused: false }),
+              );
+            }),
+          undefined,
+          { enableAgentBrowserAccess: true },
+        );
+        yield* isolatedEngine(
+          (engine, binaryPath) =>
+            Effect.gen(function* () {
+              expect(yield* checkEngineBrowserPolicy(engine.settings)).toBe(false);
+              expect(yield* engine.browserPolicyLocks()).toEqual([]);
+              yield* activateFixture(engine, binaryPath);
+              const fresh = yield* sendFixture(engine, "browser-policy-evidence fresh");
+              const freshView = yield* settledFixture(engine, fresh);
+              const warm = yield* sendFixture(
+                engine,
+                "browser-policy-evidence resumed",
+                fresh.thread,
+              );
+              const warmView = yield* settledFixture(engine, warm);
+              for (const [run, view] of [
+                [fresh, freshView],
+                [warm, warmView],
+              ] as const) {
+                const reply = toolReply(view, run);
+                const evidence = JSON.parse(reply!);
+                expect(evidence.results).toMatchObject([
+                  { name: "preview_open", refused: true },
+                  { name: "t3_preview_list", refused: true },
+                ]);
+                expect(JSON.stringify(evidence.results[0].content)).toContain(
+                  "browser preview tools are off",
+                );
+                expect(JSON.stringify(evidence.results[1].content)).toContain(
+                  "PreviewAutomationUnavailableError",
+                );
+              }
+            }),
+          { browserPolicy: "disable-browser" },
+          legacyBrowserSettings,
+        );
+      }),
+    ),
+  180_000,
+);
+
+effectTest("staging clears both saved browser formats when the global setting is already off", () =>
+  Effect.tryPromise(async () => {
+    const root = await mkdtemp(join(tmpdir(), "pe-t3-browser-policy-"));
+    const userdata = join(root, "userdata");
+    const path = join(userdata, "settings.json");
+    await mkdir(userdata);
+    await writeFile(
+      path,
+      JSON.stringify({
+        enableAgentBrowserAccess: false,
+        projectAgentBrowserAccessOverrides: { legacy: true },
+        projectSettingsOverrides: {
+          current: { enableAgentBrowserAccess: true, defaultAutoPull: true },
+        },
+      }),
+    );
+    await stageDisabledEngineBrowser(root);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      enableAgentBrowserAccess: false,
+      projectAgentBrowserAccessOverrides: { legacy: false },
+      projectSettingsOverrides: {
+        current: { enableAgentBrowserAccess: false, defaultAutoPull: true },
+      },
+    });
+  }),
+);
+const firstAttemptOf = (ref: RunRef) => ({
+  ...ref,
+  attempt: `run-attempt:run:${encodeURIComponent(ref.turn)}:attempt:1`,
+});
 const workReceipt = (run: RunRef, root = run) =>
   expect.objectContaining({
     body: {
@@ -1727,7 +2562,12 @@ const workReceipt = (run: RunRef, root = run) =>
       value: expect.objectContaining({
         key: "work.start",
         state: "succeeded",
-        caller: expect.objectContaining({ kind: "pea", thread: run.thread, run, root }),
+        caller: expect.objectContaining({
+          kind: "pea",
+          thread: run.thread,
+          run: firstAttemptOf(run),
+          root: firstAttemptOf(root),
+        }),
       }),
     },
   });
@@ -1770,6 +2610,7 @@ effectTest(
               headers,
               body: JSON.stringify({
                 draftRevision: crypto.randomUUID(),
+                delivery: { kind: "send" as const },
                 text: `Keep running in ${key}`,
                 ...(session ? { session } : { model: fixtureChoice }),
                 attachments: [],
@@ -1795,10 +2636,13 @@ effectTest(
           }),
         );
 
-        expect(yield* engine.handle.cancel({ session, run })).toMatchObject({ ok: true });
+        expect(
+          yield* engine.handle.cancel({ session, target: yield* activeAttempt(engine, run) }),
+        ).toMatchObject({ ok: true });
         yield* waitView(engine, session, (view) => !view.delivery.busy);
         const evidence = yield* engine.handle.send({
           draftRevision: "viewer-evidence",
+          delivery: { kind: "send" as const },
           session,
           text: "composer-evidence",
           attachments: [],
@@ -1992,6 +2836,7 @@ effectTest(
             const timelineDocument = documentKeySchema.parse("timeline-model");
             const draft = (text: string, session: SessionRef) => ({
               draftRevision: crypto.randomUUID(),
+              delivery: { kind: "send" as const },
               text,
               session,
               attachments: [],
@@ -2026,6 +2871,7 @@ effectTest(
             const firstDraft = {
               model: gatewayChoice,
               draftRevision: crypto.randomUUID(),
+              delivery: { kind: "send" as const },
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
               context,
@@ -2071,7 +2917,7 @@ effectTest(
               (view) => view.runs.at(-1)?.phase === "running",
             );
             const run = during.runs.at(-1)!.ref;
-            expect(during.delivery).toEqual({ busy: true, run });
+            expect(during.delivery).toMatchObject({ busy: true, run, attempt: expect.any(String) });
             const nativePair = (event: RunBindingEvent) =>
               event.kind === "run" &&
               event.ref.thread === run.thread &&
@@ -2085,7 +2931,7 @@ effectTest(
             }).pipe(Effect.timeout("10 seconds"));
             const lateStop = yield* engine.handle.cancel({
               session,
-              run: settled.runs.at(-1)!.ref,
+              target: { run: settled.runs.at(-1)!.ref, attempt: "settled-attempt" },
             });
             expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
             expect(yield* engine.handle.cancel({ session })).toMatchObject({
@@ -2107,11 +2953,40 @@ effectTest(
             expect(afterRefusal.items).not.toContainEqual(
               expect.objectContaining({ text: "Do not start this while busy" }),
             );
-            const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
-            );
+            const queuedDraft = {
+              ...draft("Hold this until the turn ends", session),
+              delivery: { kind: "queue" as const },
+            };
+            const queued = yield* engine.handle.send(queuedDraft);
+            if (!queued.ok || !queued.value.run) return yield* Effect.fail(queued);
+            const queuedRun = queued.value.run;
+            expect(yield* engine.handle.send(queuedDraft)).toEqual(queued);
+            expect((yield* engine.readSession(session)).queued).toMatchObject([
+              { run: queuedRun, text: queuedDraft.text, held: false },
+            ]);
+            expect(yield* engine.handle.cancel({ session, queued: queuedRun })).toEqual({
+              ok: true,
+              value: { stopped: [queuedRun] },
+            });
+            expect((yield* engine.readSession(session)).queued).toEqual([]);
+            expect(
+              yield* engine.handle.send({
+                ...draft("Only interrupt the observed turn", session),
+                delivery: { kind: "interrupt", run: settled.runs.at(-1)!.ref, attempt: "stale" },
+              }),
+            ).toMatchObject({ ok: false, refusal: "stale" });
+            expect(closed).toEqual([]);
+            expect((yield* engine.readSession(session)).delivery).toMatchObject({
+              busy: true,
+              run,
+              attempt: expect.any(String),
+            });
+            const cancelled = yield* act(engine, "agent-session.cancel", {
+              session,
+              target: yield* activeAttempt(engine, run),
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)));
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
-            expect(closed).toEqual([run]);
+            expect(closed).toEqual([{ ...run, attempt: expect.any(String) }]);
             const stopped = yield* waitView(engine, session, (view) => {
               const phase = view.runs.find(({ ref }) => ref.turn === run.turn)?.phase;
               return phase === "interrupted" || phase === "cancelled";
@@ -2127,7 +3002,7 @@ effectTest(
             expect(facts).toContainEqual(
               expect.objectContaining({
                 kind: "run",
-                ref: run,
+                ref: { ...run, attempt: expect.any(String) },
                 phase: "running",
                 codex: { thread: expect.any(String), turn: expect.any(String) },
               }),
@@ -2200,6 +3075,7 @@ effectTest(
                 );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
+                delivery: { kind: "send" as const },
                 model: fixtureChoice,
                 text: "Keep running root",
                 attachments: [],
@@ -2247,14 +3123,17 @@ effectTest(
                 callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
               expect(admit(rootContext.context)).toHaveProperty("caller");
               const stop = yield* engine.handle
-                .cancel({ session: root.thread, run: root })
+                .cancel({ session: root.thread, target: yield* activeAttempt(engine, root) })
                 .pipe(Effect.forkScoped);
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
-              expect(closed).toEqual([root, original]);
+              expect(closed).toEqual(
+                [root, original].map((ref) => ({ ...ref, attempt: expect.any(String) })),
+              );
               expect(
                 yield* engine.handle.send({
                   session: root.thread,
                   draftRevision: "while-stop-settles",
+                  delivery: { kind: "send" as const },
                   text: "Keep this draft",
                   attachments: [],
                   context: {},
@@ -2280,11 +3159,14 @@ effectTest(
               yield* interrupted(root);
               yield* interrupted(original);
               yield* interrupted(later);
-              expect(closed).toEqual([root, original]);
+              expect(closed).toEqual(
+                [root, original].map((ref) => ({ ...ref, attempt: expect.any(String) })),
+              );
               const humanText = "Say PEA_FIXTURE after Stop";
               const human = yield* engine.handle.send({
                 session: root.thread,
                 draftRevision: "human-after-stop",
+                delivery: { kind: "send" as const },
                 text: humanText,
                 attachments: [],
                 context: {},
@@ -2348,6 +3230,7 @@ effectTest(
           yield* Effect.addFinalizer(() => Effect.sync(release));
           const first = yield* engine.handle.send({
             draftRevision: "credit-refusal",
+            delivery: { kind: "send" as const },
             text: "fixture-refuse-credit",
             model: fixtureChoice,
             context: {},
@@ -2371,6 +3254,7 @@ effectTest(
             yield* engine.handle.send({
               session: first.value.session,
               draftRevision: "blocked-credit",
+              delivery: { kind: "send" as const },
               text: "Try again",
               context: {},
               attachments: [],
@@ -2432,73 +3316,75 @@ effectTest(
   "pinned T3 preserves project settings when Pe disables unmanaged providers at startup",
   () =>
     TestClock.withLive(
-      isolatedEngine((engine, binaryPath) =>
-        Effect.gen(function* () {
-          yield* engine.settings.updateSettings({
-            patch: {
+      isolatedEngine(
+        (engine, binaryPath) =>
+          Effect.gen(function* () {
+            yield* engine.settings.updateSettings({
+              patch: {
+                projectSettingsOverrides: {
+                  affected: {
+                    defaultAutoPull: true,
+                    providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                  },
+                  untouched: {
+                    defaultAutoPull: false,
+                    providerInstances: { codex: { enabled: false } },
+                  },
+                },
+              },
+              providerInstanceMutation: {
+                operation: "upsert",
+                instanceId: "office",
+                instance: { driver: "cursor", enabled: true },
+              },
+            });
+            const updateSettings = vi.fn(engine.settings.updateSettings);
+            const open = vi
+              .spyOn(Engine, "openEngine")
+              .mockReturnValue(
+                Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
+              );
+            const root = yield* Effect.tryPromise(() =>
+              mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
+            );
+            const machine = vi
+              .spyOn(Ownership, "hostState")
+              .mockReturnValue(stateTree(stateRoot("dev", root, root)));
+            const firmHome = vi
+              .spyOn(ProductPaths, "firmHome")
+              .mockReturnValue({ root: null, looked: [] });
+            const binary = vi
+              .spyOn(CodexSetup, "resolveCodexBinary")
+              .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                binary.mockRestore();
+                firmHome.mockRestore();
+                machine.mockRestore();
+                open.mockRestore();
+              }),
+            );
+            const start = () =>
+              openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
+            yield* start();
+            expect(yield* engine.settings.getSettings()).toMatchObject({
+              providerInstances: { office: { enabled: false } },
               projectSettingsOverrides: {
                 affected: {
                   defaultAutoPull: true,
-                  providerInstances: { office: { enabled: true }, codex: { enabled: true } },
+                  providerInstances: { office: { enabled: false }, codex: { enabled: false } },
                 },
                 untouched: {
                   defaultAutoPull: false,
                   providerInstances: { codex: { enabled: false } },
                 },
               },
-            },
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: "office",
-              instance: { driver: "cursor", enabled: true },
-            },
-          });
-          const updateSettings = vi.fn(engine.settings.updateSettings);
-          const open = vi
-            .spyOn(Engine, "openEngine")
-            .mockReturnValue(
-              Effect.succeed({ ...engine, settings: { ...engine.settings, updateSettings } }),
-            );
-          const root = yield* Effect.tryPromise(() =>
-            mkdtemp(join(tmpdir(), "pe-lane-overrides-")),
-          );
-          const machine = vi
-            .spyOn(Ownership, "hostState")
-            .mockReturnValue(stateTree(stateRoot("dev", root, root)));
-          const firmHome = vi
-            .spyOn(ProductPaths, "firmHome")
-            .mockReturnValue({ root: null, looked: [] });
-          const binary = vi
-            .spyOn(CodexSetup, "resolveCodexBinary")
-            .mockReturnValue(Effect.succeed({ path: binaryPath, source: "path" as const }));
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              binary.mockRestore();
-              firmHome.mockRestore();
-              machine.mockRestore();
-              open.mockRestore();
-            }),
-          );
-          const start = () =>
-            openHostEngine("http://127.0.0.1", () => Effect.die("Unexpected gateway read"));
-          yield* start();
-          expect(yield* engine.settings.getSettings()).toMatchObject({
-            providerInstances: { office: { enabled: false } },
-            projectSettingsOverrides: {
-              affected: {
-                defaultAutoPull: true,
-                providerInstances: { office: { enabled: false }, codex: { enabled: false } },
-              },
-              untouched: {
-                defaultAutoPull: false,
-                providerInstances: { codex: { enabled: false } },
-              },
-            },
-          });
-          updateSettings.mockClear();
-          yield* start();
-          expect(updateSettings).not.toHaveBeenCalled();
-        }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+            });
+            updateSettings.mockClear();
+            yield* start();
+            expect(updateSettings).not.toHaveBeenCalled();
+          }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
+        { browserPolicy: "disable-browser" },
       ),
     ),
   90_000,

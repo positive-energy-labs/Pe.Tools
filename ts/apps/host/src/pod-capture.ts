@@ -1,10 +1,16 @@
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { lstat, open, readdir } from "node:fs/promises";
 import { message } from "@pe/agent-contracts";
 import { scriptPodMemberBounds as memberBounds } from "@pe/host-contracts/generated";
 import type { MemberIssue } from "@pe/host-contracts/operation-types";
 import type { AdmittedPackage, PackageListing, PackageMember, PodsRoots } from "./packages.ts";
+import {
+  logPodDiagnostic,
+  logPodRefusal,
+  notePodOperation,
+  podOperation,
+} from "./pod-discovery-log.ts";
 
 export class PackageReadIncomplete extends Error {}
 export const incompletePackageRead = (error: unknown) =>
@@ -35,8 +41,10 @@ export async function capturePodDirectory(
     signal?.throwIfAborted();
     if (++directories > memberBounds.maxDirectoryCount) throw Error("Pod directory limit exceeded");
     const absolute = join(directory, relative);
+    notePodOperation(signal, "root-check");
     if ((await lstat(absolute)).isSymbolicLink()) throw Error("Pod directories cannot be links");
     signal?.throwIfAborted();
+    notePodOperation(signal, "list-children");
     for (const entry of (await readdir(absolute, { withFileTypes: true })).sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
@@ -45,6 +53,7 @@ export async function capturePodDirectory(
       if (manifestOnly && path !== "pod.json") continue;
       try {
         if (!isPackageMember(path)) continue;
+        notePodOperation(signal, path === "pod.json" ? "read-manifest" : "read-member");
         if (names.has(path.toLowerCase())) throw Error("Case-colliding package path");
         names.add(path.toLowerCase());
         if (entry.isSymbolicLink()) throw Error("Pod input cannot follow links");
@@ -185,15 +194,25 @@ export class PackageDiscoveryExceeded extends Error {
 export function requirePackageAvailable(
   pod: Pick<AdmittedPackage, "directory" | "discoveryFailure">,
 ) {
-  if (pod.discoveryFailure) throw new PackageDiscoveryExceeded(pod.directory, pod.discoveryFailure);
+  if (pod.discoveryFailure) {
+    logPodDiagnostic("refusal", {
+      root: dirname(pod.directory),
+      child: basename(pod.directory),
+      request: "requirePackageAvailable",
+      reason: "pod-unavailable",
+    });
+    throw new PackageDiscoveryExceeded(pod.directory, pod.discoveryFailure);
+  }
 }
 
 export function requireKnownPackageIdentity(listing: PackageListing) {
-  if (listing.unknownHomes?.length)
+  if (listing.unknownHomes?.length) {
+    logPodRefusal("requireKnownPackageIdentity", "identity-unavailable", listing.unknownHomes);
     throw new PackageDiscoveryExceeded(
       [...listing.unknownHomes],
       "Home identity inventory is unavailable",
     );
+  }
 }
 
 export function requireIndexedPackageAvailable(
@@ -201,11 +220,13 @@ export function requireIndexedPackageAvailable(
   roots: PodsRoots | undefined = productRoots,
 ) {
   const pod = roots && censuses.get(rootsKey(roots))?.get(id);
-  if (pod && pod.generation !== completedCensuses.get(rootsKey(pod.home))?.homeGeneration)
+  if (pod && pod.generation !== completedCensuses.get(rootsKey(pod.home))?.homeGeneration) {
+    logPodRefusal("requireIndexedPackageAvailable", "home-generation-changed", pod.home);
     throw new PackageDiscoveryExceeded(
       pod.home,
       "Home generation changed; refresh the identity view",
     );
+  }
   if (pod) requirePackageAvailable(pod);
 }
 
@@ -243,15 +264,20 @@ export async function readPackageWork<T>(
     if (stop.signal.aborted) rejectAborted();
   });
   // Owed (TIMER-STARVE): this wall-clock deadline also charges event-loop starvation to Pod I/O.
-  const timer = setTimeout(
-    () =>
-      stop.abort(
-        new PackageReadIncomplete(
-          `Pod work exceeded ${packagePodWorkTimeoutMs} ms reading '${directory}'`,
-        ),
+  const timer = setTimeout(() => {
+    logPodDiagnostic("deadline", {
+      deadline: "child",
+      root: dirname(directory),
+      child: basename(directory),
+      operation: podOperation(stop.signal),
+      budgetMs: packagePodWorkTimeoutMs,
+    });
+    stop.abort(
+      new PackageReadIncomplete(
+        `Pod work exceeded ${packagePodWorkTimeoutMs} ms reading '${directory}'`,
       ),
-    packagePodWorkTimeoutMs,
-  );
+    );
+  }, packagePodWorkTimeoutMs);
   try {
     return await Promise.race([
       Promise.resolve().then(() => {
@@ -371,6 +397,12 @@ export async function discoverPackageHomes(
         work,
         new Promise<PackageListing>((resolve) => {
           timer = setTimeout(() => {
+            logPodDiagnostic("deadline", {
+              deadline: "home",
+              root,
+              wait,
+              budgetMs: packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs,
+            });
             const failure = `Home work exceeded ${packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs} ms reading '${root}'`;
             resolve(unavailable(failure));
           }, packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs);
@@ -378,6 +410,7 @@ export async function discoverPackageHomes(
       ]);
     } catch (error) {
       if (homeEpoch !== epoch) throw error;
+      logPodRefusal("discoverPackageHomes", "home-unavailable", root);
       return unavailable(String(error));
     } finally {
       clearTimeout(timer);
@@ -392,7 +425,10 @@ export async function discoverPackageHomes(
     completed = await Promise.all(pending); // A refreshed miss searches the other homes too.
     satisfied = packageId !== undefined && censuses.get(view)?.has(packageId);
   }
-  if (homeEpoch !== epoch) throw new PackageDiscoveryExceeded(roots, "Discovery stopped");
+  if (homeEpoch !== epoch) {
+    logPodRefusal("discoverPackageHomes", "discovery-stopped", roots);
+    throw new PackageDiscoveryExceeded(roots, "Discovery stopped");
+  }
   const failed = completed
     .flatMap((result) => result.packages)
     .find((pod) => packageId !== undefined && pod.id === packageId && pod.discoveryFailure);
@@ -415,8 +451,10 @@ export async function discoverPackageHomes(
     wait === "request" &&
     !listing.packages.length &&
     listing.unreadable.some((row) => homes.includes(row.folder))
-  )
+  ) {
+    logPodRefusal("discoverPackageHomes", "home-unavailable", homes);
     throw new PackageDiscoveryExceeded(roots);
+  }
   return listing;
 }
 
@@ -704,6 +742,13 @@ export async function discoverPackages(
         timer = setTimeout(() => {
           expired = true;
           if (selected) selected.expired = true;
+          logPodDiagnostic("deadline", {
+            deadline: "request",
+            roots: [roots].flat(),
+            request: "discoverPackages",
+            operation: podOperation(selected?.stop.signal ?? validation.signal),
+            budgetMs: packageDiscoveryTimeoutMs,
+          });
           reject(new PackageDiscoveryExceeded(roots));
         }, packageDiscoveryTimeoutMs);
       }),
@@ -745,11 +790,13 @@ export async function captureIndexedPackage(
   if (
     listing.homeGenerations &&
     listing.homeGenerations.get(home) !== completedCensuses.get(home)?.homeGeneration
-  )
+  ) {
+    logPodRefusal("pod.capture", "home-generation-changed", dirname(selected.directory));
     throw new PackageDiscoveryExceeded(
       selected.directory,
       "Home generation changed before capture returned",
     );
+  }
   requirePackageAvailable(selected);
   return selected;
 }

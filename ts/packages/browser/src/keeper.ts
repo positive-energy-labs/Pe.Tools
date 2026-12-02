@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createServer, type Socket, type Server } from "node:net";
+import { createServer, type Server } from "node:net";
+import { Duplex, Readable, Writable } from "node:stream";
 import { appendFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
@@ -14,6 +15,7 @@ import { acquireAttachment, releaseAttachment, type AttachmentLock } from "./att
 import { guardianClient } from "./attached-guardian.ts";
 import { browserWorkerCommand } from "./worker.ts";
 import { BrowserError } from "./errors.ts";
+import { prepareContentProfile, restrictContentTargets } from "./content-settings.ts";
 import { launchApp, overlayFeature, uninstallApp } from "./app-window.ts";
 import {
   activeEndpoint,
@@ -25,7 +27,7 @@ import {
 } from "./platform.ts";
 
 interface Lease {
-  socket: Socket;
+  socket: Duplex;
   sessionId: string;
   created: boolean;
 }
@@ -123,8 +125,8 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
     );
   const leases = new Map<string, Lease>();
   const created = new Set<string>();
-  const sockets = new Set<Socket>();
-  const pending = new Map<string, { controller: AbortController; socket: Socket }>();
+  const sockets = new Set<Duplex>();
+  const pending = new Map<string, { controller: AbortController; socket: Duplex }>();
   let guardian: Guardian | undefined;
   let attachedGuardian: ReturnType<typeof spawn> | undefined;
   let attachmentLock: AttachmentLock | undefined;
@@ -163,7 +165,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
   };
   const persistCreated = () =>
     writeFile(join(directory, "created-targets.json"), JSON.stringify([...created]));
-  const retire = async (targetId: string, close: boolean, socket?: Socket) => {
+  const retire = async (targetId: string, close: boolean, socket?: Duplex) => {
     const lease = leases.get(targetId);
     if (!lease || (socket && lease.socket !== socket))
       throw new BrowserError("PageBusy", "Page is not leased by this client", {
@@ -315,6 +317,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             });
           }
           await writeFile(join(profile, ".pe-browser-owner"), config.id);
+          if (options.restrictedContent) await prepareContentProfile(profile);
           // Endpoint freshness is tied to this owned launch, never a stale prior file.
           await rm(join(profile, "DevToolsActivePort"), { force: true });
           let args = options.args ?? [];
@@ -337,12 +340,16 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             executable,
             profile,
             temporary: !options.profile,
-            debuggingPipe: options.app !== undefined,
+            debuggingPipe: options.app !== undefined || options.privateControl,
             lock,
             args: [
-              "--remote-debugging-address=127.0.0.1",
-              "--remote-debugging-port=0",
-              ...(options.app ? ["--remote-debugging-pipe"] : []),
+              ...(options.privateControl
+                ? ["--remote-debugging-pipe"]
+                : [
+                    "--remote-debugging-address=127.0.0.1",
+                    "--remote-debugging-port=0",
+                    ...(options.app ? ["--remote-debugging-pipe"] : []),
+                  ]),
               `--user-data-dir=${profile}`,
               "--no-first-run",
               "--no-default-browser-check",
@@ -365,7 +372,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           };
           const deadline = Date.now() + (options.timeoutMs ?? 20000);
           let last: unknown;
-          while (Date.now() < deadline) {
+          while (!options.privateControl && Date.now() < deadline) {
             if (guardian.process.exitCode !== null)
               throw new Error("Chrome guardian exited during launch");
             try {
@@ -376,7 +383,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             }
             await new Promise((done) => setTimeout(done, 50));
           }
-          if (!info.endpoint)
+          if (!options.privateControl && !info.endpoint)
             throw new Error("Chrome launch endpoint deadline exceeded", { cause: last });
         } else {
           info = {
@@ -393,7 +400,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
         }
         if (config.open) {
           const debugging = guardian?.debugging;
-          if (config.open.app && !debugging)
+          if ((config.open.app || config.open.privateControl) && !debugging)
             throw new BrowserError(
               "PwaDomainUnavailable",
               "Chrome PWA commands require a local CDP pipe",
@@ -437,6 +444,11 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           { timeoutMs: config.open?.timeoutMs ?? config.attach?.timeoutMs ?? 20000 },
         )) as { product: string };
         info.browserVersion = version.product;
+        if (config.open?.restrictedContent) {
+          await restrictContentTargets(cdp, () => {
+            void cdp?.send("Browser.close").catch(() => {});
+          });
+        }
         if (config.open) {
           const { targetInfos } = await cdp.send("Target.getTargets");
           const pages = targetInfos.filter((target) => target.type === "page");
@@ -488,7 +500,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
       const locked = <A>(body: () => Promise<A>) =>
         // effect-edge: island, phase 5
         Effect.runPromise(mutex.withPermit(attempt(body)));
-      const dispatch = async (socket: Socket, request: Request): Promise<unknown> => {
+      const dispatch = async (socket: Duplex, request: Request): Promise<unknown> => {
         const args = request.args ?? {};
         if (closing)
           throw new BrowserError("SessionClosed", "Browser session is closing", {
@@ -506,8 +518,10 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
               type: target.type,
               title: target.title,
               url: target.url,
-              webSocketDebuggerUrl: new URL(`/devtools/page/${target.targetId}`, info.endpoint)
-                .href,
+              ...(info.endpoint && {
+                webSocketDebuggerUrl: new URL(`/devtools/page/${target.targetId}`, info.endpoint)
+                  .href,
+              }),
             }));
           }
           case "protocol":
@@ -608,7 +622,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
         }
       };
       yield* attempt(async () => {
-        server = createServer((socket) => {
+        const serve = (socket: Duplex) => {
           sockets.add(socket);
           socket.setEncoding("utf8");
           let buffer = "";
@@ -712,15 +726,27 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
                 });
             }
           });
-        });
-        await new Promise<void>((done, reject) => {
-          server!.once("error", reject);
-          server!.listen(0, "127.0.0.1", done);
-        });
+        };
+        let controlPort = 0;
+        if (config.open?.privateControl) {
+          serve(
+            Duplex.from({
+              readable: Readable.toWeb(process.stdin),
+              writable: Writable.toWeb(process.stdout),
+            }),
+          );
+        } else {
+          server = createServer(serve);
+          await new Promise<void>((done, reject) => {
+            server!.once("error", reject);
+            server!.listen(0, "127.0.0.1", done);
+          });
+          controlPort = (server.address() as { port: number }).port;
+        }
         receipt = {
           info,
           token: config.token,
-          controlPort: (server.address() as { port: number }).port,
+          controlPort,
           status: "active",
         };
         await writeReceipt("active");

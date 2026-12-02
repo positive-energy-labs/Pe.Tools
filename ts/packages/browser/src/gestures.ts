@@ -12,12 +12,20 @@ export interface GestureRect {
   width: number;
   height: number;
 }
-export type BlockedReason = "disabled" | "covered" | "absent" | "offscreen" | "focus";
+export type BlockedReason =
+  | "disabled"
+  | "covered"
+  | "absent"
+  | "offscreen"
+  | "focus"
+  | "credential";
 export type GestureResult =
   | { outcome: "done"; rect: GestureRect | null; url: string; file?: string }
   | { outcome: "blocked"; reason: BlockedReason; hit?: string; url: string }
   | { outcome: "mismatch"; wanted: string; got: string; url: string };
 export interface GestureOptions {
+  /** Refuse automated typing and value readback on browser-recognizable credential fields. */
+  protectCredentials?: boolean;
   /** Append one JSON line per gesture to this file. */
   trace?: string;
   /** With `trace`, also write a viewport PNG beside it after each gesture. */
@@ -44,7 +52,7 @@ interface Probe {
 }
 
 /** Runs in Chrome; self-contained. Re-locates the target every call and never presses. */
-async function probe(spec: Wire, mode: Mode): Promise<Probe> {
+async function probe(spec: Wire, mode: Mode, protectCredentials: boolean): Promise<Probe> {
   const url = location.href;
   const out = (
     reason: BlockedReason | null,
@@ -100,6 +108,16 @@ async function probe(spec: Wire, mode: Mode): Promise<Probe> {
   const field = el.matches("input, textarea, select")
     ? (el as HTMLInputElement)
     : el.querySelector<HTMLInputElement>("input, textarea, select");
+  const isCredential = (candidate: Element | null) =>
+    candidate?.matches(
+      'input[type="password"], [autocomplete~="current-password"], [autocomplete~="new-password"], [autocomplete~="one-time-code"], [autocomplete~="webauthn"], [autocomplete~="cc-number"], [autocomplete~="cc-csc"]',
+    );
+  if (
+    protectCredentials &&
+    (mode === "focus" || mode === "value") &&
+    (isCredential(field) || isCredential(document.activeElement))
+  )
+    return out("credential");
   const read = () => (field ? field.value : el.innerText);
   if (mode === "value") return out(null, null, null, read());
   if (mode === "focus") {
@@ -185,7 +203,8 @@ const MODIFIERS: Record<string, number> = { Alt: 1, Ctrl: 2, Control: 2, Meta: 4
 
 export function gestures(page: GesturePage, opts: GestureOptions = {}) {
   let serial = 0;
-  const run = (target: GestureTarget, mode: Mode) => page.evaluate(probe, wire(target), mode);
+  const run = (target: GestureTarget, mode: Mode) =>
+    page.evaluate(probe, wire(target), mode, opts.protectCredentials ?? false);
   const blocked = (p: Probe): GestureResult => ({
     outcome: "blocked",
     reason: p.reason!,

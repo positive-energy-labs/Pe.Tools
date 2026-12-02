@@ -643,6 +643,7 @@ test("a tab releases its stream while hidden and refreshes the addressed session
         items: [],
         children: [],
         background: [],
+        queued: [],
       }),
     }),
   });
