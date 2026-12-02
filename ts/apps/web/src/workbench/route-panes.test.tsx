@@ -569,7 +569,10 @@ test("an admitted Place keeps its values through open, switch, bare URL restore,
   await act(() =>
     router.navigate({ to: "/pea", search: { thread: "T", fixture: "layout" } } as never),
   );
-  await act(() => shellCommands().open("fans"));
+  // The open promise settles when React draws the landing. Let act flush that render.
+  await act(async () => {
+    void shellCommands().open("fans");
+  });
   await held();
   // Tab switch away and back, then Back and Forward through history.
   pressPlaceId(ducts.id);
