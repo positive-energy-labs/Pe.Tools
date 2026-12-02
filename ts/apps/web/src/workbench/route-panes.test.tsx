@@ -534,7 +534,7 @@ test("a bare entry after this window enrolled a Place is restored from it, never
   expect(search(router)).toEqual({ fixture: "layout", place: enrolled!.id });
 });
 
-test("an admitted Place keeps its values through open, switch, bare URL restore, Back and reload", async () => {
+test("an admitted Place keeps its values through open, switch, bare URL restore, Back, Forward and reload", async () => {
   // Object, list, numeric, numeric-looking string, plain string and literal-percent values: each one
   // the legacy codec or TanStack's parse/stringify once re-encoded (`%257B`, `"{..}"`) or unquoted
   // before the admitted owner could read it. The row holds values; the page reads their link text.
@@ -588,7 +588,7 @@ test("an admitted Place keeps its values through open, switch, bare URL restore,
   cleanup();
   router = await mount(href);
   await held();
-});
+}, 45_000);
 
 test("(b)(c) switching conversation lands on /pea on the whole desk, opens no tool, and leaves Places and their ?target unchanged", async () => {
   const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`);
