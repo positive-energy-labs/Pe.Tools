@@ -411,8 +411,12 @@ test("a strip Page's catalogue answer names no opening from another Revit sessio
   const find = (session: string) =>
     asCaller(
       {
-        ...loadedOn(first),
-        load: { ...loadedOn(first).load!, view: { id: "v", surface: "revit-strip", session } },
+        ...page,
+        load: {
+          document: first.key,
+          expiresAt: Date.now() + 60_000,
+          view: { id: "v", surface: "revit-strip", session },
+        },
       } as Caller,
       f.handle,
     )(new Request("http://host/pages/probe/find?key=x"));

@@ -110,7 +110,8 @@ const HELD_REFRESH_MS = 5_000;
 const REVIT_REFRESH_MS = 15_000;
 // Model edits make the list due this long after the first of a burst, for every reader: a search
 // prompted by the edit's own catalog change finds it not yet due.
-const REVIT_EDIT_SETTLE_MS = 5_000;
+// Short: a stale "unavailable" greys a button that would work; a read costs tens of ms (icon cache).
+const REVIT_EDIT_SETTLE_MS = 1_500;
 
 export interface CapabilityCatalogSource {
   read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;

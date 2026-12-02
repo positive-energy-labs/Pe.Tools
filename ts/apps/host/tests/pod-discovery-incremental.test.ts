@@ -274,6 +274,7 @@ test("a member save refuses a Pod kept from a failed re-read and writes once the
     });
     expect((await capturePackage("probe", root)).rereadFailure).toBeTruthy();
     const save = () =>
+      // effect-edge: island, phase 5
       Effect.runPromise(
         saveMember(
           {
