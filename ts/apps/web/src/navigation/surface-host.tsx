@@ -3,7 +3,7 @@ import {
   openSeparateWindow,
   historyOf,
   navigateAddress,
-  restoreTrayAddress,
+  correctAddress,
   type AddressOptions,
   captureVisit,
   type Visit,
@@ -31,11 +31,9 @@ import { admittedDestination } from "./model";
 import {
   nativeMessageSchema,
   postRendererMessage,
-  type NativeWebView,
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -75,7 +73,7 @@ export function nativeNavigationHistory(message: unknown): SurfaceHost["nativeHi
 }
 
 function navigateNativeHistory(direction: "back" | "forward"): boolean {
-  const native = (window as NativeWindow).chrome?.webview;
+  const native = window.chrome?.webview;
   if (!native) return false;
   return postRendererMessage(native, { type: "navigate-history", direction });
 }
@@ -92,14 +90,11 @@ export function fullWindowDestination(destination: string, origin: string): stri
 export function openFullWindow(destination: string): boolean {
   const url = fullWindowDestination(destination, browserAddress().origin);
   if (!url) return false;
-  const native = (window as NativeWindow).chrome?.webview;
+  const native = window.chrome?.webview;
   if (native) {
     return postRendererMessage(native, { type: "open-window", url });
   }
-  const opened = openSeparateWindow(url);
-  if (!opened) return false;
-  opened.opener = null;
-  return true;
+  return openSeparateWindow(url);
 }
 
 const webHost: SurfaceHost = {
@@ -119,10 +114,10 @@ const webHost: SurfaceHost = {
 const Context = createContext<SurfaceHost>(webHost);
 
 function setPinned(pinned: boolean) {
-  postRendererMessage((window as NativeWindow).chrome?.webview, { type: "panel-pin", pinned });
+  postRendererMessage(window.chrome?.webview, { type: "panel-pin", pinned });
 }
 function hidePanel(unpinnedOnly = false) {
-  postRendererMessage((window as NativeWindow).chrome?.webview, {
+  postRendererMessage(window.chrome?.webview, {
     type: "panel-hide",
     unpinnedOnly,
   });
@@ -143,7 +138,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const [paneSession, setPaneSession] = useState<string>();
   const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
-    const webview = (window as NativeWindow).chrome?.webview;
+    const webview = window.chrome?.webview;
     setNative(!!webview);
     const syncNative = ({ data }: NativeMessageEvent) => {
       const parsed = nativeMessageSchema.safeParse(data);
@@ -259,7 +254,10 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       return;
     }
     navigationRequest.current(localHref, "system");
-    void restoreTrayAddress(router, lastTrayLocation.current);
+    correctAddress(historyOf(router), (at) => {
+      if (surfaceDestination(surface, at.href, browserAddress().origin) !== "local")
+        return lastTrayLocation.current;
+    });
   }, [surface, local, localHref, router]);
   const value = useMemo<SurfaceHost>(
     () => ({

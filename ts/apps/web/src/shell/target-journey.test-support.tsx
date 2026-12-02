@@ -8,7 +8,10 @@ import {
  * the document picker and the typed mount, over one fixture host per document. Recorded: the
  * census (inventory and machine), the native boundary, and the command door.
  */
-import { createMemoryEntryHistory, createRouterEntryHistory } from "#/shell/router-entry-history";
+import {
+  createMemoryEntryHistory,
+  createRouterEntryHistory,
+} from "@pe/web-kernel/shell/browser-address";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RegistryContext } from "@effect/atom-react";

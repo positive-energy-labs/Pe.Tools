@@ -5,7 +5,6 @@ import {
   captureVisit,
   currentVisit,
   commitAddress,
-  commitClosedPlaceAddress,
   rawQuery,
   reloadAddress,
   VisitEnded,
@@ -72,7 +71,11 @@ import { useKernel, useKernelRouteTarget } from "./kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
 import { registeredPlace } from "./places";
-import { backFromClosedPlace, recoverClosedEntry, watchPlaceHistory } from "./router-entry-history";
+import {
+  repairAddress,
+  repairClosedPlace,
+  watchPlaceHistory,
+} from "@pe/web-kernel/shell/browser-address";
 
 const threadIds = z.object({ directory: z.array(z.object({ id: z.string() })) });
 /** The host's Save As journal: a patch names how many of its entries the window had seen. */
@@ -536,12 +539,17 @@ function useNavigationInput() {
     // A live Place under another route's path is shown at its own route's address.
     if (live) {
       show({ kind: "opening" });
-      receipt(source, live.route, direction ?? "replace", live.id);
-      const { pathname, query: own } = addressOf(live, query);
-      return void commitAddress(visit, router, pathname, own, {
-        state: { ...router.state.location.state, pePlaceSource: "internal" },
-        replace: true,
-        ignoreBlocker: true,
+      return repairAddress(historyOf(router), (current) => {
+        const row = rowOf(live.id);
+        const query = new URLSearchParams(current.search);
+        if (!row || !visit.current() || query.get("place") !== live.id) return;
+        const { pathname, query: own } = addressOf(row, query);
+        return {
+          href: addressHref(pathname, own),
+          state: { ...current.state, pePlaceSource: "internal" },
+          ignoreBlocker: true,
+          applied: () => receipt(source, row.route, direction ?? "replace", row.id),
+        };
       });
     }
     // A native ribbon open can reach this pane ahead of the host stream that owns its row.
@@ -562,8 +570,7 @@ function useNavigationInput() {
     if (id) {
       show({ kind: "none" });
       receipt(source, route, direction ?? "replace", null, "missing");
-      if (!recoverClosedEntry(historyOf(router)))
-        return void navigate("system", null, { replace: true });
+      repairPlace(id, "recover");
       return;
     }
     if (!route) {
@@ -639,7 +646,7 @@ function useNavigationInput() {
             null,
             "missing",
           ),
-        exhausted: replaceClosed,
+        exhausted: (id) => repairPlace(id, "replace", true),
       }),
     [router, frame],
   );
@@ -708,19 +715,19 @@ function useNavigationInput() {
     };
   };
 
-  const commitFor = (
-    visit: Visit | "system",
-    pathname: string,
-    query: URLSearchParams,
-    options: Parameters<typeof commitClosedPlaceAddress>[3],
-  ) =>
-    visit === "system"
-      ? commitClosedPlaceAddress(router, pathname, query, options)
-      : commitAddress(visit, router, pathname, query, options);
+  function carryWindow(at: URLSearchParams) {
+    const keep = new URLSearchParams();
+    for (const key of ["thread", "fixture"]) {
+      const value = at.get(key);
+      if (value) keep.set(key, value);
+    }
+    if (surface === "tray") keep.set("shell", "tray");
+    return keep;
+  }
 
   /** Show Place `row` (or Pea's page, for null): a new entry. Every move keeps the `?thread`. */
   const navigate = (
-    visit: Visit | "system",
+    visit: Visit,
     row: Place | null,
     {
       replace = false,
@@ -729,14 +736,8 @@ function useNavigationInput() {
       source,
     }: { replace?: boolean; places?: Basis; facing?: RouteFacing; source?: Source } = {},
   ) => {
-    if (visit !== "system" && !visit.current()) throw new VisitEnded();
-    const keep = new URLSearchParams();
-    const at = rawQuery(router);
-    for (const key of ["thread", "fixture"]) {
-      const value = at.get(key);
-      if (value) keep.set(key, value);
-    }
-    if (surface === "tray") keep.set("shell", "tray");
+    if (!visit.current()) throw new VisitEnded();
+    const keep = carryWindow(rawQuery(router));
     // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
     if (facing) keep.set("facing", facing);
     const { pathname, query } = row
@@ -748,13 +749,12 @@ function useNavigationInput() {
     const landing = land(
       { href, tab: row?.id ?? null, places },
       () => {
-        rendered = commitFor(visit, pathname, query, {
+        rendered = commitAddress(visit, router, pathname, query, {
           state: { ...router.state.location.state, pePlaceSource: "internal" },
           replace,
-          ignoreBlocker: source === "close",
         });
       },
-      visit === "system" ? undefined : visit,
+      visit,
     );
     if (source)
       void landing.then((landed) =>
@@ -774,13 +774,39 @@ function useNavigationInput() {
     if (!ready || up.kind !== "place" || addressed !== up.id || addressedRow) return;
     // A close in this window or another removes the same host row.
     shown.current = { kind: "none" };
-    closingVisit.current = backFromClosedPlace(historyOf(router));
-    if (!closingVisit.current) replaceClosed();
+    repairPlace(up.id, "back", true);
   }, [ready, addressed, addressedRow, tabs]);
 
-  function replaceClosed() {
-    closingVisit.current = false;
-    void navigate("system", stream().rows.at(-1) ?? null, { replace: true, source: "close" });
+  function repairPlace(id: string, direction: "back" | "recover" | "replace", close = false) {
+    repairClosedPlace(
+      historyOf(router),
+      id,
+      direction,
+      (at) => {
+        const missing = () => !rowOf(id);
+        if (!missing()) return;
+        const keep = carryWindow(new URLSearchParams(at.search));
+        const row = close ? stream().rows.at(-1) : undefined;
+        const { pathname, query } = row
+          ? addressOf(row, keep)
+          : { pathname: String(routeAddress("chat").path), query: keep };
+        return {
+          href: addressHref(pathname, query),
+          state: { ...at.state, pePlaceSource: "internal" },
+          ignoreBlocker: close,
+          current: missing,
+          applied: () => {
+            closingVisit.current = false;
+            if (close) receipt("close", row?.route ?? "chat", "replace", row?.id ?? null);
+          },
+        };
+      },
+      close
+        ? () => {
+            closingVisit.current = true;
+          }
+        : undefined,
+    );
   }
 
   const showPlace = async (visit: Visit, id: string, revision: Basis, current: () => boolean) => {
@@ -842,7 +868,7 @@ function useNavigationInput() {
       return land(
         { href: drawnHref(addressHref(at.pathname, query)), tab: shownRow?.id ?? null },
         () =>
-          void commitFor(visit, at.pathname, query, {
+          void commitAddress(visit, router, at.pathname, query, {
             state: { ...at.state },
             replace: true,
             ignoreBlocker: true,

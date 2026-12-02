@@ -32,7 +32,7 @@ import { KernelContext } from "./kernel-scope";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { localPlaces } from "./local-places";
 import { placeOf, PublishedPlace, readHostPlaceTicket, sendHostPlace } from "./places-navigation";
-import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
+import { reachedRouterEntry, routerEntryToken } from "@pe/web-kernel/shell/browser-address";
 import type { AdmittedAddressPort } from "./typed-address";
 
 export { useKernelFrame, useKernelRouteTarget, useTargetReader } from "./kernel-scope";

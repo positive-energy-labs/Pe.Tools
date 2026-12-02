@@ -141,7 +141,7 @@ const accepts = (knob: Knob, value: unknown): boolean => {
 };
 
 function persistKnobs() {
-  if (!import.meta.env.DEV || typeof window === "undefined") return;
+  if (!import.meta.env.DEV || typeof document === "undefined") return;
   try {
     // Keep a lazy module's replay entries across reloads until its declaration can validate them.
     if (pendingReplay.size || overrides.size) {
@@ -235,7 +235,8 @@ export function replayKnobs(encoded: string | null) {
   let parsed: unknown;
   try {
     const text =
-      encoded ?? (typeof window === "undefined" ? null : window.sessionStorage.getItem(storageKey));
+      encoded ??
+      (typeof document === "undefined" ? null : window.sessionStorage.getItem(storageKey));
     parsed = text ? JSON.parse(text) : null;
   } catch {
     parsed = null;

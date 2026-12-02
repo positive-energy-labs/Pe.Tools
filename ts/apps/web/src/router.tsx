@@ -9,7 +9,10 @@ import { Button } from "@pe/kit/lang/button";
 import { routeTree } from "./routeTree.gen";
 import { searchCodec } from "./route/address-transport";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
-import { createMemoryEntryHistory, createRouterEntryHistory } from "./shell/router-entry-history";
+import {
+  createMemoryEntryHistory,
+  createRouterEntryHistory,
+} from "@pe/web-kernel/shell/browser-address";
 const appRouteTree = routeTree;
 function NotFound() {
   return (
@@ -37,11 +40,11 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 }
 
 export function getRouter() {
-  if (import.meta.env.DEV && typeof window !== "undefined") restoreKnobsFromUrl();
+  if (import.meta.env.DEV && typeof document !== "undefined") restoreKnobsFromUrl();
   const router = createTanStackRouter({
     routeTree: appRouteTree,
     history:
-      typeof window === "undefined" ? createMemoryEntryHistory() : createRouterEntryHistory(),
+      typeof document === "undefined" ? createMemoryEntryHistory() : createRouterEntryHistory(),
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

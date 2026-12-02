@@ -14,7 +14,7 @@ export type SceneSnapshot =
   | { state: "failed"; display: Display | null; target: ScenePlan; error: string };
 const EMPTY: SceneSnapshot = { state: "empty", display: null };
 const mark = (phase: string, instances: number) => {
-  if (typeof window !== "undefined" && browserAddress().searchParams.has("scenePerf"))
+  if (typeof document !== "undefined" && browserAddress().searchParams.has("scenePerf"))
     performance.mark(`scene:${phase}`, { detail: { instances } });
 };
 

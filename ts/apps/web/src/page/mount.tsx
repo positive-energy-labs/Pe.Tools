@@ -86,11 +86,7 @@ export function PageFrame({
         event.data?.kind === "pe.focus-return" &&
         !viewer.closest("[hidden], [inert]")
       ) {
-        const native = (
-          window as Window & {
-            chrome?: { webview?: { postMessage(message: { kind: "pe.focus-return" }): void } };
-          }
-        ).chrome?.webview;
+        const native = window.chrome?.webview;
         native?.postMessage({ kind: "pe.focus-return" });
       }
     };

@@ -22,7 +22,7 @@ const html = `<!doctype html><title>Router entry history</title>
 <button id="record">Replace filter</button>
 <script type="module">
   import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-  import { createRouterEntryHistory } from "/src/shell/router-entry-history.ts";
+  import { createRouterEntryHistory } from "@pe/web-kernel/shell/browser-address";
   const key = ${JSON.stringify(traceKey)};
   if (!sessionStorage.getItem(key)) {
     history.replaceState({ legacy: true }, "", "/legacy");

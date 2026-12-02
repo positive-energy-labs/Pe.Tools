@@ -450,7 +450,7 @@ export class PeReadings {
 
   private open() {
     // Prerender and SSR have no window and no EventSource; the client subscribes again on hydration.
-    if (typeof window === "undefined" || this.closed) return;
+    if (typeof document === "undefined" || this.closed) return;
     if (this.entries.size === 0) {
       this.source?.close();
       this.source = undefined;

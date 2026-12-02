@@ -25,11 +25,13 @@ import { startFeedback } from "#/components/feedback-picker";
 import { admittedDestination, locationLabel, shellButtons } from "#/navigation/model";
 import { useDestination, useNavigation } from "#/navigation/state";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { canGoForward } from "#/shell/router-entry-history";
+import { canGoForward } from "@pe/web-kernel/shell/browser-address";
 
-type LaunchWindow = Window & {
-  launchQueue?: { setConsumer(consumer: (params: { targetURL?: string }) => void): void };
-};
+declare global {
+  interface Window {
+    launchQueue?: { setConsumer(consumer: (params: { targetURL?: string }) => void): void };
+  }
+}
 const trayIcons = { Inbox, MessageSquare, Settings2 };
 
 export function TrayChrome() {
@@ -50,7 +52,7 @@ export function TrayChrome() {
               ignoreInputs: false,
               preventDefault: false,
               stopPropagation: false,
-              target: typeof window === "undefined" ? undefined : window,
+              target: typeof document === "undefined" ? undefined : document,
             },
           },
         ]
@@ -192,8 +194,7 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
     };
   }, [surface]);
   useEffect(() => {
-    const launchWindow: LaunchWindow = window;
-    const queue = launchWindow.launchQueue;
+    const queue = window.launchQueue;
     if (!queue) return;
     queue.setConsumer(({ targetURL }) => {
       if (!targetURL) return;

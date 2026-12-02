@@ -186,7 +186,7 @@ function attachSharedTransport() {
       void fetchAgentSettings();
     });
   }
-  if (!listeningFocus && typeof window !== "undefined") {
+  if (!listeningFocus && typeof document !== "undefined") {
     listeningFocus = true;
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onWindowFocus);
@@ -203,7 +203,7 @@ function detachSharedTransport() {
   unsubscribeLanes = undefined;
   unsubscribeResync?.();
   unsubscribeResync = undefined;
-  if (listeningFocus && typeof window !== "undefined") {
+  if (listeningFocus && typeof document !== "undefined") {
     listeningFocus = false;
     window.removeEventListener("focus", onWindowFocus);
     document.removeEventListener("visibilitychange", onWindowFocus);

@@ -7,7 +7,7 @@
 import { afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { Markdown } from "./prose";
 import { ProseSurfaceOf, type ProseSurface } from "./prose-links";
 

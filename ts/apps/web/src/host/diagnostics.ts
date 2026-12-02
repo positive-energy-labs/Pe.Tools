@@ -107,7 +107,7 @@ export class Diagnostics {
   };
 
   private schedule(delay: number) {
-    if (this.sending || typeof window === "undefined") return;
+    if (this.sending || typeof document === "undefined") return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), delay);
   }

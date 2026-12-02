@@ -36,7 +36,7 @@ export class PreparedCache {
   get(key: string) {
     const held = this.#entries.get(key);
     held?.retention.touch();
-    if (typeof window !== "undefined" && browserAddress().searchParams.has("scenePerf")) {
+    if (typeof document !== "undefined" && browserAddress().searchParams.has("scenePerf")) {
       const retention = this.memory.snapshot().retention;
       performance.mark("scene:derived-cache", {
         detail: {

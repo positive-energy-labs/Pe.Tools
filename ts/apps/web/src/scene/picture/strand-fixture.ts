@@ -15,7 +15,7 @@ const TOUCH_FT = 1.5;
 
 export const strandFixtureOn = () =>
   import.meta.env.DEV &&
-  typeof window !== "undefined" &&
+  typeof document !== "undefined" &&
   browserAddress().searchParams.get("strands") === "fixture";
 
 /** A focus mesh's box as a centreline along its longest axis: the fixture's stand-in line. */

@@ -1,5 +1,4 @@
 import { serializeRouteQuery } from "@pe/agent-contracts";
-import { reloadSystemAddress } from "@pe/web-kernel/shell/browser-address";
 import {
   defaultParseSearch,
   defaultStringifySearch,
@@ -9,26 +8,28 @@ import {
 import {
   requestAddress,
   captureVisit,
+  repairAddress,
+  reloadSystemAddress,
   type AddressHistory,
   type Visit,
-} from "#/shell/router-entry-history";
+} from "@pe/web-kernel/shell/browser-address";
 export {
   captureVisit,
   currentVisit,
   VisitEnded,
   type Visit,
   type AddressHistory,
-} from "#/shell/router-entry-history";
+  browserAddress,
+  followExternalAddress,
+  openSeparateWindow,
+  reloadSystemAddress,
+  replaceBrowserStartupAddress as replaceStartupAddress,
+} from "@pe/web-kernel/shell/browser-address";
 
 type AnyRouter = ReturnType<typeof useRouter>;
 
-export { browserAddress, reloadSystemAddress } from "@pe/web-kernel/shell/browser-address";
-export const openSeparateWindow = (href: string, ...features: [features?: string]) =>
-  window.open(href, "_blank", ...features);
-
 export const historyOf = (router: AnyRouter): AddressHistory => router.history;
 export function traverseAddress(router: AnyRouter, direction: "back" | "forward") {
-  captureVisit(historyOf(router));
   router.history[direction]();
 }
 
@@ -36,16 +37,16 @@ export function replaceAddress(visit: Visit, history: AddressHistory, href: stri
   requestAddress(history, visit, () => (history as AnyRouter["history"]).replace(href, state));
 }
 
-export function replaceStartupAddress(href: string | URL, history?: AddressHistory) {
-  if (history)
-    (history as AnyRouter["history"]).replace(String(href), history.location.state, {
-      ignoreBlocker: true,
-    });
-  else window.history.replaceState(window.history.state, "", href);
+export function correctAddress(
+  history: AddressHistory,
+  draft: (at: AddressHistory["location"]) => string | undefined,
+) {
+  repairAddress(history, (at) => {
+    const href = draft(at);
+    if (href !== undefined) return { href, state: at.state, ignoreBlocker: true };
+  });
 }
 
-export const followExternalAddress = (visit: Visit, href: string) =>
-  visit(() => window.location.assign(href));
 export const reloadAddress = (visit: Visit) => visit(reloadSystemAddress);
 
 export type AddressOptions = Omit<NavigateOptions, "reloadDocument">;
@@ -57,9 +58,6 @@ export function navigateAddress(visit: Visit, router: AnyRouter, options: Addres
     router.navigate({ ...options, reloadDocument: false } as never),
   );
 }
-
-export const restoreTrayAddress = (router: AnyRouter, href: string) =>
-  router.navigate({ href, replace: true, ignoreBlocker: true });
 
 /** For immediate handlers that do not perform asynchronous work before navigating. */
 export function pressAddress(router: AnyRouter, options: AddressOptions) {
@@ -90,15 +88,6 @@ export function commitAddress(
   options?: CommitOptions,
 ) {
   return requestAddress(historyOf(router), visit, () => commit(router, pathname, query, options));
-}
-
-export function commitClosedPlaceAddress(
-  router: AnyRouter,
-  pathname: string,
-  query: URLSearchParams,
-  options?: CommitOptions,
-) {
-  return commit(router, pathname, query, options);
 }
 
 function commit(

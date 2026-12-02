@@ -7,7 +7,7 @@ import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
 import { searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
-import { createMemoryEntryHistory } from "./router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { createShellKernel } from "./kernel";
 import type { Landing } from "./places-navigation";
 

@@ -110,7 +110,7 @@ import type {
 
 /** Opt-in timing marks (`?scenePerf`), including GPU completion rather than a bare RAF tick. */
 const timing = () =>
-  typeof window !== "undefined" && browserAddress().searchParams.has("scenePerf");
+  typeof document !== "undefined" && browserAddress().searchParams.has("scenePerf");
 const mark = (phase: string, detail: Record<string, unknown> = {}) => {
   if (timing()) performance.mark(`scene:${phase}`, { detail });
 };

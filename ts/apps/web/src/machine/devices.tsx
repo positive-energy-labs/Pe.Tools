@@ -27,6 +27,7 @@ import {
   captureVisit,
   historyOf,
   replaceStartupAddress,
+  correctAddress,
   type Visit,
 } from "#/route/address-transport";
 
@@ -306,11 +307,14 @@ function DevicePairing({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   useEffect(() => {
-    const { pathname, search, hash } = history?.location ?? browserAddress();
-    if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
-
-    const cleanUrl = pathname + search;
-    replaceStartupAddress(cleanUrl, history);
+    function withoutPair({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
+      if (new URLSearchParams(hash.slice(1)).has("pair")) return pathname + search;
+    }
+    if (history) correctAddress(history, withoutPair);
+    else {
+      const href = withoutPair(browserAddress());
+      if (href !== undefined) replaceStartupAddress(href);
+    }
   }, [history]);
   const pair = (visit: Visit) =>
     startTransition(async () => {

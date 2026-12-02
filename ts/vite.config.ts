@@ -68,6 +68,7 @@ const config = {
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
+      { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
@@ -81,19 +82,24 @@ const config = {
           "products/*/web/src/**",
         ],
         rules: {
-          "no-restricted-globals": ["error", "location", "history", "open"],
+          "no-restricted-globals": [
+            "error",
+            "parent",
+            "top",
+            "frames",
+            "self",
+            "opener",
+            "location",
+            "history",
+            "globalThis",
+            "open",
+          ],
+          "browser-address/window-member": "error",
           "no-restricted-properties": [
             "error",
-            ...["window", "globalThis", "self", "document"].flatMap((object) =>
-              ["location", "history"].map((property) => ({
-                object,
-                property,
-                message: "Use the web address adapter.",
-              })),
-            ),
-            ...["window", "globalThis", "self"].map((object) => ({
-              object,
-              property: "open",
+            ...["location", "defaultView"].map((property) => ({
+              object: "document",
+              property,
               message: "Use the web address adapter.",
             })),
           ],
@@ -102,14 +108,14 @@ const config = {
       {
         // The address adapter owns browser access. Tests simulate native browser events.
         files: [
-          "apps/web/src/route/address-transport.ts",
-          "apps/web/src/shell/router-entry-history.ts",
           "packages/web-kernel/src/shell/browser-address.ts",
+          "packages/web-kernel/src/test-setup.ts",
           "**/*.{test,test-support,test.fixture}.{ts,tsx}",
         ],
         rules: {
           "no-restricted-globals": "off",
           "no-restricted-properties": "off",
+          "browser-address/window-member": "off",
         },
       },
       {

@@ -1,7 +1,7 @@
 import { useSessionAddress } from "#/chat/session-address";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { openerAt, withTestHistory } from "#/shell/route-address.test-support";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import {
   fixtureDocumentKey,
   fixtureFence,

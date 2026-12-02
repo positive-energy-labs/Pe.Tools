@@ -1,12 +1,87 @@
 // @vitest-environment jsdom
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
-  backFromClosedPlace,
   createRouterEntryHistory,
+  repairClosedPlace,
   requestAddress,
-} from "./router-entry-history";
-import { captureVisit, commitAddress, commitClosedPlaceAddress } from "#/route/address-transport";
+} from "@pe/web-kernel/shell/browser-address";
+import { captureVisit, commitAddress } from "#/route/address-transport";
 import { createRootRoute, createRouter } from "@tanstack/react-router";
+
+test.each(["same entry", "earlier entry"])(
+  "native Back to the %s wins while a repair Back is queued",
+  async (destination) => {
+    window.history.replaceState({ __TSR_index: 0 }, "", "/?thread=U");
+    const history = createRouterEntryHistory();
+    history.push("/?thread=U&step=2", {}, { ignoreBlocker: true });
+    history.push("/?thread=U&place=closed", {}, { ignoreBlocker: true });
+    const router = createRouter({ routeTree: createRootRoute(), history });
+    await router.load();
+    const go = vi.spyOn(window.history, "go").mockImplementation(() => {});
+    const held = Promise.withResolvers<boolean>();
+    const entered = Promise.withResolvers<void>();
+    const unblock = history.block({
+      blockerFn: ({ action }) => {
+        if (action !== "PUSH") return false;
+        entered.resolve();
+        return held.promise;
+      },
+    });
+    try {
+      void commitAddress(captureVisit(history), router, "/", new URLSearchParams("thread=person"));
+      await entered.promise;
+      repairClosedPlace(history, "closed", "back", () => ({ href: "/?thread=U", state: {} }));
+      const same = destination === "same entry";
+      const href = same ? "/?thread=U&step=2" : "/?thread=U";
+      window.history.replaceState({ __TSR_index: same ? 1 : 0 }, "", href);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      held.resolve(false);
+      await vi.waitFor(() => expect(history.location.href).toBe(href));
+      await held.promise;
+      expect(window.location.pathname + window.location.search).toBe(href);
+      expect(go).not.toHaveBeenCalled();
+    } finally {
+      held.resolve(false);
+      unblock();
+      go.mockRestore();
+      history.destroy();
+    }
+  },
+);
+
+test("a blocked repair cannot replace the address where a pending push landed", async () => {
+  window.history.replaceState({ __TSR_index: 0 }, "", "/?thread=U&place=closed");
+  const history = createRouterEntryHistory();
+  const router = createRouter({ routeTree: createRootRoute(), history });
+  await router.load();
+  const push = Promise.withResolvers<boolean>();
+  const repair = Promise.withResolvers<boolean>();
+  const entered = Promise.withResolvers<void>();
+  const unblock = history.block({
+    blockerFn: ({ action }) => {
+      if (action === "REPLACE") return repair.promise;
+      entered.resolve();
+      return push.promise;
+    },
+  });
+  try {
+    void commitAddress(captureVisit(history), router, "/", new URLSearchParams("thread=person"));
+    await entered.promise;
+    const draft = vi.fn(() => ({ href: "/?thread=U", state: {} }));
+    repairClosedPlace(history, "closed", "replace", draft);
+    push.resolve(false);
+    await vi.waitFor(() => expect(history.location.href).toBe("/?thread=person"));
+    repair.resolve(false);
+    await repair.promise;
+    expect(window.location.search).toBe("?thread=person");
+    expect(draft).not.toHaveBeenCalled();
+  } finally {
+    push.resolve(false);
+    repair.resolve(false);
+    unblock();
+    history.destroy();
+  }
+});
 
 test("a pending Back blocker cannot publish an older address after a new navigation", async () => {
   const history = createRouterEntryHistory();
@@ -78,8 +153,8 @@ test.each([false, true])(
   },
 );
 
-test.each(["replace", "back"])(
-  "closed-Place %s preserves a person's push waiting on a blocker",
+test.each(["replace", "back"] as const)(
+  "closed-Place %s runs after an earlier push is refused",
   async (repair) => {
     window.history.replaceState({ __TSR_index: 0 }, "", "/?thread=U");
     const history = createRouterEntryHistory();
@@ -100,22 +175,20 @@ test.each(["replace", "back"])(
       const visit = captureVisit(history);
       void commitAddress(visit, router, "/", new URLSearchParams("thread=person"));
       await entered.promise;
-      if (repair === "replace") {
-        void commitClosedPlaceAddress(router, "/", new URLSearchParams("thread=U"), {
-          replace: true,
-          ignoreBlocker: true,
-        });
-      } else {
-        const popped = Promise.withResolvers<void>();
-        window.addEventListener("popstate", () => popped.resolve(), { once: true });
-        expect(backFromClosedPlace(history)).toBe(true);
-        await popped.promise;
-      }
-      expect(history.location.href).toBe("/?thread=U");
-      held.resolve(false);
-      await held.promise;
-      expect(history.location.href).toBe("/?thread=person");
-      expect(window.location.search).toBe("?thread=person");
+      const draft = vi.fn((at: { search: string }) => ({
+        href: "/?thread=" + new URLSearchParams(at.search).get("thread"),
+        state: {},
+        ignoreBlocker: true,
+      }));
+      repairClosedPlace(history, "closed", repair, draft);
+      expect(draft).not.toHaveBeenCalled();
+      expect(history.location.href).toBe("/?thread=U&place=closed");
+      held.resolve(true);
+      await vi.waitFor(() => expect(history.location.href).toBe("/?thread=U"));
+      expect(draft).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "?thread=U&place=closed" }),
+      );
+      expect(visit.current()).toBe(true);
     } finally {
       held.resolve(false);
       unblock();

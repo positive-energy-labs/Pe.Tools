@@ -7,7 +7,7 @@ import { ROOT } from "./import-census.ts";
 
 const repo = join(ROOT, "..");
 const adapters = new Set([
-  "ts/apps/web/src/shell/router-entry-history.ts",
+  "ts/packages/web-kernel/src/shell/browser-address.ts",
   "ts/apps/web/src/route/address-transport.ts",
   "ts/apps/web/src/route/address-link.tsx",
 ]);

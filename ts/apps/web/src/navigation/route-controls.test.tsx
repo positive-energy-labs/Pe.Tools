@@ -9,7 +9,7 @@ import {
   RouterProvider,
   useRouterState,
 } from "@tanstack/react-router";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { RouteBand, BandOutlet, RouteControlsProvider } from "./route-controls";
 import { ShellKernelRoot } from "#/shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";

@@ -9,6 +9,6 @@ export interface WorkbenchEndpointConfig {
  * token query params, no injected globals: the browser talks to one origin for everything.
  */
 export function resolveWorkbenchConfig(): WorkbenchEndpointConfig {
-  if (typeof window === "undefined") return { origin: "" };
+  if (typeof document === "undefined") return { origin: "" };
   return { origin: browserAddress().origin };
 }

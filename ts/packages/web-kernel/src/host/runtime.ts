@@ -62,7 +62,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   if (currentFixture() !== null) throw Error("Requests are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
-  if (typeof window !== "undefined") {
+  if (typeof document !== "undefined") {
     const search = browserAddress().searchParams;
     const point = search.get("at");
     if (point) {

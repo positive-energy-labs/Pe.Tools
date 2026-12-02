@@ -64,7 +64,7 @@ function searchOf(search: Record<string, unknown>, route?: RouteKey) {
 export function useRouteSearchSlice<S>(select: (search: Record<string, unknown> & Carry) => S): S {
   const scope = useRouteActivity();
   const router = useRouter({ warn: false });
-  const raw = typeof window === "undefined" ? "" : browserAddress().search;
+  const raw = typeof document === "undefined" ? "" : browserAddress().search;
   const fallback = useMemo(() => Object.fromEntries(new URLSearchParams(raw)), [raw]);
   const selector = useRef(select);
   selector.current = select;

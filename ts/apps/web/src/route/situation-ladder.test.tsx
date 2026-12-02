@@ -8,7 +8,7 @@ import { resourceResponse } from "../../../../packages/runtime/src/resource-stre
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { MACHINE_SEEDS, CHECKOUT_HOT } from "../machine/open-examples";
 import { createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 
 vi.mock("#/machine/use-machine", () => ({
   useMachineSlice: (select: (reading: { state: "absent" }) => unknown) =>

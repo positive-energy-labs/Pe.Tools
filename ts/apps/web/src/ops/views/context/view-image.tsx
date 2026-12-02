@@ -50,7 +50,9 @@ export function ViewImageView({ data }: OpViewProps) {
         : null;
   if (!png && typeof rec.filePath !== "string") return <UnrecognizedShape />;
   const imageUrl =
-    png && typeof window !== "undefined" && currentFixture() === null ? runtimeStreamUrl(png) : png;
+    png && typeof document !== "undefined" && currentFixture() === null
+      ? runtimeStreamUrl(png)
+      : png;
   return (
     <Section
       label={res.view.label ?? "view"}

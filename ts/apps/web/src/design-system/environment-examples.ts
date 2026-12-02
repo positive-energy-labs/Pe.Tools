@@ -8,7 +8,7 @@ export function environmentExample(name: string, slot: string): Reading<unknown>
     return seed ?? { state: "failed", message: `Unknown fixture: ${name}` };
   }
   const key =
-    typeof window !== "undefined" && browserAddress().pathname !== "/pea" ? "attach" : name;
+    typeof document !== "undefined" && browserAddress().pathname !== "/pea" ? "attach" : name;
   const seed = CHAT_SEEDS[key as keyof typeof CHAT_SEEDS];
   if (!seed) return { state: "failed", message: `Unknown fixture: ${name}` };
   const rows = CHAT_SEED_THREADS.map(({ id, ...row }) => ({

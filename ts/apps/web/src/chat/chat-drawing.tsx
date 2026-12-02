@@ -37,7 +37,7 @@ const newDraft: DraftKey = { local: "new" };
 
 function sessionStorageForTab() {
   try {
-    return typeof window === "undefined" ? undefined : window.sessionStorage;
+    return typeof document === "undefined" ? undefined : window.sessionStorage;
   } catch {
     return undefined;
   }

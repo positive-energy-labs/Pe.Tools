@@ -46,8 +46,13 @@ import { startupWatch } from "#/route/startup-watch";
 
 import appCss from "../styles.css?url";
 
-if (import.meta.env.DEV)
-  Object.assign(globalThis, { __PE_INSPECT__: inspectAtomRegistry(appAtomRegistry) });
+declare global {
+  interface Window {
+    __PE_INSPECT__?: ReturnType<typeof inspectAtomRegistry>;
+  }
+}
+if (import.meta.env.DEV && typeof document !== "undefined")
+  window.__PE_INSPECT__ = inspectAtomRegistry(appAtomRegistry);
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 

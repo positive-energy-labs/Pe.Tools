@@ -36,7 +36,7 @@ import {
 import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { ShellKernelRoot as KernelRoot } from "../shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";

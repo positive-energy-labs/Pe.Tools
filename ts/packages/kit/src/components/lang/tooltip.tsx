@@ -28,7 +28,7 @@ const Description = createContext<{
 // (a list that shrank after a pick) never pops its hint unasked. A layout-only mousemove carries
 // no movement, so it does not count.
 let still = false;
-if (typeof window !== "undefined") {
+if (typeof document !== "undefined") {
   window.addEventListener("pointerdown", () => (still = true), true);
   window.addEventListener(
     "pointermove",
