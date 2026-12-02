@@ -2104,6 +2104,15 @@ effectTest(
         );
         yield* chooseMissing();
         yield* Effect.tryPromise(() => filesystem.symlink(outside, link, "junction"));
+        // A field Pe does not own (T3's accent color) must survive the install's provider-map write.
+        yield* update({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: direct,
+            instance: { ...(yield* setup), driver: "claudeAgent", accentColor: "#123456" },
+          },
+        });
         phase = "lost";
         const pending = yield* door.act({ kind: "install", instanceId: direct });
         const pendingId = pending.providers?.find(({ id }) => id === direct)?.installation
@@ -2137,6 +2146,7 @@ effectTest(
           expect(saved.providerInstances[id]).toMatchObject({
             config: { binaryPath: join(link, "claude.exe") },
           });
+        expect(saved.providerInstances[direct]).toMatchObject({ accentColor: "#123456" });
         expect(
           JSON.parse(yield* fs.readFileString(join(machine.state, "agent-programs.json"))).claude,
         ).toEqual({ source: "discovered", path: join(link, "claude.exe") });

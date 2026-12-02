@@ -130,6 +130,8 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
         : {}),
     };
     yield* save(instanceId, {
+      // T3 owns the record; Pe patches only its own fields, so ones it does not know (accent color) survive.
+      ...saved,
       driver: driverFor[lane.engine],
       displayName: typeof saved?.displayName === "string" ? saved.displayName : entry.displayName,
       config,
