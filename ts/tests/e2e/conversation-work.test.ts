@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import { savedPlace } from "./saved-place.ts";
+import { windowKeys } from "../../packages/agent-contracts/src/route-address.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -1666,11 +1667,27 @@ async function linkJourney() {
       [transcript, text] as const,
     );
   // A link opens exactly the address it shows: the click reaches the anchor's href, byte for byte.
+  // The shell may then stamp its own window keys (a reused tab's `place`): those name the window,
+  // not the destination, so they are set aside, and every reached address is kept as evidence.
+  const followed: { text: string; shown: string; reached: string }[] = [];
+  const destination = (address: string) => {
+    const at = new URL(address, base);
+    for (const key of windowKeys) at.searchParams.delete(key);
+    return `${at.pathname}${at.search}${at.hash}`;
+  };
   const follow = async (text: string, what: string) => {
-    const shown = await hrefOf(text);
+    const shown = (await hrefOf(text))!;
     expect(shown, text).toBeTruthy();
     await p.click(new RegExp(`^${text}$`), transcript);
-    await p.until(async () => (await here()) === shown, `${what} reaches ${shown}`);
+    await p
+      .until(
+        async () => destination(await here()) === destination(shown),
+        `${what} reaches ${shown}`,
+      )
+      .catch(async (error) => {
+        throw Error(`${error.message}; the window is at ${await here()}`);
+      });
+    followed.push({ text, shown, reached: await here() });
   };
   const back = async () => {
     const history = await p.send("Page.getNavigationHistory");
@@ -1877,6 +1894,7 @@ async function linkJourney() {
       // No click above reloaded the app.
       expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
     }
+    await writeFile(join(dir, "links-followed.json"), JSON.stringify(followed, null, 2));
     expect(documents.filter((url) => new URL(url).pathname.startsWith("/C:"))).toEqual([]);
     expect(images.filter((url) => url.includes("example.invalid"))).toEqual([]);
     await p.send("Emulation.clearDeviceMetricsOverride");
