@@ -4,7 +4,8 @@ import { readCredential, type Secret } from "@pe/host-contracts/credential-read"
  * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
  * (host-build-boundary guard). No web module imports it since the web parse route was deleted.
  */
-import { note, sha256Hex } from "@pe/host-contracts/kinds";
+import type { StateRoot } from "@pe/host-contracts/kinds";
+import { recordOutwardSend } from "@pe/host-contracts/outward-sends";
 import { keyRefusalText, resolveKey } from "@pe/host-contracts/shared-keys";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -18,14 +19,13 @@ import { LLAMA_CLOUD_KEY_VAR, type LlamaSend } from "./llama-parse.ts";
  * agent process it starts.
  */
 export const noteLlamaSend =
-  (machine: Parameters<typeof note>[0]) =>
+  (machine: StateRoot) =>
   ({ jobId, fileName, pages }: LlamaSend): void =>
-    note(machine, {
-      class: "sent",
-      place: "LlamaCloud",
-      path: fileName,
-      sha256: sha256Hex(jobId),
-      reason: `Sent ${fileName} to LlamaCloud (${pages}).`,
+    recordOutwardSend(machine, {
+      id: jobId,
+      service: "LlamaCloud",
+      file: fileName,
+      pages: String(pages),
     });
 /** This runtime's machine state, for a caller that is not the host. */
 export const runtimeMachine = () => stateTree(runtimeRoot());

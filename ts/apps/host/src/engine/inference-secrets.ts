@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { Effect, FileSystem, Option, Schema } from "effect";
 import { z } from "zod";
-import { stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
+import { stateKind, updateState, type StateRoot } from "@pe/host-contracts/kinds";
 import { runHostChild } from "@pe/host-internal/host-child";
 
 const secretFile = stateKind({
@@ -20,7 +20,7 @@ class InferenceSecretFailure extends Schema.TaggedError<InferenceSecretFailure>(
 ) {}
 
 // The HMAC seed is DPAPI-protected on Windows. On other
-// platforms writeState's private file permissions protect the machine-local state.
+// platforms the state store's private file permissions protect the machine-local state.
 const transform = Effect.fn("InferenceSecrets.transform")(function* (
   operation: "protect" | "unprotect",
   text: string,
@@ -99,7 +99,8 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
   let state = yield* decode(bytes);
   if (!state) {
     state = { seed: randomBytes(32).toString("hex") };
-    const encoded = JSON.stringify(yield* transform("protect", JSON.stringify(state)));
+    const envelope = yield* transform("protect", JSON.stringify(state));
+    const encoded = JSON.stringify(envelope);
     if (bytes === undefined) {
       // Publish complete bytes with an exclusive hard link. A concurrent reader can never
       // mistake a partially written first seed for a malformed one.
@@ -122,12 +123,22 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
         if (!state) return yield* new InferenceSecretFailure({ operation: "write" });
       }
     } else {
-      yield* Effect.try({
-        try: () => writeState(file, encoded),
+      const previous = Option.getOrUndefined(decodeEnvelope(bytes));
+      const current = yield* Effect.try({
+        try: () =>
+          updateState(file, (stored) =>
+            stored === undefined || stored === previous ? envelope : stored,
+          ),
         catch: () => new InferenceSecretFailure({ operation: "write" }),
       });
-      yield* Effect.logWarning("Pea replaced the malformed saved inference secret.");
-      bytes = encoded;
+      if (current === envelope) {
+        yield* Effect.logWarning("Pea replaced the malformed saved inference secret.");
+        bytes = encoded;
+      } else {
+        bytes = yield* readBytes;
+        state = yield* decode(bytes);
+        if (!state) return yield* new InferenceSecretFailure({ operation: "write" });
+      }
     }
   }
 

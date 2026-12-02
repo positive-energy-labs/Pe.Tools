@@ -4,10 +4,9 @@ import {
   type Secret,
 } from "@pe/host-contracts/credential-read";
 import { LaneId } from "@pe/agent-contracts/pea-session";
-import { notices } from "@pe/host-contracts/kinds";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -24,7 +23,6 @@ import { threadExportSchema } from "@pe/agent-contracts";
 import { bindControl, callerOf, exchangeT3Context, originOf } from "../src/control.ts";
 import {
   attachRunBinding,
-  noteClaudeMissedConnection,
   type RunBindingEvent,
   type RunBindingFeed,
 } from "../src/engine/run-binding.ts";
@@ -69,27 +67,21 @@ const fakeFeed = (...snapshot: RunBindingEvent[]) => {
   };
 };
 
-effectTest("Claude startup notices validate thread ids before logging or persisting", () => {
+effectTest("Claude startup notices validate thread ids before logging", () => {
   const logs = captureLogs();
   return Effect.gen(function* () {
     const fake = "sk-fake-startup-thread-marker";
     const thread = "5f5a40b0-98ea-4f8a-a915-7c041f00c467";
-    const machine = stateFixture(mkdtempSync(join(tmpdir(), "pe-notice-probe-"))).machine;
     const source = fakeFeed(
       { kind: "claude-session", thread: fake },
       { kind: "claude-session", thread },
     );
     yield* attachRunBinding(source.feed, secret);
     yield* TestClock.adjust("15 seconds");
-    noteClaudeMissedConnection(machine, fake);
-    noteClaudeMissedConnection(machine, thread);
     const warning = JSON.stringify(logs.lines);
-    const saved = notices(machine);
     expect(warning.includes(fake)).toBe(false);
-    expect(JSON.stringify(saved).includes(fake)).toBe(false);
     expect(warning).toContain("claude-startup-timeout");
     expect(warning).toContain(thread);
-    expect(saved.map(({ path }) => basename(path)).sort()).toEqual([thread, "unknown"].sort());
   }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(logs.layer));
 });
 

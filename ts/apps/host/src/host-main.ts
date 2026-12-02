@@ -1,7 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { hostProgram, recordingInputSelection } from "./host-program.ts";
@@ -14,6 +14,7 @@ import {
   diagnosticStdioCapture,
   redactDiagnosticLines,
 } from "@pe/agent-contracts/diagnostic-redaction";
+import { appendConsoleLog } from "./console-log.ts";
 
 // The installer stub and the login Run key start the installed host with no stdio anyone reads, so
 // a host that dies before bind (a refused claim, a thrown binding) leaves nothing behind. Tee every
@@ -26,7 +27,7 @@ if (hostOwnership.lane === "installed") {
     console.error("Host log directory is unavailable", error);
   }
   const file = join(dir, productPathNames.hostLogFileName);
-  const appendLog = (line: string) => appendFileSync(file, `${new Date().toISOString()} ${line}`);
+  const appendLog = (line: string) => appendConsoleLog(file, `${new Date().toISOString()} ${line}`);
   // The send recorder uses the same file and gets the write result before dispatch.
   setSendAuditSink((line) => appendLog(`${line}\n`));
   for (const stream of [process.stdout, process.stderr] as const) {

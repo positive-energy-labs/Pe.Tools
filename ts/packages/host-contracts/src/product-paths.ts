@@ -11,14 +11,16 @@
 import { execFile, execFileSync } from "node:child_process";
 import { lstat, stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
-import { lstatSync, readFileSync, statSync, realpathSync } from "node:fs";
+import { lstatSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
+import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
 export {
   homesConfigSchema,
+  homesPatchSchema,
   homesStatusSchema,
   type HomesConfig,
   type HomesStatus,
@@ -52,55 +54,61 @@ export function insideTestRoot(path: string): string {
   return path;
 }
 
-let homesConfigFile: string | undefined;
+export const homesConfigKind = stateKind({
+  schema: homesConfigSchema,
+  place: () => "Content homes",
+  segments: () => [productPathNames.homesConfigFileName],
+  empty: () => ({}),
+});
+let homesConfigFile: StoredFile<HomesConfig, "state"> | undefined;
+let homesCache: ReturnType<typeof makeHomesCache> | undefined;
+const makeHomesCache = (file: StoredFile<HomesConfig, "state">) =>
+  createStateCache(file, (value) => value);
 
 /**
  * Name this process's `state\homes.json`. `productRoot` calls it once it knows the state root, so
  * every process that knows its owner reads the same file; before that, no file is read.
  */
-export function useHomesConfig(path: string | undefined): void {
-  homesConfigFile = path;
+export function useHomesConfig(file: typeof homesConfigFile): typeof homesConfigFile {
+  if (file) insideTestRoot(file.path);
+  const previous = homesConfigFile;
+  homesConfigFile = file;
+  if (previous !== file) homesCache = file && makeHomesCache(file);
+  return previous;
 }
-export const homesConfigPath = (): string | undefined => homesConfigFile;
+export const homesConfigPath = (): string | undefined => homesConfigFile?.path;
 
 /**
- * The file's values, read on every call (a write from Settings applies at the next read). Absent is
- * `{}`. A file that does not parse is not used, and `error` says why; Settings shows it and its write
- * replaces it.
+ * The file's current values, read on every call so a write from Settings applies at the next read.
  */
-export function readHomesConfig(): { config: HomesConfig; error: string | null } {
-  if (!homesConfigFile) return { config: {}, error: null };
-  let text: string;
-  try {
-    text = readFileSync(insideTestRoot(homesConfigFile), "utf8");
-  } catch (error) {
-    return missingHomePath(error)
-      ? { config: {}, error: null }
-      : { config: {}, error: String(error) };
-  }
-  try {
-    const parsed = homesConfigSchema.safeParse(JSON.parse(text.replace(/^\uFEFF/, "")));
-    return parsed.success
-      ? { config: parsed.data, error: null }
-      : {
-          config: {},
-          error: `${homesConfigFile} is not {"firm"?: path, "user"?: path}: ${parsed.error.message}`,
-        };
-  } catch (error) {
-    return { config: {}, error: `${homesConfigFile} is not JSON: ${String(error)}` };
-  }
+export function readHomesConfig(): HomesConfig {
+  return homesCache ? (stateValue(homesCache.read()) ?? {}) : {};
+}
+
+export async function refreshHomesConfig(): Promise<HomesConfig> {
+  return homesCache ? (stateValue(await homesCache.readAsync()) ?? {}) : {};
 }
 
 /** The path a dev run or a person named for a tier, and how: the override, then homes.json. Null: use the default. */
 export function toldHome(
   tier: "user" | "firm",
 ): { path: string; found: "override" | "config" } | null {
+  return toldHomeFrom(tier, readHomesConfig);
+}
+
+export const knownToldHome = (tier: "user" | "firm") =>
+  toldHomeFrom(tier, () => {
+    const result = homesCache?.read();
+    return result?.kind === "ok" ? result.value : {};
+  });
+
+function toldHomeFrom(tier: "user" | "firm", config: () => HomesConfig) {
   const variable =
     tier === "user" ? productPathNames.productHomeVariable : productPathNames.sharedRootVariable;
   const env = process.env[variable]?.trim();
-  if (env) return { path: resolve(env), found: "override" };
-  const chosen = readHomesConfig().config[tier];
-  return chosen ? { path: resolve(chosen), found: "config" } : null;
+  if (env) return { path: resolve(env), found: "override" as const };
+  const chosen = config()[tier];
+  return chosen ? { path: resolve(chosen), found: "config" as const } : null;
 }
 
 /** The user home: always present. The Documents lookup is cached per process. */
@@ -110,7 +118,7 @@ export function userRoot(): string {
 
 /** Cache-only user identity for a degraded async resolver; never guesses a Documents folder. */
 export function knownUserRoot(): string | undefined {
-  const root = toldHome("user")?.path ?? (cached && join(cached, productIdentity.productName));
+  const root = knownToldHome("user")?.path ?? (cached && join(cached, productIdentity.productName));
   if (root && process.env[testHomeRootVariable]) {
     const away = relative(resolve(tmpdir()), root);
     if (away.startsWith("..") || isAbsolute(away))
@@ -473,7 +481,12 @@ export async function resolveHomes(
     }
     return path;
   };
-  const override = toldHome("user")?.path;
+  const config =
+    process.env[productPathNames.productHomeVariable]?.trim() &&
+    process.env[productPathNames.sharedRootVariable]?.trim()
+      ? {}
+      : await refreshHomesConfig();
+  const override = toldHomeFrom("user", () => config)?.path;
   if (!override && !cached) {
     cached =
       process.platform === "win32"
@@ -495,7 +508,7 @@ export async function resolveHomes(
   if (!userPath) throw Error("Documents known folder unreadable");
   const user = await check(userPath);
   options.onUser?.(user);
-  const root = toldHome("firm")?.path ?? defaultFirmHome;
+  const root = toldHomeFrom("firm", () => config)?.path ?? defaultFirmHome;
   const present =
     process.env[testHomeRootVariable] && root === defaultFirmHome
       ? false

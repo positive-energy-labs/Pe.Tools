@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
-import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
+import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { BlockList, connect, isIP, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
@@ -82,10 +82,8 @@ export async function openBrowserProxy(
   let lastRefusal: string | undefined;
   let authenticated = false;
   let closing = false;
-  const admits = (incoming: IncomingMessage) => {
-    const auth = Buffer.from(
-      reveal(readCredential(() => incoming.headers["proxy-authorization"] ?? "")),
-    );
+  const admits = (provided: Secret) => {
+    const auth = Buffer.from(reveal(provided));
     return auth.length === credential.length && timingSafeEqual(auth, credential);
   };
   const connectDestination = async (url: URL, alive: () => boolean) => {
@@ -173,7 +171,7 @@ export async function openBrowserProxy(
     socket.on("error", () => socket.destroy());
   };
   const server = createServer(async (incoming, reply) => {
-    if (!admits(incoming)) {
+    if (!admits(readCredential(() => incoming.headers["proxy-authorization"] ?? ""))) {
       reply.writeHead(407, { "proxy-authenticate": challenge, connection: "close" }).end();
       return;
     }
@@ -222,7 +220,7 @@ export async function openBrowserProxy(
   server.on("connection", capture);
   server.on("upgrade", (_incoming, socket) => socket.destroy());
   server.on("connect", async (incoming, client, head) => {
-    if (!admits(incoming)) {
+    if (!admits(readCredential(() => incoming.headers["proxy-authorization"] ?? ""))) {
       client.end(
         `HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: ${challenge}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
       );

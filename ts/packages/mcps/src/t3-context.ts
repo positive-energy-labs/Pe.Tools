@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { Option, Schema } from "effect";
 import {
   T3_CONTEXT_PATH,
@@ -8,7 +9,8 @@ import type { T3ContextRequest } from "./server.ts";
 
 export const T3_THREAD_VARIABLE = "T3CODE_THREAD_ID";
 
-export const t3ExchangeCredential = () => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim();
+export const t3ExchangeCredential = () =>
+  readCredential(() => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim());
 
 const exchanged = Schema.Struct({ context: Schema.NonEmptyString });
 const refusal = Schema.Struct({
@@ -22,16 +24,19 @@ export class T3ExchangeError extends Schema.TaggedError<T3ExchangeError>()("T3Ex
 export async function exchangeT3Context(
   base: string,
   evidence: T3ContextRequest,
-  credential: string,
+  credential: Secret,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<Secret> {
   let response: Response;
   let body: unknown;
   try {
     response = await fetch(new URL(T3_CONTEXT_PATH, base), {
       method: "POST",
       redirect: "error",
-      headers: { "content-type": "application/json", [T3_CONTEXT_SECRET_HEADER]: credential },
+      headers: {
+        "content-type": "application/json",
+        [T3_CONTEXT_SECRET_HEADER]: reveal(credential),
+      },
       body: JSON.stringify(evidence),
       signal,
     });
@@ -49,5 +54,5 @@ export async function exchangeT3Context(
   const result = Schema.decodeUnknownOption(exchanged)(body);
   if (Option.isNone(result))
     throw new T3ExchangeError({ message: "The host returned an invalid T3 context." });
-  return result.value.context;
+  return readCredential(() => result.value.context);
 }

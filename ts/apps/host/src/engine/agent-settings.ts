@@ -1,4 +1,4 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { isCredentialName } from "@pe/agent-contracts/diagnostic-redaction";
 import {
   agentSettingsSpecSchema,

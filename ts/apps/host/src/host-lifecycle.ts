@@ -1,4 +1,4 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

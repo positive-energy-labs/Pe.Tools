@@ -1,5 +1,10 @@
-import { Effect, FileSystem, References } from "effect";
-import { readApsCredentials } from "../src/aps-auth.ts";
+import { Effect, References } from "effect";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFileSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { credentialsKind, readApsCredentials } from "../src/aps-auth.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import {
   diagnosticLineWriter,
@@ -21,46 +26,53 @@ import { captureLogs, effectTest } from "./effect-test.ts";
 
 test.each([false, true])(
   "oversized key marker still masks the body on both streams and in the file (split %s)",
-  (split) => {
+  async (split) => {
     const chunks = [
       "a ".repeat(4200) + "-----BEGIN PRIVATE KEY-----\n",
       "fixture-late-pem-body\n",
       "-----END PRIVATE KEY-----\n",
       "done\n",
     ];
-    const file: string[] = [];
-    const stdout = diagnosticStdioCapture((line) => file.push(line));
-    const stderr = diagnosticStdioCapture((line) => file.push(line));
-    const input = split
-      ? chunks.flatMap((chunk) => [chunk.slice(0, 8408), chunk.slice(8408)])
-      : [chunks.join("")];
-    for (const stream of [stdout, stderr]) {
-      const result = input.map(stream.push).join("");
-      expect(result).not.toContain("fixture-late-pem-body");
-      expect(result).toContain("[redacted]\ndone\n");
+    const dir = await mkdtemp(join(tmpdir(), "pe-late-pem-"));
+    try {
+      const path = join(dir, "host.log");
+      const append = (line: string) => appendFileSync(path, line);
+      const stdout = diagnosticStdioCapture(append);
+      const stderr = diagnosticStdioCapture(append);
+      const input = split
+        ? chunks.flatMap((chunk) => [chunk.slice(0, 8408), chunk.slice(8408)])
+        : [chunks.join("")];
+      for (const stream of [stdout, stderr]) {
+        const result = input.map(stream.push).join("");
+        expect(result).not.toContain("fixture-late-pem-body");
+        expect(result).toContain("[redacted]\ndone\n");
+      }
+      expect(readFileSync(path, "utf8")).not.toContain("fixture-late-pem-body");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
-    expect(file.join("")).not.toContain("fixture-late-pem-body");
   },
 );
 
-effectTest("reading fake APS credentials enrolls the client secret in log redaction", () =>
-  Effect.gen(function* () {
-    yield* readApsCredentials("aps.auth.token", true);
-    expect(redactDiagnosticLines("APS error fake-aps-fixture-0000")).toBe("APS error [redacted]");
-  }).pipe(
-    Effect.provide(
-      FileSystem.layerNoop({
-        readFileString: () =>
-          Effect.succeed(
-            JSON.stringify({
-              ApsWebClientId1: "fixture-client",
-              ApsWebClientSecret1: "fake-aps-fixture-0000",
-            }),
-          ),
+test("reading fake APS credentials enrolls the client secret in log redaction", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-aps-diagnostic-"));
+  try {
+    const machine = stateFixture(dir);
+    const file = credentialsKind.in(machine);
+    await mkdir(dirname(file.path), { recursive: true });
+    await writeFile(
+      file.path,
+      JSON.stringify({
+        ApsWebClientId1: "fixture-client",
+        ApsWebClientSecret1: "fake-aps-fixture-0000",
       }),
-    ),
-  ),
-);
+    );
+    await Effect.runPromise(readApsCredentials("aps.auth.token", true, machine));
+    expect(redactDiagnosticLines("APS error fake-aps-fixture-0000")).toBe("APS error [redacted]");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test.each([false, true])(
   "private key blocks are masked in fatal, captured and forwarded lines (split %s)",

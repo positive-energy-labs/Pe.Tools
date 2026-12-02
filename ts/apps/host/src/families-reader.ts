@@ -4,7 +4,7 @@ import { Clock, Context, Effect, Layer, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { z } from "zod";
-import { read as readStoredFile, writeState, stateKind } from "@pe/host-contracts/kinds";
+import { read as readStoredFile, updateState, stateKind } from "@pe/host-contracts/kinds";
 import { join } from "node:path";
 import { freemem } from "node:os";
 import { productScratchPath } from "@pe/host-contracts/service-identity";
@@ -192,7 +192,7 @@ async function readFamiliesProgressively(
     segments: () => ["families", "read-costs.json"],
   }).in(captures.storage);
   let costs: Costs = { startupMs: 180_000, families: {} };
-  // Derived (ADR 0039): a damaged timing file is discarded with a notice and the estimate starts cold.
+  // A missing or rejected timing file starts the estimate cold.
   const stored = readStoredFile(costsFile);
   if (stored.kind === "ok") costs = stored.value;
   const samples: Sample[] = [];
@@ -422,7 +422,7 @@ async function readFamiliesProgressively(
         console.error("families-reader: asynchronous operation failed", error);
       });
     try {
-      writeState(costsFile, JSON.stringify(costs));
+      updateState(costsFile, () => costs);
     } catch {
       // Costs only order the next read; a failed write loses nothing.
     }

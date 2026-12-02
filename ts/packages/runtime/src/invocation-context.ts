@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { request as httpRequest } from "node:http";
 import { Readable } from "node:stream";
@@ -12,7 +13,7 @@ import { createHash } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { z } from "zod";
 import { actionAdmissionSchema } from "@pe/agent-contracts";
-import { read as readFile, keptStateKind, writeState } from "@pe/host-contracts/kinds";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import type { InvocationContext } from "./invocation-context.browser.ts";
 export type {
@@ -33,19 +34,22 @@ const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();
 export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
   const headers = new Headers(value.headers);
-  const token = process.env[HOST_CONTEXT_VARIABLE]?.trim();
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, token);
+  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim());
+  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
   // Capture transport identity before async tool/process entry; retain live caller capabilities.
   return context.run({ ...value, headers: Object.freeze(Object.fromEntries(headers)) }, run);
 };
 
 function capturedContextHash() {
   const held = invocationContext();
-  const identity =
-    (held
+  const identity = readCredential(() =>
+    held
       ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
-      : process.env[HOST_CONTEXT_VARIABLE]?.trim()) || "human";
-  return createHash("sha256").update(identity).digest("hex");
+      : process.env[HOST_CONTEXT_VARIABLE]?.trim(),
+  );
+  return createHash("sha256")
+    .update(identity ? reveal(identity) : "human")
+    .digest("hex");
 }
 function outboxFile(slot: string) {
   // The caller's slot already includes the host base. A new root must find old pending intent.
@@ -58,25 +62,17 @@ const outboxSchema = z.looseObject({
   sentAt: z.string().optional(),
   contextHash: z.string().optional(),
 });
-const outboxKind = keptStateKind({
+const outboxKind = stateKind({
   schema: outboxSchema,
   place: (_service: string, _hash: string) => "Pending action",
   segments: (service: string, hash: string) => [service, "invocation-outbox", `${hash}.json`],
 });
-/**
- * Pending intent holds a caller's causal authority, so it is `keep` (ADR 0039): an outbox that does
- * not decode stays, posts one notice that names it, and closes its slot to every read, clear and
- * write until a person removes the file. The context mismatch below keeps its bytes the same way.
- */
+/** An outbox entry can be resumed only by the context that wrote it. */
 export function readOutbox(slot: string): InvocationRecord | undefined {
   const file = outboxFile(slot);
-  const path = file.path;
   const read = readFile(file);
+  if (read.kind === "unavailable") throw read.error;
   if (read.kind === "missing") return undefined;
-  if (read.kind !== "ok")
-    throw Error(
-      `A pending action can't be read, so the file is kept and its slot stays closed until it is removed: ${path}: ${read.reason}`,
-    );
   const { contextHash, ...record } = read.value;
   if (record.admission && contextHash !== capturedContextHash())
     throw Error(
@@ -97,9 +93,8 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
     }
     return;
   }
-  writeState(
-    file,
-    JSON.stringify(value.admission ? { ...value, contextHash: capturedContextHash() } : value),
+  updateState(file, () =>
+    value.admission ? { ...value, contextHash: capturedContextHash() } : value,
   );
 }
 
@@ -177,6 +172,6 @@ export const carriesCallerContext = (): boolean =>
 /** This process's caller context (a harness child's, or the owner's terminal's) rides every host call. */
 function carryContext(headers: Headers) {
   if (invocationContext()) return;
-  const token = process.env[HOST_CONTEXT_VARIABLE]?.trim();
-  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, token);
+  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim());
+  if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
 }

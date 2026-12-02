@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schema, Semaphore, Stream } from "effect";
 import { z } from "zod";
 import { minimumInferenceKeyLength, resolveKey } from "@pe/host-contracts/shared-keys";
-import { read, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { read, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { gatewayOverrideKind, normalizeGateway, readGatewaySettings } from "./gateway-settings.ts";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
@@ -23,7 +23,7 @@ import {
   type LaneRoute,
   type PersonalRevision,
 } from "./lanes.ts";
-import { attachRunBinding, noteClaudeMissedConnection } from "./run-binding.ts";
+import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
@@ -68,7 +68,7 @@ const inferencePolicy = (machine: ReturnType<typeof hostState>) => ({
     const gateway = value === "direct" || value === "" ? value : normalizeGateway(value);
     if (gateway === undefined) return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     yield* Effect.try({
-      try: () => writeState(gatewayOverrideKind.in(machine), JSON.stringify({ gateway })),
+      try: () => updateState(gatewayOverrideKind.in(machine), () => ({ gateway })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
   }),
@@ -89,6 +89,7 @@ const personalLanesKind = stateKind({
   }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],
+  onInvalid: "keep",
 });
 
 const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
@@ -207,14 +208,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const direct = (engine: Lane["engine"]) =>
     laneRoute(engine, { gateway: "", credential: "subscription" });
   const defaultLane = defaultLaneKind.in(machine);
-  const savedDefault = yield* Effect.sync(() => read(defaultLane));
   const personalLanes = personalLanesKind.in(machine);
-  const savedPersonal = yield* Effect.sync(() => read(personalLanes));
-  if (savedPersonal.kind !== "ok" && savedPersonal.kind !== "missing")
-    return yield* new InferencePolicyFailure({
-      operation: "read",
-    });
-  let personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
   const openSecret = openKeyFingerprint(machine).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.timeout("10 seconds"),
@@ -333,12 +327,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         Effect.orElseSucceed(() => unknownEvidence),
         Effect.catchDefect(() => Effect.succeed(unknownEvidence)),
       ),
-    ...(savedDefault.kind === "ok" ? { defaultChoice: savedDefault.value } : {}),
+    readDefault: () => read(defaultLane),
     saveDefault: (choice) =>
       Effect.try({
-        try: () => writeState(defaultLane, JSON.stringify(choice)),
+        try: () => updateState(defaultLane, () => choice),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
-      }),
+      }).pipe(Effect.asVoid),
     workspaceRoot: machine.agent,
     closeBrowser: browser && ((thread) => Effect.tryPromise(() => browser.closeThread(thread))),
     env: {
@@ -346,9 +340,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       [T3_CONTEXT_SECRET_VARIABLE]: reveal(exchangeSecret),
     },
     bindRuns: (feed) =>
-      attachRunBinding(feed, exchangeSecret, (thread) =>
-        Effect.sync(() => noteClaudeMissedConnection(machine, thread)),
-      ).pipe(
+      attachRunBinding(feed, exchangeSecret).pipe(
         Effect.provideService(RunRegistry, runs),
         Effect.map(({ closePeRunAuthority }) => ({
           closePeRunAuthority: (ref) => Effect.sync(() => closePeRunAuthority(ref)),
@@ -388,7 +380,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const identity = identityKind.in(machine, instanceId);
     if (!(yield* fs.exists(identity.path)))
       yield* Effect.try({
-        try: () => writeState(identity, JSON.stringify(lane)),
+        try: () => updateState(identity, (current) => current ?? lane),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       });
     const isCodex = lane.engine === "codex";
@@ -439,14 +431,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const seed = fingerprint;
     if (lane.pays === "personal-key" && key && seed)
       yield* Effect.try(() =>
-        writeState(
-          fingerprintKind.in(machine, lane.engine),
-          JSON.stringify({
-            setupId: instanceId,
-            seedId: seed.seedId,
-            digest: seed.digest(key),
-          }),
-        ),
+        updateState(fingerprintKind.in(machine, lane.engine), () => ({
+          setupId: instanceId,
+          seedId: seed.seedId,
+          digest: seed.digest(key),
+        })),
       ).pipe(Effect.ignore);
     if (!saved)
       yield* (
@@ -510,13 +499,19 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
     if (!fingerprint || !(yield* fingerprint.isCurrent)) fingerprint = yield* openSecret;
     const seed = fingerprint;
+    const savedPersonal = read(personalLanes);
+    // Never retire a setup while the file that identifies its current key is unavailable.
+    if (savedPersonal.kind === "unavailable") return;
+    const personal = savedPersonal.kind === "ok" ? savedPersonal.value : {};
+    const gateway = yield* Effect.result(policy.gateway());
+    if (gateway._tag === "Failure") return;
+    const { override, firm } = gateway.success;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
     for (const [id, instance] of Object.entries(providerInstances)) {
       if (!managedInstance(id)) continue;
       for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? [])
         readCredential(() => (isCredentialName(row.name) ? row.value : undefined));
     }
-    const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
     for (const address of lastCatalog.keys()) {
@@ -757,15 +752,15 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const replacement = revision
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
       : undefined;
+    if (read(personalLanes).kind === "unavailable")
+      return yield* new InferencePolicyFailure({ operation: "read" });
     if (replacement && value) {
       yield* configure(replacement, undefined, value);
     }
-    const next = { ...personal, [kind]: revision };
     yield* Effect.try({
-      try: () => writeState(personalLanes, JSON.stringify(next)),
+      try: () => updateState(personalLanes, (current) => ({ ...current, [kind]: revision })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
-    personal = next;
     yield* reconcileLanes(replacement?.instanceId);
   });
 

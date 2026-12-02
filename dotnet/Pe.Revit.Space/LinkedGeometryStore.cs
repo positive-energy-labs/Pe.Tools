@@ -523,7 +523,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             this.Close();
             return;
         }
-        StoredFile.Note(this.PackPath, StoredPolicy.Discard, "Geometry cache", exception, stream);
+        StoredFile.Note(this.PackPath, StoredPolicy.Discard, "Geometry cache", exception);
         try {
             stream.SetLength(0);
             this.WriteHeader();

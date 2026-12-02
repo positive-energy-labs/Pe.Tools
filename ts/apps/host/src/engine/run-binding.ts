@@ -11,20 +11,7 @@ import {
   T3ContextRefused,
 } from "../control.ts";
 import { RunRegistry } from "../run-registry.ts";
-import { note, sha256Hex, type StateRoot } from "@pe/host-contracts/kinds";
 import { engineDiagnostics } from "./diagnostic.ts";
-
-export const noteClaudeMissedConnection = (machine: StateRoot, thread: string) => {
-  const { reason, sessionId } = engineDiagnostics.claudeStartupNotice(thread);
-  const path = sessionId ?? "unknown";
-  note(machine, {
-    class: "keep",
-    place: "Pea Claude",
-    path,
-    sha256: sha256Hex(`${path}:${reason}`),
-    reason,
-  });
-};
 
 type CodexTurn = { readonly thread: string; readonly turn: string };
 export type RunBindingEvent =

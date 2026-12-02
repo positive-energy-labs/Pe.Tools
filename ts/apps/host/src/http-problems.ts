@@ -21,7 +21,11 @@ const response = (failure: DoorFailure) =>
           ...(failure._tag === "ReadRetiring" || failure._tag === "ReadBusy"
             ? { "retry-after": "1" }
             : {}),
-          ...(failure._tag === "Refused" ? { "x-pe-refusal": failure.refusal.code } : {}),
+          ...(failure._tag === "Refused"
+            ? { "x-pe-refusal": failure.refusal.code }
+            : [403, 404, 410].includes(failure.status)
+              ? { "x-pe-refusal": failure.problem }
+              : {}),
         },
       },
     ),

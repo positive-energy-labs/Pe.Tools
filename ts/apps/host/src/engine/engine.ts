@@ -84,6 +84,7 @@ export interface EngineOptions {
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly defaultChoice?: LaneChoice;
+  readonly readDefault?: () => import("@pe/host-contracts/kinds").StateRead<LaneChoice>;
   readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
   readonly lanes: AppliedLanes;
   readonly retiredLanes?: readonly LaneIdentity[];
@@ -915,13 +916,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     });
     // A withdrawn model may pick another model on its own setup. A withdrawn setup
     // must never silently pick another payer or route.
-    const savedChoice = defaultChoice;
-    const first = savedChoice
-      ? lanes.find(({ id }) => id === savedChoice.lane)
+    const stored = options.readDefault?.();
+    if (stored?.kind === "unavailable") return { lanes };
+    const configured = stored?.kind === "ok" ? stored.value : defaultChoice;
+    const first = configured
+      ? lanes.find(({ id }) => id === configured.lane)
       : (lanes.find(({ state, via }) => state.is === "ready" && via.kind === "gateway") ??
         lanes.find(({ state }) => state.is === "ready"));
     const choice =
-      (savedChoice && resolveLaneChoice(lanes, savedChoice)?.choice) ??
+      (configured && resolveLaneChoice(lanes, configured)?.choice) ??
       (first?.state.is === "ready"
         ? { lane: first.id, model: first.state.models[0].model }
         : undefined);

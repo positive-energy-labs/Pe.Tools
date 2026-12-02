@@ -1,4 +1,4 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
@@ -486,7 +486,8 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           ).pipe(Effect.result);
           if (exchange._tag === "Failure") {
             const { code, detail } = exchange.failure;
-            if (code === "t3.disabled") return HttpServerResponse.empty({ status: 404 });
+            if (code === "t3.disabled")
+              return HttpServerResponse.empty({ status: 404, headers: { [REFUSAL_HEADER]: code } });
             countRefusal(options.telemetry, code);
             return HttpServerResponse.jsonUnsafe(
               { refusal: { code, detail } },

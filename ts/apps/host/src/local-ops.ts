@@ -27,6 +27,7 @@ import { hostCapabilities, hostOwnership } from "./host-ownership.ts";
 import { contentHomesFound } from "./content-roots.ts";
 import { processCustody } from "./machine.ts";
 import { unrecordedSendCount } from "./engine/diagnostic.ts";
+import { consoleLogSegments } from "./console-log.ts";
 
 /** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
 function hostVersion(): string {
@@ -247,8 +248,13 @@ const readLogFile = Effect.fnUntraced(function* (
   filePath: string,
   tailLineCount: number,
 ) {
-  const text = yield* readFileStringOrEmpty(filePath, "logs.tail");
-  const lines = text ? splitLogLines(text) : [];
+  const paths = label === "host" ? consoleLogSegments(filePath) : [filePath];
+  let lines: string[] = [];
+  for (const path of paths) {
+    const text = yield* readFileStringOrEmpty(path, "logs.tail");
+    if (text) lines = [...splitLogLines(text), ...lines];
+    if (lines.length >= tailLineCount) break;
+  }
   return {
     label,
     filePath,

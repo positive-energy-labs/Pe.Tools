@@ -252,16 +252,12 @@ public sealed class OwnerBlobTests {
 
     private static readonly JObject NewData = new() { ["a"] = 1 };
 
-    [TestCase("")]
-    [TestCase("backup")]
-    [TestCase("notice")]
-    public void Recovery_is_required_before_replacement_and_retries_are_idempotent(string blockedStep) {
+    [Test]
+    public void Recovery_is_required_before_replacement_and_retries_are_idempotent() {
         var state = Directory.CreateTempSubdirectory("pe-model-recovery-").FullName;
         try {
-            var notices = Path.Combine(state, ProductPathNames.StoredNoticesFileName);
             var recovery = Path.Combine(state, "model-recovery");
-            if (blockedStep == "backup") File.WriteAllText(recovery, "occupied");
-            if (blockedStep == "notice") Directory.CreateDirectory(notices);
+            File.WriteAllText(recovery, "occupied");
             var raw = Stored("{\"message\":\"donn\u00e9e\"}", version: 2);
             var modelText = raw;
             var bytes = Encoding.UTF8.GetBytes(raw);
@@ -270,7 +266,6 @@ public sealed class OwnerBlobTests {
             var backup = Path.Combine(recovery, "owner-test-owner", hash + ".txt");
             Assert.That(decoded.Replacement, Is.EqualTo(new OwnerBlobReplacement(Owner.Owner, decoded.Status, decoded.Error!, hash)));
             Assert.That(File.Exists(backup), Is.False, "preview leaves the backup untouched");
-            Assert.That(File.Exists(notices), Is.False, "preview posts no notice");
 
             void Apply() => modelText = OwnerBlob.Replace(OwnerBlob.Decode(Owner, modelText), NewData,
                 (replacement, kept) => {
@@ -280,26 +275,15 @@ public sealed class OwnerBlobTests {
 
             Assert.That(() => OwnerBlob.Replace(decoded, NewData, (_, _) => Assert.Fail("must not recover")),
                 Throws.InvalidOperationException.With.Message.Contains("Preview before replacing"));
-            if (blockedStep.Length != 0) {
-                Assert.That(Apply, Throws.Exception);
-                Assert.That(Encoding.UTF8.GetBytes(modelText), Is.EqualTo(bytes));
-                Assert.That(File.Exists(backup), Is.EqualTo(blockedStep == "notice"), "backup precedes the notice");
-                if (blockedStep == "backup") File.Delete(recovery);
-                else Directory.Delete(notices);
-            }
+            Assert.That(Apply, Throws.Exception);
+            Assert.That(Encoding.UTF8.GetBytes(modelText), Is.EqualTo(bytes));
+            File.Delete(recovery);
 
             Apply();
             Assert.That(JToken.DeepEquals(OwnerBlob.Decode(Owner, modelText).Data, NewData), Is.True);
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(bytes));
-            var notice = JObject.Parse(File.ReadLines(notices).Single());
-            Assert.That((string?)notice["class"], Is.EqualTo("keep"));
-            Assert.That((string?)notice["path"], Is.EqualTo(backup));
-            Assert.That((string?)notice["sha256"], Is.EqualTo(hash));
-            Assert.That((string?)notice["place"], Does.Contain("Fixture model").And.Contain(Owner.Owner));
-
-            modelText = raw; // The model transaction may have rolled back after backup and notice.
+            modelText = raw; // The model transaction may have rolled back after backup.
             Apply();
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             Assert.That(Directory.GetFiles(recovery, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { backup }));
             Assert.That(JToken.DeepEquals(OwnerBlob.Decode(Owner, modelText).Data, NewData), Is.True);
         } finally {
@@ -308,7 +292,7 @@ public sealed class OwnerBlobTests {
     }
 
     [Test]
-    public void A_lone_surrogate_has_an_exact_recovery_file_and_two_documents_have_two_notices() {
+    public void A_lone_surrogate_has_an_exact_recovery_file() {
         var root = Directory.CreateTempSubdirectory("pe-model-surrogate-").FullName;
         try {
             var read = OwnerBlob.Decode(Owner, new string('\ud800', 1));
@@ -320,9 +304,6 @@ public sealed class OwnerBlobTests {
                 }, seal), Is.Not.Null);
             var backup = Directory.GetFiles(root, "*.utf16le", SearchOption.AllDirectories).Single();
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(new byte[] { 0xff, 0xfe, 0, 0xd8 }));
-            var rows = File.ReadLines(Path.Combine(root, ProductPathNames.StoredNoticesFileName)).Select(JObject.Parse).ToList();
-            Assert.That(rows.Select(row => (string?)row["place"]), Is.EquivalentTo(new[] { "project:a / test-owner", "project:b / test-owner" }));
-            Assert.That(rows.Select(row => (string?)row["sha256"]), Is.All.EqualTo(seal.RawUtf8Sha256));
         } finally {
             Directory.Delete(root, recursive: true);
         }

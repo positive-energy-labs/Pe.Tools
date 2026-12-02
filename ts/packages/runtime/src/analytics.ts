@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
 import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
-import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
+import { read as readFile, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
 
@@ -67,7 +67,7 @@ const installKind = stateKind({
 
 /**
  * This install's opaque id, from `state\install.json`. The file is machine state, so its class is
- * `discard` (ADR 0039): one that does not decode is deleted with one notice and a new id is minted.
+ * A rejected install id is reset before minting a new id.
  * It never yields a null id, so it cannot stop the host. Null only when the disk refuses the write.
  * ponytail: two processes that mint in the same instant each write, and the later rename wins;
  * both then read the file back, so they agree unless the reads straddle the second rename. Publish
@@ -78,9 +78,10 @@ export function readOrCreateInstallId(): string | null {
     const file = installKind.in(stateTree(runtimeRoot()));
     const read = () => readFile(file);
     const existing = read();
+    if (existing.kind === "unavailable") return null;
     if (existing.kind === "ok") return existing.value.installId;
     const id = randomUUID();
-    writeState(file, JSON.stringify({ installId: id }));
+    updateState(file, () => ({ installId: id }));
     const written = read();
     return written.kind === "ok" ? written.value.installId : id;
   } catch (error) {
