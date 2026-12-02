@@ -4,10 +4,10 @@ import {
   nativeReceiptSchema as receiptSchema,
   nativeReceiptResponseSchema,
   type NativeProcess,
-  nativeVerdictSchema,
   type ReceiptFact,
 } from "@pe/agent-contracts";
 import {
+  OP_RESULT_STATES,
   opResultArgv,
   sessionListArgv,
   type OpReceiptResponseResult,
@@ -23,6 +23,8 @@ export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) =
 async function sdkResult<A>(args: readonly string[], read: SdkReceiptReader) {
   return parsePeRevitEnvelope<A>(await read(args), args, peRevitLauncher());
 }
+
+const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
 
 // Process identity is independent of the SDK's document and fence projections.
 const originalProcessResult = z.object({
@@ -100,8 +102,8 @@ export async function readNativeReceipt(
         receipt.data.processStartUtc === original.processStartUtc &&
         receipt.data.verdict === result.state &&
         evidence.diagnostics.length === 0
-      : !["ok", "failed", "cancelled", "rejected"].includes(result.state));
-  const verdict = matches ? nativeVerdictSchema.safeParse(result.state).data : undefined;
+      : !["ok", "failed", "cancelled", "refused"].includes(result.state));
+  const verdict = matches ? sdkVerdictSchema.safeParse(result.state).data : undefined;
   const observation: Extract<ReceiptFact, { kind: "native" }> = {
     kind: "native",
     verdict: verdict ?? "unknown",
@@ -191,7 +193,7 @@ export async function readNativeReceipt(
   const { error, statusCode: status, outcome: nativeOutcome } = response;
   if (receipt.data.verdict === "cancelled" && status === 499)
     return { step: { ...terminal, state: "cancelled", error, status }, evidence, observation };
-  // A coarse failed/rejected verdict cannot establish dispatch. Use the native typed outcome only.
+  // The typed outcome establishes whether the operation was dispatched.
   if (
     nativeOutcome &&
     ["CancelledBeforeDispatch", "RefusedQueueUnresponsive", "RefusedQueueDisposed"].includes(

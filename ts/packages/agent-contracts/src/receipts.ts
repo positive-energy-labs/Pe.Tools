@@ -1,4 +1,5 @@
 import { documentActTargetSchema } from "./document-key.ts";
+import { OP_RESULT_STATES } from "@pe/host-contracts/pe-revit-contract";
 import { z } from "zod";
 import { documentKeySchema } from "./document-key.ts";
 import {
@@ -85,16 +86,8 @@ export const exactSdkReceiptRefSchema = z.strictObject({
   process: nativeProcessSchema,
   target: documentKeySchema.optional(),
 });
-export const nativeVerdictSchema = z.enum([
-  "missing",
-  "running",
-  "ok",
-  "failed",
-  "cancelled",
-  "rejected",
-  "abandoned",
-  "unknown",
-]);
+// The host can also record missing or indeterminate evidence.
+export const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
 export const receiptUsageEventSchema = z.enum([
   "app_boot",

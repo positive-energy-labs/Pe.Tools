@@ -180,7 +180,9 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
         },
       }),
     );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toMatchObject({
+    const refused = await readNativeReceipt(step, originalProcess, read);
+    expect(refused.observation.verdict).toBe("refused");
+    expect(refused.step).toMatchObject({
       id: step.id,
       state: "failed",
       notDispatched: true,
