@@ -9,6 +9,7 @@ import { Readable, Writable } from "node:stream";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
 import type { PipeEndpoint } from "./cdp.ts";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
+import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
 
 import { stateTree } from "@pe/host-contracts/service-identity";
 export const browserHome = (home?: string) => stateTree(home ?? runtimeRoot()).directory("browser");
@@ -154,6 +155,7 @@ export async function createOutsideJob(
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    logChildStreamErrors("Browser job launcher", child, reject);
     let output = "";
     child.stdout.on("data", (chunk) => (output += String(chunk)));
     child.stderr.on("data", (chunk) => (output += String(chunk)));

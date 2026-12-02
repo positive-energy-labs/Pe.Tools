@@ -1,5 +1,5 @@
 import { requireHostMount } from "./command-registry.ts";
-import { spawn } from "node:child_process";
+import { spawnHostChild } from "@pe/host-internal/host-child";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -23,15 +23,22 @@ import {
 export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   return new Promise((resolve, reject) => {
     let launch: ReturnType<typeof peRevitLauncher>;
-    let child: ReturnType<typeof spawn>;
+    let child: ReturnType<typeof spawnHostChild>;
     try {
       launch = peRevitLauncher();
-      child = spawn(launch.cmd, [...launch.args, ...verbArgs], {
-        cwd: launch.cwd,
-        detached,
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      child = spawnHostChild(
+        "Revit SDK updater",
+        launch.cmd,
+        [...launch.args, ...verbArgs],
+        {
+          cwd: launch.cwd,
+          env: launch.env,
+          detached,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+        (cause) => reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+      );
     } catch (cause) {
       reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
       return;

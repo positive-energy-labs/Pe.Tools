@@ -27,7 +27,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
-import { RevitBridgeLive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { writeAct } from "../src/read-fences.ts";
 
