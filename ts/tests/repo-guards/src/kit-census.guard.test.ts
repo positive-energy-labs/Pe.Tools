@@ -274,6 +274,7 @@ const RULES: Rule[] = [
       "components/lang/conversation.tsx": "MessageBubble owns the theme-aware user-message plane; document is light-only paper.",
       [WK + "revit/element-menu.tsx"]: "Native action portal has no pane ancestor from which to infer its plane.",
       "machine/notice.tsx": "Detached notification portal has no pane ancestor.",
+      "machine/install-scrim.tsx": "Update recovery notice and result banner float over every page from the app root; no pane ancestor.",
       "machine/notice-preview.tsx": "Notification specimen renders the same detached plane.",
     }), cannotSee: "Runtime-set surfaces and computed contrast." },
   { id: "kit-hover-layout", doctrine: "L3",
