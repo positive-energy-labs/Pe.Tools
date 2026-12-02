@@ -3,13 +3,13 @@
  * draw no address of their own. The raw href or src never reaches the DOM: each anchor's `href` is
  * the classifier's one address, and a plain click opens that same string. No Markdown image loads.
  */
-import { createContext, useContext, type ReactNode } from "react";
+import { cloneElement, createContext, isValidElement, useContext, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { commitHref } from "#/route/address-transport";
 import { openFullWindow } from "#/navigation/surface-host";
-import { linkTarget, misleadingLabel, type LinkScope, type LinkTarget } from "./link-target";
+import { linkTarget, withoutHidden, type LinkScope, type LinkTarget } from "./link-target";
 
 /**
  * Where the prose is drawn, provided by the surface that draws `Markdown`. A chat knows its engine
@@ -31,7 +31,7 @@ export function ProseLink(props: AnchorProps) {
 
 /** A Markdown image is never fetched: it is its link (or text), labelled by its alt text. */
 export function ProseImage({ src, alt }: React.ComponentProps<"img"> & ExtraProps) {
-  const label = alt || "image";
+  const label = withoutHidden(alt ?? "") || "image";
   if (useContext(InsideLink)) return <>{label}</>;
   return <Classified href={typeof src === "string" ? src : undefined} label={label} />;
 }
@@ -87,21 +87,28 @@ function LinkOf({
   const footnote =
     anchor?.["data-footnote-ref"] !== undefined || anchor?.["data-footnote-backref"] !== undefined;
   const target = linkTarget(href, scope, footnote);
-  // Words that read as another address than the link's own are replaced by the address it opens.
-  const honest =
-    (target.kind === "app" || target.kind === "external") &&
-    misleadingLabel(flatText(label), target.href, scope.frontend);
-  const children = <InsideLink.Provider value>{honest || label}</InsideLink.Provider>;
+  const children = <InsideLink.Provider value>{withoutHiddenIn(label)}</InsideLink.Provider>;
   if (target.kind === "jump") return <Jump id={target.id} anchor={anchor!} label={children} />;
   if (target.kind === "text") return <TextLink target={target}>{children}</TextLink>;
-  if (target.kind === "external")
+  if (target.kind === "external") {
+    // The words never vouch for the address: the host it reaches always follows them, each side
+    // isolated so neither can reorder across the other.
+    const words = (
+      <>
+        <bdi>{children}</bdi>{" "}
+        <bdi dir="ltr" data-link-host="" className="inline-block text-[0.85em] text-ink-mute">
+          {target.host}
+        </bdi>
+      </>
+    );
     return target.href.startsWith("mailto:") ? (
-      <a href={target.href}>{children}</a>
+      <a href={target.href}>{words}</a>
     ) : (
       <a href={target.href} target="_blank" rel="noopener noreferrer">
-        {children}
+        {words}
       </a>
     );
+  }
   return (
     <a
       href={target.href}
@@ -184,14 +191,21 @@ function TextLink({
   );
 }
 
+/** A link's words without hidden characters, however deep they sit in its inline markup. */
+const withoutHiddenIn = (node: ReactNode): ReactNode =>
+  typeof node === "string"
+    ? withoutHidden(node)
+    : Array.isArray(node)
+      ? node.map(withoutHiddenIn)
+      : isValidElement<{ children?: ReactNode }>(node) && node.props.children !== undefined
+        ? cloneElement(node, { children: withoutHiddenIn(node.props.children) })
+        : node;
+
 const flatText = (node: ReactNode): string =>
   typeof node === "string"
     ? node
     : Array.isArray(node)
       ? node.map(flatText).join("")
       : node && typeof node === "object" && "props" in node
-        ? flatText(
-            (node.props as { children?: ReactNode; alt?: string }).alt ??
-              (node.props as { children?: ReactNode }).children,
-          )
+        ? flatText((node.props as { children?: ReactNode }).children)
         : "";

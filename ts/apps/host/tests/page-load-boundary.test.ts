@@ -166,10 +166,10 @@ test("a Page's load writes only at its own Page's doors, by fetch or by form", a
         await asForm(write, false),
       ]);
     const [own, ...elsewhere] = results;
-    // Its own export answers as the Page (the form's body is not an export request).
-    expect(own![2]).toBe(200);
+    // Its own export answers as the Page: by fetch it exports; by form, holding the load, it is
+    // admitted as the Page but a form body is not an export request; without the load, refused.
+    expect(own!.slice(2)).toEqual([200, 400, 403]);
     for (const row of elsewhere) expect(row.slice(2), String(row[1])).toEqual([403, 403, 403]);
-    expect(own![4]).toBe(403);
   } finally {
     await host.close();
   }

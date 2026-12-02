@@ -51,7 +51,7 @@ test("no Markdown image loads, a Page asset with a query included", async () => 
   expect(container.querySelectorAll("img")).toHaveLength(0);
   // A remote image is its link, labelled by its alt text; the others are text.
   expect(anchors().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-    ["pixel", "https://example.invalid/pixel.png"],
+    ["pixel example.invalid", "https://example.invalid/pixel.png"],
   ]);
   expect(container.textContent).toContain("chart /pages/report/chart.png?v=2");
 });
@@ -66,7 +66,7 @@ test("an image inside a link is the link's label; anchors never nest", async () 
   expect(container.querySelectorAll("a a, img")).toHaveLength(0);
   expect(anchors().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
     ["child audit", "/fans?thread=child"],
-    ["see docs", "https://example.invalid/q.png"],
+    ["see docs example.invalid", "https://example.invalid/q.png"],
   ]);
 });
 
@@ -108,7 +108,7 @@ test("hidden-character and backslash addresses are text; only clean text copies"
     ].join("\n\n"),
   );
   expect(anchors().map((a) => [a.textContent, a.getAttribute("href"), a.target])).toEqual([
-    ["mail", "mailto:ops@example.com", ""],
+    ["mail example.com", "mailto:ops@example.com", ""],
   ]);
   const codes = [...container.querySelectorAll("code")];
   expect(codes.map((code) => [code.textContent, code.getAttribute("role")])).toEqual([
@@ -133,32 +133,54 @@ test("footnotes jump within their message; other fragments are text", async () =
   expect(history.location.href).toBe(HERE);
 });
 
-test("a link's words never name another address than the one it opens", async () => {
+// Every character that may hide or reorder text, by property, as the classifier's gate reads it.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u;
+
+test("an outside link's words are drawn as written, and its real host always follows them", async () => {
   const { anchors } = await draw(
     [
-      "[https://a.example](https://b.example/x)",
-      "[a.example](https://b.example)",
-      "[www.a.example/login](https://b.example/login)",
-      "[ops@a.example](mailto:ops@b.example)",
-      "[![https://a.example](https://p.example/i.png)](https://b.example)",
-      "[http://127.0.0.1:5180/fans](/duct-systems)",
-      // Its own address, however spelled, and ordinary words, stay.
-      "<https://same.example>",
-      "[same.example/docs/](https://same.example/docs)",
-      "[www.same.example](https://www.same.example/)",
+      // The reviewer's three disguises: zero width, right-to-left override, Cyrillic look-alike.
+      "[bank\u200B.com](https://evil.example)",
+      "[\u202Emoc.knab//:sptth](https://evil.example)",
+      "[раураl.com](https://evil.example)",
+      // Ordinary names are never rewritten.
+      "[README.md](https://evil.example/readme)",
+      "[Pe.Revit.FamilyFoundry](https://evil.example/ff)",
+      // In-app links get no host.
       "[Duct systems](/duct-systems)",
     ].join("\n\n"),
   );
-  expect(anchors().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-    ["https://b.example/x", "https://b.example/x"],
-    ["https://b.example/", "https://b.example/"],
-    ["https://b.example/login", "https://b.example/login"],
-    ["mailto:ops@b.example", "mailto:ops@b.example"],
-    ["https://b.example/", "https://b.example/"],
-    ["/duct-systems?thread=parent", "/duct-systems?thread=parent"],
-    ["https://same.example", "https://same.example/"],
-    ["same.example/docs/", "https://same.example/docs"],
-    ["www.same.example", "https://www.same.example/"],
-    ["Duct systems", "/duct-systems?thread=parent"],
+  const drawn = anchors().map((a) => {
+    const host = a.querySelector("[data-link-host]");
+    return {
+      words: a.querySelector("bdi:not([data-link-host])")?.textContent ?? a.textContent,
+      host: host?.textContent ?? null,
+      // The chip is the anchor's last part, isolated left to right.
+      last: host ? a.lastElementChild === host && host.getAttribute("dir") === "ltr" : null,
+      hidden: HIDDEN.test(a.textContent ?? ""),
+    };
+  });
+  expect(drawn).toEqual([
+    { words: "bank.com", host: "evil.example", last: true, hidden: false },
+    { words: "moc.knab//:sptth", host: "evil.example", last: true, hidden: false },
+    { words: "раураl.com", host: "evil.example", last: true, hidden: false },
+    { words: "README.md", host: "evil.example", last: true, hidden: false },
+    { words: "Pe.Revit.FamilyFoundry", host: "evil.example", last: true, hidden: false },
+    { words: "Duct systems", host: null, last: null, hidden: false },
+  ]);
+  // The words sit in their own isolate, so no override inside them reorders the chip.
+  for (const anchor of anchors().slice(0, 5))
+    expect(anchor.firstElementChild?.tagName, anchor.textContent!).toBe("BDI");
+});
+
+test("another local service on loopback draws as text, not a link", async () => {
+  const { container, anchors } = await draw(
+    "[recheck](http://localhost:5181/host/update?recheck=1) [ipv6](http://[::1]:5180/fans)",
+  );
+  expect(anchors()).toEqual([]);
+  expect([...container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+    "http://localhost:5181/host/update?recheck=1",
+    // Markdown percent-encodes the brackets it hands over; the raw form is a classifier test.
+    "http://%5B::1%5D:5180/fans",
   ]);
 });

@@ -11,7 +11,10 @@ import { addressHref } from "#/route/address-transport";
  *   In a chat, the address also keeps what the window carries, and a chat link opens in place: the
  *   current address with only its chat swapped, as the subagent dots do. In a notice there is no
  *   window to keep, so each is its plain address.
- * - `external`: an absolute http(s) URL on another origin, or a `mailto:` address alone.
+ * - `external`: an absolute http(s) URL on another origin, or a `mailto:` address alone, with the
+ *   host it reaches (punycode, as `URL.host` spells it). The renderer always draws that host after
+ *   the link's words, so the words are never compared with the address. A loopback host that is
+ *   not this app's is text: it is another local service, not a site.
  * - `jump`: a footnote marker or back-link the Markdown renderer itself generated.
  * - `text`: anything else. Never an anchor; copyable unless it holds a control, format or
  *   default-ignorable character, then shown as written.
@@ -21,7 +24,7 @@ import { addressHref } from "#/route/address-transport";
  */
 export type LinkTarget =
   | { kind: "app"; href: string }
-  | { kind: "external"; href: string }
+  | { kind: "external"; href: string; host: string }
   | { kind: "jump"; id: string }
   | { kind: "text"; text: string; copy: boolean };
 
@@ -38,6 +41,10 @@ export interface LinkScope {
 // written: ids hold percent escapes of their own (a delegated child's `command%3Amcp%3A…`).
 const THREAD_LINK = /^t3-thread:\/\/(?:v1|v2\/([^/\s]+))\/(\S+)$/;
 const PAGE_ROOT = /^\/pages\/([^/]+)(?:\/(?:index\.html)?)?$/;
+// Loopback by any spelling `URL` leaves: `localhost` and its subdomains, 127.0.0.0/8 (the parser
+// already turned `127.1` or `2130706433` into dotted form), `0.0.0.0`, `[::1]` and IPv4-mapped.
+const LOOPBACK =
+  /^(?:(?:.+\.)?localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|\[::ffff:(?:7f[\da-f]{2}:[\da-f]{1,4}|127(?:\.\d{1,3}){3})\])$/i;
 const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // By Unicode property, never a list: controls, format characters (direction controls, zero
 // widths), every default-ignorable code point (joiners, variation selectors), line separators.
@@ -65,8 +72,9 @@ export function linkTarget(
       ? chat(id!, scope)
       : text(raw);
   }
-  const mail = /^mailto:([^?#\s]+@[^?#\s]+)/i.exec(raw)?.[1];
-  if (mail) return { kind: "external", href: `mailto:${mail}` };
+  const [, address, domain] = /^mailto:([^?#\s@]+@([^?#\s@]+))(?:[?#]|$)/i.exec(raw) ?? [];
+  if (address && domain && URL.canParse(`http://${domain}`))
+    return { kind: "external", href: `mailto:${address}`, host: new URL(`http://${domain}`).host };
   const rooted = raw.startsWith("/");
   if (!rooted && !/^https?:\/\//i.test(raw)) return text(raw);
   if (!URL.canParse(raw, scope.frontend)) return text(raw);
@@ -76,7 +84,8 @@ export function linkTarget(
   const own = new URL(scope.frontend).origin;
   if (url.origin === own || (runtime && url.origin === new URL(runtime).origin))
     return internal(url, url.origin === own, scope) ?? text(raw);
-  return rooted ? text(raw) : { kind: "external", href: url.href };
+  if (rooted || LOOPBACK.test(url.hostname)) return text(raw);
+  return { kind: "external", href: url.href, host: url.host };
 }
 
 function internal(url: URL, own: boolean, scope: LinkScope): LinkTarget | null {
@@ -122,38 +131,8 @@ function chat(id: string, scope: LinkScope): LinkTarget {
   return { kind: "app", href: addressHref(here.pathname, query) };
 }
 
-// A label that reads as an address: a scheme URL, `www.`, `mailto:`, an email address, or a bare
-// domain or IPv4 host.
-const ADDRESS_LABEL =
-  /^(?:[a-z][a-z\d+.-]*:\/\/\S+|www\.\S+|mailto:\S+|[^\s@/]+@\S+|(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:[/?#]\S*)?)$/i;
-
-/**
- * A link's words must not name another address than the one it opens. When the label reads as an
- * address and is not this link's own, answers what to show instead: the address the link opens.
- * Null when the label may stand (prose, or the link's own address however it is spelled).
- */
-export function misleadingLabel(label: string, href: string, frontend: string): string | null {
-  const words = label.trim();
-  if (!ADDRESS_LABEL.test(words)) return null;
-  const opens = new URL(href, frontend);
-  if (opens.protocol === "mailto:")
-    return words.toLowerCase().replace(/^mailto:/, "") === opens.pathname.toLowerCase()
-      ? null
-      : href;
-  const bare = !/^[a-z][a-z\d+.-]*:/i.test(words);
-  const said = URL.canParse(bare ? `https://${words}` : words)
-    ? new URL(bare ? `https://${words}` : words)
-    : null;
-  const path = (url: URL) => url.pathname.replace(/\/$/, "");
-  const same =
-    said !== null &&
-    said.host === opens.host &&
-    (bare || said.protocol === opens.protocol) &&
-    path(said) === path(opens) &&
-    said.search === opens.search &&
-    said.hash === opens.hash;
-  return same ? null : href;
-}
+/** The words of a link, drawn without the characters that could hide or reorder them. */
+export const withoutHidden = (words: string) => words.replace(HIDDEN_ALL, "");
 
 /** Text a person can copy, unless it hides characters: then it shows as written, uncopyable. */
 function text(raw: string): LinkTarget {

@@ -117,10 +117,16 @@ test("external sites and mailto open outside; everything else is text", () => {
   expect(linkTarget("https://example.com/a?b#c", scope)).toEqual({
     kind: "external",
     href: "https://example.com/a?b#c",
+    host: "example.com",
   });
   expect(linkTarget("mailto:ops@example.com?subject=x&body=y", scope)).toEqual({
     kind: "external",
     href: "mailto:ops@example.com",
+    host: "example.com",
+  });
+  // The host is the one the browser reaches: a look-alike name is shown in punycode.
+  expect(linkTarget("https://раураl.com:8443/x", scope)).toMatchObject({
+    host: "xn--l-7sba6dbr.com:8443",
   });
   // The archived Evidence link: a scratch file is copyable text, never a same-origin 404.
   expect(
@@ -154,4 +160,20 @@ test("only the renderer's own footnote anchors jump; other fragments are text", 
   expect(linkTarget("#user-content-fnref-1", scope, true).kind).toBe("jump");
   expect(kind("#user-content-fn-1")).toBe("text");
   expect(linkTarget("#elsewhere", scope, true).kind).toBe("text");
+});
+
+test("another local service is text, never a link: only this app's own origin links", () => {
+  for (const href of [
+    "http://localhost:5181/host/update?recheck=1",
+    "http://app.localhost/x",
+    "http://127.0.0.1:9000/",
+    "http://127.1:9001/",
+    "http://2130706433/",
+    "http://0.0.0.0:80/",
+    "http://[::1]:5180/fans",
+    "http://[::ffff:127.0.0.1]/",
+  ])
+    expect(kind(href), href).toBe("text");
+  // This app's own address on the same loopback host still links.
+  expect(kind("http://127.0.0.1:5180/fans")).toBe("app");
 });
