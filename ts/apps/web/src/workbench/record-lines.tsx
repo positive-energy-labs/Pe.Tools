@@ -4,9 +4,8 @@
  */
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { captureUrl, type ActionReceipt } from "@pe/agent-contracts";
+import type { ActionReceipt } from "@pe/agent-contracts";
 import type { PageCard } from "@pe/agent-contracts/pea-session";
-import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 
 import { Button } from "@pe/kit/lang/button";
@@ -206,7 +205,6 @@ export function PageLine({ card }: { card: PageCard }) {
         </div>,
       );
     case "published": {
-      const src = captureUrl(outcome.capture.sha256);
       return shell(
         "published",
         <>
@@ -214,10 +212,7 @@ export function PageLine({ card }: { card: PageCard }) {
             <span>Pea published Page {title}</span>
             {open}
           </div>
-          <Thumbnail
-            src={typeof window === "undefined" ? src : runtimeStreamUrl(src)}
-            name={title}
-          />
+          <Thumbnail image={{ kind: "capture", sha256: outcome.capture.sha256 }} name={title} />
         </>,
       );
     }

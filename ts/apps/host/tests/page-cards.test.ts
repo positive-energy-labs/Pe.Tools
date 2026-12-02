@@ -203,6 +203,7 @@ const view = (
   children: [],
   background: [],
   queued: [],
+  environment: null,
 });
 const card = (
   id: string,

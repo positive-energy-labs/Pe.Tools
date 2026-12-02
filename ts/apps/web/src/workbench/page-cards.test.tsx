@@ -63,6 +63,7 @@ const view = (items: Item[], pages: PageRun[]): SessionView => ({
   children: [],
   background: [],
   queued: [],
+  environment: null,
   pages,
 });
 
