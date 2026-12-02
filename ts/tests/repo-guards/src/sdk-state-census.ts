@@ -27,10 +27,11 @@ type SdkState = { sites: Count; categories: Count; vendor: Count };
 
 export const CATEGORIES = {
   // state/service dir reads, host-source-* globs, the .context credential path helper, pair-file
-  // service reads, and the tray's direct parse. The lookahead after `service` keeps dict keys like
-  // state["serviceBefore"] out.
+  // service reads, the tray's direct parse, and callers of acceptance.py's `service()` reader (each
+  // caller is a read the replacement verb must absorb). The lookahead after `service` keeps dict keys
+  // like state["serviceBefore"] out.
   "service-files":
-    /host-source-|state.{0,14}?service(?=[/\\'",\])\s]|$)|hostContextTokenPath|pair\.serviceFile|ReadAllText\(ServiceFile\)/i,
+    /host-source-|state.{0,14}?service(?=[/\\'",\])\s]|$)|hostContextTokenPath|pair\.serviceFile|ReadAllText\(ServiceFile\)|\baccept(?:ance)?\.service\(/i,
   // update receipt tree and its sidecars (legs, timings, msi log), the SDK installer receipt, and
   // update-timing witness markers beside the service file. `\\?` because PowerShell regexes
   // write timings\.json escaped.
