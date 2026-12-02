@@ -1,6 +1,6 @@
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { read, updateState } from "@pe/host-contracts/kinds";
-import { Effect } from "effect";
+import { Effect, Semaphore } from "effect";
 import { delimiter, dirname, join } from "node:path";
 import type { z } from "zod";
 import type { makeManagedCodex } from "./codex-setup.ts";
@@ -40,7 +40,7 @@ type Scan = {
   choosing: boolean;
 };
 
-export function enginePrograms(
+export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
   state: string,
   baseDir: string,
   bindings: ReturnType<typeof programBindingsKind.in>,
@@ -48,6 +48,7 @@ export function enginePrograms(
   probe: ProgramProbe,
   programEnv: NodeJS.ProcessEnv,
 ) {
+  const pathProbes = yield* Semaphore.make(4);
   const unresolved = (name: Engine) => join(baseDir, "unresolved-programs", name + ".exe");
   const initial = (name: Engine): Observation => ({
     binding: { source: "discovered", path: unresolved(name) },
@@ -83,7 +84,9 @@ export function enginePrograms(
         if (verified) binding = { source: "discovered", path: managed.binary };
       }
       if (!verified) {
-        const match = yield* resolveEngineProgram(name, env, check);
+        const match = yield* resolveEngineProgram(name, env, (path) =>
+          pathProbes.withPermit(check(path)),
+        );
         verified = match?.reading;
         binding = { source: "discovered", path: match?.path ?? unresolved(name) };
       }
@@ -232,4 +235,4 @@ export function enginePrograms(
       return changed;
     }),
   };
-}
+});

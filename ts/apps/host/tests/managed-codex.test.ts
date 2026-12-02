@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
-import { Clock, Deferred, Effect, Fiber, FileSystem } from "effect";
+import { Clock, Deferred, Effect, Fiber, FileSystem, Schedule } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import * as files from "node:fs/promises";
 import { makeProgramProbe } from "../src/engine/program-probe.ts";
@@ -16,6 +16,123 @@ const fixtureManager = Effect.fn("CodexFixture.managedPackage")(function* (root:
   const fs = yield* FileSystem.FileSystem;
   return yield* makeManagedCodex(root, (path) => fs.remove(path, { recursive: true, force: true }));
 });
+
+for (const allStalled of [false, true]) {
+  effectTest(
+    allStalled
+      ? "49 stalled PATH candidates stop at the scan deadline"
+      : "50 PATH candidates use at most four probes and find the last executable",
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          if (process.platform !== "win32") return;
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-probe-scan-" });
+          const roots = Array.from({ length: allStalled ? 49 : 50 }, (_, i) =>
+            join(root, String(i)),
+          );
+          const [first, ...rest] = roots;
+          const env = {
+            PATH: [first, first?.toUpperCase(), ...rest].join(delimiter),
+            PATHEXT: ".EXE;.exe",
+          };
+          const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(root, "claude"));
+          const stamps = yield* Effect.forEach(roots, (folder, index) =>
+            Effect.gen(function* () {
+              yield* fs.makeDirectory(folder);
+              const path = join(folder, "claude.exe");
+              yield* fs.copyFile(binaryPath, path);
+              const stamp = path + ".fixture-version";
+              yield* fs.writeFileString(
+                stamp,
+                allStalled || index < 10 ? "hang" : index === 49 ? "0.175.0" : "fail",
+              );
+              return stamp;
+            }),
+          );
+          const probe = yield* makeProgramProbe();
+          let live = 0;
+          let peak = 0;
+          let started = 0;
+          const begin = yield* Clock.currentTimeMillis;
+          const result = yield* resolveEngineProgram("claude", env, (path) =>
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                started++;
+                peak = Math.max(peak, ++live);
+              }),
+              // Record an over-cap attempt without overloading the machine when replayed on the baseline.
+              () => (live <= 4 ? probe("claude", path, { ...process.env, ...env }) : Effect.never),
+              () =>
+                Effect.sync(() => {
+                  live--;
+                }),
+            ),
+          );
+          const elapsed = (yield* Clock.currentTimeMillis) - begin;
+          console.info("PATH discovery bound", { allStalled, elapsed, peak, started });
+          expect(peak).toBe(4);
+          expect(live).toBe(0);
+          for (const stamp of stamps) {
+            const file = stamp + ".pid";
+            if (!(yield* fs.exists(file))) continue;
+            const pid = Number(yield* fs.readFileString(file));
+            expect(pid).toBeGreaterThan(0);
+            expect(() => process.kill(pid, 0)).toThrow();
+          }
+          if (allStalled) {
+            expect(result).toBeUndefined();
+            expect(elapsed).toBeGreaterThanOrEqual(14_900);
+            expect(elapsed).toBeLessThan(16_000);
+            expect(started).toBeLessThan(49);
+          } else {
+            expect(result).toEqual({ path: join(root, "49", "claude.exe"), reading: "0.175.0" });
+            expect(started).toBe(50);
+            expect(elapsed).toBeLessThan(15_000);
+          }
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+    25_000,
+  );
+}
+
+effectTest(
+  "version timeout reaps a descendant whose launcher already exited",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-probe-descendant-" });
+        const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(root, "claude"));
+        const stamp = binaryPath + ".fixture-version";
+        yield* fs.writeFileString(stamp, "exit-with-child");
+        const probe = yield* makeProgramProbe();
+        expect(yield* probe("claude", binaryPath)).toBeUndefined();
+        const pids = (yield* fs.readFileString(stamp + ".pid")).split(",").map(Number);
+        expect(pids).toHaveLength(2);
+        for (const pid of pids) {
+          expect(pid).toBeGreaterThan(0);
+          expect.soft(() => process.kill(pid, 0)).toThrow();
+        }
+        // On the baseline the sleeper exits naturally a few seconds after the probe.
+        yield* Effect.repeat(
+          Effect.sync(() =>
+            pids.every((pid) => {
+              try {
+                process.kill(pid, 0);
+                return false;
+              } catch {
+                return true;
+              }
+            }),
+          ),
+          { schedule: Schedule.spaced("100 millis"), until: (done) => done },
+        ).pipe(Effect.timeout("8 seconds"));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  20_000,
+);
 
 effectTest("version discovery quotes Windows batch paths and passes only --version", () =>
   TestClock.withLive(
@@ -71,7 +188,10 @@ effectTest("publication and recovery use one lock for a managed home", () =>
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() =>
             spawner.spawn(
-              ChildProcess.make(process.execPath, ["-e", 'console.log("codex-cli 0.172.0")']),
+              ChildProcess.make(process.execPath, [
+                "-e",
+                'console.log("codex-cli 0.172.0"); if (process.platform === "win32") console.log("PEA_PROBE_EXIT 0")',
+              ]),
             ),
           ),
         ),

@@ -39,6 +39,7 @@ import {
   driverFor,
   makeSetupWriter,
   providerSettings,
+  type SetupInstance,
 } from "./provider-setup.ts";
 
 export const defaultLaneKind = stateKind({
@@ -94,7 +95,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const path = mergePath(dirname(managedCodex.binary), startupPath);
   const sidecarEnv = { PATH: path, [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret };
   const programBindings = programBindingsKind.in(machine);
-  const programs = enginePrograms(
+  const programs = yield* enginePrograms(
     machine.state,
     baseDir,
     programBindings,
@@ -171,7 +172,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         binaryPathOf(providerInstances[direct(name).instanceId]?.config),
       ),
     );
-  const { configure, disableUnmanaged, removeInstance } = yield* makeSetupWriter({
+  const { configure, commitInstances, disableUnmanaged, removeInstance } = yield* makeSetupWriter({
     identify,
     engine,
     knownFirmSetups,
@@ -278,6 +279,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           JSON.stringify(programs.applied[name].reading) !== JSON.stringify(next[name].reading),
       );
       const added: LaneRoute[] = [];
+      const batch = new Map<string, SetupInstance>();
       for (const entry of wanted) {
         const saved = providerInstances[entry.instanceId];
         if (entry.firmKeyUnreadable && !saved) continue;
@@ -286,6 +288,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           saved,
           saved ? undefined : firmKeys.get(entry.instanceId),
           next[entry.lane.engine].binding.path,
+          install ? (id, instance) => Effect.sync(() => batch.set(id, instance)) : undefined,
         );
         if (
           (changed ||
@@ -298,6 +301,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         )
           added.push(entry);
       }
+      if (install) yield* commitInstances(batch);
       yield* Effect.try({
         try: () => programs.publish(next, changed),
         catch: () => new InferencePolicyFailure({ operation: "write" }),

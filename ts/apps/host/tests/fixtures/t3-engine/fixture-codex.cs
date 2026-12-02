@@ -7,11 +7,28 @@ class FixtureCodex {
     static int Main(string[] args) {
         var stamp = System.Reflection.Assembly.GetExecutingAssembly().Location + ".fixture-version";
         var version = System.IO.File.Exists(stamp) ? System.IO.File.ReadAllText(stamp).Trim() : "0.159.0";
+        if (args.Length == 1 && args[0] == "--probe-sleeper") {
+            System.Threading.Thread.Sleep(10000);
+            return 0;
+        }
         if (args.Length >= 2 && args[0] == "auth" && args[1] == "status") {
             Console.WriteLine("{\"loggedIn\":false,\"authMethod\":\"none\"}");
             return 0;
         }
         if (args.Length > 0 && args[0] == "--version") {
+            if (version == "fail") return 2;
+            if (version == "exit-with-child") {
+                using (var child = Process.Start(new ProcessStartInfo {
+                    FileName = System.Reflection.Assembly.GetExecutingAssembly().Location,
+                    Arguments = "--probe-sleeper",
+                    UseShellExecute = false,
+                    RedirectStandardError = true
+                })) {
+                    System.IO.File.WriteAllText(stamp + ".pid",
+                        Process.GetCurrentProcess().Id + "," + child.Id);
+                }
+                return 0;
+            }
             if (version == "hang") {
                 System.IO.File.WriteAllText(stamp + ".pid", Process.GetCurrentProcess().Id.ToString());
                 System.Threading.Thread.Sleep(30000);

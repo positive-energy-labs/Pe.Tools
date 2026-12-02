@@ -1793,6 +1793,13 @@ effectTest(
   150_000,
 );
 
+const versionProbePath = (command: ChildProcess.StandardCommand) =>
+  command.args[0] === "--version"
+    ? command.command
+    : command.args[0] === "--run-job"
+      ? command.args[1]
+      : undefined;
+
 effectTest(
   "one fixture Claude install and removal refresh all enabled Claude setups",
   () =>
@@ -1853,9 +1860,10 @@ effectTest(
         const probes: Effect.Effect<unknown, unknown>[] = [];
         const fakeInstaller = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
-            if (command._tag === "StandardCommand" && command.args[0] === "--version") {
+            if (command._tag === "StandardCommand" && versionProbePath(command)) {
               const child = yield* actual.spawn(command);
-              if (command.command === join(link, "claude.exe")) junctionProbeStarted = true;
+              if (versionProbePath(command) === join(link, "claude.exe"))
+                junctionProbeStarted = true;
               probes.push(child.exitCode);
               return child;
             }
@@ -2012,15 +2020,28 @@ effectTest(
         const written = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         const update = engine.settings.updateSettings;
-        let phase: "pause" | "remove" | undefined = "pause";
+        const lostReply = yield* Deferred.make<void>();
+        let phase: "pause" | "remove" | "lost" | undefined = "pause";
+        let installWrites = 0;
         const updates = vi.spyOn(engine.settings, "updateSettings").mockImplementation((input) => {
           const mutation = input.providerInstanceMutation;
-          if (
-            mutation?.operation !== "upsert" ||
-            mutation.instanceId !== direct ||
-            !JSON.stringify(mutation.instance.config).includes("junction")
-          )
+          const batch = input.patch.providerInstances;
+          const config = mutation?.operation === "upsert" ? mutation.instance.config : batch;
+          if (!JSON.stringify(config ?? {}).includes("junction")) return update(input);
+          if (phase === "lost") {
+            installWrites++;
+            const noReply = Deferred.succeed(lostReply, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.timeoutOrElse({
+                duration: "10 seconds",
+                orElse: () => new T3SettingsFailure({ operation: "update" }),
+              }),
+            );
+            if (batch) return update(input).pipe(Effect.andThen(noReply));
+            if (installWrites === 2) return noReply;
             return update(input);
+          }
+          if (!batch && mutation?.instanceId !== direct) return update(input);
           const action = phase;
           phase = undefined;
           return update(input).pipe(
@@ -2081,6 +2102,44 @@ effectTest(
             canInstall: true,
           }),
         );
+        yield* chooseMissing();
+        yield* Effect.tryPromise(() => filesystem.symlink(outside, link, "junction"));
+        phase = "lost";
+        const pending = yield* door.act({ kind: "install", instanceId: direct });
+        const pendingId = pending.providers?.find(({ id }) => id === direct)?.installation
+          ?.operationId;
+        if (!pendingId) throw Error("Claude did not start its lost-reply fixture install");
+        yield* Deferred.await(lostReply).pipe(Effect.timeout("10 seconds"));
+        const cancelled = yield* door.act({
+          kind: "cancel-install",
+          operationId: pendingId,
+          instanceId: direct,
+        });
+        expect(installWrites).toBe(1);
+        expect(cancelled.providers).toContainEqual(
+          expect.objectContaining({
+            id: direct,
+            binaryPath: null,
+            installed: true,
+            installation: expect.objectContaining({ phase: "succeeded" }),
+          }),
+        );
+        const saved = yield* engine.settings.getSettings().pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({
+                providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
+              }),
+            ),
+          ),
+        );
+        for (const { id } of rows)
+          expect(saved.providerInstances[id]).toMatchObject({
+            config: { binaryPath: join(link, "claude.exe") },
+          });
+        expect(
+          JSON.parse(yield* fs.readFileString(join(machine.state, "agent-programs.json"))).claude,
+        ).toEqual({ source: "discovered", path: join(link, "claude.exe") });
         console.info(
           "One fixture Claude install removed Install across four setups, direct needs Sign in; removal restored Install",
         );
@@ -2128,12 +2187,13 @@ effectTest(
         const fake = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             if (command._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
-            if (command.args[0] === "--version") {
-              if (command.command.includes("stalled-")) {
+            const probe = versionProbePath(command);
+            if (probe) {
+              if (probe.includes("stalled-")) {
                 yield* Deferred.succeed(scanStarted, undefined);
                 return yield* Effect.never;
               }
-              if (scanning && dirname(command.command) === bin)
+              if (scanning && dirname(probe) === bin)
                 yield* Deferred.succeed(workingProbed, undefined);
               return yield* actual.spawn(command);
             }
@@ -2200,14 +2260,6 @@ effectTest(
         const start = yield* Clock.currentTimeMillis;
         const reconciling = yield* engine.reconcile().pipe(Effect.forkScoped);
         yield* Deferred.await(scanStarted).pipe(Effect.timeout("5 seconds"));
-        expect
-          .soft(
-            yield* Deferred.await(workingProbed).pipe(
-              Effect.as(true),
-              Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(false) }),
-            ),
-          )
-          .toBe(true);
         // This act needs the same Settings write lock as the reconciliation commit.
         expect
           .soft(
@@ -2220,6 +2272,14 @@ effectTest(
                   orElse: () => Effect.succeed(false),
                 }),
               ),
+          )
+          .toBe(true);
+        expect
+          .soft(
+            yield* Deferred.await(workingProbed).pipe(
+              Effect.as(true),
+              Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(false) }),
+            ),
           )
           .toBe(true);
         yield* Fiber.join(reconciling).pipe(Effect.timeout("8 seconds"));
@@ -2337,7 +2397,7 @@ effectTest(
         const fake = ChildProcessSpawner.make((cmd) =>
           Effect.gen(function* () {
             if (cmd._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
-            if (cmd.args[0] === "--version") return yield* actual.spawn(cmd);
+            if (versionProbePath(cmd)) return yield* actual.spawn(cmd);
             const stage = cmd.options.env?.PE_CODEX_STAGE;
             if (!stage) {
               const child = yield* actual.spawn(cmd);

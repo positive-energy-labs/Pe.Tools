@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { Cause, Effect, Stream } from "effect";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { prepareWindowsProcessGuardian } from "@pe/browser";
 import { versionEvidence } from "./diagnostic.ts";
 import { programCommand, programFile } from "./engine-path.ts";
 
@@ -19,6 +20,7 @@ export const programIdentity = (path: string) =>
 
 export const makeProgramProbe = Effect.fn("ProgramProbe.make")(function* () {
   const children = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const guardian = yield* prepareWindowsProcessGuardian();
   const verified = new Map<string, string>();
   const observe = Effect.fn("ProgramProbe.read")(
     function* (engine: "codex" | "claude", path: string, env: NodeJS.ProcessEnv = process.env) {
@@ -31,12 +33,35 @@ export const makeProgramProbe = Effect.fn("ProgramProbe.make")(function* () {
         stderr: "ignore",
         forceKillAfter: "500 millis",
       });
-      const child = yield* children.spawn(command);
+      const launch = process.platform === "win32" ? jobCommand(yield* guardian, command) : command;
+      const child = yield* children.spawn(launch);
+      if (process.platform === "win32")
+        yield* Effect.addFinalizer(() =>
+          child.isRunning.pipe(
+            Effect.flatMap((running) =>
+              running
+                ? Stream.empty.pipe(
+                    Stream.run(child.stdin),
+                    Effect.andThen(child.exitCode),
+                    Effect.asVoid,
+                  )
+                : Effect.void,
+            ),
+            Effect.timeout("750 millis"),
+            Effect.ignore,
+          ),
+        );
       const [stdout, exit] = yield* Effect.all(
         [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
         { concurrency: 2 },
       );
-      const version = exit === 0 ? versionEvidence(stdout.trim()) : undefined;
+      const output =
+        process.platform === "win32" && exit === 0
+          ? /^(.*)\nPEA_PROBE_EXIT 0\s*$/s.exec(stdout)?.[1]
+          : exit === 0
+            ? stdout
+            : undefined;
+      const version = output === undefined ? undefined : versionEvidence(output.trim());
       if (!version || before.stamp !== (yield* Effect.promise(() => programIdentity(file)))?.stamp)
         return;
       // A file can disappear after a good probe. The next Settings read re-stats it.
@@ -61,5 +86,16 @@ export const makeProgramProbe = Effect.fn("ProgramProbe.make")(function* () {
     { observe },
   );
 });
+
+function jobCommand(guardian: string, command: ChildProcess.StandardCommand) {
+  const shell = typeof command.options.shell === "string" ? command.options.shell : undefined;
+  const executable = shell ?? command.command;
+  const line = shell ? `"${shell}" /d /s /c "${command.command}"` : `"${executable}" --version`;
+  return ChildProcess.make(guardian, ["--run-job", executable, line], {
+    ...command.options,
+    shell: false,
+    stdin: "pipe",
+  });
+}
 
 export type ProgramProbe = Effect.Success<ReturnType<typeof makeProgramProbe>>;

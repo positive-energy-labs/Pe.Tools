@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { isolatedEngineDiscovery, nativeClaudeDirectory } from "@pe/host-contracts/product-paths";
 import { engineDiagnostics } from "./diagnostic.ts";
@@ -195,10 +195,7 @@ export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
             .split(";")
             .map((ext) => ext.trim())
             .filter((ext) => /^\.?[a-z0-9]+$/i.test(ext))
-            .flatMap((ext) => {
-              const suffix = ext.startsWith(".") ? ext : "." + ext;
-              return [...new Set([suffix.toLowerCase(), suffix.toUpperCase()])];
-            })
+            .map((ext) => (ext.startsWith(".") ? ext : "." + ext).toLowerCase())
         : [""];
     const candidates = (env.PATH?.split(delimiter) ?? [])
       .filter((directory) => directory.trim())
@@ -207,20 +204,29 @@ export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
           resolve(directory.trim().replaceAll('"', ""), name + extension),
         ),
       );
-    const results = yield* Effect.forEach(
-      [...new Set(candidates)],
-      (candidate) =>
-        Effect.gen(function* () {
-          const path = yield* Effect.promise(() => programFile(name, candidate));
-          const reading = yield* probe(path);
-          return reading === undefined ? undefined : { path, reading };
-        }).pipe(
-          Effect.timeout("6 seconds"),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      { concurrency: "unbounded" },
+    const seen = new Set<string>();
+    const result = yield* Stream.fromIterable(candidates).pipe(
+      Stream.mapEffect((candidate) => Effect.promise(() => programFile(name, candidate))),
+      Stream.filter((path) => {
+        const key = process.platform === "win32" ? normalize(path).toLowerCase() : path;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }),
+      Stream.filterEffect((path) => Effect.promise(() => isFile(path))),
+      Stream.mapEffect(
+        (path) =>
+          probe(path).pipe(
+            Effect.timeout("3 seconds"),
+            Effect.orElseSucceed(() => undefined),
+            Effect.map((reading) => (reading === undefined ? undefined : { path, reading })),
+          ),
+        { concurrency: 4 },
+      ),
+      Stream.filter((result) => result !== undefined),
+      Stream.runHead,
     );
-    return results.find((result) => result !== undefined);
+    return Option.getOrUndefined(result);
   },
   Effect.timeout("15 seconds"),
   Effect.orElseSucceed(() => undefined),

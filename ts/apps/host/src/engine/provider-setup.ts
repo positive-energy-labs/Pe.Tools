@@ -7,6 +7,9 @@ import { gatewayReference } from "./diagnostic.ts";
 import type { openEngine } from "./engine.ts";
 import { gatewayModelConfig, type GatewayReading } from "./gateway-models.ts";
 import type { LaneRoute } from "./lanes.ts";
+import { T3SettingsFailure } from "./rpc.ts";
+
+export type SetupInstance = Schema.JsonObject & { driver: string };
 
 export const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -64,7 +67,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
   prepareSqlite: (path: string) => Effect.Effect<void, unknown>;
 }) {
   const fs = yield* FileSystem.FileSystem;
-  const writeInstance = (instanceId: string, instance: Schema.JsonObject & { driver: string }) =>
+  const writeInstance = (instanceId: string, instance: SetupInstance) =>
     engine.settings.updateSettings({
       patch: {},
       providerInstanceMutation: { operation: "upsert", instanceId, instance },
@@ -79,6 +82,10 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
     saved: Schema.JsonObject | undefined,
     key: string | undefined,
     binaryPath: string,
+    save: (
+      instanceId: string,
+      instance: SetupInstance,
+    ) => Effect.Effect<unknown, unknown> = writeInstance,
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identify(instanceId);
@@ -122,7 +129,7 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
           }
         : {}),
     };
-    yield* writeInstance(instanceId, {
+    yield* save(instanceId, {
       driver: driverFor[lane.engine],
       displayName: typeof saved?.displayName === "string" ? saved.displayName : entry.displayName,
       config,
@@ -194,5 +201,36 @@ export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(func
       });
   });
 
-  return { configure, disableUnmanaged, removeInstance };
+  const commitInstances = Effect.fn("InferencePolicy.commitInstances")(function* (
+    instances: ReadonlyMap<string, SetupInstance>,
+  ) {
+    if (!instances.size) return;
+    const decode = Schema.decodeUnknownEffect(providerSettings);
+    const read = () => engine.settings.getSettings().pipe(Effect.flatMap(decode));
+    const { providerInstances } = yield* read();
+    // The pinned server replaces this map in one atomic write. Keep every other instance
+    // and its redacted secret references from the latest read.
+    const matches = (saved: typeof providerInstances) =>
+      [...instances].every(
+        ([id, instance]) => binaryPathOf(saved[id]?.config) === binaryPathOf(instance.config),
+      );
+    yield* engine.settings
+      .updateSettings({
+        patch: { providerInstances: { ...providerInstances, ...Object.fromEntries(instances) } },
+      })
+      .pipe(
+        Effect.flatMap(decode),
+        Effect.catch((error) =>
+          read().pipe(
+            Effect.flatMap((result) =>
+              matches(result.providerInstances) ? Effect.succeed(result) : Effect.fail(error),
+            ),
+          ),
+        ),
+        Effect.flatMap(({ providerInstances }) =>
+          matches(providerInstances) ? Effect.void : new T3SettingsFailure({ operation: "update" }),
+        ),
+      );
+  });
+  return { configure, commitInstances, disableUnmanaged, removeInstance };
 });
