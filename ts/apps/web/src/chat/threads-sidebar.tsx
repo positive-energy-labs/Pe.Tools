@@ -309,7 +309,7 @@ export function SessionList({
               </span>
             ),
             ...work,
-            ...(reason && !work.sub
+            ...(reason && (work.lines ?? 1) < 2
               ? { lines: 2, sub: <span className="truncate text-ink-2">{reason}</span> }
               : {}),
             ...(canOrganize
