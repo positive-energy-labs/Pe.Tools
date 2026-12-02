@@ -63,16 +63,34 @@ const readDocument = createReadDocumentTool((documentKey) => documentProjectHome
  * else. Writes cross the host grant check (ADR 0017); lifecycle checks cover the affected documents.
  * Document calls require an explicit key. Writes follow the user's access setting (ADR 0021).
  */
+// Keyed by each tool's own id, spelled out so the keys are known at compile time (a test holds
+// each key to its tool's id): `peaToolLabels` must then name every one.
 export const peaProductTools = {
-  [peFind.id]: peFind,
-  [peRead.id]: peRead,
-  [peDo.id]: peDo,
-  [pePageAppend.id]: pePageAppend,
-  [peFeedback.id]: peFeedback,
-  [captureView.id]: captureView,
-  [readImage.id]: readImage,
-  [readDocument.id]: readDocument,
-  [diagram.id]: diagram,
-  [revitDocsSearch.id]: revitDocsSearch,
-  [revitDocsFetch.id]: revitDocsFetch,
+  pe_find: peFind,
+  pe_read: peRead,
+  pe_do: peDo,
+  pe_page_append: pePageAppend,
+  pe_feedback: peFeedback,
+  capture_view: captureView,
+  read_image: readImage,
+  read_document: readDocument,
+  diagram,
+  revit_docs_search: revitDocsSearch,
+  revit_docs_fetch: revitDocsFetch,
+};
+
+/** What a person reads for each of Pe's tools in a chat. A tool registered above without a
+ *  label here does not compile. */
+export const peaToolLabels: Readonly<Record<keyof typeof peaProductTools, string>> = {
+  pe_find: "Find a capability",
+  pe_read: "Read",
+  pe_do: "Do",
+  pe_page_append: "Add to a page",
+  pe_feedback: "Report a tooling defect",
+  capture_view: "Capture a view",
+  read_image: "Look at an image",
+  read_document: "Read a document",
+  diagram: "Draw a diagram",
+  revit_docs_search: "Search the Revit docs",
+  revit_docs_fetch: "Read the Revit docs",
 };

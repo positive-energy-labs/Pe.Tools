@@ -5,6 +5,7 @@ import {
   LaneId,
   isActiveRun,
   MessageRef,
+  PE_TOOL_SERVER,
   type Delivery,
   type AssetRef,
   type Item,
@@ -14,6 +15,7 @@ import {
   type SessionView,
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
+import { peaToolLabels } from "@pe/mcps";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
@@ -188,59 +190,124 @@ const tools = new Set([
   "subagent",
 ]);
 
-/**
- * A call's identity: the server that offered it and the tool's own name. Codex reports
- * `server.tool`; Claude reports `mcp__server__tool`; the engine's own kinds (`command_execution`)
- * have no server. Code classifies on both parts, so another server's `diagram` is never Pe's.
- */
-export function toolIdentity(wire: string): { server?: string; name: string } {
-  const qualified = /^mcp__(.+?)__(.+)$/i.exec(wire) ?? /^([^.]+)\.(.+)$/.exec(wire);
-  return qualified ? { server: qualified[1]!, name: qualified[2]! } : { name: wire };
-}
+/** The engine's own MCP servers: their tools are the engine's, read from `ENGINE_TOOL_LABELS`. */
+const ENGINE_SERVERS = new Set(["t3-code", "t3-code-direct"]);
+/** A name that is not cleanly one server and one tool: never Pe's, always the generic label. */
+export const OTHER_SERVER = "other";
 
 /**
- * What a person reads for a tool call: the one mapping from the engine's names to plain words.
- * Add a row to rename a tool on every surface. An unlisted tool reads as its own words, without
- * the server that offered it (no engine or server name reaches a coworker).
+ * A call's identity: the server that offered it and the tool's own name. The engine's structured
+ * `toolSource` (`{ key: "mcp:<server>" }`) wins; otherwise this is the one parse of the flattened
+ * name: Claude `mcp__server__tool`, Codex `server.tool`, a bare word for the engine's own tools.
+ * Anything else is `OTHER_SERVER`, so it can never pass for Pe's.
  */
-const TOOL_LABELS: ReadonlyMap<string, string> = new Map(
+export function toolIdentity(
+  wire: string,
+  source?: { readonly key: string } | null,
+): { server: string | null; name: string } {
+  const word = /^[A-Za-z0-9_-]+$/;
+  const claude = /^mcp__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*?)__([A-Za-z0-9_-]+)$/.exec(wire);
+  const codex = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(wire);
+  const sourced = source?.key.startsWith("mcp:") ? source.key.slice("mcp:".length) : null;
+  if (sourced) {
+    const name = claude?.[1] === sourced ? claude[2]! : codex?.[1] === sourced ? codex[2]! : wire;
+    return word.test(name) ? { server: sourced, name } : { server: OTHER_SERVER, name: wire };
+  }
+  if (claude) return { server: claude[1]!, name: claude[2]! };
+  if (codex) return { server: codex[1]!, name: codex[2]! };
+  return word.test(wire) ? { server: null, name: wire } : { server: OTHER_SERVER, name: wire };
+}
+
+/** Engine tools a person meets in a Pe chat, both engines' spellings folded together (lowercase,
+ *  no spaces, `_` or `-`): Codex's item kinds and engine tools, Claude Code's built-ins. */
+const ENGINE_TOOL_LABELS: ReadonlyMap<string, string> = new Map(
   Object.entries({
-    pe_find: "Find a capability",
-    pe_read: "Read",
-    pe_do: "Do",
-    pe_feedback: "Report a tooling defect",
-    read_image: "Look at an image",
-    read_document: "Read a document",
-    capture_view: "Capture a view",
-    diagram: "Draw a diagram",
-    revit_docs_search: "Search the Revit docs",
-    revit_docs_fetch: "Read the Revit docs",
-    command_execution: "Run a command",
-    file_change: "Change files",
-    web_search: "Search the web",
-    file_search: "Search files",
+    commandexecution: "Run a command",
+    bash: "Run a command",
+    monitor: "Watch a command",
+    filechange: "Change files",
+    edit: "Edit a file",
+    multiedit: "Edit a file",
+    write: "Write a file",
+    notebookedit: "Edit a notebook",
+    read: "Read a file",
+    glob: "Find files",
+    grep: "Search files",
+    ls: "List files",
+    filesearch: "Search files",
+    websearch: "Search the web",
+    webfetch: "Read a web page",
+    task: "Hand off to a helper",
+    agent: "Hand off to a helper",
     subagent: "Hand off to a helper",
-    // The engine's own tools Pea was seen calling (0.7.36 field export).
-    delegate_task: "Hand off a task",
-    orchestrator_capabilities: "Check available helpers",
-    t3_thread_read: "Read a chat",
-    html_preview: "Preview a page",
-    html_render: "Show a page",
-    t3_preview_list: "List browser tabs",
-    preview_open: "Open a browser tab",
-    preview_status: "Check the browser",
-    preview_snapshot: "Look at the browser",
-    preview_act: "Use the browser",
+    delegatetask: "Hand off a task",
+    taskcreate: "Update the task list",
+    taskupdate: "Update the task list",
+    tasklist: "Check the task list",
+    taskget: "Check the task list",
+    todowrite: "Update the task list",
+    taskoutput: "Check on a helper",
+    taskstop: "Stop a helper",
+    toolsearch: "Load tools",
+    skill: "Use a skill",
+    orchestratorcapabilities: "Check available helpers",
+    t3threadread: "Read a chat",
+    t3threadlist: "List chats",
+    t3threadsend: "Message a chat",
+    t3threadlaunch: "Start a chat",
+    t3threadwait: "Wait for a chat",
+    t3backgroundwait: "Wait for a task",
+    htmlpreview: "Preview a page",
+    htmlrender: "Show a page",
+    t3previewlist: "List browser tabs",
+    previewopen: "Open a browser tab",
+    previewstatus: "Check the browser",
+    previewsnapshot: "Look at the browser",
+    previewact: "Use the browser",
+    previewnavigate: "Open a page in the browser",
   }),
 );
-export function toolLabel(name: string) {
-  const words = name
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .filter((word, index) => index > 0 || !/^(t3|mcp)$/i.test(word))
-    .join(" ")
-    .toLowerCase();
-  return TOOL_LABELS.get(name) ?? (words ? words[0]!.toUpperCase() + words.slice(1) : "Tool");
+/** Other servers whose name a coworker would recognize, as they would say it. */
+const PLAIN_SERVERS: ReadonlyMap<string, string> = new Map(
+  Object.entries({ github: "GitHub", excalidraw: "Excalidraw", playwright: "the browser" }),
+);
+const LABEL_MAX = 60;
+const CAPTION_MAX = 120;
+/** Cut at a length, with an ellipsis: every label and caption is bounded where it is made. */
+export const bounded = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+
+/**
+ * What a person reads for a tool call, display only: Pe's own tools from `peaToolLabels` (the list
+ * Pe registers its tools from), the engine's from `ENGINE_TOOL_LABELS`, and anything else "Used a
+ * tool", naming its server only when that is a known, plain name. A raw identifier is never
+ * transformed into a label; it stays in the call's details.
+ */
+export function toolLabel({ server, name }: { server: string | null; name: string }) {
+  const pe = server === PE_TOOL_SERVER && Object.hasOwn(peaToolLabels, name);
+  const engine =
+    (server === null || ENGINE_SERVERS.has(server)) && ENGINE_TOOL_LABELS.get(fold(name));
+  const plain = server && PLAIN_SERVERS.get(server);
+  return bounded(
+    pe
+      ? peaToolLabels[name as keyof typeof peaToolLabels]
+      : engine || (plain ? `Used a tool from ${plain}` : "Used a tool"),
+    LABEL_MAX,
+  );
+}
+const fold = (name: string) => name.toLowerCase().replaceAll(/[\s_-]/g, "");
+
+/** The engine's caption, bounded, without a leading raw tool name ("WebFetch: …", "pe find"). */
+function toolCaption(title: string | null | undefined, wire: string, name: string) {
+  const text = (title ?? "").trim();
+  const bare = [wire, name].reduce(
+    (rest, raw) =>
+      rest.toLowerCase().startsWith(`${raw.toLowerCase()}:`)
+        ? rest.slice(raw.length + 1).trim()
+        : rest,
+    text,
+  );
+  return fold(bare) === fold(name) ? "" : bounded(bare, CAPTION_MAX);
 }
 
 const providerDiagnostic = (text: string) =>
@@ -295,17 +362,17 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
   if (!tools.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
-  const { server, name } = toolIdentity(item.toolName ?? item.type);
+  const wire = item.toolName ?? item.type;
+  const identity = toolIdentity(wire, item.toolSource);
   return {
     kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
-    ...(server ? { server } : {}),
-    name,
-    label: toolLabel(name),
-    // The engine's caption, unless it only restates the tool's name ("pe find").
-    title: item.title?.trim().replaceAll(" ", "_") === name ? "" : (item.title ?? ""),
+    ...(identity.server ? { server: identity.server } : {}),
+    name: identity.name,
+    label: toolLabel(identity),
+    title: toolCaption(item.title, wire, identity.name),
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
