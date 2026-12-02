@@ -132,6 +132,7 @@ const decodeJournal = (bytes: Buffer) => {
     throw Error("Action journal contains no current-format rows");
   return { snapshot, size: bytes.length, needsNewline: bytes.at(-1) !== 0x0a };
 };
+class JournalChanged extends Error {}
 export const journalKind = fenceKind({
   schema: z.custom<ReturnType<typeof decodeJournal>>(),
   parseBytes: decodeJournal,
@@ -1103,13 +1104,13 @@ export class ActionJournal implements ReceiptReader {
       }
   }
   async wait(id: string): Promise<ActionReceipt> {
-    await this.load();
+    if (!this.rows.has(id)) await this.load();
     const attempt = this.owners && FiberMap.getUnsafe(this.owners.attempts.map, id);
     const exit = attempt?._tag === "Some" ? await joined(attempt.value) : undefined;
     if (exit && Exit.isFailure(exit)) throw Cause.squash(exit.cause);
-    const row = (await this.list(undefined, id))[0];
+    const row = this.rows.get(id);
     if (!row) throw Error(`Action '${id}' has no admitted receipt`);
-    return row;
+    return structuredClone(row);
   }
   /**
    * Exported inputs of one action, keyed by its original ID. Structured request evidence the host
@@ -1815,7 +1816,7 @@ export class ActionJournal implements ReceiptReader {
           await this.commit([next]);
           this.notify();
           row = next;
-        });
+        }, "owned");
       const releaseDispatch: (() => void)[] = [];
       const journal = this;
       const execution: ActionExecution = {
@@ -2126,6 +2127,7 @@ export class ActionJournal implements ReceiptReader {
           try {
             await this.commit([next]);
           } catch (error) {
+            if (error instanceof JournalChanged) throw error;
             this.index({
               ...row,
               state: "unknown",
@@ -2135,14 +2137,14 @@ export class ActionJournal implements ReceiptReader {
             });
             this.notify();
             throw error;
-          } finally {
-            this.activeCallers.delete(row.id);
-            this.readOwners.delete(row.id);
-            releaseRun();
-            releaseDispatch.forEach((release) => release());
           }
           this.notify();
           return structuredClone(next);
+        }, "owned").finally(() => {
+          this.activeCallers.delete(row.id);
+          this.readOwners.delete(row.id);
+          releaseRun();
+          releaseDispatch.forEach((release) => release());
         });
       };
       // Rule 10, durable command: the attempt is forked into the journal's scope under the
@@ -2180,6 +2182,9 @@ export class ActionJournal implements ReceiptReader {
         ).pipe(Effect.provideService(RequestIdentity, identity)),
       );
       return structuredClone(row);
+    }, "admission").catch((error) => {
+      if (error instanceof JournalChanged) return undefined;
+      throw error;
     });
     return admitted ?? this.invoke(raw, crossing, authorize);
   }
@@ -2576,15 +2581,27 @@ export class ActionJournal implements ReceiptReader {
     });
   }
   /** The journal's one write lock. Never await the bridge inside it: the bridge journals through it. */
-  private serial<A>(work: () => Promise<A>): Promise<A> {
+  private serial<A>(
+    work: () => Promise<A>,
+    mode: "refresh" | "owned" | "admission" = "refresh",
+  ): Promise<A> {
     if (this.flushed) return Promise.reject(Error("The action journal closed with its host"));
     const next = this.tail
       .catch((error) => {
         console.error("action-journal: asynchronous operation failed", error);
         return undefined;
       })
-      .then(() => this.load())
-      .then(work);
+      .then(async () => {
+        if (mode === "refresh") await this.load();
+        for (;;) {
+          try {
+            return await work();
+          } catch (error) {
+            if (!(error instanceof JournalChanged) || mode === "admission") throw error;
+            await this.load();
+          }
+        }
+      });
     this.tail = next.then(
       () => undefined,
       () => undefined,
@@ -2733,6 +2750,10 @@ export class ActionJournal implements ReceiptReader {
     );
     const changed: ActionReceipt[] = [];
     for (const row of current) {
+      if (this.owners && FiberMap.hasUnsafe(this.owners.attempts.map, row.id)) {
+        rows.push(row);
+        continue;
+      }
       let next = row;
       if (
         row.retirements === "unrecorded" &&
@@ -2768,8 +2789,8 @@ export class ActionJournal implements ReceiptReader {
     const file = await open(this.path, "r+");
     const attempted = Buffer.from(text);
     try {
-      if ((await file.stat()).size !== this.bytes)
-        throw Error("The action journal changed before append");
+      if (!this.saved.matches(await file.readFile()))
+        throw new JournalChanged("The action journal changed before append");
       try {
         for (let offset = 0; offset < attempted.length; ) {
           const { bytesWritten } = await file.write(
@@ -2886,7 +2907,8 @@ export class ActionJournal implements ReceiptReader {
         updateFence(
           this.file,
           (current) => {
-            if (current.kind === "ok") throw Error("Journal appeared after its last read");
+            if (current.kind === "ok")
+              throw new JournalChanged("Journal appeared after its last read");
             if (current.kind === "unavailable" && !this.discarded) throw current.error;
             return text;
           },

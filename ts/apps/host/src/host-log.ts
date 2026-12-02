@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   HOST_LOG_MAX_ENTRY_BYTES,
@@ -8,7 +8,6 @@ import {
 } from "@pe/agent-contracts";
 import {
   appendStateLine,
-  createStateCache,
   readState,
   serializeStateSync,
   stateKind,
@@ -27,24 +26,51 @@ const HOST_LOG_LIMITS = {
 const segmentName = (first: number) => `${String(first).padStart(16, "0")}.jsonl`;
 const hostLogHeaderSchema = hostLogEntrySchema.pick({ id: true }).strip();
 type Cursor = { last: number; bytes: number };
-const segmentKind = stateKind<Cursor, [number]>({
-  schema: z.custom<Cursor>(),
-  parseBytes(bytes) {
-    let last = 0;
-    for (const line of bytes.toString("utf8").split("\n")) {
-      if (!line) continue;
-      try {
-        const header = hostLogHeaderSchema.safeParse(JSON.parse(line));
-        if (header.success) last = Math.max(last, header.data.id);
-      } catch {
-        // A torn row does not hide the prior reserved IDs.
-      }
-    }
-    return { last, bytes: bytes.length };
-  },
+const segmentKind = stateKind<unknown, [number]>({
+  schema: z.unknown(),
   place: () => "Host history",
   segments: (first: number) => [segmentName(first)],
 });
+
+// Segment IDs are monotonic. Walk back from EOF past torn rows to the last reserved ID.
+function segmentTail(path: string): Cursor {
+  const file = openSync(path, "r");
+  try {
+    const bytes = fstatSync(file).size;
+    let pending = Buffer.alloc(0);
+    for (let end = bytes; end > 0; ) {
+      const start = Math.max(0, end - 4096);
+      const block = Buffer.allocUnsafe(end - start);
+      const count = readSync(file, block, 0, block.length, start);
+      if (count !== block.length) throw Error("Host log changed while reading its tail");
+      const joined = Buffer.concat([block, pending]);
+      let right = joined.length;
+      for (;;) {
+        const left = right > 0 ? joined.lastIndexOf(10, right - 1) : -1;
+        if (left < 0 && start > 0) {
+          pending = joined.subarray(0, right);
+          break;
+        }
+        if (right > left + 1) {
+          try {
+            const header = hostLogHeaderSchema.safeParse(
+              JSON.parse(joined.toString("utf8", left + 1, right)),
+            );
+            if (header.success) return { last: header.data.id, bytes };
+          } catch {
+            // A broken row can follow the last reserved ID.
+          }
+        }
+        if (left < 0) break;
+        right = left;
+      }
+      end = start;
+    }
+    return { last: 0, bytes };
+  } finally {
+    closeSync(file);
+  }
+}
 
 function oversize(event: HostEvent, bytes: number): HostEvent {
   if (event.kind === "receipt")
@@ -64,7 +90,6 @@ function oversize(event: HostEvent, bytes: number): HostEvent {
 export class HostLog {
   private segments: number[] = [];
   private lastId = 0;
-  private tail?: { first: number; cache: ReturnType<typeof createStateCache<Cursor, Cursor>> };
   private readonly listeners = new Set<(entry: HostLogEntry) => void>();
 
   constructor(
@@ -89,18 +114,10 @@ export class HostLog {
       .sort((a, b) => a - b);
   }
 
-  private tailCache(first: number) {
-    if (this.tail?.first !== first)
-      this.tail = { first, cache: createStateCache(segmentKind.in(this.storage, first), (v) => v) };
-    return this.tail.cache;
-  }
-
   private readTail(): Cursor {
     const first = this.segments.at(-1);
     if (first === undefined) return { last: 0, bytes: 0 };
-    const read = this.tailCache(first).read();
-    if (read.kind === "unavailable") throw read.error;
-    const cursor = read.kind === "ok" ? read.value : { last: 0, bytes: 0 };
+    const cursor = segmentTail(segmentKind.in(this.storage, first).path);
     this.lastId = Math.max(this.lastId, first - 1, cursor.last);
     return cursor;
   }
@@ -141,12 +158,7 @@ export class HostLog {
     const tail = this.segments.at(-1);
     const rotate = tail === undefined || cursor.bytes >= this.limits.segmentBytes;
     const first = rotate ? id : tail;
-    const written = appendStateLine(segmentKind.in(this.storage, first).path, line);
-    this.tailCache(first).committed(
-      { last: id, bytes: (rotate ? 0 : cursor.bytes) + Buffer.byteLength(written) },
-      written,
-      !rotate,
-    );
+    appendStateLine(segmentKind.in(this.storage, first).path, line);
     this.lastId = id;
     if (rotate) {
       this.segments.push(first);

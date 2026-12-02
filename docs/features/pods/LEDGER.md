@@ -6,6 +6,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 
 ## Decided
 
+- 2026-12-01, Pod discovery assumes manifest edits advance timestamps. A same-size rewrite that preserves timestamps can stay cached until the next full scan.
+
 - 2026-12-01, Pod discovery logs failures and fired deadlines at their existing decision sites, with child details capped at 32 per scan plus an overflow count. Use the timestamp and root to read related lines in a field log.
 
 - 2026-11-16, kaitpw: "pls copy there". Copied Pod `295d5b2c` to `G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools\Pods\mep-edit`; all 33 mounted-drive files match the tested archive. PROVEN[artifact, `.artifacts/runs/mep-edit-port-20261115/shared-drive-copy.json`, `295d5b2c`, 2026-11-16]. Cloud synchronization and coworker installation remain UNPROVEN.

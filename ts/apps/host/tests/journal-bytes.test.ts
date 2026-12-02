@@ -17,6 +17,7 @@ import { settle } from "./effect-test.ts";
 const crash = vi.hoisted(() => ({
   compaction: false,
   hit: 0,
+  beforeOpen: undefined as { path: string; replacement: string } | undefined,
   append: undefined as
     | { path: string; kind: "torn" | "complete"; replacement?: string }
     | undefined,
@@ -26,6 +27,11 @@ vi.mock("node:fs/promises", async (original) => {
   return {
     ...fs,
     open: async (...args: Parameters<typeof fs.open>) => {
+      if (crash.beforeOpen?.path === args[0]) {
+        const { path, replacement } = crash.beforeOpen!;
+        crash.beforeOpen = undefined;
+        await fs.rename(replacement, path);
+      }
       const handle = await fs.open(...args);
       if (crash.append?.path !== args[0]) return handle;
       const failure = crash.append!;
@@ -55,6 +61,31 @@ vi.mock("node:fs/promises", async (original) => {
       return handle;
     },
   };
+});
+
+test("a same-size journal replacement rebuilds the action join before appending", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-journal-same-size-"));
+  const path = join(dir, "partition-operations.json");
+  const replacement = join(dir, "replacement.json");
+  const { journal, close } = await open(dir);
+  try {
+    const key = JSON.stringify(["action", "restored"]);
+    const first = crypto.randomUUID();
+    const restored = crypto.randomUUID();
+    const bytes = (id: string) => '{"version":8}\n' + JSON.stringify({ mapping: [key, id] }) + "\n";
+    await writeFile(path, bytes(first));
+    await writeFile(replacement, bytes(restored));
+    expect((await stat(path)).size).toBe((await stat(replacement)).size);
+    crash.beforeOpen = { path, replacement };
+    expect((await journal.actionJoin("restored")).actionId).toBe(restored);
+    const current = await readFile(path, "utf8");
+    expect(current.startsWith(bytes(restored))).toBe(true);
+    expect(current).not.toContain(first);
+  } finally {
+    crash.beforeOpen = undefined;
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 vi.mock("@pe/host-contracts/kinds", async (original) => {
   const kinds = await original<typeof import("@pe/host-contracts/kinds")>();

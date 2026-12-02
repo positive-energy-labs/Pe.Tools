@@ -490,6 +490,9 @@ export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (v
     return found;
   };
   return {
+    matches(bytes: Buffer): boolean {
+      return cached !== undefined && sha256Hex(bytes) === cached.digest;
+    },
     read(): StateRead<P> {
       return finish(readState(file.path, decode, file.kind.onInvalid));
     },

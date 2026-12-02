@@ -13,3 +13,7 @@ Date 2026-12-01. Accepted. This supersedes the set-aside and notice provisions o
 - Row logs skip invalid rows and keep readable rows and their IDs. Normal appends preserve the existing bytes. The action journal and host timelines retain their existing retention limits, and the journal's replay fence applies when no current epoch can be established. The bounded automatic recording's `takings.jsonl` is the sole exception for rejected bytes. Its first actual append can replace an all-invalid log. A log with any usable row continues to append under the existing quota. Writers reserve capacity under the same per-file queue.
 - Autodesk credentials and encrypted sign-ins sit outside the defaulting rule. Read, decode and decryption failures leave their bytes intact. The affected sign-in needs attention. The host and Revit share the token file and take the same Windows mutex for explicit sign-in and sign-out changes.
 - Native Revit also writes run receipts, inputs and outputs under `state/Runs`. Its per-run folders have independently minted IDs. Explicit run replacements preserve prior readable evidence. The tray alone writes its pin, resume and notice-cursor files. Revit reads `homes.json` and Autodesk client credentials. The host does not write client credentials.
+
+## Consequences
+
+The journal compares the opened handle's content with the base of its pending append. On mismatch it reloads and rebuilds. A concurrent external swap after verification is an accepted limit of host-owned state. An append already in progress continues on its opened handle.
