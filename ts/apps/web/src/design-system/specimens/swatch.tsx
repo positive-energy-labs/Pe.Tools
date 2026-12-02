@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link } from "#/route/address-link";
 
 import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
 import { FactChip } from "@pe/kit/lang/chip";

@@ -1,3 +1,4 @@
+import { useAddressPress } from "#/route/address-transport";
 import { SheetPane } from "#/route/slots/sheet/pane.tsx";
 import { GoalPane } from "#/route/slots/goal/pane.tsx";
 import { lazy } from "react";
@@ -11,7 +12,7 @@ import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import type { PaneItem } from "@pe/kit/lang/pane-resize";
 import { Button } from "@pe/kit/lang/button";
@@ -75,7 +76,7 @@ export function TypedChrome({
   const tree = useMemo((): LayoutNode | null => JSON.parse(shape), [shape]);
   const frame = useFrameSolve(tree, place ?? `route:${spec.key}`);
   const slot = usePaneActionSlot();
-  const navigate = useNavigate();
+  const navigate = useAddressPress();
   const router = useRouter();
   // A slot verb is one press, run as the band runs it. A link is an anchor to its address; a plain
   // press moves there in place and leaves every pane as it was, except the one it `reveals`.

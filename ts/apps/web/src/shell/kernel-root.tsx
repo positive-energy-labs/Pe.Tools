@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import { THREAD_TABS_MAX, routeAddress, routeOf, type Place } from "@pe/agent-contracts";
 import {
   Activity,
@@ -30,8 +31,8 @@ import { createShellKernel, type PlacePublication, type RouteHandle } from "./ke
 import { KernelContext } from "./kernel-scope";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { localPlaces } from "./local-places";
-import { placeOf, PublishedPlace, restorePlaceFocus, sendHostPlace } from "./places-navigation";
-import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
+import { placeOf, PublishedPlace, readHostPlaceTicket, sendHostPlace } from "./places-navigation";
+import { reachedRouterEntry, routerEntryToken } from "@pe/web-kernel/shell/browser-address";
 import type { AdmittedAddressPort } from "./typed-address";
 
 export { useKernelFrame, useKernelRouteTarget, useTargetReader } from "./kernel-scope";
@@ -51,24 +52,26 @@ export function ShellKernelRoot({
   children: ReactNode;
   readings?: ReturnType<typeof shellReadings>;
   sendPlace?: Parameters<typeof createShellKernel>[0]["sendPlace"];
+  placeTicket?: Parameters<typeof createShellKernel>[0]["placeTicket"];
 }) {
   const router = useRouter();
   // ponytail: chosen once per load; `fixture` is retained on every in-app move, so it never flips.
-  const [{ readings, sendPlace }] = useState(() => ({ ...windowPorts(), ...given }));
+  const [{ readings, sendPlace, placeTicket }] = useState(() => ({ ...windowPorts(), ...given }));
   const [kernel] = useState(() =>
-    createShellKernel({ sendPlace, fixtureDocuments: sendPlace !== sendHostPlace }),
+    createShellKernel({
+      sendPlace,
+      placeTicket: placeTicket ?? (sendPlace === sendHostPlace ? readHostPlaceTicket : undefined),
+      fixtureDocuments: sendPlace !== sendHostPlace,
+    }),
   );
-  useLayoutEffect(() => {
-    restorePlaceFocus(kernel.root);
-    return readings.subscribe(kernel.root.offer);
-  }, [kernel, readings]);
+  useLayoutEffect(() => readings.subscribe(kernel.root.offer), [kernel, readings]);
   useLayoutEffect(() => {
     const reach = () => {
-      const entry = reachedRouterEntry(router.history.location.state);
+      const entry = reachedRouterEntry(historyOf(router).location.state);
       if (entry) kernel.root.reach(entry.id);
     };
     reach();
-    return router.history.subscribe(reach);
+    return historyOf(router).subscribe(reach);
   }, [kernel, router]);
   const view = useSyncExternalStore(kernel.frame.subscribe, kernel.frame.view, kernel.frame.view);
   const snapshot = kernel.frame.read(view);
@@ -93,7 +96,7 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
         : root.attach(
             key,
             {
-              entry: () => routerEntryToken(router.history.location.state).id,
+              entry: () => routerEntryToken(historyOf(router).location.state).id,
               current: () => lifetime.active && shown.current,
             },
             () => key,
@@ -121,8 +124,8 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
       patch(fields) {
         if (current()) source.patch(fields);
       },
-      view(search) {
-        if (current()) source.view(search);
+      view(search, visit) {
+        if (current()) source.view(search, visit);
       },
       subscribe: (listener) =>
         source.subscribe(() => {
@@ -176,7 +179,7 @@ const RetainedPane = memo(function RetainedPane({
     root?.attach(
       entry.route,
       {
-        entry: () => routerEntryToken(router.history.location.state).id,
+        entry: () => routerEntryToken(historyOf(router).location.state).id,
         current: entry.scope.current,
       },
       () => entry.id,
@@ -296,7 +299,9 @@ export function RetainedRoutes({
           current: () => {
             if (!next.visible) return false;
             const at = currentLocation(router);
-            return at.pathname === pathname && placeOf(router.history.location.search) === next.id;
+            return (
+              at.pathname === pathname && placeOf(historyOf(router).location.search) === next.id
+            );
           },
           retain: (owner) => {
             owners.add(owner);

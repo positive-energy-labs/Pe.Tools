@@ -277,11 +277,7 @@ internal sealed class TrayContext : ApplicationContext {
                         && readyType.GetString() == "chrome-ready") {
                         _rendererReady = true;
                         if (_hasPage) RecordFirstRenderer("ready");
-                        PostPanelState(); PostNavigationHistory(); return;
-                    }
-                    if (TryReadHistoryCommand(payload, _web.CoreWebView2.CanGoBack, _web.CoreWebView2.CanGoForward, out var back)) {
-                        if (back) _web.CoreWebView2.GoBack(); else _web.CoreWebView2.GoForward();
-                        return;
+                        PostPanelState(); return;
                     }
                     if (payload.ValueKind == JsonValueKind.Object
                         && payload.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
@@ -304,12 +300,11 @@ internal sealed class TrayContext : ApplicationContext {
                 if (!e.IsSuccess) _connected = false;
                 if (e.IsSuccess) {
                     if (_rendererReady) RecordFirstRenderer("ready");
-                    PostPanelState(); PostNavigationHistory();
+                    PostPanelState();
                 }
                 await ShowConnectionAsync();
                 if (_launch.IsDev && e.IsSuccess) await RecordDevStateAsync();
             };
-            core.HistoryChanged += (_, _) => PostNavigationHistory();
             _ready = true;
             stage = "notification WebView";
             await InitializeNoticeWebAsync(environment);
@@ -396,13 +391,6 @@ internal sealed class TrayContext : ApplicationContext {
 
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
 
-    private void PostNavigationHistory() {
-        if (!_ready || _closing || !IsOriginalService() || _web.Source is not { } source || !IsViewUrl(source.AbsoluteUri)) return;
-        PostNativeMessage(new {
-            type = "navigation-history", canGoBack = _web.CoreWebView2.CanGoBack, canGoForward = _web.CoreWebView2.CanGoForward
-        });
-    }
-
     private void RelayNavigation(string value) {
         // The current renderer owns route policy; an intercepted load must not become a health retry.
         _pendingPath = null; _navigating = false; _hasPage = true;
@@ -420,13 +408,6 @@ internal sealed class TrayContext : ApplicationContext {
 
     internal static bool ShouldRelayNavigation(bool rendererReady, string destination, string? currentUrl) =>
         rendererReady && !destination.Equals(currentUrl, StringComparison.Ordinal);
-
-    internal static bool TryReadHistoryCommand(JsonElement payload, bool canGoBack, bool canGoForward, out bool back) {
-        back = false;
-        if (!NativeAdapterContract.Accepts("renderer", payload) || payload.GetProperty("type").GetString() != "navigate-history") return false;
-        back = payload.GetProperty("direction").GetString() == "back";
-        return back ? canGoBack : canGoForward;
-    }
 
     private bool IsHostUrl(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && uri.GetLeftPart(UriPartial.Authority) == _service.Origin;

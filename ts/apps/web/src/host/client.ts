@@ -1,3 +1,4 @@
+import { browserAddress } from "#/route/address-transport";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
@@ -30,7 +31,7 @@ export async function callHostRpc<K extends OpKey>(
   if (options?.documentKey)
     headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(options.documentKey);
   // queue-provenance §1: `web:<route>` — the current path is the route id at call time.
-  headers[HOST_RPC_ORIGIN_HEADER] = `web:${window.location.pathname}`;
+  headers[HOST_RPC_ORIGIN_HEADER] = `web:${browserAddress().pathname}`;
 
   const response = await createPeClient(options?.baseURL, hostFetch).response(
     "operation.call",

@@ -1,8 +1,10 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 /** Scene3D's imperative renderer. Batch vertices are bounds-centred to preserve float32 fidelity;
  * camera poses, layers and picks stay in world feet. One swappable orbit camera (perspective or
  * parallel) drives OrbitControls; an axis picture swaps in an orthographic camera that only pans
  * and zooms. Thumbnails reuse this context only when stale. Callers author polygon cuts or typed
  * world-foot sections; drawing and picking consume the same clip volume. */
+import { browserAddress } from "#/route/address-transport";
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
 import { sceneDiagnostics } from "./scene-diagnostics";
@@ -108,8 +110,7 @@ import type {
 } from "@pe/web-kernel/scene/types";
 
 /** Opt-in timing marks (`?scenePerf`), including GPU completion rather than a bare RAF tick. */
-const timing = () =>
-  typeof location !== "undefined" && new URLSearchParams(location.search).has("scenePerf");
+const timing = () => browserHasDocument() && browserAddress().searchParams.has("scenePerf");
 const mark = (phase: string, detail: Record<string, unknown> = {}) => {
   if (timing()) performance.mark(`scene:${phase}`, { detail });
 };

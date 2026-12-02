@@ -2,6 +2,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { shellActSchema } from "@pe/agent-contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
 import { noticeRegister } from "./notice-register.test-support";
@@ -143,7 +144,7 @@ function fakeNotifications() {
 
 test("OS notices start only after the browser grants opt-in", async () => {
   const raised = fakeNotifications();
-  render(<OsNotices />);
+  render(<OsNotices history={createMemoryHistory({ initialEntries: ["/pea"] })} />);
   await reply(false, [], "r1");
   expect(raised).not.toHaveBeenCalled();
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
@@ -162,10 +163,11 @@ test("OS notices start only after the browser grants opt-in", async () => {
 
 test("OS followers defer to the tray and attended chats, and each raises a new reply once", async () => {
   const raised = fakeNotifications();
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
   render(
     <>
-      <OsNotices />
-      <OsNotices />
+      <OsNotices history={history} />
+      <OsNotices history={history} />
     </>,
   );
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
@@ -185,4 +187,51 @@ test("OS followers defer to the tray and attended chats, and each raises a new r
   expect(register.read().Runs.outcome).toMatchObject({
     value: { replies: [{ run: "r1" }, { run: "r2" }, { run: "r3" }] },
   });
+});
+
+test("a second notification click retires the first before either read finishes", async () => {
+  fakeNotifications();
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  const clicks: Array<() => void> = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor() {
+        clicks.push(() => this.onclick?.());
+      }
+      close() {}
+    },
+  );
+  const send = globalThis.fetch;
+  const pending: Array<() => void> = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const act = shellActSchema.parse(JSON.parse(String(init?.body)));
+    if (act.kind === "read-replies") await new Promise<void>((resolve) => pending.push(resolve));
+    return send(input, init);
+  });
+  await setOsNotices(true);
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
+  render(<OsNotices history={history} />);
+  const path = window.location.pathname + window.location.search;
+  window.history.replaceState(null, "", path);
+  const chat = (threadId: string, hash: string) => ({
+    threadId,
+    what: "Pipes",
+    url: path + hash,
+    runs: [{ id: "r1", at: 1, says: "Finished." }],
+  });
+  await act(
+    async () => void register.publish([], false, [], [chat("t1", "#old"), chat("t2", "#new")]),
+  );
+  await waitFor(() => expect(clicks).toHaveLength(2));
+  clicks[0]!();
+  clicks[1]!();
+  await waitFor(() => expect(pending).toHaveLength(2));
+  await act(async () => pending[0]!());
+  expect(window.location.hash).toBe("");
+  await act(async () => pending[1]!());
+  await waitFor(() => expect(window.location.hash).toBe("#new"));
+  window.history.replaceState(null, "", path);
 });

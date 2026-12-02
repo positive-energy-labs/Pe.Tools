@@ -1,3 +1,4 @@
+import { browserHasDocument } from "../shell/browser-address";
 /**
  * Dev knobs: a module declares its tunable constants once, as a typed spec with defaults, and reads
  * them back through `read()`. In development the floater (`floater.tsx`) overrides them live; Copy
@@ -141,7 +142,7 @@ const accepts = (knob: Knob, value: unknown): boolean => {
 };
 
 function persistKnobs() {
-  if (!import.meta.env.DEV || typeof window === "undefined") return;
+  if (!import.meta.env.DEV || !browserHasDocument()) return;
   try {
     // Keep a lazy module's replay entries across reloads until its declaration can validate them.
     if (pendingReplay.size || overrides.size) {
@@ -235,7 +236,7 @@ export function replayKnobs(encoded: string | null) {
   let parsed: unknown;
   try {
     const text =
-      encoded ?? (typeof window === "undefined" ? null : window.sessionStorage.getItem(storageKey));
+      encoded ?? (!browserHasDocument() ? null : window.sessionStorage.getItem(storageKey));
     parsed = text ? JSON.parse(text) : null;
   } catch {
     parsed = null;

@@ -1,5 +1,6 @@
+import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import { useEffect, useMemo, useState } from "react";
-import { useRouterState } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import type { SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { emptyListState, useList } from "@pe/kit/lang/collection";
@@ -98,6 +99,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const works = useThreadWorks();
   const { unread, reasons } = useThreadRegister();
   const navigation = useShellNavigation();
+  const history = historyOf(useRouter());
   const [refusals, setRefusals] = useState(new Map<SessionRef, string>());
   const rowWork = (row: SessionRow): Partial<ListRowParts> & { hint?: string } => {
     const work = works.of.get(row.ref);
@@ -112,10 +114,11 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
     // A gap takes the second line when nothing else would; beside listed Work it joins the hover.
     if (gap && !lead && !documentLabel)
       return { lines: 2, hint: gap, sub: <span className="truncate text-ink-2">{gap}</span> };
-    const press = async () => {
+    const press = async (visit: Visit) => {
       if (!lead || !navigation) return;
       const document = work.documents.find(({ id }) => id === lead.documentId);
       const resumed = works.demo ? undefined : await resumeWork(lead.id);
+      if (!visit.current()) return;
       const reason = resumed?.reason;
       setRefusals((previous) => {
         const next = new Map(previous);
@@ -124,6 +127,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
         return next;
       });
       await navigation.work(
+        visit,
         row.ref,
         lead.route,
         resumed,
@@ -150,7 +154,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
               kind="quiet"
               onClick={(event) => {
                 event.stopPropagation();
-                void press();
+                void press(captureVisit(history));
               }}
             >
               {lead.intent}

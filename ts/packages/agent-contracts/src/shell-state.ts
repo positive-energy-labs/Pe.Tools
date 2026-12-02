@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { jsonValue, placeSchema } from "./places.ts";
+import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -48,6 +48,30 @@ export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 const placeReads = z.strictObject({});
 const placeId = placeSchema.shape.id;
 const at = placeSchema.shape.at;
+export const placeOpenIdentitySchema = placeOpenTicketSchema.extend({
+  requestId: placeId,
+});
+export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
+export const openPlaceActSchema = placeOpenIdentitySchema.extend({
+  kind: z.literal("open-place"),
+  reads: placeReads,
+  destination: z.union([
+    z.strictObject({ copyOf: placeId }),
+    z.strictObject({
+      route: placeSchema.shape.route,
+      document: placeSchema.shape.document,
+      work: placeSchema.shape.work,
+      fields: placeSchema.shape.fields.optional(),
+      show: z
+        .strictObject({
+          thread: z.string().min(1),
+          facing: z.enum(["tutorial", "settings"]).optional(),
+        })
+        .optional(),
+    }),
+  ]),
+});
+export type OpenPlaceAct = z.infer<typeof openPlaceActSchema>;
 /**
  * Place acts carry no row: each is the person's (or Pea's), made when they made it, and the host
  * applies it to the row as it stands (`PlaceStore.tla`). The row is the one store of a Place's
@@ -56,28 +80,11 @@ const at = placeSchema.shape.at;
 const placeActSchemas = [
   /**
    * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
-   * open). The host shows the newest Place with this binding (route, document, Work, and a Page's
-   * `page`), its fields replaced by `fields` when they are given, or enrolls one as `id`. The
-   * document must be one the roster holds.
+   * open). The route's Place policy determines the binding and whether copies are allowed.
+   * The host updates named fields on the newest Place in that binding or enrolls one as `requestId`.
+   * Replays return the recorded outcome within the named host start. A named document must be open.
    */
-  z.strictObject({
-    kind: z.literal("open-place"),
-    reads: placeReads,
-    id: placeId,
-    route: placeSchema.shape.route,
-    document: placeSchema.shape.document,
-    work: placeSchema.shape.work,
-    fields: placeSchema.shape.fields.optional(),
-    at,
-  }),
-  /** A copy of Place `id`'s row as the host holds it, as a new Place `copy`. */
-  z.strictObject({
-    kind: z.literal("duplicate-place"),
-    reads: placeReads,
-    id: placeId,
-    copy: placeId,
-    at,
-  }),
+  openPlaceActSchema,
   /**
    * Place `id` is now on `document`. The fields its old document owned reset to their defaults;
    * nothing is remembered per document.
@@ -131,7 +138,6 @@ export type ShellAct = z.infer<typeof shellActSchema>;
 
 export const shellActReads = {
   "open-place": [],
-  "duplicate-place": [],
   "retarget-place": [],
   "patch-place": [],
   "close-place": [],
@@ -150,10 +156,25 @@ const placeCommitSchemas = [
   z.strictObject({
     kind: z.literal("place-closed"),
     bases: shellVectorSchema,
-    next: placeSchema.nullable(),
   }),
 ] as const;
 export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
+
+export const shellRefusalCodes = [
+  "read-set",
+  "stale-basis",
+  "stale-revision",
+  "stale-fence",
+  "closed",
+  "ambiguous",
+  "missing",
+  "place-limit",
+  "singleton",
+  "open-expired",
+  "open-conflict",
+  "open-forgotten",
+  "moved",
+] as const;
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,
@@ -161,18 +182,7 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
   z.discriminatedUnion("reason", [
     z.strictObject({
       kind: z.literal("refused"),
-      reason: z.enum([
-        "read-set",
-        "stale-basis",
-        "stale-revision",
-        "stale-fence",
-        "closed",
-        "ambiguous",
-        "missing",
-        "place-limit",
-        /** A patch's Place moved to another document after the person made it. */
-        "moved",
-      ]),
+      reason: z.enum(shellRefusalCodes),
     }),
     z.strictObject({
       kind: z.literal("refused"),
@@ -183,6 +193,23 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
 ]);
 export type ShellActResult = z.infer<typeof shellActResultSchema>;
 export type ShellActRefusal = Extract<ShellActResult, { kind: "refused" }>;
+const refusalText = {
+  "read-set": "The app needs a fresh reading. Try again.",
+  "stale-basis": "The tab list changed. Try again.",
+  "stale-revision": "This item changed. Refresh it and try again.",
+  "stale-fence": "That document was reopened. Select it again.",
+  closed: "That document is not open.",
+  ambiguous: "That document is open more than once. Choose which copy to use.",
+  missing: "This Place was closed.",
+  "place-limit": `This machine keeps ${THREAD_TABS_MAX} Places. Close one first.`,
+  singleton: "This tool can only have one Place open.",
+  "open-expired": "The host restarted before this tool opened.",
+  "open-conflict": "That open request already named a different tool or view.",
+  "open-forgotten": "That open request is too old. Open the tool again if you still need it.",
+  moved: "This Place moved to another document before your change was saved.",
+  "invalid-place-link": "This tool link contains values the tool cannot use.",
+} satisfies Record<ShellActRefusal["reason"], string>;
+export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
 export const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
 export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 
@@ -192,6 +219,7 @@ export const shellOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export const shellFrameSchema = z.strictObject({
   domain,
+  hostStart: z.uuid().optional(),
   basis: shellBasisSchema,
   vector: shellVectorSchema,
   outcome: shellOutcomeSchema,

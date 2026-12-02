@@ -634,7 +634,9 @@ export function MasterTableBody<Row extends RowData>({
                                 selectingEditor.current = false;
                               }
                               if (!isInteractive(event.target) || interceptEditor)
-                                cell.getSelectionStartHandler(document)(event);
+                                cell.getSelectionStartHandler(event.currentTarget.ownerDocument)(
+                                  event,
+                                );
                             }}
                             onMouseUp={(event) => {
                               // Keep range selection on the td, but give a single-cell edit a native

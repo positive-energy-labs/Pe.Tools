@@ -1,4 +1,14 @@
 import {
+  browserAddress,
+  openSeparateWindow,
+  historyOf,
+  navigateAddress,
+  correctAddress,
+  type AddressOptions,
+  captureVisit,
+  type Visit,
+} from "#/route/address-transport";
+import {
   createContext,
   use,
   useCallback,
@@ -21,11 +31,10 @@ import { admittedDestination } from "./model";
 import {
   nativeMessageSchema,
   postRendererMessage,
-  type NativeWebView,
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
+import { useKernelFrame } from "#/shell/kernel-scope";
 
 export interface SurfaceHost {
   surface: AppSurface;
@@ -39,10 +48,12 @@ export interface SurfaceHost {
   pinned: boolean;
   setPinned(pinned: boolean): void;
   hidePanel(unpinnedOnly?: boolean): void;
-  nativeHistory: { canGoBack: boolean; canGoForward: boolean } | null;
-  navigateNativeHistory(direction: "back" | "forward"): boolean;
   openFullWindow(destination: string): boolean;
   navigationRefusal: string | null;
+}
+
+export function surfaceMountsPath(surface: AppSurface, pathname: string): boolean {
+  return SURFACE_SHELLS[surface].routes === "all" || !!appRouteMount(pathname, surface);
 }
 
 /** One destination policy for router changes, ordinary links and native document navigation. */
@@ -53,21 +64,7 @@ function surfaceDestination(
 ): "local" | "window" | null {
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;
-  return appRouteMount(new URL(admitted, origin).pathname, surface) ? "local" : "window";
-}
-
-export function nativeNavigationHistory(message: unknown): SurfaceHost["nativeHistory"] {
-  const parsed = nativeMessageSchema.safeParse(message);
-  const value = parsed.success ? parsed.data : null;
-  return value?.type === "navigation-history"
-    ? { canGoBack: value.canGoBack, canGoForward: value.canGoForward }
-    : null;
-}
-
-function navigateNativeHistory(direction: "back" | "forward"): boolean {
-  const native = (window as NativeWindow).chrome?.webview;
-  if (!native) return false;
-  return postRendererMessage(native, { type: "navigate-history", direction });
+  return surfaceMountsPath(surface, new URL(admitted, origin).pathname) ? "local" : "window";
 }
 
 /** Presentation state never changes the resource address handed to another surface. */
@@ -80,16 +77,13 @@ export function fullWindowDestination(destination: string, origin: string): stri
 }
 
 export function openFullWindow(destination: string): boolean {
-  const url = fullWindowDestination(destination, window.location.origin);
+  const url = fullWindowDestination(destination, browserAddress().origin);
   if (!url) return false;
-  const native = (window as NativeWindow).chrome?.webview;
+  const native = window.chrome?.webview;
   if (native) {
     return postRendererMessage(native, { type: "open-window", url });
   }
-  const opened = window.open(url, "_blank");
-  if (!opened) return false;
-  opened.opener = null;
-  return true;
+  return openSeparateWindow(url);
 }
 
 const webHost: SurfaceHost = {
@@ -101,18 +95,16 @@ const webHost: SurfaceHost = {
   pinned: false,
   setPinned,
   hidePanel,
-  nativeHistory: null,
-  navigateNativeHistory,
   openFullWindow,
   navigationRefusal: null,
 };
 const Context = createContext<SurfaceHost>(webHost);
 
 function setPinned(pinned: boolean) {
-  postRendererMessage((window as NativeWindow).chrome?.webview, { type: "panel-pin", pinned });
+  postRendererMessage(window.chrome?.webview, { type: "panel-pin", pinned });
 }
 function hidePanel(unpinnedOnly = false) {
-  postRendererMessage((window as NativeWindow).chrome?.webview, {
+  postRendererMessage(window.chrome?.webview, {
     type: "panel-hide",
     unpinnedOnly,
   });
@@ -120,29 +112,27 @@ function hidePanel(unpinnedOnly = false) {
 
 export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const kernel = useKernelFrame();
+  const frame = kernel?.frame;
   const shell = useRouterState({ select: (state) => state.location.search.shell });
-  const navigationRequest = useRef<(destination: string) => void>(() => {});
-  const lastTrayLocation = useRef("/?shell=tray");
+  const navigationRequest = useRef<(destination: string, visit: Visit | "system") => void>(
+    () => {},
+  );
+  const lastTrayLocation = useRef("/pea?shell=tray");
   const [navigationRefusal, setNavigationRefusal] = useState<string | null>(null);
   const [standalone, setStandalone] = useState(false);
   const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
   const [paneSession, setPaneSession] = useState<string>();
-  const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
   useEffect(() => {
-    const webview = (window as NativeWindow).chrome?.webview;
+    const webview = window.chrome?.webview;
     setNative(!!webview);
     const syncNative = ({ data }: NativeMessageEvent) => {
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
-        navigationRequest.current(parsed.data.url);
-        return;
-      }
-      const history = nativeNavigationHistory(data);
-      if (history) {
-        setNativeHistory(history);
+        navigationRequest.current(parsed.data.url, captureVisit(historyOf(router)));
         return;
       }
       if (parsed.data.type === "panel-state") syncPinned(parsed.data.pinned);
@@ -189,29 +179,31 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     );
     return opened;
   }, []);
-  navigationRequest.current = (destination) => {
-    const mode = surfaceDestination(surface, destination, window.location.origin);
+  navigationRequest.current = (destination, visit) => {
+    const mode = surfaceDestination(surface, destination, browserAddress().origin);
     if (mode === "window") {
-      handoff(destination);
+      if (visit === "system") handoff(destination);
+      else visit(() => handoff(destination));
       return;
     }
     if (!mode) {
       setNavigationRefusal("This destination is not a registered app route.");
       return;
     }
-    const url = new URL(destination, window.location.origin);
+    const url = new URL(destination, browserAddress().origin);
     const search = Object.fromEntries(url.searchParams);
-    void router.navigate({
-      to: url.pathname,
+    const options = {
+      to: url.pathname as AddressOptions["to"],
       search: { ...search, shell: surface === "tray" ? "tray" : undefined },
       hash: url.hash.slice(1),
-    });
+    };
+    if (visit !== "system") void navigateAddress(visit, router, options);
   };
   useEffect(() => {
     if (!local) return;
     const decide = (destination: string) =>
-      surfaceDestination(surface, destination, window.location.origin);
-    const unblock = router.history.block({
+      surfaceDestination(surface, destination, browserAddress().origin);
+    const unblock = historyOf(router).block({
       enableBeforeUnload: false,
       blockerFn: ({ nextLocation }) => {
         const mode = decide(nextLocation.href);
@@ -230,7 +222,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const mode = decide(anchor.href);
       if (!mode) return;
       event.preventDefault();
-      navigationRequest.current(anchor.href);
+      navigationRequest.current(anchor.href, captureVisit(historyOf(router)));
     };
     document.addEventListener("click", click);
     return () => {
@@ -240,13 +232,22 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   }, [surface, local, router, handoff]);
   useEffect(() => {
     if (!local) return;
-    if (surfaceDestination(surface, localHref, window.location.origin) === "local") {
+    if (surfaceDestination(surface, localHref, browserAddress().origin) === "local") {
       lastTrayLocation.current = localHref;
       return;
     }
-    navigationRequest.current(localHref);
-    void router.navigate({ href: lastTrayLocation.current, replace: true, ignoreBlocker: true });
-  }, [surface, local, localHref, router]);
+    navigationRequest.current(localHref, "system");
+    correctAddress(historyOf(router), (at) => {
+      if (surfaceDestination(surface, at.href, browserAddress().origin) === "local") return;
+      const remembered = lastTrayLocation.current;
+      const id = new URL(remembered, browserAddress().origin).searchParams.get("place");
+      if (!id) return remembered;
+      const snapshot = frame?.read(frame.view());
+      return snapshot?.ready && snapshot.places.some((row) => row.id === id)
+        ? remembered
+        : "/pea?shell=tray";
+    });
+  }, [surface, local, localHref, router, frame]);
   const value = useMemo<SurfaceHost>(
     () => ({
       surface,
@@ -258,22 +259,10 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       pinned,
       setPinned,
       hidePanel,
-      nativeHistory,
-      navigateNativeHistory,
       openFullWindow: open,
       navigationRefusal,
     }),
-    [
-      surface,
-      paneSession,
-      overlay,
-      titlebarArea,
-      native,
-      pinned,
-      nativeHistory,
-      open,
-      navigationRefusal,
-    ],
+    [surface, paneSession, overlay, titlebarArea, native, pinned, open, navigationRefusal],
   );
   return <Context value={value}>{children}</Context>;
 }

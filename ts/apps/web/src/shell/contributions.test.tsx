@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import {
   PrimaryRouteControls,
   RouteControlsOutlet,

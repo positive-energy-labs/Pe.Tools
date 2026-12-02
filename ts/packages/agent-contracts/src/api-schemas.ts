@@ -84,7 +84,8 @@ export const familiesPartsSchema = z.object({
 export { valueReadRequest, valueReadResponse } from "./value.ts";
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
-export { placesFileSchema } from "./places.ts";
+export { placesReadingSchema } from "./places.ts";
+export { placeOpenIdentitySchema } from "./shell-state.ts";
 
 // The HTTP door table uses Zod. Keep these adapters over the session schemas.
 import { Schema } from "effect";

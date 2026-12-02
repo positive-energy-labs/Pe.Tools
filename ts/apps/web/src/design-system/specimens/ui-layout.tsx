@@ -1,8 +1,8 @@
+import { useAddressPress } from "#/route/address-transport";
 import { useState } from "react";
 import { Pane, PaneSplit, paneRecipe } from "@pe/kit/lang/pane";
 import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pane-resize";
 import { Palette, Plus } from "lucide-react";
-import { useNavigate } from "@tanstack/react-router";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
 import { Surface } from "@pe/kit/lang/surface";
@@ -13,7 +13,7 @@ export function UiLayoutSpecimens() {
   const [collapsed, onCollapsedChange] = useState<PaneSide | null>("end");
   const [slotsFolded, setSlotsFolded] = useState<PaneSide | null>(null);
   const [made, setMade] = useState(0);
-  const navigate = useNavigate();
+  const navigate = useAddressPress();
   const slots: PaneSlots = {
     head: [
       { label: "New note", icon: Plus, press: () => setMade((n) => n + 1) },

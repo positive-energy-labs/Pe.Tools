@@ -46,22 +46,6 @@ public class TrayLaunchTests {
     }
 
     [Test]
-    public void NativeHistoryCommandsRequireAnAvailableExactDirection() {
-        foreach (var direction in new[] { "back", "forward" }) {
-            using var json = JsonDocument.Parse(JsonSerializer.Serialize(new { type = "navigate-history", direction }));
-            Assert.That(TrayContext.TryReadHistoryCommand(json.RootElement, true, true, out var back), Is.True);
-            Assert.That(back, Is.EqualTo(direction == "back"));
-            Assert.That(TrayContext.TryReadHistoryCommand(json.RootElement, false, false, out _), Is.False);
-            Assert.That(TrayContext.TryReadHistoryCommand(json.RootElement, direction == "back", direction == "forward", out _), Is.True);
-        }
-        foreach (var invalid in new[] { "null", "[]", "{\"type\":\"navigate-history\",\"direction\":\"Back\"}",
-            "{\"type\":\"navigate-history\",\"direction\":true}", "{\"type\":\"navigate-history\"}",
-            "{\"type\":\"foreign\",\"direction\":\"back\"}" }) {
-            using var json = JsonDocument.Parse(invalid);
-            Assert.That(TrayContext.TryReadHistoryCommand(json.RootElement, true, true, out _), Is.False, invalid);
-        }
-    }
-    [Test]
     public void ShowGrammarPreservesOwnerAndAcceptsOnlyCanonicalTokenFreeRoutes() {
         var owner = new[] { "--parent-pid", "123", "--parent-start", "2026-10-09T12:00:00.123Z", "--service-file", Path.GetTempFileName() };
         try {

@@ -1,10 +1,17 @@
-import { isDeepStrictEqual } from "node:util";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { read } from "@pe/host-contracts/kinds";
+import { read, StateUnavailable } from "@pe/host-contracts/kinds";
 import { noticesKind, openShellState, placesKind } from "../src/places.ts";
 import type { ChatReplyView } from "../src/replies.ts";
 
@@ -30,11 +37,8 @@ const places = [
 const open = {
   kind: "open-place",
   reads: {},
-  id: places[0]!.id,
-  route: "fans",
-  document: null,
-  work: null,
-  at: places[0]!.at,
+  requestId: places[0]!.id,
+  destination: { route: "fans", document: null, work: null },
 } as const;
 
 const current = {
@@ -83,8 +87,11 @@ test.each([
 
   expect(read(file)).toMatchObject({ kind: "missing" });
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
-  expect(shell.act(open).kind).toBe("place-saved");
-  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
+  expect(shell.act({ ...open, ...shell.issuePlaceTicket() }).kind).toBe("place-saved");
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
+    ...current,
+    places: [{ ...places[0], at: expect.any(String) }],
+  });
 });
 
 test("a current Places file round-trips unchanged", () => {
@@ -110,6 +117,64 @@ test("a current Places file round-trips unchanged", () => {
   );
 });
 
+test("startup prunes only the Places that no longer fit their declarations", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  const surviving = { ...places[0]!, fields: { contextRadiusFt: 15, stage: "calc" } };
+  const stored = { ...current, places: [surviving] };
+  mkdirSync(root.state);
+  writeFileSync(
+    file.path,
+    JSON.stringify({
+      ...stored,
+      places: [
+        surviving,
+        { ...places[0], id: "00000000-0000-4000-8000-000000000002", route: "withdrawn" },
+        {
+          ...places[0],
+          id: "00000000-0000-4000-8000-000000000003",
+          fields: { withdrawnField: true },
+        },
+      ],
+    }),
+  );
+  const shell = openShellState(root);
+  expect(shell.read().Places.outcome).toEqual({
+    kind: "success",
+    value: { places: [surviving] },
+  });
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(stored);
+});
+
+test("ticket replay refreshes the saved Places before returning a cached open", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  const request = { ...open, ...shell.issuePlaceTicket() };
+  const receipt = shell.act(request);
+  expect(receipt).toMatchObject({ kind: "place-saved", place: { id: open.requestId } });
+  expect(shell.act(request)).toEqual(receipt);
+
+  const file = placesKind.in(root);
+  const external = { ...current, places: [] };
+  const bytes = JSON.stringify(external);
+  writeFileSync(file.path, bytes);
+  // The ticket replay itself must refresh. A preceding read would hide an ordering bug.
+  expect(shell.act(request)).toEqual({ kind: "refused", reason: "missing" });
+  expect(readFileSync(file.path, "utf8")).toBe(bytes);
+});
+
+test("ticket replay surfaces an unavailable Places read ahead of its cached open", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  const request = { ...open, ...shell.issuePlaceTicket() };
+  expect(shell.act(request)).toMatchObject({ kind: "place-saved" });
+  const { path } = placesKind.in(root);
+  rmSync(path);
+  mkdirSync(path);
+  expect(() => shell.act(request)).toThrow(StateUnavailable);
+  expect(shell.read().Places.outcome).toMatchObject({ kind: "failure" });
+});
+
 test("unreadable Places and incarnation files do not prevent startup", () => {
   const root = machine();
   const file = placesKind.in(root);
@@ -124,6 +189,49 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
 });
 
+test("a cleanup that cannot rewrite the Places file still starts with the valid rows", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(root.state);
+  const bytes = JSON.stringify({
+    ...current,
+    places: [
+      ...places,
+      { ...places[0], id: "00000000-0000-4000-8000-000000000002", route: "withdrawn" },
+    ],
+  });
+  writeFileSync(file.path, bytes);
+  chmodSync(file.path, 0o444);
+  try {
+    expect(openShellState(root).read().Places.outcome).toMatchObject({ value: { places } });
+    if (process.platform === "win32") expect(readFileSync(file.path, "utf8")).toBe(bytes);
+  } finally {
+    chmodSync(file.path, 0o644);
+  }
+});
+
+test("an incomplete registry preserves a Place until its route registers", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  const later = { ...places[0], route: "late-tool" };
+  mkdirSync(root.state);
+  writeFileSync(file.path, JSON.stringify({ ...current, places: [later] }));
+  let ready = false;
+  const shell = openShellState(root, () =>
+    ready ? [{ key: later.route, address: "/late-tool", place: {} }] : [],
+  );
+  ready = true;
+  expect(shell.read().Places.outcome).toMatchObject({ value: { places: [later] } });
+  expect(
+    shell.act({
+      ...open,
+      ...shell.issuePlaceTicket(),
+      destination: { ...open.destination, route: later.route },
+      requestId: "00000000-0000-4000-8000-000000000002",
+    }),
+  ).toMatchObject({ kind: "place-saved", place: later });
+});
+
 test("malformed incarnation JSON is replaced with the new incarnation", () => {
   const root = machine();
   mkdirSync(root.state);
@@ -133,10 +241,36 @@ test("malformed incarnation JSON is replaced with the new incarnation", () => {
   expect(JSON.parse(readFileSync(stamp, "utf8"))).toBe(shell.read().Places.basis.incarnation);
 });
 
+test("fixed and backward clocks cannot repeat a host start, even with a read-only reading order", () => {
+  const root = machine();
+  mkdirSync(root.state);
+  const stamp = join(root.state, "shell-incarnation.json");
+  writeFileSync(stamp, "14");
+  chmodSync(stamp, 0o444);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    const shell = openShellState(root);
+    const request = { ...open, ...shell.issuePlaceTicket() };
+    expect(shell.act(request).kind).toBe("place-saved");
+    shell.act({ kind: "close-place", reads: {}, id: open.requestId });
+    const second = openShellState(root);
+    clock.mockReturnValue(20);
+    const third = openShellState(root);
+    expect(new Set([shell.hostStart, second.hostStart, third.hostStart]).size).toBe(3);
+    for (const restarted of [second, third]) {
+      expect(restarted.act(request)).toEqual({ kind: "refused", reason: "open-expired" });
+      expect(restarted.read().Places.outcome).toMatchObject({ value: { places: [] } });
+    }
+  } finally {
+    clock.mockRestore();
+    chmodSync(stamp, 0o666);
+  }
+});
+
 test("undecodable Places read as empty without changing the file", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act(open);
+  shell.act({ ...open, ...shell.issuePlaceTicket() });
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);

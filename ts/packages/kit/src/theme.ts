@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+declare global {
+  interface PeBrowserChrome {}
+  interface Window {
+    chrome?: PeBrowserChrome;
+  }
+}
+
 export type ThemeMode = "light" | "dark" | "auto";
 const decode = (value: string | null): ThemeMode =>
   value === "light" || value === "dark" ? value : "auto";
@@ -7,12 +14,14 @@ const decode = (value: string | null): ThemeMode =>
 // always "auto" and no saved or chosen theme applies. Inferred from the host: the tray marks its WebView with ?shell=,
 // and the Revit pane is the only other WebView that hosts this app. The boot script in __root.tsx repeats this check.
 export const followsRevit = () =>
-  typeof window !== "undefined" &&
-  !!(window as { chrome?: { webview?: unknown } }).chrome?.webview &&
-  !new URLSearchParams(window.location.search).has("shell");
+  typeof Element !== "undefined" &&
+  !!window.chrome &&
+  "webview" in window.chrome &&
+  !!window.chrome.webview &&
+  !new URL(document.URL).searchParams.has("shell");
 function storedMode(): ThemeMode {
   try {
-    return typeof window === "undefined" || followsRevit()
+    return typeof Element === "undefined" || followsRevit()
       ? "auto"
       : decode(window.localStorage.getItem("theme"));
   } catch {
@@ -24,7 +33,7 @@ const listeners = new Set<() => void>();
 let stopListening: (() => void) | undefined;
 export const readTheme = () => mode ?? (mode = storedMode());
 function applyTheme() {
-  if (typeof window === "undefined") return;
+  if (typeof Element === "undefined") return;
   const next = readTheme();
   const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   const resolved = next === "auto" ? (dark ? "dark" : "light") : next;

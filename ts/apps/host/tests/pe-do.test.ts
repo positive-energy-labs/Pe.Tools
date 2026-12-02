@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createCapabilityCatalogSource } from "@pe/mcps";
@@ -56,6 +57,7 @@ function page(
   }: { framed?: boolean; html?: string; document?: string; setup?: (window: Window) => void } = {},
 ) {
   const address = `http://127.0.0.1:5180/pages/todo/${document ? `?target=${encodeURIComponent(document)}` : ""}`;
+  const openTicket = { hostStart: crypto.randomUUID(), ticket: 1 };
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: address,
     runScripts: "outside-only",
@@ -74,6 +76,8 @@ function page(
       url: url.pathname + url.search,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
+    if (url.pathname === "/pages/todo/state" && url.searchParams.get("opening") === "1")
+      return Response.json(openTicket);
     return (await answer(url, init)) ?? new Response(null, { status: 404 });
   };
   const streams: { url: string; listeners: Map<string, () => void> }[] = [];
@@ -81,6 +85,7 @@ function page(
     Response,
     Headers,
     Request,
+    MessageChannel,
     EventSource: class {
       listeners = new Map<string, () => void>();
       constructor(readonly url: string) {
@@ -96,7 +101,18 @@ function page(
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // `top` and `parent` are unforgeable in a window, so a framed Page sees them through its own `window`.
   const frame = {
-    postMessage: (message: unknown, origin: string) => parent.push({ message, origin }),
+    postMessage: (message: unknown, origin: string, [opening]: MessagePort[] = []) => {
+      if (!opening) {
+        parent.push({ message, origin });
+        return;
+      }
+      expect(message).toEqual({ pe: "page", kind: "begin-open" });
+      opening.on("message", (reply) => {
+        if (reply) parent.push({ message: reply, origin });
+        opening.close();
+      });
+      opening.postMessage("ready");
+    },
     get location(): never {
       throw Error("A sandboxed Page cannot navigate its parent");
     },
@@ -658,7 +674,7 @@ it("a framed Page asks its owner to open the Host-admitted destination", async (
   await until(() => parent.length === 1);
   expect(parent).toEqual([
     {
-      message: { pe: "page", kind: "show-place", place: place.id, revision },
+      message: { kind: "show-place", place: place.id, revision },
       origin: window.location.origin,
     },
   ]);

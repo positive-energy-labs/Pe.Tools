@@ -24,18 +24,20 @@ import {
   readingKey,
   recentRows,
   contributionKey,
+  routeOf,
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
   capabilityFindQuerySchema,
   findCapabilities,
   hostAuthoredRefusal,
+  shellRefusalText,
+  type PlaceOpenIdentity,
   type CapabilityCatalog,
   type WorkKey,
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
-  type ShellActRefusal,
   type ShellActResult,
 } from "@pe/agent-contracts";
 
@@ -168,6 +170,13 @@ export interface PeRoutesOptions {
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
   markReadings?: (observe: ResourceObserver) => ResourceObserver;
   telemetry?: ReceiptExporter;
+  navigationLog?: (
+    receipt: import("@pe/agent-contracts").NavigationReceipt,
+    join?: {
+      browserSessionId?: string;
+      requestId?: string;
+    },
+  ) => void;
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
   /** The log from the composing HostLogService. */
@@ -237,16 +246,9 @@ const historicalPeRefusal = (
 /** A Place act's refusal, in words Pea and a person can act on. */
 function placeRefusal(result: ShellActResult) {
   if (result.kind !== "refused") return { error: `unexpected ${result.kind}` };
-  const why: Partial<Record<ShellActRefusal["reason"], string>> = {
-    closed: "that document is not open",
-    missing: "that Place was closed",
-    moved: "that Place moved to another document before the change was saved",
-    "place-limit": "this machine keeps 12 Places; close one first",
-  };
   return {
     reason: result.reason,
-    error:
-      result.reason === "invalid-place-link" ? result.error : (why[result.reason] ?? result.reason),
+    error: shellRefusalText(result.reason),
   };
 }
 
@@ -262,21 +264,39 @@ export function createPeRoutes(options: PeRoutesOptions) {
       publicationActor: () => workActorOf(currentCaller()),
     });
   async function openPlace(
+    identity: PlaceOpenIdentity,
     route: string,
     document: DocumentKey | null,
-    fields?: Record<string, JsonValue>,
+    fields: Record<string, JsonValue> | undefined,
+    source: "page" | "pea" | "typed",
+    show?: { thread: string; facing?: "tutorial" | "settings" },
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
-    const result = await shell.answer({
-      kind: "open-place",
-      reads: {},
-      id: crypto.randomUUID(),
-      route,
-      document,
-      work: null,
-      ...(fields ? { fields } : {}),
-      at: new Date().toISOString(),
-    });
+    const result = await shell.answer(
+      {
+        kind: "open-place",
+        reads: {},
+        ...identity,
+        destination: {
+          route,
+          document,
+          work: null,
+          ...(fields && { fields }),
+          ...(show && { show }),
+        },
+      },
+      (route, { thread, facing }, place) => views.opened(route, thread, place, facing),
+    );
+    options.navigationLog?.(
+      {
+        source,
+        destination: routeOf(route),
+        history: "none",
+        place: result.kind === "place-saved" ? result.place.id : null,
+        refusal: result.kind === "refused" ? result.reason : null,
+      },
+      { requestId: identity.requestId },
+    );
     return result.kind === "place-saved"
       ? { ok: true as const, place: result.place, revision: result.bases.Places }
       : { ok: false as const, status: 409, ...placeRefusal(result) };
@@ -435,8 +455,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.get") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      const reading = shell.read().Places.outcome;
-      return reading.kind === "success" ? json(reading.value) : json({ error: reading.error }, 503);
+      const { outcome } = shell.read().Places;
+      return outcome.kind === "success"
+        ? Response.json(
+            { ...outcome.value, ...shell.issuePlaceTicket() },
+            {
+              headers: { "cache-control": "no-store" },
+            },
+          )
+        : json({ error: outcome.error }, 503);
     }
     if (declared.id === "places.put") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
@@ -594,7 +621,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 : undefined
               : work.admittedRoutes().find((entry) => entry.key === route);
           },
-          open: async ({ route, document, fields }, sent, principal) => {
+          open: async ({ route, document, fields, identity }, sent, principal) => {
             const builtin = appRouteByKey(route);
             const path =
               builtin?.path ?? work.admittedRoutes().find((entry) => entry.key === route)?.address;
@@ -605,11 +632,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 "This tool is unavailable in the Revit pane.",
               );
             const facing = routeFacingSchema.optional().parse(sent.input?.facing);
-            const result = await openPlace(route, document, fields);
+            const result = await openPlace(
+              identity,
+              route,
+              document,
+              fields,
+              principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
+              principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
+            );
             if (!result.ok)
               return actRefusal(result.reason ?? "capability.open-failed", result.error);
-            if (principal.kind === "pea")
-              views.opened(route, principal.thread, result.place.id, facing);
             return {
               kind: "opened",
               place: result.place,
@@ -741,7 +773,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const parsed = diagnosticsSchema.safeParse(await body());
         if (!parsed.success) return json({ error: "invalid diagnostics" }, 400);
         try {
-          await telemetry.diagnostics(parsed.data, request.headers.get("x-pe-web-build"));
+          const { facts, browserSessionId } = parsed.data;
+          for (const { body } of facts)
+            if (body.kind === "diagnostic" && body.navigation)
+              options.navigationLog?.(body.navigation, {
+                browserSessionId,
+                requestId: invocation.requestId,
+              });
+          await telemetry.diagnostics(
+            {
+              ...parsed.data,
+              facts: facts.filter(
+                ({ body }) => body.kind !== "diagnostic" || body.code !== "navigation",
+              ),
+            },
+            request.headers.get("x-pe-web-build"),
+          );
           return json({ accepted: true });
         } catch {
           return json({ error: "Diagnostic receipt persistence failed" }, 503);
@@ -793,12 +840,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const result = await openPlace(route, document, fields.fields);
+        const { requestId, hostStart, ticket } = parsed.data;
+        const result = await openPlace(
+          { requestId, hostStart, ticket },
+          route,
+          document,
+          fields.fields,
+          caller.kind === "pea" ? "pea" : "typed",
+          { thread, facing: parsed.data.facing },
+        );
         if (!result.ok) {
           const { status, ...refusal } = result;
           return json(refusal, status);
         }
-        views.opened(route, thread, result.place.id, parsed.data.facing);
         return json({ ok: true, place: result.place });
       }
       if (declared.id === "view.mount") {

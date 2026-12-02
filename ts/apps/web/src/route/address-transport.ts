@@ -1,7 +1,75 @@
 import { serializeRouteQuery } from "@pe/agent-contracts";
-import { defaultParseSearch, defaultStringifySearch, type useRouter } from "@tanstack/react-router";
+import {
+  defaultParseSearch,
+  defaultStringifySearch,
+  type NavigateOptions,
+  useRouter,
+} from "@tanstack/react-router";
+import {
+  requestAddress,
+  captureVisit,
+  repairAddress,
+  reloadSystemAddress,
+  type AddressHistory,
+  type Visit,
+} from "@pe/web-kernel/shell/browser-address";
+export {
+  captureVisit,
+  currentVisit,
+  VisitEnded,
+  type Visit,
+  type AddressHistory,
+  browserAddress,
+  followExternalAddress,
+  openSeparateWindow,
+  reloadSystemAddress,
+  replaceBrowserStartupAddress as replaceStartupAddress,
+} from "@pe/web-kernel/shell/browser-address";
 
 type AnyRouter = ReturnType<typeof useRouter>;
+
+export const historyOf = (router: AnyRouter): AddressHistory => router.history;
+
+export function replaceAddress(visit: Visit, history: AddressHistory, href: string, state: object) {
+  requestAddress(history, visit, () => (history as AnyRouter["history"]).replace(href, state));
+}
+
+export function correctAddress(
+  history: AddressHistory,
+  draft: (at: AddressHistory["location"]) => string | undefined,
+) {
+  repairAddress(history, (at) => {
+    const href = draft(at);
+    if (href !== undefined) return { href, state: at.state, ignoreBlocker: true };
+  });
+}
+
+export const reloadAddress = (visit: Visit) => reloadSystemAddress(visit);
+
+export type AddressOptions = Omit<NavigateOptions, "reloadDocument">;
+
+export function navigateAddress(visit: Visit, router: AnyRouter, options: AddressOptions) {
+  if (options.href && /^[\w+.-]+:|^\/\//.test(options.href))
+    throw Error("Full-document destinations need an external link.");
+  return requestAddress(historyOf(router), visit, () =>
+    router.navigate({ ...options, reloadDocument: false } as never),
+  );
+}
+
+/** For immediate handlers that do not perform asynchronous work before navigating. */
+export function pressAddress(router: AnyRouter, options: AddressOptions) {
+  return navigateAddress(captureVisit(historyOf(router)), router, options);
+}
+
+export function useAddressVisit() {
+  const router = useRouter();
+  return () => captureVisit(historyOf(router));
+}
+
+export function useAddressPress() {
+  const router = useRouter();
+  return (options: AddressOptions) => pressAddress(router, options);
+}
 
 /**
  * Commit an already-encoded address: its query reaches history as these bytes. The router's
@@ -10,6 +78,16 @@ type AnyRouter = ReturnType<typeof useRouter>;
  * query is read from `rawQuery`, never from `location.searchStr` (that is the re-stringified copy).
  */
 export function commitAddress(
+  visit: Visit,
+  router: AnyRouter,
+  pathname: string,
+  query: URLSearchParams,
+  options?: CommitOptions,
+) {
+  return requestAddress(historyOf(router), visit, () => commit(router, pathname, query, options));
+}
+
+function commit(
   router: AnyRouter,
   pathname: string,
   query: URLSearchParams,
@@ -25,8 +103,10 @@ export function commitAddress(
   } as never);
 }
 /** Commit an address `addressHref` wrote, byte for byte: a prose link opens what it shows. */
-export function commitHref(router: AnyRouter, href: string) {
-  return router.commitLocation({ href, publicHref: href, state: {} } as never);
+export function commitHref(visit: Visit, router: AnyRouter, href: string) {
+  return requestAddress(historyOf(router), visit, () =>
+    router.commitLocation({ href, publicHref: href, state: {} } as never),
+  );
 }
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {

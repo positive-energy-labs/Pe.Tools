@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import { Button } from "@pe/kit/lang/button";
 import { useDestination } from "#/navigation/state";
 import { chipText, runtimeIdentity, settingsDestination } from "./model";
@@ -7,6 +8,7 @@ import { useMachine } from "./use-machine";
 export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
   const { reading, fixture } = useMachine();
   const go = useDestination();
+  const visit = useAddressVisit();
   const chip = chipText(reading, fixture);
   return (
     <Button
@@ -15,7 +17,7 @@ export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
       reason={runtimeIdentity(reading, fixture).detail}
       onClick={() => {
         onOpen?.();
-        go(settingsDestination());
+        go(settingsDestination(), visit());
       }}
     >
       Settings

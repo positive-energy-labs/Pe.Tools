@@ -1,4 +1,5 @@
 import { replayKnobs, serializeKnobs } from "@pe/web-kernel/knobs/knobs";
+import { browserAddress, replaceStartupAddress } from "#/route/address-transport";
 
 const knobParam = "knobs";
 
@@ -21,8 +22,8 @@ function withKnobSearch(url: URL, encoded?: string): URL {
 export const knobReplayUrl = (url: URL) => withKnobSearch(url, serializeKnobs());
 
 export function restoreKnobsFromUrl() {
-  const url = new URL(window.location.href);
+  const url = browserAddress();
   const encoded = url.searchParams.get(knobParam);
   replayKnobs(encoded);
-  if (encoded !== null) window.history.replaceState(window.history.state, "", withKnobSearch(url));
+  if (encoded !== null) replaceStartupAddress(withKnobSearch(url));
 }

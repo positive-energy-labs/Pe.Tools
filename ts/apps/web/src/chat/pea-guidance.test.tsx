@@ -219,12 +219,10 @@ test.each(LaneNeed.literals)(
         ]),
       );
     if (act_ === "add-key" || act_ === "fix-gateway") {
-      expect(openSettings).toHaveBeenCalledExactlyOnceWith(
-        "settings",
-        { section: "pea", lane: broke.id },
-        undefined,
-        true,
-      );
+      expect(openSettings).toHaveBeenCalledExactlyOnceWith(expect.any(Function), "settings", {
+        section: "pea",
+        lane: broke.id,
+      });
       expect(door).not.toHaveBeenCalled();
     } else {
       expect(openSettings).not.toHaveBeenCalled();

@@ -20,6 +20,11 @@ export const scenarios: Partial<Record<string, Scenario>> = {
     path: () => "/pea",
     config: "tests/e2e/conversation-work.config.ts",
   },
+  "place-navigation": {
+    path: () => "/pea",
+    config: "tests/e2e/place-navigation.config.ts",
+    headless: true,
+  },
   fans: {
     path: ({ revit }) => `/fans${revit ? "" : "?demo=navigation"}`,
     config: "tests/journey-fixtures/fans-reds.config.ts",

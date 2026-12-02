@@ -1459,6 +1459,7 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (pathname === "/pe/capabilities") return Response.json(catalog());
+    if (pathname === "/pe/places") return servePeRoute(request, app.fetch);
     if (pathname === "/pe/route-view/duct-systems/open") opens.push(await request.clone().json());
     else if (pathname === "/pe/route-view/duct-systems/set")
       sets.push(await request.clone().json());
@@ -1471,7 +1472,15 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
   const subject = { contextRadiusFt: 15 };
   const opened = await setView(subject);
   expect(opened).toMatchObject({ ok: true, result: { place: { fields: subject } } });
-  expect(opens).toEqual([{ thread: "t1", subject }]);
+  expect(opens).toEqual([
+    {
+      thread: "t1",
+      subject,
+      requestId: expect.any(String),
+      hostStart: shell.hostStart,
+      ticket: expect.any(Number),
+    },
+  ]);
   expect(sets).toEqual([]);
   const { id } = placeSchema.parse((opened as { result: { place: unknown } }).result.place);
   expect(shell.place(id)).toMatchObject({ route: "duct-systems", fields: subject });
@@ -1489,7 +1498,13 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
     ok: true,
     result: { place: { id, fields: patch } },
   });
-  expect(opens[1]).toEqual({ thread: "t1", facing: "tutorial" });
+  expect(opens[1]).toEqual({
+    thread: "t1",
+    facing: "tutorial",
+    requestId: expect.any(String),
+    hostStart: shell.hostStart,
+    ticket: expect.any(Number),
+  });
   expect(await setView({ facing: "tutorial", place: id })).toMatchObject({ ok: false });
   expect(opens).toHaveLength(2);
   expect(sets).toHaveLength(1);

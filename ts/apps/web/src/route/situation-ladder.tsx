@@ -1,4 +1,6 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 /** The Situation's document ladder, its picker, and the contexts Chat hands a hosted route. */
+import { useRouter } from "@tanstack/react-router";
 import { createContext, useContext, useState } from "react";
 import {
   machineAttachments,
@@ -37,6 +39,7 @@ export function useDocumentLadder(
 ) {
   const hosted = useContext(ChatHosted);
   const nav = useShellNavigation();
+  const router = useRouter({ warn: false });
   const inventory = useMachineSlice((shared) => {
     const reading = (handle.readings.machine as Reading<Machine> | undefined) ?? shared;
     const observed = previousOf(reading);
@@ -105,7 +108,7 @@ export function useDocumentLadder(
     chooseSession(null);
     if (binding) binding.bind(selected.key, selected.title);
     // A route pick moves the shown Place onto the document (or names it, on a page that is no Place).
-    else void nav?.retarget(null, selected.key);
+    else void nav?.retarget(captureVisit(historyOf(router)), null, selected.key);
   };
   const sessionWord = session ? name(session) : null;
   const notLoaded = "Pe.Tools is not loaded in this Revit. Finish the install, then restart Revit.";

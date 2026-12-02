@@ -134,7 +134,8 @@ function* hostPeRoutes(
     },
   });
   bindPackageLifecycle(content.lifecycle);
-  const admittedRoutes: AdmittedRoutes = () => routes.workspace.admittedRoutes();
+  // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
+  const admittedRoutes: AdmittedRoutes = () => hostWork?.workspace.admittedRoutes() ?? [];
   let rows: readonly SessionRow[] = [];
   const pointers = openThreadPointers(hostState(), (id) => rows.some(({ ref }) => ref === id));
   const threadWork = openThreadWork(hostState(), admittedRoutes);
@@ -217,7 +218,7 @@ function* hostPeRoutes(
       );
     },
   };
-  const shell = openShellState(hostState(), admittedRoutes);
+  const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
     inputs: Partial<ShellVector>;
@@ -682,6 +683,8 @@ function* hostPeRoutes(
         : Promise.resolve(null),
     ),
     telemetry,
+    navigationLog: (receipt, join) =>
+      log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     reportContext: (thread) => {
       const view = sessionViews.get(decodeSession(thread));
       const provider = view ? sessionLaneEngine(view.model.lane) : undefined;

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { module as families } from "../families/route";

@@ -7,6 +7,8 @@ import { discoveryMachine, readingKey, READING_MAX_FRAME_BYTES } from "@pe/agent
 import { resourceResponse } from "../../../../packages/runtime/src/resource-stream.ts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { MACHINE_SEEDS, CHECKOUT_HOT } from "../machine/open-examples";
+import { createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 
 vi.mock("#/machine/use-machine", () => ({
   useMachineSlice: (select: (reading: { state: "absent" }) => unknown) =>
@@ -93,11 +95,23 @@ test("a closed explicit pin is never rebound, even to a sole document with the s
 });
 
 test("a person's pick in a tool with a chat selected retargets the shown Place", () => {
-  render(<Probe docs={["a", "b"]} />);
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryEntryHistory(),
+  });
+  render(
+    <RouterContextProvider router={router}>
+      <Probe docs={["a", "b"]} />
+    </RouterContextProvider>,
+  );
   const session = ladder!.levels[0]!;
   act(() => session.pick(session.options![0]!.id));
   act(() => ladder!.levels[1]!.pick(fixtureDocumentKey("b")));
-  expect(choose).toHaveBeenCalledExactlyOnceWith(null, fixtureDocumentKey("b"));
+  expect(choose).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Function),
+    null,
+    fixtureDocumentKey("b"),
+  );
   expect(call).not.toHaveBeenCalled();
 });
 

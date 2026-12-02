@@ -1,3 +1,4 @@
+import { browserAddress, useAddressVisit } from "#/route/address-transport";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
@@ -64,17 +65,17 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     setSelect((n) => n + 1);
   }, [request]);
   const go = useDestination();
+  const visit = useAddressVisit();
   const face = useFace();
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
   const { sessions, idle, recents } = useDeskReadings();
   const { run, outcome, say } = useRevitLaunch(sessions);
-  const here = window.location.href;
-  const origin = window.location.origin;
+  const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
   const destination = link ? admittedDestination(text, origin) : null;
-  const currentLink = window.location.pathname + window.location.search + window.location.hash;
+  const currentLink = pathname + search + hash;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(here);
@@ -138,7 +139,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         near: fits && doc ? 1 : 0,
         sub: doc ? `Open on ${doc.title}` : null,
         refusal: fits ? null : `${name} needs a ${needs} document.`,
-        open: () => line.openTool(route, doc?.key),
+        open: () => line.openTool(route, doc?.key, undefined, "find"),
       };
     }),
     ...documents.map(
@@ -163,7 +164,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         refusal: work.url ? null : (work.reason ?? "Work has no resume address"),
         open: () => {
           const url = work.url;
-          if (url) opening(() => go(url));
+          if (url) opening(() => go(url, visit()));
         },
       }),
     ),
@@ -193,7 +194,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           words: "thread",
           refusal: url ? null : (thread.reason ?? "This thread has no address"),
           open: () => {
-            if (url) opening(() => go(url));
+            if (url) opening(() => go(url, visit()));
           },
         };
       }),
@@ -253,7 +254,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
           sub: destination ?? text,
           refusal: destination ? null : "Use a link to a page in this app.",
           verb: held ? "copies" : "opens",
-          open: () => (held ? void copy() : destination && opening(() => go(destination))),
+          open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
         },
       ]
     : rank(options, text);

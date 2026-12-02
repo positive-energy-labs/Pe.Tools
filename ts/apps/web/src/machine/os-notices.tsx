@@ -4,6 +4,12 @@ import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
 import { followBeat, shellReadings } from "#/host/resource-stream";
+import {
+  captureVisit,
+  followExternalAddress,
+  type AddressHistory,
+  type Visit,
+} from "#/route/address-transport";
 
 /** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
 export function useThreadPresence(thread: string | null) {
@@ -59,7 +65,7 @@ export function useThreadPresence(thread: string | null) {
   }, [thread]);
 }
 
-import { followNotices } from "./notice-follow";
+import { followNotices, type Due } from "./notice-follow";
 const ENABLED = "pe.notices.os";
 const BODY = 240;
 
@@ -74,6 +80,12 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+async function openNotice(visit: Visit, { notice, see }: Due) {
+  await see().catch(console.error);
+  const { href } = notice;
+  if (href && visit.current()) followExternalAddress(visit, href);
+}
+
 /** On a person's gesture: ask the browser, and keep the answer only if it was yes. */
 export async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied" | "unsupported"> {
   if (!supported()) return "unsupported";
@@ -85,30 +97,27 @@ export async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied"
   return answer;
 }
 
-export function OsNotices() {
+export function OsNotices({ history }: { history: AddressHistory }) {
   const host = useSurfaceHost();
   const on = useSyncExternalStore(subscribe, enabled, () => false);
   // The tray's own WebView is the card; a native shell has its own delivery.
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
     if (!follows) return;
-    return followNotices("browser", ({ notice, see }) => {
+    return followNotices("browser", (due) => {
+      const { notice } = due;
       const os = new Notification(notice.title, {
         body: notice.body.slice(0, BODY),
         tag: notice.id,
       });
       os.onclick = () => {
+        const visit = captureVisit(history);
         window.focus();
-        const href = notice.href;
-        void see()
-          .catch(console.error)
-          .finally(() => {
-            if (href) window.location.assign(href);
-          });
+        void openNotice(visit, due);
         os.close();
       };
     });
-  }, [follows]);
+  }, [follows, history]);
   return null;
 }
 

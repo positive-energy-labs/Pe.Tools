@@ -1589,6 +1589,7 @@ export function mountTypedRoute(
         };
       },
       available: () => !disposed && input.custody.current(),
+      followAddress,
       targetFieldsPending: () => projection.pending,
       /** The held fields project to this Page once its roster and pending write settle. */
       urlCurrent: () => {

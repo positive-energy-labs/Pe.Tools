@@ -1,3 +1,4 @@
+import { reloadSystemAddress } from "#/route/address-transport";
 import { useEffect, useState } from "react";
 import {
   updateInProgress,
@@ -25,7 +26,7 @@ export function InstallGate({
   reading,
   fixture,
   probe = probeSuccessor,
-  reload = () => location.reload(),
+  reload = reloadSystemAddress,
 }: {
   reading: Reading<Machine>;
   fixture: boolean;

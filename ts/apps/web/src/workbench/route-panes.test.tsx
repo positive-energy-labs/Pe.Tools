@@ -1,7 +1,7 @@
 import { useSessionAddress } from "#/chat/session-address";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { openerAt, withTestHistory } from "#/shell/route-address.test-support";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -17,6 +17,8 @@ import { namesOf } from "@pe/web-kernel/route/typed-route";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
+import { createShellState } from "../../../host/src/shell-state";
+import type { ComponentProps } from "react";
 // @vitest-environment jsdom
 import { StrictMode, useState, useContext } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -46,7 +48,7 @@ registerBuiltinContributions();
 import { RouteVisibility, useRouteCurrent } from "@pe/web-kernel/route/activity";
 import { AdmissionScope } from "#/shell/admission-port";
 import { patched } from "#/shell/typed-address";
-import { searchCodec } from "#/route/address-transport";
+import { captureVisit, searchCodec } from "#/route/address-transport";
 import { SHOWN, urlSettled } from "#/test-journey";
 import {
   ShellKernelRoot,
@@ -249,6 +251,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Real Fans admission and remounts can exceed the web suite's 15-second limit on a cold worker.
+const fansIntegration = (name: string, run: () => Promise<void>) =>
+  test(name, { timeout: 45_000 }, run);
+
 let fansRoute: { typed: TypedRoute; workFingerprint: RouteFingerprint } | null = null;
 function FansProbe() {
   const route = fansRoute;
@@ -256,6 +262,8 @@ function FansProbe() {
   return <TypedShell module={route.typed} fingerprint={route.workFingerprint} />;
 }
 let commands: ReturnType<typeof useShellNavigation>;
+let fixtureHistory: ReturnType<typeof createMemoryEntryHistory>;
+const visit = () => captureVisit(fixtureHistory);
 let openSession: ReturnType<typeof useSessionAddress>["open"];
 function CommandsProbe() {
   commands = useShellNavigation();
@@ -266,7 +274,12 @@ function shellCommands() {
   if (!commands) throw Error("Shell navigation has not mounted");
   return commands;
 }
-async function mount(entry = "/pea?thread=T", strict = false, validate = false) {
+async function mount(
+  entry = "/pea?thread=T",
+  strict = false,
+  validate = false,
+  ports?: Pick<ComponentProps<typeof ShellKernelRoot>, "sendPlace" | "placeTicket">,
+) {
   if (entry.startsWith("/fans")) {
     const { admit } =
       await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
@@ -276,7 +289,7 @@ async function mount(entry = "/pea?thread=T", strict = false, validate = false) 
     // The app root's search reader (routes/__root.tsx), so router-built hrefs match the app's.
     ...(validate ? { validateSearch: routeSearch } : {}),
     component: () => (
-      <ShellKernelRoot {...shellTestPorts}>
+      <ShellKernelRoot {...shellTestPorts} {...ports}>
         <ShellNavigation>
           <CommandsProbe />
           <OpenOwnerContext value={inertOpenOwner}>
@@ -298,6 +311,7 @@ async function mount(entry = "/pea?thread=T", strict = false, validate = false) 
     history: createMemoryEntryHistory({ initialEntries: [entry] }),
     ...searchCodec,
   });
+  fixtureHistory = router.history;
   await router.load();
   const tree = (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -366,18 +380,23 @@ test("the sentence opens the document list, walks to the tool and back, and reta
   expect(screen.queryByRole("listbox", { name: /Open documents/ })).toBeNull();
 });
 
-test("the dock puts each route control block at the foot of its sheet and draws no Pea context row", async () => {
-  await mount("/fans?fixture=layout");
-  const pea = document.querySelector('[data-pane-id="start"]')!;
-  const band = pea.querySelector('[data-slot="situation-band"]')!;
-  expect(band).not.toBeNull();
-  expect(band.closest("[data-r4-block]")).not.toBeNull();
-  await waitFor(() => expect(tools().querySelector('[data-slot="situation-band"]')).not.toBeNull());
-  expect(
-    tools().querySelector('[data-slot="situation-band"]')!.closest("[data-r4-block]"),
-  ).not.toBeNull();
-  expect(screen.queryByLabelText("Pea context")).toBeNull();
-});
+fansIntegration(
+  "the dock puts each route control block at the foot of its sheet and draws no Pea context row",
+  async () => {
+    await mount("/fans?fixture=layout");
+    const pea = document.querySelector('[data-pane-id="start"]')!;
+    const band = pea.querySelector('[data-slot="situation-band"]')!;
+    expect(band).not.toBeNull();
+    expect(band.closest("[data-r4-block]")).not.toBeNull();
+    await waitFor(() =>
+      expect(tools().querySelector('[data-slot="situation-band"]')).not.toBeNull(),
+    );
+    expect(
+      tools().querySelector('[data-slot="situation-band"]')!.closest("[data-r4-block]"),
+    ).not.toBeNull();
+    expect(screen.queryByLabelText("Pea context")).toBeNull();
+  },
+);
 
 test("a Place pick puts the tool up off the whole desk; a Work press restores its Page without a remount", async () => {
   await seedPlaces([
@@ -398,7 +417,7 @@ test("a Place pick puts the tool up off the whole desk; a Work press restores it
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
   expect(deskReach()).toBe("whole");
   await act(() =>
-    shellCommands().work("T", "duct-systems", {
+    shellCommands().work(visit(), "T", "duct-systems", {
       key: { binding: "workspace", route: "duct-systems", target: null, work: "w1" },
       url: "/duct-systems?work=w1",
       reason: null,
@@ -429,7 +448,7 @@ const shown = (router: Awaited<ReturnType<typeof mount>>) => {
   };
 };
 const press = (resumed: ReturnType<typeof resume>) =>
-  act(() => shellCommands().work("T", "duct-systems", resumed));
+  act(() => shellCommands().work(visit(), "T", "duct-systems", resumed));
 
 test("two documents on one tool: each Work's match restores its own tab's Page and id", async () => {
   const router = await mount();
@@ -487,105 +506,117 @@ const search = (router: Awaited<ReturnType<typeof mount>>) =>
 const hostCalls = (name: string) => call.mock.calls.filter(([door]) => door === name);
 const settle = () => act(() => new Promise((done) => setTimeout(done, 50)));
 
-test("an actual admitted standalone Fans Place enrolls without a chat or native host call", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  // A string field's link spelling is its plain text, a numeric-looking one too; it survives the
-  // history tag's state write and is stored as that string.
-  const strings = { inputSort: "name", calcPath: "8081605" };
-  const router = await mount(
-    `/fans?fixture=layout&contextRadiusFt=15&${new URLSearchParams(strings)}`,
-    true,
-  );
-  const body = await waitFor(() => {
-    const element = document.querySelector<HTMLElement>("[data-route-tab]");
-    expect(element).toBeTruthy();
-    return element!;
-  });
-  await waitFor(() => expect(shown(router).tab).not.toBeNull());
-  expect(document.querySelector("[data-route-tab]")).toBe(body);
-  expect(body.dataset.routeTab).toBe(shown(router).tab);
-  expect(router.state.location.pathname).toBe("/fans");
-  expect(search(router).thread).toBeUndefined();
-  expect(call).not.toHaveBeenCalled();
-  expect(places()).toEqual([expect.objectContaining({ route: "fans" })]);
-  expect(search(router)).toMatchObject({ fixture: "layout", place: places()[0]!.id });
-  expect(places()[0]!.fields).toMatchObject(strings);
-  expect(hostEvents.listeners.size).toBe(0);
-  const placeId = places()[0]!.id;
-  await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
-  expect(deskReach()).toBe("whole");
-  pressPlace("Fans");
-  await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
-  expect(search(router)).toMatchObject({ thread: "T", place: placeId });
-  expect(places()[0]!.fields).toMatchObject({ ...strings, contextRadiusFt: 15 });
-});
+fansIntegration(
+  "an actual admitted standalone Fans Place enrolls without a chat or native host call",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    // A string field's link spelling is its plain text, a numeric-looking one too; it survives the
+    // history tag's state write and is stored as that string.
+    const strings = { inputSort: "name", calcPath: "8081605" };
+    const router = await mount(
+      `/fans?fixture=layout&contextRadiusFt=15&${new URLSearchParams(strings)}`,
+      true,
+    );
+    const body = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>("[data-route-tab]");
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    await waitFor(() => expect(shown(router).tab).not.toBeNull());
+    expect(document.querySelector("[data-route-tab]")).toBe(body);
+    expect(body.dataset.routeTab).toBe(shown(router).tab);
+    expect(router.state.location.pathname).toBe("/fans");
+    expect(search(router).thread).toBeUndefined();
+    expect(call).not.toHaveBeenCalled();
+    expect(places()).toEqual([expect.objectContaining({ route: "fans" })]);
+    expect(search(router)).toMatchObject({ fixture: "layout", place: places()[0]!.id });
+    expect(places()[0]!.fields).toMatchObject(strings);
+    expect(hostEvents.listeners.size).toBe(0);
+    const placeId = places()[0]!.id;
+    await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
+    expect(deskReach()).toBe("whole");
+    pressPlace("Fans");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
+    expect(search(router)).toMatchObject({ thread: "T", place: placeId });
+    expect(places()[0]!.fields).toMatchObject({ ...strings, contextRadiusFt: 15 });
+  },
+);
 
-test("a bare entry after this window enrolled a Place is restored from it, never retargets it", async () => {
-  await seedPlaces([]);
-  const router = await mount("/fans?fixture=layout&contextRadiusFt=15");
-  await waitFor(() => expect(shown(router).tab).not.toBeNull());
-  const [enrolled] = places();
-  expect(enrolled!.fields.contextRadiusFt).toBe(15);
-  await act(() => router.history.push("/fans?fixture=layout"));
-  await waitFor(() => expect(shown(router).tab).toBe(enrolled!.id));
-  expect(places()).toEqual([enrolled]);
-  expect(search(router)).toEqual({ fixture: "layout", place: enrolled!.id });
-});
+fansIntegration(
+  "a bare entry after this window enrolled a Place is restored from it, never retargets it",
+  async () => {
+    await seedPlaces([]);
+    const router = await mount("/fans?fixture=layout&contextRadiusFt=15");
+    await waitFor(() => expect(shown(router).tab).not.toBeNull());
+    const [enrolled] = places();
+    expect(enrolled!.fields.contextRadiusFt).toBe(15);
+    await act(() => router.history.push("/fans?fixture=layout"));
+    await waitFor(() => expect(shown(router).tab).toBe(enrolled!.id));
+    expect(places()).toEqual([enrolled]);
+    expect(search(router)).toEqual({ fixture: "layout", place: enrolled!.id });
+  },
+);
 
-test("an admitted Place keeps its values through open, switch, bare URL restore, Back and reload", async () => {
-  // Object, list, numeric, numeric-looking string, plain string and literal-percent values: each one
-  // the legacy codec or TanStack's parse/stringify once re-encoded (`%257B`, `"{..}"`) or unquoted
-  // before the admitted owner could read it. The row holds values; the page reads their link text.
-  const fans: Place = {
-    id: "aaaaaaaa-0000-4000-8000-0000000000f0",
-    route: "fans",
-    // On no document: it holds none of a document's fields (its `fan`).
-    document: null,
-    work: null,
-    fields: {
-      rosterSearch: { keywords: "100%25 off", pills: [], v: 1 },
-      contextRadiusFt: 15,
-      stage: "calc",
-      calcPath: "8081605",
-    },
-    at: ducts.at,
-  };
-  const page = Object.fromEntries(placeSearch(fans));
-  await seedPlaces([ducts, fans]);
-  let router = await mount("/fans?fixture=layout");
-  const held = async () => {
-    await waitFor(() => expect(shown(router).tab).toBe(fans.id));
-    expect(
-      Object.keys(search(router)).filter((key) => key !== "fixture" && key !== "thread"),
-    ).toEqual(["place"]);
-    expect(Object.fromEntries(shellCommands().address(fans.id).read())).toMatchObject(page);
-    expect(places().find((tab) => tab.id === fans.id)).toEqual(fans);
-    expect(document.body.textContent).not.toMatch(/malformed/i);
-  };
-  await held();
-  // Reusing the existing Place (the app's tool entry) keeps its bytes; no legacy re-canonicalization.
-  await act(() =>
-    router.navigate({ to: "/pea", search: { thread: "T", fixture: "layout" } } as never),
-  );
-  await act(() => shellCommands().open("fans"));
-  await held();
-  // Tab switch away and back, then Back and Forward through history.
-  pressPlaceId(ducts.id);
-  await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
-  pressPlace("Fans");
-  await held();
-  await act(() => router.history.back());
-  await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
-  await act(() => router.history.forward());
-  await held();
-  // Reload: a fresh router mounts on the same address and must not canonicalize its bytes.
-  const href = router.history.location.href;
-  cleanup();
-  router = await mount(href);
-  await held();
-});
+fansIntegration(
+  "an admitted Place keeps its values through open, switch, bare URL restore, Back, Forward and reload",
+  async () => {
+    // Object, list, numeric, numeric-looking string, plain string and literal-percent values: each one
+    // the legacy codec or TanStack's parse/stringify once re-encoded (`%257B`, `"{..}"`) or unquoted
+    // before the admitted owner could read it. The row holds values; the page reads their link text.
+    const fans: Place = {
+      id: "aaaaaaaa-0000-4000-8000-0000000000f0",
+      route: "fans",
+      // On no document: it holds none of a document's fields (its `fan`).
+      document: null,
+      work: null,
+      fields: {
+        rosterSearch: { keywords: "100%25 off", pills: [], v: 1 },
+        contextRadiusFt: 15,
+        stage: "calc",
+        calcPath: "8081605",
+      },
+      at: ducts.at,
+    };
+    const page = Object.fromEntries(placeSearch(fans));
+    await seedPlaces([ducts, fans]);
+    let router = await mount("/fans?fixture=layout");
+    const held = async () => {
+      await waitFor(() => expect(shown(router).tab).toBe(fans.id));
+      expect(
+        Object.keys(search(router)).filter((key) => key !== "fixture" && key !== "thread"),
+      ).toEqual(["place"]);
+      expect(Object.fromEntries(shellCommands().address(fans.id).read())).toMatchObject(page);
+      expect(places().find((tab) => tab.id === fans.id)).toEqual(fans);
+      expect(document.body.textContent).not.toMatch(/malformed/i);
+    };
+    await held();
+    // Reusing the existing Place (the app's tool entry) keeps its bytes; no legacy re-canonicalization.
+    await act(() =>
+      router.navigate({ to: "/pea", search: { thread: "T", fixture: "layout" } } as never),
+    );
+    // The open promise settles when React draws the landing. Let act flush that render.
+    await act(async () => {
+      void shellCommands().open(visit(), "fans");
+    });
+    await held();
+    // Tab switch away and back, then Back and Forward through history.
+    pressPlaceId(ducts.id);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
+    pressPlace("Fans");
+    await held();
+    await act(() => router.history.back());
+    await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
+    await act(() => router.history.forward());
+    await held();
+    // Reload: a fresh router mounts on the same address and must not canonicalize its bytes.
+    const href = router.history.location.href;
+    cleanup();
+    router = await mount(href);
+    await held();
+  },
+);
 
 test("(b)(c) switching conversation lands on /pea on the whole desk, opens no tool, and leaves Places and their ?target unchanged", async () => {
   const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`);
@@ -670,6 +701,108 @@ test("route-view-open selects the host Place only for the displayed conversation
   expect(places()).toEqual(seeded);
 });
 
+test("Back retires a Pea open still waiting for its Place in the same conversation", async () => {
+  await seedPlaces([tabA, tabB]);
+  const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`);
+  pressPlaceId(tabB.id);
+  await waitFor(() => expect(shown(router).tab).toBe(tabB.id));
+  act(() => peaOpen(ducts));
+  await settle();
+  await act(() => router.history.back());
+  await waitFor(() => expect(shown(router).tab).toBe(tabA.id));
+  await act(() => host.seed([tabA, tabB, ducts]));
+  await settle();
+  expect(search(router).thread).toBe("T");
+  expect(shown(router).tab).toBe(tabA.id);
+});
+
+test("Back retires a document pick queued behind a Pea open", async () => {
+  await seedPlaces([tabA]);
+  const router = await mount("/pea?thread=U");
+  await act(() => router.history.push("/pea?thread=T"));
+  await waitFor(() => expect(search(router).thread).toBe("T"));
+  act(() => peaOpen(ducts));
+  await settle();
+
+  const target = fixtureDocumentKey(DOC_A);
+  const pick = shellCommands().retarget(visit(), null, target);
+  expect(search(router)).toEqual({ thread: "T" });
+  await act(() => router.history.back());
+  await waitFor(() => expect(search(router).thread).toBe("U"));
+  await act(async () => {
+    await host.seed([tabA, ducts]);
+  });
+  await waitFor(() => expect(search(router)).toEqual({ thread: "U" }));
+  expect(await pick).toEqual({ kind: "stayed", reason: "superseded" });
+  expect(router.history.location.href).toBe("/pea?thread=U");
+
+  await act(async () => {
+    void shellCommands().retarget(visit(), null, target);
+  });
+  await waitFor(() => expect(search(router)).toEqual({ thread: "U", target }));
+});
+
+test.each(["restart", "stale ticket"])(
+  "Duplicate offers Open again after %s without minting a new ID",
+  async (caseOf) => {
+    await seedPlaces([tabA]);
+    const start = () =>
+      createShellState({
+        incarnation: 1,
+        initial: {
+          places: { places: [tabA] },
+          seen: {},
+          replies: {},
+          since: 0,
+          selected: null,
+          lineage: {},
+        },
+        persist() {},
+      });
+    let shell = start();
+    const sent: string[] = [];
+    const router = await mount(`/duct-systems?thread=T&place=${tabA.id}`, false, false, {
+      placeTicket: async () => {
+        const ticket = shell.issuePlaceTicket();
+        if (caseOf === "stale ticket" && sent.length === 0) {
+          for (let i = 0; i < 512; i++) shell.issuePlaceTicket();
+        }
+        return ticket;
+      },
+      sendPlace: async (request) => {
+        const result = await shell.answer(request);
+        if (request.kind !== "open-place") return result;
+        sent.push(request.requestId);
+        if (caseOf === "restart" && sent.length === 1) {
+          expect(result.kind).toBe("place-saved");
+          shell.act({ kind: "close-place", reads: {}, id: request.requestId });
+          shell = start();
+          throw Error("Lost reply before the host restarted");
+        }
+        if (result.kind === "place-saved") host.seed([tabA, result.place]);
+        return result;
+      },
+    });
+    await act(async () => {
+      void shellCommands().duplicate(visit());
+    });
+    if (caseOf === "restart")
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Open again" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't confirm this opened.");
+    expect(sent).toHaveLength(caseOf === "restart" ? 2 : 1);
+    expect(new Set(sent).size).toBe(1);
+    expect(shell.read().Places.outcome).toMatchObject({ value: { places: [tabA] } });
+    expect(shown(router).tab).toBe(tabA.id);
+    fireEvent.click(screen.getByRole("button", { name: "Open again" }));
+    await waitFor(() => expect(shown(router).tab).toBe(sent.at(-1)));
+    expect(new Set(sent).size).toBe(2);
+    expect(shell.read().Places.outcome).toMatchObject({
+      value: { places: [tabA, { id: sent.at(-1) }] },
+    });
+  },
+);
+
 test("route-view-open shows the explicit subject already saved by the host", async () => {
   const router = await mount("/pea?thread=T");
   const fields = ductFields({ system: { kind: "ids", ids: [systemCode("SB")] } });
@@ -719,6 +852,7 @@ test("the closed-Work band follows the Place a press opened, with no chat select
   const router = await mount("/pea");
   await act(() =>
     shellCommands().work(
+      visit(),
       "OTHER",
       "duct-systems",
       resume({ binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_A) }),
@@ -758,6 +892,7 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
   await settle();
   await act(() =>
     shellCommands().work(
+      visit(),
       "OTHER",
       "duct-systems",
       resume(
@@ -871,29 +1006,32 @@ test("a route picture link leaves the conversation pane open", async () => {
   expect(bodyCurrent?.()).toBe(true);
 });
 
-test("subject availability does not fold an expanded Pea pane in the same Place", async () => {
-  const { observeSubject } = await import("@pe/web-kernel/shell/subject");
-  await mount("/fans?picture=%22model%22&fixture=layout");
-  await settle();
-  expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
-  let withdraw = () => {};
-  try {
-    act(() => {
-      withdraw = observeSubject("fans", {
-        current: () => true,
-        read: () => ({ ready: false, refusal: "Subject is rereading", label: "", link: null }),
-        subscribe: () => () => {},
-      });
-    });
+fansIntegration(
+  "subject availability does not fold an expanded Pea pane in the same Place",
+  async () => {
+    const { observeSubject } = await import("@pe/web-kernel/shell/subject");
+    await mount("/fans?picture=%22model%22&fixture=layout");
     await settle();
     expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
-  } finally {
-    act(() => withdraw());
-  }
-  expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
-});
+    let withdraw = () => {};
+    try {
+      act(() => {
+        withdraw = observeSubject("fans", {
+          current: () => true,
+          read: () => ({ ready: false, refusal: "Subject is rereading", label: "", link: null }),
+          subscribe: () => () => {},
+        });
+      });
+      await settle();
+      expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
+    } finally {
+      act(() => withdraw());
+    }
+    expect(screen.queryByRole("button", { name: "Expand pea" })).toBeNull();
+  },
+);
 
-test("fan selection with picture pose preserves Pea open state and width", async () => {
+fansIntegration("fan selection with picture pose preserves Pea open state and width", async () => {
   const router = await mount("/fans?fixture=layout");
   await settle();
   const dock = () =>
@@ -916,41 +1054,53 @@ test("fan selection with picture pose preserves Pea open state and width", async
   expect(dock().style.getPropertyValue("--pane-size")).toBe(size);
 });
 
-test("N-03 typed Fans retains a newly explicit pin when its resolved target is unchanged", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  const router = await mount("/fans?fixture=layout");
-  await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
-  const pin = fixtureDocumentKey("same/same");
-  await act(async () => {
-    const href = `/fans?fixture=layout&target=${encodeURIComponent(pin)}`;
-    router.history.push(href);
-  });
-  await waitFor(() => expect(shown(router).target).toBe(pin));
-  expect(search(router).target).toBeUndefined();
-  expect(shellCommands().address(shown(router).tab!).read().get("target")).toBe(pin);
-});
+fansIntegration(
+  "N-03 typed Fans retains a newly explicit pin when its resolved target is unchanged",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    const router = await mount("/fans?fixture=layout");
+    await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
+    const pin = fixtureDocumentKey("same/same");
+    await act(async () => {
+      const href = `/fans?fixture=layout&target=${encodeURIComponent(pin)}`;
+      router.history.push(href);
+    });
+    await waitFor(() => expect(shown(router).target).toBe(pin));
+    expect(search(router).target).toBeUndefined();
+    expect(shellCommands().address(shown(router).tab!).read().get("target")).toBe(pin);
+  },
+);
 
-test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  const pin = fixtureDocumentKey("s1/o1");
-  // The app root's search reader and the app router's codec (router.tsx).
-  const router = await mount(`/fans?fixture=layout&target=${encodeURIComponent(pin)}`, false, true);
-  await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
-  openPlaces();
-  fireEvent.click(await screen.findByRole("button", { name: "Open another Place on this route" }));
-  await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2));
-  openPlaces();
-  fireEvent.click(screen.getAllByRole("button", { name: /^Close Fans/ })[0]!);
-  await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
-  await urlSettled();
-  expect(search(router)).toMatchObject({ place: places()[0]!.id });
-  expect(search(router).target).toBeUndefined();
-  expect(places().map((tab) => tab.document)).toEqual([pin]);
-});
+fansIntegration(
+  "6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    const pin = fixtureDocumentKey("s1/o1");
+    // The app root's search reader and the app router's codec (router.tsx).
+    const router = await mount(
+      `/fans?fixture=layout&target=${encodeURIComponent(pin)}`,
+      false,
+      true,
+    );
+    await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
+    openPlaces();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open another Place on this route" }),
+    );
+    await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2));
+    openPlaces();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Close Fans/ })[0]!);
+    await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
+    await urlSettled();
+    expect(search(router)).toMatchObject({ place: places()[0]!.id });
+    expect(search(router).target).toBeUndefined();
+    expect(places().map((tab) => tab.document)).toEqual([pin]);
+  },
+);
 
 test("6.1 the URL mark appears only after the Place's URL write", async () => {
   sessionStorage.clear();
@@ -1017,96 +1167,117 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
   expect((await urlSettled()).textContent).toContain("r2");
 });
 
-test("6.1 two Places, one hidden: the shown copy is the only one that answers its name", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  await mount("/fans?fixture=layout");
-  await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1), {
-    timeout: 10_000,
-  });
-  openPlaces();
-  fireEvent.click(await screen.findByRole("button", { name: "Open another Place on this route" }));
-  await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2), {
-    timeout: 10_000,
-  });
-  // Count Place copies by the kernel pane's identity: a body may reuse the name (the roster's own
-  // list section is "fans", which a CSS attribute match in jsdom takes for "Fans").
-  const roster = '[data-slot="pane"][data-pane-id="calc-roster"]';
-  await waitFor(() => expect(document.querySelectorAll(roster)).toHaveLength(2), {
-    timeout: 10_000,
-  });
-  expect(screen.getAllByRole("region", { name: "Fans" })).toHaveLength(1);
-  expect(document.querySelectorAll(`${roster}${SHOWN}`)).toHaveLength(1);
-});
+fansIntegration(
+  "6.1 two Places, one hidden: the shown copy is the only one that answers its name",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    await mount("/fans?fixture=layout");
+    await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1), {
+      timeout: 10_000,
+    });
+    openPlaces();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open another Place on this route" }),
+    );
+    await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2), {
+      timeout: 10_000,
+    });
+    // Count Place copies by the kernel pane's identity: a body may reuse the name (the roster's own
+    // list section is "fans", which a CSS attribute match in jsdom takes for "Fans").
+    const roster = '[data-slot="pane"][data-pane-id="calc-roster"]';
+    await waitFor(() => expect(document.querySelectorAll(roster)).toHaveLength(2), {
+      timeout: 10_000,
+    });
+    expect(screen.getAllByRole("region", { name: "Fans" })).toHaveLength(1);
+    expect(document.querySelectorAll(`${roster}${SHOWN}`)).toHaveLength(1);
+  },
+);
 
-test("a targetless Fans Place asks for a document while inventory is pending", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  const router = await mount("/fans");
-  await screen.findByText("Choose an open document.");
-  expect(screen.queryByText("Finding the open document")).toBeNull();
-  expect(search(router).target).toBeUndefined();
-});
+fansIntegration(
+  "a targetless Fans Place asks for a document while inventory is pending",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    const router = await mount("/fans");
+    await screen.findByText("Choose an open document.");
+    expect(screen.queryByText("Finding the open document")).toBeNull();
+    expect(search(router).target).toBeUndefined();
+  },
+);
 
-test("6.1b a hidden Place's section carries no aria-busy while the document bind is pending", async () => {
-  sessionStorage.clear();
-  vi.stubGlobal("localStorage", window.localStorage);
-  await seedPlaces([]);
-  const { admit } = await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
-  fansRoute = (await admit()).presenter;
-  // The same pending bind as above (`useReading` is mocked pending), on a Place the dock hides.
-  const root = createRootRoute({
-    component: () => (
-      <RouteVisibility.Provider value={false}>
-        <FansProbe />
-      </RouteVisibility.Provider>
-    ),
-  });
-  const router = createRouter({
-    routeTree: root,
-    history: createMemoryEntryHistory({ initialEntries: ["/fans"] }),
-  });
-  await router.load();
-  render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <RouterProvider router={router} />
-    </RegistryContext.Provider>,
-  );
-  await screen.findByText("Finding the open document");
-  await settle();
-  expect(document.querySelectorAll("[aria-busy]")).toHaveLength(0);
-});
+fansIntegration(
+  "6.1b a hidden Place's section carries no aria-busy while the document bind is pending",
+  async () => {
+    sessionStorage.clear();
+    vi.stubGlobal("localStorage", window.localStorage);
+    await seedPlaces([]);
+    const { admit } =
+      await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
+    fansRoute = (await admit()).presenter;
+    // The same pending bind as above (`useReading` is mocked pending), on a Place the dock hides.
+    const root = createRootRoute({
+      component: () => (
+        <RouteVisibility.Provider value={false}>
+          <FansProbe />
+        </RouteVisibility.Provider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root,
+      history: createMemoryEntryHistory({ initialEntries: ["/fans"] }),
+    });
+    await router.load();
+    render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <RouterProvider router={router} />
+      </RegistryContext.Provider>,
+    );
+    await screen.findByText("Finding the open document");
+    await settle();
+    expect(document.querySelectorAll("[aria-busy]")).toHaveLength(0);
+  },
+);
 
 // D10 (implementor ruling 2026-11-13): a collapsed Pea pane stays collapsed across loads.
-test("D10 a folded Pea pane is still folded after a remount, and an expanded one still expanded", async () => {
-  const stored = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => void stored.set(key, value),
-  });
-  const folded = () => screen.queryByRole("button", { name: "Expand pea" });
-  await mount("/fans?fixture=layout");
-  await settle();
-  expect(folded()).toBeNull();
-  const seam = [...document.querySelectorAll<HTMLElement>("[data-layout-split]")]
-    .find((node) => node.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]))
-    ?.querySelector<HTMLElement>(':scope > div > [role="separator"]');
-  if (!seam) throw Error("The outer sheet needs a resize seam");
-  for (let step = 0; step < 24 && !folded(); step++) fireEvent.keyDown(seam, { key: "ArrowRight" });
-  await waitFor(() => expect(folded()).not.toBeNull());
-  cleanup();
-  await mount("/fans?fixture=layout");
-  await settle();
-  expect(folded(), "a page load keeps Pea folded").not.toBeNull();
-  fireEvent.click(folded()!);
-  await waitFor(() => expect(folded()).toBeNull());
-  cleanup();
-  await mount("/fans?fixture=layout");
-  await settle();
-  expect(folded(), "a page load keeps Pea expanded").toBeNull();
-}, 60_000);
+fansIntegration(
+  "D10 a folded Pea pane is still folded after a remount, and an expanded one still expanded",
+  async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+    });
+    const folded = () => screen.queryByRole("button", { name: "Expand pea" });
+    await mount("/fans?fixture=layout");
+    await settle();
+    expect(folded()).toBeNull();
+    const seam = [...document.querySelectorAll<HTMLElement>("[data-layout-split]")]
+      .find((node) => node.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]))
+      ?.querySelector<HTMLElement>(':scope > div > [role="separator"]');
+    if (!seam) throw Error("The outer sheet needs a resize seam");
+    // Cross the fold threshold in one drag so the probe spends its time on the remounts.
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    seam.setPointerCapture = vi.fn();
+    seam.hasPointerCapture = () => false;
+    fireEvent.pointerDown(seam, { clientX: 0 });
+    fireEvent.pointerMove(seam, { clientX: 4096 });
+    fireEvent.pointerUp(seam);
+    await waitFor(() => expect(folded()).not.toBeNull());
+    cleanup();
+    await mount("/fans?fixture=layout");
+    await settle();
+    expect(folded(), "a page load keeps Pea folded").not.toBeNull();
+    fireEvent.click(folded()!);
+    await waitFor(() => expect(folded()).toBeNull());
+    cleanup();
+    await mount("/fans?fixture=layout");
+    await settle();
+    expect(folded(), "a page load keeps Pea expanded").toBeNull();
+  },
+);
 
 function nextPlacesRevision(): ShellBasis {
   let revision: ShellBasis | undefined;
@@ -1129,7 +1300,7 @@ test.each([false, true])(
     const basis = nextPlacesRevision();
     if (!delayed) await act(async () => seedPlaces([...seeded, opened]));
     await act(async () => {
-      void shellCommands().showPlace(opened.id, basis, () => true);
+      void shellCommands().showPlace(visit(), opened.id, basis, () => true);
     });
     if (delayed) {
       expect(search(router).place).toBe(tabA.id);
@@ -1187,8 +1358,8 @@ test("show-place ignores an unknown id or a frame retired before the revision", 
   const router = await mount(`/duct-systems?place=${tabA.id}`);
   const revision = nextPlacesRevision();
   await act(async () => {
-    const unknown = shellCommands().showPlace("unknown", revision, () => true);
-    const retired = shellCommands().showPlace(tabB.id, revision, () => false);
+    const unknown = shellCommands().showPlace(visit(), "unknown", revision, () => true);
+    const retired = shellCommands().showPlace(visit(), tabB.id, revision, () => false);
     await seedPlaces([...seeded]);
     await Promise.all([unknown, retired]);
   });

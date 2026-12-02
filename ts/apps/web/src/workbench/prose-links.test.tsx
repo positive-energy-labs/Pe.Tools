@@ -5,13 +5,9 @@
  * backslash addresses stay text.
  */
 import { afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { Markdown } from "./prose";
 import { ProseSurfaceOf, type ProseSurface } from "./prose-links";
 
@@ -23,7 +19,7 @@ beforeAll(() => {
 afterEach(cleanup);
 
 async function draw(text: string, surface: ProseSurface = { kind: "chat", environment: "env" }) {
-  const history = createMemoryHistory({ initialEntries: [HERE] });
+  const history = createMemoryEntryHistory({ initialEntries: ["/?thread=previous", HERE] });
   const router = createRouter({
     history,
     routeTree: createRootRoute({
@@ -96,6 +92,31 @@ test("a notice hands its links to the full window by their own address", async (
     "/pea?thread=child",
     "/duct-systems",
   ]);
+});
+
+test("Back retires a Page link click while its push is held", async () => {
+  const { anchors, history } = await draw("[Report](/pages/report)");
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<boolean>();
+  const unblock = history.block({
+    blockerFn: ({ action }) => {
+      if (action !== "PUSH") return false;
+      entered.resolve();
+      return release.promise;
+    },
+  });
+  try {
+    const [page] = anchors();
+    expect(page?.getAttribute("href")).toMatch(/^\/page\?/);
+    fireEvent.click(page!);
+    await entered.promise;
+    await act(async () => history.back({ ignoreBlocker: true }));
+    await act(async () => release.resolve(false));
+    expect(history.location.href).toBe("/?thread=previous");
+  } finally {
+    release.resolve(false);
+    unblock();
+  }
 });
 
 test("hidden-character and backslash addresses are text; only clean text copies", async () => {

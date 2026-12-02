@@ -7,7 +7,7 @@ const tokenName = (role: string) =>
 
 export function token(role: string): string {
   const name = tokenName(role);
-  if (typeof document === "undefined") return `var(${name})`;
+  if (typeof Element === "undefined") return `var(${name})`;
 
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   if (!value || value.includes("var(")) {

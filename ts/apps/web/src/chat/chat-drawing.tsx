@@ -1,3 +1,5 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
@@ -37,14 +39,15 @@ const newDraft: DraftKey = { local: "new" };
 
 function sessionStorageForTab() {
   try {
-    return typeof window === "undefined" ? undefined : window.sessionStorage;
+    return !browserHasDocument() ? undefined : window.sessionStorage;
   } catch {
     return undefined;
   }
 }
 
 export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
-  const { ref, open, prompt, turn, composing, missing, replaceMissing } = useSessionAddress();
+  const { ref, open, openFrom, prompt, turn, composing, missing, replaceMissing } =
+    useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
@@ -58,9 +61,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         if (!("session" in key)) return;
         const reading = registry.get(sessionAtom(key.session));
         if (reading.state === "ready") return reading.observation;
-      },
-      onCreated: (_key, session) => {
-        if (!router.state.location.search.thread) open(session, true);
       },
     }),
   );
@@ -98,7 +98,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   // is that draft's own pick: where new chats start is set only in Settings.
   const newChatHeld = controller.carryHeld(key, newDraft);
   const [pickerRequest, requestPicker] = useState<{ session: SessionRef | undefined }>();
-  const newChat = async (choice?: LaneChoice, chooseSetup?: boolean) => {
+  const newChat = async (visit: Visit, choice?: LaneChoice, chooseSetup?: boolean) => {
     const carried = await controller.dispatch({
       key,
       intent: {
@@ -108,19 +108,19 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         ...(chooseSetup ? { chooseSetup } : choice && { model: choice }),
       },
     });
-    if (carried) {
-      open();
+    if (carried && visit.current()) {
+      openFrom(visit);
       if (chooseSetup) requestPicker({ session: undefined });
     }
   };
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
-  const fork = async () => {
+  const fork = async (visit: Visit) => {
     if (!ref || !remote) return;
     setForkError(undefined);
     try {
       const outcome = await forkSession(ref);
       if (outcome.ok) {
-        if (router.state.location.search.thread === ref) open(outcome.value.session);
+        if (router.state.location.search.thread === ref) openFrom(visit, outcome.value.session);
       } else setForkError({ ref, message: outcome.detail });
     } catch (error) {
       setForkError({ ref, message: error instanceof Error ? error.message : String(error) });
@@ -184,7 +184,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       ? "Fork after the running turn ends"
                       : undefined
               }
-              onClick={() => void fork()}
+              onClick={() => void fork(captureVisit(historyOf(router)))}
             >
               Fork
             </Button>
@@ -220,7 +220,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       <PeaGuidance
                         guidance={guidance}
                         started={session?.model.model}
-                        onNewChat={(choice, chooseSetup) => void newChat(choice, chooseSetup)}
+                        onNewChat={(choice, chooseSetup) =>
+                          void newChat(captureVisit(historyOf(router)), choice, chooseSetup)
+                        }
                         onChooseModel={() => requestPicker({ session: ref })}
                         {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>
@@ -251,6 +253,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
             pickerAsked={pickerRequest !== undefined && pickerRequest.session === ref ? 1 : 0}
             onPickerOpened={() => requestPicker(undefined)}
             openSession={open}
+            openCreated={(visit, session) => {
+              if (!router.state.location.search.thread) openFrom(visit, session, true);
+            }}
             prompt={typeof prompt === "string" ? prompt : undefined}
           />
         </div>

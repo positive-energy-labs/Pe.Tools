@@ -1,3 +1,4 @@
+import { browserAddress, historyOf, captureVisit, type Visit } from "#/route/address-transport";
 // Pea's composer uses an attachment button,
 // then provider (rightmost, so its changing width moves nothing else) and whose right
 // is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
@@ -5,6 +6,7 @@
 // the composer's commands and the engine's; each composer command opens its control at its mark.
 import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square, X } from "lucide-react";
 import { documentKeySchema } from "@pe/agent-contracts";
@@ -70,6 +72,7 @@ export function ComposerDrawing({
   onPickerOpened,
   prompt,
   openSession,
+  openCreated,
 }: {
   composer: ReturnType<typeof useComposer>;
   handle: ChatReadingHandle;
@@ -84,12 +87,14 @@ export function ComposerDrawing({
   onPickerOpened?: () => void;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
+  openCreated?: (visit: Visit, ref: SessionRef) => void;
 }) {
   const { editor } = view;
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const desk = useDeskDoor();
   const viewerKey = documentKeySchema.safeParse(
-    new URLSearchParams(window.location.search).get("target"),
+    new URLSearchParams(browserAddress().search).get("target"),
   ).data;
   const machine = previousOf(useMachine().reading);
   const viewerTitles = new Set(
@@ -231,12 +236,16 @@ export function ComposerDrawing({
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.disabled || laneRefusal) return;
     setSaid(undefined);
-    const { pathname, search } = window.location;
+    const { pathname, search } = browserAddress();
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
+    const created = isNew && openCreated ? captureVisit(historyOf(router)) : undefined;
     dispatch({
       kind: "submit",
       delivery,
+      ...(created && openCreated
+        ? { onCreated: (session: SessionRef) => openCreated(created, session) }
+        : {}),
       model: models.defaultModel,
       context: {
         viewer: {
