@@ -6,6 +6,8 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-01, diagnostics loads credential values from the named local, engine, and firm sources in `tools/diagnostics/Export-KnownSecrets.ps1`. The export masks those values in memory before staging and checks the ZIP for residual known values. Pattern and entropy rules for unknown secrets are best-effort. The exporter repairs and records pattern misses before publication.
+
 - 2026-12-01, Settings reads the update's saved timings independently of the release feed. Tray window ready marks the renderer handshake before route data. Pe.Tools add-in ready measures registration with the successor host. The SDK separately records its Revit bridge and document reopen. The diagnostics export keeps the timing record and redacted verbose installer log.
 - 2026-12-01, installed proof in Windows Sandbox covered the 0.7.37 to 0.7.38 upgrade, the installed file inventory, the successor host health response, and reading the new log and journal. The tray renderer handshake and live Revit registration were unobserved in Sandbox. Deterministic fixtures exercised their timing reads.
 

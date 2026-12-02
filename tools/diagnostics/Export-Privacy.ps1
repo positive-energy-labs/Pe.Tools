@@ -5,8 +5,10 @@ $exactSecretName = '^(?:password|passwd|secret|apikey|token|accesstoken|refresht
 $providerPrefix = '(?:sk-(?:ant-|proj-|svcacct-)?|llx-|phc_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|npm_|glpat-|pypi-)'
 $wrappedPrefix = '(?:' + $providerPrefix + '|AKIA|ASIA)'
 $credentialPatterns = @(
-  ('(?im)' + $wrappedPrefix + '[a-z0-9_-]{0,15}[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*\r?$))*'),
-  ('(?im)' + $providerPrefix + '[a-z0-9_-]{16,}(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*\r?$))*'),
+  ('(?im)' + $wrappedPrefix + '[a-z0-9_-]{0,15}[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*(?:\||\r?$)))*'),
+  ('(?im)' + $providerPrefix + '[a-z0-9_-]{16,}(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*(?:\||\r?$)))*'),
+  '(?i)(?<=\bAuthorization:[ \t]*(?:\r?\n[ \t]+)?(?:Basic|Bearer)(?:[ \t]+|\r?\n[ \t]+))[A-Za-z0-9+/_.=-]+',
+  '(?m)(?:iVBORw0KGgo|/9j/|R0lGOD)[A-Za-z0-9+/=]*(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{8,})*',
   '(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])',
   '\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
   '(?s)-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY)-----.*?-----END (?:[A-Z0-9 ]*PRIVATE KEY)-----',
@@ -32,6 +34,7 @@ function Test-SecretValue([string]$name, [string]$value, [bool]$quoted) {
   $exact = ($name -replace '[._-]', '') -match $exactSecretName
   if ((!$quoted -or !$exact) -and $value -match '^(?:true|false|null|[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$') { return $false }
   if ($exact) { return $true }
+  if ($value -match '^[a-z]+(?:-[a-z]+)+$' -and $name -match '(?i)(?:status|state|mode)$') { return $false }
   if ($value -match '^(?:[a-z]:)?[\w .()/\\-]+\.[a-z][a-z0-9]{0,7}$') { return $false }
   return $value.Length -ge 16
 }
@@ -58,13 +61,21 @@ function Test-CredentialPath([string]$path) {
 }
 
 function Remember-Credential([string]$value) {
-  if ($value.Length -ge 8 -and $value.Length -le 4096 -and $value -ne '<redacted>') {
+  if (![string]::IsNullOrWhiteSpace($value) -and $value -ne '<redacted>') {
     $null = $knownValues.Add($value)
   }
 }
 
+function Mask-Known([string]$text) {
+  [PeDiagnostics.ExactSecrets]::Mask($text, [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)), $false)
+}
+
+function Test-Known([string]$text) {
+  [PeDiagnostics.ExactSecrets]::Find($text, [string[]]@($knownValues)).Count -gt 0
+}
+
 function Redact([string]$text) {
-  foreach ($value in $knownValues) { $text = $text.Replace($value, '<redacted>') }
+  $text = Mask-Known $text
   foreach ($pattern in $credentialPatterns) { $text = [regex]::Replace($text, $pattern, '<redacted>') }
   $text = $cookieHeader.Replace($text, '${prefix}<redacted>')
   $text = $collectFields.Replace($text, [Text.RegularExpressions.MatchEvaluator]{
@@ -80,30 +91,18 @@ function Redact([string]$text) {
   return $text
 }
 
-function Test-CredentialText([string]$text) {
-  $raw = $text
-  $text = [regex]::Replace($text, '\\u([0-9a-fA-F]{4})|\\(["/\\rn])', [Text.RegularExpressions.MatchEvaluator]{
-    param($match)
-    if ($match.Groups[1].Success) { [string][char][Convert]::ToInt32($match.Groups[1].Value, 16) }
-    elseif ($match.Groups[2].Value -ceq 'n') { [string][char]10 }
-    elseif ($match.Groups[2].Value -ceq 'r') { [string][char]13 }
-    else { $match.Groups[2].Value }
-  })
-  $joined = $text -replace '\r?\n[ \t]+', ''
-  foreach ($value in $knownValues) { if ($raw.Contains($value) -or $text.Contains($value) -or $joined.Contains($value)) { return $true } }
-  if ($auditToken.IsMatch($raw) -or $auditToken.IsMatch($joined)) { return $true }
-  foreach ($pair in $auditPair.Matches($text)) {
-    $name = $pair.Groups['name'].Value
-    if (!$auditSensitiveName.IsMatch(($name -replace '[._-]', ''))) { continue }
-    $quoted = $pair.Groups['quoted']
-    $value = if ($quoted.Success) { $quoted.Value } else { $pair.Groups['value'].Value }
-    if (!$quoted.Success -and $value -match '^[\[{]') { continue }
-    if (Test-SecretValue $name $value $quoted.Success) { return $true }
-  }
-  foreach ($run in $auditRun.Matches($joined)) {
-    if (!$fieldDelimiter.IsMatch($joined, $run.Index + $run.Length) -and (Test-HighEntropy $run.Value)) { return $true }
-  }
-  return $false
+function Repair-Unknown([string]$text, [bool]$opaque = $false) {
+  $never = [regex]'(?!)'
+  $hits = [PeDiagnostics.ExactSecrets]::FindPatterns(
+    $text, $auditToken, $(if ($opaque) { $never } else { $auditRun }),
+    $(if ($opaque) { $never } else { $auditPair }),
+    [Func[string,bool]]{ param($value) Test-HighEntropy $value },
+    [Func[string,string,bool,bool]]{
+      param($name,$value,$quoted)
+      $auditSensitiveName.IsMatch(($name -replace '[._-]', '')) -and
+        ($quoted -or $value -notmatch '^[\[{]') -and (Test-SecretValue $name $value $quoted)
+    })
+  [PeDiagnostics.ExactSecrets]::Mask($text, $hits, $opaque)
 }
 
 function Read-Chunk([IO.Stream]$stream, [byte[]]$bytes, [int]$offset, [int]$count) {
@@ -165,14 +164,14 @@ function Assert-CleanContent([IO.Stream]$stream, [int]$depth = 0) {
     $read = Read-Chunk $stream $block $carry ($block.Length - $carry)
     $used = $carry + $read
     if (!$used) { break }
-    if ((Test-CredentialText ($byteText.GetString($block, 0, $used))) -or
-        (Test-CredentialText ([Text.Encoding]::UTF8.GetString($block, 0, $used)))) {
+    if ((Test-Known ($byteText.GetString($block, 0, $used))) -or
+        (Test-Known ([Text.Encoding]::UTF8.GetString($block, 0, $used)))) {
       throw 'Diagnostics privacy check found credential material in staged content.'
     }
     $even = $used - ($used % 2)
     foreach ($encoding in [Text.Encoding]::Unicode, [Text.Encoding]::BigEndianUnicode) {
-      if ((Test-CredentialText ($encoding.GetString($block, 0, $even))) -or
-          ($used -gt 2 -and (Test-CredentialText ($encoding.GetString($block, 1, $even - 2))))) {
+      if ((Test-Known ($encoding.GetString($block, 0, $even))) -or
+          ($used -gt 2 -and (Test-Known ($encoding.GetString($block, 1, $even - 2))))) {
         throw 'Diagnostics privacy check found credential material in staged content.'
       }
     }
@@ -187,8 +186,8 @@ function Assert-CleanZipEntries([IO.Compression.ZipArchive]$archive, [int]$depth
   foreach ($entry in $archive.Entries) {
     $expanded += $entry.Length
     if ($expanded -gt $limit) { throw 'Diagnostics privacy check exceeded the expanded archive size limit.' }
-    if ((Test-CredentialPath $entry.FullName) -or (Test-CredentialText $entry.FullName)) {
-      throw 'Diagnostics privacy check found an excluded name in the archive.'
+    if (Test-Known $entry.FullName) {
+      throw 'Diagnostics privacy check found credential material in an archive name.'
     }
     $stream = $entry.Open()
     try { Assert-CleanContent $stream $depth } finally { $stream.Dispose() }

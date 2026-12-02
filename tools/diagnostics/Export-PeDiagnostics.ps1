@@ -5,9 +5,10 @@
 .DESCRIPTION
   Read-only toward the product: it copies files, reads the local host's HTTP status routes and the Windows
   event log, and never stops, starts, updates or uninstalls anything. The staged archive must
-  pass the same privacy rules used to collect it.
+  pass an exact-value audit before publication.
 
-  Deployment: copy these three tracked scripts into the firm home's Pods/pe-diagnostics/tools folder.
+  Deployment: copy Export-PeDiagnostics.ps1, Export-Privacy.ps1, Export-KnownSecrets.ps1 and
+  Export-Sqlite.ps1 into the firm home's Pods/pe-diagnostics/tools folder.
 
   Windows PowerShell 5.1 compatible. Run:
     powershell -NoProfile -ExecutionPolicy Bypass -File "<this file>"
@@ -26,6 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'Export-Privacy.ps1')
+. (Join-Path $PSScriptRoot 'Export-KnownSecrets.ps1')
 . (Join-Path $PSScriptRoot 'Export-Sqlite.ps1')
 $started = Get-Date
 $since = $started.AddDays(-$Days)
@@ -58,6 +60,7 @@ function Note([string]$text) {
 
 $product = Join-Path $local 'Positive Energy\Pe.Tools'
 $state = Join-Path $product 'state'
+Import-DiagnosticSecrets $state $user $firmHome $FixtureRoot
 $serviceRoot = Join-Path $state 'service'
 $hostUrl = $null
 $hostHeaders = @{}
@@ -67,7 +70,6 @@ $liveHost = !$FixtureRoot -and [bool](Get-CimInstance Win32_Process -Filter "Nam
 $serviceFile = Join-Path $serviceRoot 'host.json'
 if (Test-Path -LiteralPath $serviceFile) {
   $service = try { Get-Content -LiteralPath $serviceFile -Raw | ConvertFrom-Json } catch { $null }
-  Remember-Credential $service.token
   $port = 0
   if ([int]::TryParse([string]$service.port, [ref]$port) -and $port -ge 1 -and $port -le 65535 -and
       $service.lane -eq 'installed' -and $service.pid -gt 0) {
@@ -81,15 +83,61 @@ if (Test-Path -LiteralPath $serviceFile) {
     }
   }
 }
-foreach ($context in Get-ChildItem -LiteralPath $serviceRoot -Filter '*.context' -File -Force -ErrorAction SilentlyContinue) {
-  if ($context.Length -le 4096) { Remember-Credential ([IO.File]::ReadAllText($context.FullName).Trim()) }
+
+function Copy-PrivateStream([IO.Stream]$inputStream, [IO.Stream]$outputStream, [int]$depth = 0) {
+  if ($depth -gt 4) { throw 'Diagnostic attachment nesting exceeds the collection limit.' }
+  $buffer = [IO.MemoryStream]::new()
+  try {
+    $chunk = New-Object byte[] 65536
+    while (($read = $inputStream.Read($chunk, 0, $chunk.Length)) -gt 0) {
+      if ($buffer.Length + $read -gt $MaxBinaryBytes) { throw 'Expanded attachment exceeds the collection limit.' }
+      $buffer.Write($chunk, 0, $read)
+    }
+    $bytes = $buffer.GetBuffer()
+    if ($buffer.Length -ge 4 -and $bytes[0] -eq 80 -and $bytes[1] -eq 75 -and $bytes[2] -in 3,5,7) {
+      Add-Type -AssemblyName System.IO.Compression
+      $buffer.Position = 0
+      $sourceZip = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Read, $true)
+      try {
+        $safeZip = [IO.Compression.ZipArchive]::new($outputStream, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+          $expanded = 0L
+          foreach ($entry in $sourceZip.Entries) {
+            $expanded += $entry.Length
+            if ($expanded -gt $MaxBinaryBytes) { throw 'Expanded attachment exceeds the collection limit.' }
+            if (Test-CredentialPath $entry.FullName) { continue }
+            if (Test-Known $entry.FullName) { throw 'A diagnostic attachment name contains credential material.' }
+            $member = $entry.Open()
+            try {
+              $safe = $safeZip.CreateEntry($entry.FullName).Open()
+              try { Copy-PrivateStream $member $safe ($depth + 1) } finally { $safe.Dispose() }
+            } finally { $member.Dispose() }
+          }
+        } finally { $safeZip.Dispose() }
+      } finally { $sourceZip.Dispose() }
+      return
+    }
+    $encoding = Get-TextEncoding $bytes ([int][Math]::Min(4096, $buffer.Length))
+    if ($encoding) {
+      $masked = Redact ($encoding.GetString($bytes, 0, [int]$buffer.Length).TrimStart([char]0xFEFF))
+      $repaired = Repair-Unknown $masked
+      $safeBytes = [Text.Encoding]::UTF8.GetBytes($repaired)
+    } else {
+      [PeDiagnostics.ExactSecrets]::MaskBytes($bytes, [int]$buffer.Length, [string[]]@($knownValues))
+      $masked = $byteText.GetString($bytes, 0, [int]$buffer.Length)
+      $repaired = Repair-Unknown $masked $true
+      $safeBytes = $byteText.GetBytes($repaired)
+    }
+    if ($repaired -cne $masked) { Note 'Privacy check repaired a pattern miss in an attachment.' }
+    $outputStream.Write($safeBytes, 0, $safeBytes.Length)
+  } finally { $buffer.Dispose() }
 }
 
 function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$HideValues) {
   if ((Test-CredentialPath $source) -or (Test-CredentialPath $target)) { return }
   try { $item = Get-Item -LiteralPath $source -Force -ErrorAction Stop }
   catch [Management.Automation.ItemNotFoundException] { return }
-  if (Test-CredentialText $target) { throw 'A diagnostic file path contains credential material.' }
+  if (Test-Known $target) { throw 'A diagnostic file path contains credential material.' }
   if ($item.Name -match '\.(?:sqlite3?|db)-(?:wal|shm|journal)$') { return }
   if ($item.Name -match '\.(?:sqlite3?|db)$') {
     Note (Export-OfflineSqlite $item.FullName ($target + '.jsonl') $liveHost)
@@ -130,16 +178,7 @@ function Copy-One([string]$source, [string]$target, [switch]$FullText, [switch]$
       [IO.File]::WriteAllText($target, (Redact $text))
     } else {
       $out = [IO.File]::Create($target)
-      try {
-        $buffer = New-Object byte[] 65536
-        $remaining = $length
-        while ($remaining -gt 0) {
-          $n = $fs.Read($buffer, 0, [int][Math]::Min($remaining, $buffer.Length))
-          if (!$n) { throw 'A binary attachment changed while it was being copied.' }
-          $out.Write($buffer, 0, $n)
-          $remaining -= $n
-        }
-      } finally { $out.Dispose() }
+      try { Copy-PrivateStream $fs $out } finally { $out.Dispose() }
     }
   } finally { $fs.Dispose() }
 }
@@ -351,6 +390,20 @@ Listing (Join-Path $local 'CrashDumps') 'crashdumps.txt'
 
 }
 # --- 6. Package and publish ---------------------------------------------------------------------
+foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+  $stream = [IO.File]::OpenRead($file.FullName)
+  try {
+    $sample = New-Object byte[] 4096
+    $encoding = Get-TextEncoding $sample (Read-Chunk $stream $sample 0 $sample.Length)
+  } finally { $stream.Dispose() }
+  if (!$encoding -or $file.Length -gt $MaxFullTextBytes) { continue }
+  $original = $encoding.GetString([IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xFEFF)
+  $repaired = Repair-Unknown $original
+  if ($repaired -cne $original) {
+    [IO.File]::WriteAllText($file.FullName, $repaired)
+    if ($file.FullName -ne $log) { Note 'Privacy check repaired a pattern miss in staged text.' }
+  }
+}
 Note ("collected in {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
 $summary = @(
   "# Pe.Tools diagnostics: $who", '',
@@ -362,10 +415,10 @@ $summary = @(
   '', '## Setups last applied', '', ($lanes -join "`r`n"), '',
   "- Logs: product/logs (host.log.txt may be a tail), Revit journals under revit/",
   "- Update timings: update-receipts/dir, as request-bound .timings.json files next to the step journals. Verbose Windows Installer logs are in installer/update, capped at 64 MiB by default.",
-  "- Credential files are omitted. Text and SQLite rows are redacted. Staged files are checked before publication.",
+  "- Known credential values are masked and checked before publication. Detection of unknown secrets is best-effort.",
   '', '## Export log', '', (Get-Content -LiteralPath $log -Raw)
 ) -join "`r`n"
-[IO.File]::WriteAllText((Join-Path $stage 'SUMMARY.md'), (Redact $summary))
+[IO.File]::WriteAllText((Join-Path $stage 'SUMMARY.md'), (Repair-Unknown (Redact $summary)))
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, 'Optimal', $false)
@@ -383,7 +436,7 @@ if (-not $Destination) {
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 Copy-Item -LiteralPath $zip -Destination (Join-Path $Destination "$name.zip") -Force
 Copy-Item -LiteralPath (Join-Path $stage 'SUMMARY.md') -Destination (Join-Path $Destination "$name.SUMMARY.md") -Force
-Write-Output ("DONE: {0} ({1:N1} MB) -> {2}" -f "$name.zip", ($zipBytes / 1MB), $Destination)
+Write-Output (Redact ("DONE: {0} ({1:N1} MB) -> {2}" -f "$name.zip", ($zipBytes / 1MB), $Destination))
 } finally {
   # A refused archive may contain unredacted material in staging. Remove only this export's paths.
   if ([IO.Path]::GetDirectoryName($stage) -eq $temp -and [IO.Path]::GetFileName($stage) -eq "ped-$stamp") {

@@ -26,7 +26,8 @@ function Put([string]$path, [string]$text, [Text.Encoding]$encoding = [Text.Enco
 $seeds = @($context,$serviceToken,$fieldValue,$providerKey,$cliPassword,$sqliteValue)
 for ($i = 0; $i -lt $secretPaths.Count; $i++) {
   $secret = if ($i -eq 0) { $context } else { "named-store-synthetic-value-$i" }
-  Put (Join-Path $state $secretPaths[$i]) $secret
+  $seed = if ($secretPaths[$i].EndsWith('.json')) { @{ token = $secret } | ConvertTo-Json } else { $secret }
+  Put (Join-Path $state $secretPaths[$i]) $seed
   $seeds += $secret
 }
 Put (Join-Path $state 'service\host.json') (@{ port = 42671; pid = 0; lane = 'installed'; token = $serviceToken } | ConvertTo-Json)
@@ -50,7 +51,7 @@ $wrappedTail = 'F6xV8nG4sH2tJ0qK3wL5yM7u'
 $prefixTail = 'a9T2qB6jF4mH1nR8vG3pS0xZ'
 $embeddedPassword = 'fixture\"quoted'
 $embedded = '{"event":"{\"password\":\"fixture\\\"quoted\",\"phase\":\"host-start\"}"}'
-$safeFields = '{"fileKey":"archived-layout-catalog.yaml","tokenCount":37,"authStatus":"ready","authRequired":false}'
+$safeFields = '{"fileKey":"archived-layout-catalog.yaml","tokenCount":37,"authStatus":"awaiting-provider-handshake","authRequired":false}'
 $seeds += @($aws,$azure,$github,$openai,$jwt,$basic,$cookie,$otherCookie,$entropy)
 $seeds += @($passwd,$wrappedHead,$wrappedTail,$prefixTail,$embeddedPassword)
 Put (Join-Path $product 'logs\host.log.3') @"
@@ -74,6 +75,67 @@ $embedded
 $entropy
 correlation $guid sha256 $hash
 "@
+$storeKey = 'fixture-store-v9^K8p7'
+$authKey = 'fixture-engine-W5$np3q'
+$environmentKey = 'fixture-environment-Q7p:9v'
+$gatewayKey = 'fixture-gateway-G73$r2'
+Put (Join-Path $state 'keys.json') (@{ 'openai.api-key' = $storeKey } | ConvertTo-Json)
+Put (Join-Path $Root 'user\.codex\auth.json') (@{ tokens = @{ refresh_token = $authKey } } | ConvertTo-Json -Depth 4)
+Put (Join-Path $Root 'engine-environment.json') (@{ ANTHROPIC_API_KEY = $environmentKey } | ConvertTo-Json)
+Put (Join-Path $state 'agent-inference.json') (@{ gatewayToken = $gatewayKey; gateway = 'https://fixture.example' } | ConvertTo-Json)
+function Encoded([string]$value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value)) }
+function Wrap([string]$value) { [regex]::Replace($value, '.{20}(?=.)', ('$0' + [Environment]::NewLine + '    ')) }
+$quotedKey = 'fixture\quote"known'
+Put (Join-Path $state 'Agent\keys.json') (@{ 'anthropic.api-key' = $quotedKey; token = $context } | ConvertTo-Json)
+$jsonEscaped = (ConvertTo-Json -InputObject $quotedKey).Trim('"')
+$unicode = -join ($storeKey.ToCharArray() | ForEach-Object { '\u{0:x4}' -f [int]$_ })
+$percent = -join ($environmentKey.ToCharArray() | ForEach-Object { '%{0:X2}' -f [int]$_ })
+$escapedSplit = $storeKey.Insert(6, '\n\t')
+$gap = [Environment]::NewLine + '    '
+$threeLines = $authKey.Insert(12, $gap).Insert(6, $gap)
+$basicAuth = Encoded ('fixture-user:' + $gatewayKey)
+$blob = Encoded (@{ payload = $authKey } | ConvertTo-Json -Compress)
+$shortTailBlob = Encoded (('x' * ((16 - $storeKey.Length % 15) % 15)) + $storeKey)
+$png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBmQAAAAASUVORK5CYII='
+$wrapLog = @"
+raw $storeKey
+escaped "$jsonEscaped"
+unicode "$unicode"
+split "$escapedSplit"
+GET https://fixture.example/?access=$percent
+Authorization:
+    Bearer $environmentKey
+Authorization: Basic
+    $basicAuth
+blob: $(Wrap $blob)
+short-tail blob: $(Wrap $shortTailBlob)
+key $threeLines | finished
+thumbnail: $(Wrap $png)
+after thumbnail
+encoded unknown: https://fixture.example/?hint=%73k-proj-AbCdEfGh12345678
+Authorization:
+    Bearer folded-unknown-fixture-24
+wrapped unknown: sk-proj-Ab8Nz6
+    xF0rM4
+    gT1bP9 | finished unknown
+"@
+foreach ($offset in 0..2) {
+  $variant = Encoded (('x' * $offset) + $storeKey + ' suffix')
+  $seeds += $variant
+  $wrapLog += $gap.TrimEnd() + [Environment]::NewLine + ('align{0}: {1}' -f $offset, $variant)
+}
+Put (Join-Path $product 'logs\host.log.4') $wrapLog
+$seeds += @($storeKey,$authKey,$environmentKey,$gatewayKey,$quotedKey,$jsonEscaped,$unicode,$percent,$basicAuth,
+  $png.Substring(0,20),$escapedSplit,'AbCdEfGh12345678','folded-unknown-fixture-24','sk-proj-Ab8Nz6','xF0rM4','gT1bP9')
+$seeds += @((Wrap $blob) -split '\s+' | Where-Object Length -ge 10)
+$seeds += @((Wrap $shortTailBlob) -split '\s+' | Where-Object Length -ge 10)
+$binary = Join-Path $product 'logs\attachment.bin'
+[IO.File]::WriteAllBytes($binary, [byte[]](@(0,1,0) + [Text.Encoding]::Unicode.GetBytes($authKey) + @(0,2)))
+$inner = Join-Path $Root 'attachment-input'
+Put (Join-Path $inner 'fixture.txt') ('opaque token follows: ' + (Wrap $blob))
+Put (Join-Path $inner 'host.context') $context
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($inner, (Join-Path $product 'logs\attachment.zip'), 'Optimal', $false)
 Put (Join-Path $state 'host\census.txt') "CommandLine: tool --password $cliPassword --version"
 Put (Join-Path $Root 'user\.claude\settings.json') (@{ clientSecret = $fieldValue; detail = 'safe config detail' } | ConvertTo-Json)
 Put (Join-Path $state 't3\userdata\settings.json') (@{ env = @(@{ name = 'MY_SETTING'; value = $fieldValue }) } | ConvertTo-Json -Depth 4)
@@ -158,6 +220,10 @@ foreach ($test in @(
   @{ path = 'product\logs\host.log.3'; text = 'Next event: observed' },
   @{ path = 'product\logs\host.log.3'; text = $safeFields },
   @{ path = 'product\logs\host.log.3'; text = 'fileKey=layout.rvt tokenCount=18 authStatus=pending' },
+  @{ path = 'product\logs\host.log.4'; text = 'key <redacted> | finished' },
+  @{ path = 'product\logs\host.log.4'; text = 'thumbnail: <redacted>' },
+  @{ path = 'product\logs\host.log.4'; text = 'after thumbnail' },
+  @{ path = '_export-log.txt'; text = 'Privacy check repaired a pattern miss' },
   @{ path = 'product\logs\host.log.3'; text = "correlation $guid sha256 $hash" },
   @{ path = 'user\claude-settings.json'; text = 'safe config detail' },
   @{ path = 'state\host\census.txt'; text = '--version' },
@@ -175,47 +241,32 @@ $nested = ((Get-Content -LiteralPath $rotated | Where-Object { $_.StartsWith('{"
 if ($nested.password -ne '<redacted>' -or $nested.phase -ne 'host-start') {
   throw 'The escaped password mask changed a neighbouring event field.'
 }
-[IO.File]::WriteAllBytes((Join-Path $product 'logs\injected.bin'), [byte[]]@(0, 1, 0, 2) + [Text.Encoding]::ASCII.GetBytes($providerKey))
-$refused = Join-Path $Root 'refused'
-$output = [Collections.Generic.List[string]]::new()
-$failed = $false
-try { & $exporter -FixtureRoot $Root -Destination $refused | ForEach-Object { $output.Add($_) } }
-catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
-if (!$failed -or ($output -match '^DONE:') -or (Test-Path -LiteralPath $refused)) {
-  throw 'Publication did not fail closed after an intentional injection.'
-}
 . (Join-Path $PSScriptRoot 'Export-Privacy.ps1')
-$planted = Join-Path $Root 'planted'
-Put (Join-Path $planted 'host.context') 'fixture rejected by filename'
-$plantedZip = Join-Path $Root 'planted.zip'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($planted, $plantedZip, 'Optimal', $false)
-$failed = $false
-try { Assert-CleanArchive $plantedZip }
-catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found an excluded name*' }
-if (!$failed) { throw 'The final check did not catch a planted excluded name.' }
-$auditProbe = Join-Path $Root 'audit-probe'
-$escapedField = '{"api\u004bey":"fixture-low-entropy-audit-only"}'
-if ((Redact $escapedField) -ne $escapedField) { throw 'The independent auditor fixture must bypass the collection mask.' }
-Put (Join-Path $auditProbe 'embedded.json') $escapedField
-$auditZip = Join-Path $Root 'audit-probe.zip'
-[IO.Compression.ZipFile]::CreateFromDirectory($auditProbe, $auditZip, 'Optimal', $false)
-$failed = $false
-try { Assert-CleanArchive $auditZip }
-catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
-if (!$failed) { throw 'The independent auditor missed an escaped credential field.' }
-$wrapped = $wrappedHead + [Environment]::NewLine + '    ' + $wrappedTail
-$escapedWrap = '{"text":"sk-pr\u006fj-Ab7Cd9\n    ' + $wrappedTail + '"}'
-$wrappedEntropy = $entropy.Insert(20, [Environment]::NewLine + '    ') + '=='
-$case = 0
-foreach ($auditText in $wrapped, $escapedWrap, $wrappedEntropy) {
-  Put (Join-Path $auditProbe 'embedded.json') $auditText
-  $wrappedZip = Join-Path $Root "audit-wrapped-$case.zip"
-  [IO.Compression.ZipFile]::CreateFromDirectory($auditProbe, $wrappedZip, 'Optimal', $false)
-  $failed = $false
-  try { Assert-CleanArchive $wrappedZip }
-  catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
-  if (!$failed) { throw 'The independent auditor missed a wrapped secret.' }
-  $case++
-}
-Write-Output "Passed credential exclusion, wrapped key masking, field preservation, independent ZIP audit, bounded logs, recorded host port, and offline SQLite. Evidence: $Root"
+. (Join-Path $PSScriptRoot 'Export-KnownSecrets.ps1')
+$MaxBinaryBytes = 250MB
+Import-DiagnosticSecrets $state (Join-Path $Root 'user') (Join-Path $Root 'firm') $Root
+$published = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
+Assert-CleanArchive $published.FullName
+$nestedArchive = [IO.Compression.ZipFile]::OpenRead((Join-Path $expanded 'product\logs\attachment.zip'))
+try {
+  if ($nestedArchive.GetEntry('host.context') -or !$nestedArchive.GetEntry('fixture.txt')) {
+    throw 'The nested attachment lost evidence or retained an excluded file.'
+  }
+} finally { $nestedArchive.Dispose() }
+$utf16 = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $expanded 'product\logs\attachment.bin')), 3, $authKey.Length * 2)
+if ($utf16.Contains($authKey)) { throw 'A known UTF-16 credential remained in an opaque attachment.' }
+
+$probe = Join-Path $Root 'audit-probe'
+$miss = Join-Path $probe 'fixture.txt'
+Put $miss (Wrap $blob)
+$bad = Join-Path $Root 'audit-known.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($probe, $bad, 'Optimal', $false)
+$blocked = $false
+try { Assert-CleanArchive $bad }
+catch { $blocked = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
+if (!$blocked) { throw 'The final audit missed a planted known value in a wrapped base64 payload.' }
+Put $miss 'unrecognized pattern only: sk-proj-UnknownSynthetic1234567890'
+$unknown = Join-Path $Root 'audit-pattern-only.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($probe, $unknown, 'Optimal', $false)
+Assert-CleanArchive $unknown
+Write-Output "Published ZIP passed exact-value, wrapping, thumbnail, pattern repair and must-survive fixtures. Evidence: $Root"
