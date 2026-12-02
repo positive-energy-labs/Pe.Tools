@@ -19,16 +19,16 @@ function Resolve-DiagnosticPath([string]$path, [string[]]$roots) {
   $null = $inventoryNotes.Add('Refused a credential source outside the exported home.')
 }
 
-function Get-DiagnosticFiles([string]$directory, [string[]]$roots, [string[]]$names) {
+function Get-DiagnosticFiles([string]$directory) {
   $pending = [Collections.Generic.Queue[string]]::new()
   $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $pending.Enqueue($directory)
   while ($pending.Count) {
-    $safe = Resolve-DiagnosticPath $pending.Dequeue() $roots
+    $safe = Resolve-DiagnosticPath $pending.Dequeue() @($directory)
     if (!$safe -or ![IO.Directory]::Exists($safe) -or !$seen.Add($safe)) { continue }
     foreach ($item in Get-ChildItem -LiteralPath $safe -Force) {
       if ($item.PSIsContainer) { $pending.Enqueue($item.FullName); continue }
-      if (!$names -or $item.Name -in $names) { Resolve-DiagnosticPath $item.FullName $roots }
+      Resolve-DiagnosticPath $item.FullName @($directory)
     }
   }
 }
@@ -52,13 +52,30 @@ $tomlText = @'
 
 function Get-CodexTomlSettings([string]$text) {
   $table = ''
+  $end = 0
   $rows = '(?m)^[ \t]*(?:\[\[?[ \t]*(?<table>' + $tomlKey + ')[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?|(?<name>' +
     $tomlKey + ')[ \t]*=[ \t]*(?<value>(?:' + $tomlText + ')[^\r\n]*|[^\r\n]*))'
   foreach ($row in [regex]::Matches($text, $rows)) {
+    if ($row.Index -lt $end) { continue }
     if ($row.Groups['table'].Success) {
       $table = $row.Groups['table'].Value
     } else {
-      [pscustomobject]@{ table = $table; name = $row.Groups['name'].Value; value = $row.Groups['value'].Value }
+      $group = $row.Groups['value']
+      $value = $group.Value
+      if ($value -match '^[\[{]') {
+        $depth = 0
+        $brackets = [regex]"(?:$tomlText)|#[^\r\n]*|[\[\]{}]"
+        foreach ($part in $brackets.Matches($text, $group.Index)) {
+          if ($part.Value -in '[','{') { $depth++ }
+          elseif ($part.Value -in ']','}') { $depth-- }
+          if ($depth -eq 0) {
+            $end = $part.Index + $part.Length
+            $value = $text.Substring($group.Index, $end - $group.Index)
+            break
+          }
+        }
+      }
+      [pscustomobject]@{ table = $table; name = $row.Groups['name'].Value; value = $value }
     }
   }
 }
@@ -90,34 +107,90 @@ function Get-CodexTomlStrings([string]$text) {
   }
 }
 
-function Expand-DiagnosticEngineHome([string]$value, [string]$user, [string]$cwd, [switch]$ExpandTilde) {
-  $value = $value.Trim()
-  if (!$value) { return }
-  if ($ExpandTilde -and $value -eq '~') { return $user }
-  if ($ExpandTilde -and $value -match '^~[/\\]') { return (Join-Path $user $value.Substring(2)) }
-  if ([IO.Path]::IsPathRooted($value)) { return $value }
-  Join-Path $cwd $value
+function Read-TomlNode([Text.RegularExpressions.Match[]]$tokens, [ref]$position) {
+  if ($position.Value -ge $tokens.Count) { throw 'Incomplete Codex configuration value.' }
+  $token = $tokens[$position.Value].Value
+  $position.Value++
+  if ($token -eq '{' -or $token -eq '[') {
+    $table = $token -eq '{'
+    $close = if ($table) { '}' } else { ']' }
+    $fields = [ordered]@{}
+    $items = [Collections.Generic.List[object]]::new()
+    while ($position.Value -lt $tokens.Count -and $tokens[$position.Value].Value -ne $close) {
+      if ($table) {
+        $parts = [Collections.Generic.List[string]]::new()
+        while ($position.Value -lt $tokens.Count -and $tokens[$position.Value].Value -ne '=') {
+          $key = $tokens[$position.Value].Value
+          if ($key -ne '.') { $parts.Add($key.Trim([char]34,[char]39)) }
+          $position.Value++
+        }
+        if (!$parts.Count -or $position.Value -ge $tokens.Count) { throw 'Invalid inline Codex configuration table.' }
+        $position.Value++
+        $map = $fields
+        for ($index = 0; $index -lt $parts.Count - 1; $index++) {
+          if (!$map.Contains($parts[$index])) { $map[$parts[$index]] = [ordered]@{} }
+          $map = $map[$parts[$index]]
+        }
+        $map[$parts[$parts.Count - 1]] = Read-TomlNode $tokens $position
+      } else { $items.Add((Read-TomlNode $tokens $position)) }
+      if ($position.Value -ge $tokens.Count -or $tokens[$position.Value].Value -ne ',') { break }
+      $position.Value++
+    }
+    if ($position.Value -ge $tokens.Count -or $tokens[$position.Value].Value -ne $close) { throw 'Unclosed Codex configuration value.' }
+    $position.Value++
+    if ($table) { return $fields }
+    return ,$items.ToArray()
+  }
+  if ($token -match '^["'']') { return [string](Get-CodexTomlStrings $token | Select-Object -First 1) }
+  if ($token -cin 'true','false') { return ($token -ceq 'true') }
+  if ($token -match '^(?:[-+]?\d|[-+]?(?:inf|nan)$)') {
+    if ($position.Value + 1 -lt $tokens.Count -and $tokens[$position.Value].Value -eq '.' -and
+        $tokens[$position.Value + 1].Value -match '^\d') { $position.Value += 2 }
+    return [long]0
+  }
+  return $null
 }
 
-function Get-Base64Url([string]$text) {
-  [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)).TrimEnd('=').Replace('+','-').Replace('/','_')
+function Get-CodexConfig([string]$text) {
+  foreach ($row in Get-CodexTomlSettings $text) {
+    $value = [regex]::Matches($row.value, "(?:$tomlText)|#[^\r\n]*|[{}\[\],.=]|[^\s{}\[\],.=#]+") |
+      Where-Object { !$_.Value.StartsWith('#') }
+    $position = 0
+    $qualified = (@($row.table, $row.name) | Where-Object { $_ }) -join '.'
+    $parts = @([regex]::Matches($qualified, $tomlKeyPart) | ForEach-Object { $_.Value.Trim([char]34,[char]39) })
+    [pscustomobject]@{ path = $parts; node = (Read-TomlNode @($value) ([ref]$position)) }
+  }
 }
 
-function Get-ProviderHomeVariable($provider, [string]$id, [string]$name, $storedVariables) {
-  $variable = $provider.environment | Where-Object { $_.name -eq $name -and $_.value -is [string] } | Select-Object -Last 1
-  if ($variable.sensitive -and $variable.valueRedacted) {
-    # settingsSecrets.ts uses the original instance id and environment variable spelling.
-    $storedVariables[('provider-env-{0}-{1}.bin' -f (Get-Base64Url $id), (Get-Base64Url $variable.name))]
-  } else { $variable.value }
+function Read-DiagnosticHomes([string]$state, [string]$fixture) {
+  $path = Resolve-DiagnosticPath (Join-Path $state 'diagnostics-homes.json') @($state)
+  if (!$path) { throw 'The host has not recorded diagnostics homes. Start the updated host before exporting.' }
+  $manifest = Read-DiagnosticJson $path 'diagnostics homes'
+  if ($manifest.schemaVersion -ne 1) { throw 'The diagnostics homes manifest version is unsupported.' }
+  # Fixture mode never grants access outside the synthetic root.
+  foreach ($property in 'firm','codex','claude','claudeConfigFiles') {
+    foreach ($value in @($manifest.$property)) {
+      if (!$value) { continue }
+      if ($value -isnot [string] -or $value -notmatch '^(?:[A-Za-z]:[/\\]|\\\\[^\\])') {
+        throw 'The diagnostics homes manifest contains a non-absolute path.'
+      }
+      if ($fixture -and ![IO.Path]::GetFullPath($value).StartsWith($fixture.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The diagnostics homes manifest points outside the fixture.'
+      }
+    }
+  }
+  $manifest
 }
 
-function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, [string]$fixture) {
+function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [string]$fixture) {
   $engineVariables = 'OPENAI_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN',
-    'LLAMA_CLOUD_API_KEY','PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN'
-  $product = Split-Path $state
-  $roots = @($product, $user, $firm)
+    'LLAMA_CLOUD_API_KEY','PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN',
+    'GITHUB_TOKEN','GITLAB_TOKEN'
+  # PE_T3_SIDECAR_SECRET lives only in host memory and the engine logger already masks it.
+  $mcpVariables = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $roots = @($state, $user)
   $t3 = Join-Path $state 't3'
-  $settings = $null
+  $engineFiles = 'auth.json','.credentials.json','pea-settings.json','settings.json','settings.local.json','config.toml','pea-mcp.json','.mcp.json'
 
   function Read-SecretFields($node, [string]$source, [bool]$everything = $false) {
     if ($node -is [string]) {
@@ -151,20 +224,43 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, 
   $jsonSources = @(
     @($state, 'keys.json', 'Pea keys'),
     @($state, 'Agent\keys.json', 'Pea Agent keys'),
-    @($firm, 'keys.json', 'firm keys'),
     @($state, 'agent-inference.json', 'gateway settings'),
-    @($firm, 'Settings\agent-inference.json', 'firm gateway settings'),
     @($state, 'inference-endpoint.json', 'inference endpoint'),
     @($t3, 'userdata\settings.json', 'T3 settings'),
     @($state, 'service\host.json', 'host service'),
     @($state, 'aps-auth\credentials.json', 'APS credentials')
   )
+  if ($manifest.firm) {
+    $roots += $manifest.firm
+    $jsonSources += ,@($manifest.firm, 'keys.json', 'firm keys')
+    $jsonSources += ,@($manifest.firm, 'Settings\agent-inference.json', 'firm gateway settings')
+    $jsonSources += ,@($manifest.firm, 'Settings\providers.json', 'firm providers')
+  }
+
+  function Read-McpConfig($node, [string[]]$path) {
+    $name = $path[-1]
+    if ($node -is [string]) {
+      if ($name -cin 'bearer_token_env_var','bearerTokenEnvVar') {
+        if ($node -match '^[A-Za-z_][A-Za-z0-9_]*$') { $null = $mcpVariables.Add($node) }
+      } elseif ($path -ccontains 'headers' -or $path -ccontains 'http_headers' -or $path -ccontains 'env') {
+        Remember-Credential $node 'MCP configuration'
+        if ($node -match '^(?:Bearer|Basic)\s+(.+)$') { Remember-Credential $Matches[1] 'MCP configuration' }
+      }
+      return
+    }
+    if ($node -is [Collections.IDictionary]) {
+      foreach ($key in $node.Keys) { Read-McpConfig $node[$key] ($path + [string]$key) }
+    } elseif ($node -is [pscustomobject]) {
+      foreach ($property in $node.PSObject.Properties) { Read-McpConfig $property.Value ($path + $property.Name) }
+    }
+  }
+
   foreach ($entry in $jsonSources) {
     $path = Resolve-DiagnosticPath (Join-Path $entry[0] $entry[1]) $roots
     if (!$path) { continue }
     $document = Read-DiagnosticJson $path $entry[2]
     Read-SecretFields $document $entry[2] ([IO.Path]::GetFileName($path) -eq 'keys.json')
-    if ($entry[2] -eq 'T3 settings') { $settings = $document }
+    if ($entry[2] -eq 'APS credentials') { Remember-Credential $document.ApsWebClientSecret1 'APS credentials' }
   }
 
   $service = Resolve-DiagnosticPath (Join-Path $state 'service') $roots
@@ -176,15 +272,12 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, 
   }
 
   $secretDirectory = Join-Path $t3 'userdata\secrets'
-  $storedVariables = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-  foreach ($path in Get-DiagnosticFiles $secretDirectory $roots) {
+  foreach ($path in Get-DiagnosticFiles $secretDirectory) {
     try { $bytes = [IO.File]::ReadAllBytes($path) }
     catch { throw 'Could not read a file in the T3 secret store.' }
     try {
       $raw = try { $utf8Strict.GetString($bytes).TrimStart([char]0xFEFF) } catch { $null }
       if ($raw -and $raw -notmatch '[\x00-\x08\x0E-\x1F]') {
-        $filename = [IO.Path]::GetFileName($path)
-        if ($filename -clike 'provider-env-*.bin') { $storedVariables[$filename] = $raw }
         Remember-Credential $raw 'T3 secret store'
         Remember-Credential $raw.Trim() 'T3 secret store'
         if ($raw.TrimStart() -match '^[\[{"]') {
@@ -218,66 +311,46 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, [string]$firm, 
     }
   }
 
-  # Follow the pinned engine's CodexHomeLayout and ClaudeHome loader. Sidecar sets both isolated defaults.
-  $codexHomes = @((Join-Path $user '.codex'), (Join-Path $t3 'codex'))
-  $claudeHomes = @((Join-Path $user '.claude'), (Join-Path $t3 'claude'))
-  # The installed supervisor starts Pe.Host in the executable's directory. T3 inherits that cwd.
-  $engineCwd = Join-Path $product 'bin\host'
-  foreach ($entry in $settings.providerInstances.PSObject.Properties) {
-    $provider = $entry.Value
-    $engineHome = Expand-DiagnosticEngineHome ([string]$provider.config.homePath) $user $engineCwd -ExpandTilde
-    # T3 merges instance env first, expanding its home variables and ignoring unresolved references.
-    if ($provider.driver -eq 'codex') {
-      if (!$engineHome) {
-        $configured = Get-ProviderHomeVariable $provider $entry.Name 'CODEX_HOME' $storedVariables
-        $engineHome = Expand-DiagnosticEngineHome ([string]$configured) $user $engineCwd -ExpandTilde
-      }
-      if ($engineHome) { $codexHomes += $engineHome }
-      $shadow = Expand-DiagnosticEngineHome ([string]$provider.config.shadowHomePath) $user $engineCwd -ExpandTilde
-      if ($shadow) { $codexHomes += $shadow }
-    }
-    if ($provider.driver -eq 'claudeAgent') {
-      if (!$engineHome) {
-        $configured = Get-ProviderHomeVariable $provider $entry.Name 'CLAUDE_CONFIG_DIR' $storedVariables
-        $engineHome = Expand-DiagnosticEngineHome ([string]$configured) $user $engineCwd -ExpandTilde
-      }
-      if ($engineHome) { $claudeHomes += $engineHome }
-    }
-  }
-
-  $engineFiles = 'auth.json','.credentials.json','pea-settings.json','settings.json','settings.local.json','config.toml'
+  # The host records its actual provider homes. Pea starts Codex in existing mode, so no
+  # T3-managed shadow home is inferred here.
   $paths = @(
-    foreach ($engineHome in $codexHomes + $claudeHomes) {
-      foreach ($name in $engineFiles) { Resolve-DiagnosticPath ([IO.Path]::Combine($engineHome, $name)) $roots }
+    foreach ($engineHome in @($manifest.codex) + @($manifest.claude)) {
+      if (!$engineHome) { continue }
+      foreach ($name in $engineFiles) {
+        Resolve-DiagnosticPath ([IO.Path]::Combine($engineHome, $name)) @($engineHome)
+      }
     }
-    foreach ($directory in 't3-provider-homes','codex-endpoints') {
-      Get-DiagnosticFiles (Join-Path $state $directory) $roots $engineFiles
+    foreach ($path in @($manifest.claudeConfigFiles)) {
+      if ($path) { Resolve-DiagnosticPath $path @([IO.Path]::GetDirectoryName($path)) }
     }
-    Resolve-DiagnosticPath (Join-Path $user '.claude.json') $roots
   )
   foreach ($path in $paths | Select-Object -Unique) {
     if ([IO.Path]::GetFileName($path) -notin 'auth.json','.credentials.json') { $null = $engineConfigs.Add($path) }
     if ([IO.Path]::GetExtension($path) -eq '.toml') {
-      foreach ($entry in Get-CodexTomlSettings ([IO.File]::ReadAllText($path))) {
-        $qualifiedName = (@($entry.table, $entry.name) | Where-Object { $_ }) -join '.'
-        if ($qualifiedName -cmatch '^(?:mcp_servers|"mcp_servers"|''mcp_servers'')[ \t]*\..+?\.[ \t]*(?:env|"env"|''env'')(?:[ \t]*\.|$)') {
-          foreach ($value in Get-CodexTomlStrings $entry.value) { Remember-Credential $value 'Codex MCP environment' }
-        }
+      foreach ($row in Get-CodexConfig ([IO.File]::ReadAllText($path))) {
+        if ($row.path[0] -ceq 'mcp_servers') { Read-McpConfig $row.node $row.path }
       }
     } else {
       $document = Read-DiagnosticJson $path 'engine settings or auth'
       Read-SecretFields $document 'engine settings or auth'
-      Read-SecretFields $document.env 'Claude settings environment' $true
+      Read-McpConfig $document.mcpServers @('mcpServers')
+      Read-McpConfig $document.mcp_servers @('mcp_servers')
+      Read-McpConfig $document.env @('env')
     }
   }
+  $names = @($engineVariables) + @($mcpVariables)
   if ($fixture) {
     $path = Resolve-DiagnosticPath (Join-Path $fixture 'engine-environment.json') @($fixture)
-    if ($path) { Read-SecretFields (Read-DiagnosticJson $path 'engine environment fixture') 'engine environment' }
+    if ($path) {
+      $environment = Read-DiagnosticJson $path 'engine environment fixture'
+      foreach ($variable in $environment) {
+        if ($variable.name -in $names) { Remember-Credential $variable.value 'engine environment fixture' }
+      }
+    }
   } else {
-    foreach ($name in $engineVariables) {
+    foreach ($name in $names) {
       foreach ($scope in 'Process','User','Machine') {
-        $value = [Environment]::GetEnvironmentVariable($name, $scope)
-        if (!($name -eq 'ANTHROPIC_AUTH_TOKEN' -and $value -ceq 'x')) { Remember-Credential $value "engine variable $name" }
+        Remember-Credential ([Environment]::GetEnvironmentVariable($name, $scope)) 'engine environment'
       }
     }
   }
@@ -289,6 +362,7 @@ if (!('PeDiagnostics.ExactSecrets' -as [type])) {
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -296,6 +370,28 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PeDiagnostics {
     public static class ExactSecrets {
+        // Keep only chunks necessary to render pixels. In particular, PNG text metadata is not evidence.
+        public static byte[] PngImage(byte[] input) {
+            byte[] signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
+            if (input.Length < 8) return null;
+            for (int i = 0; i < 8; i++) if (input[i] != signature[i]) return null;
+            using (var output = new MemoryStream()) {
+                output.Write(signature, 0, 8);
+                bool data = false;
+                for (int at = 8; at <= input.Length - 12;) {
+                    long size = ((long)input[at] << 24) + ((long)input[at + 1] << 16) + (input[at + 2] << 8) + input[at + 3];
+                    if (size > input.Length - at - 12) return null;
+                    string kind = Encoding.ASCII.GetString(input, at + 4, 4);
+                    if (at == 8 && (kind != "IHDR" || size != 13)) return null;
+                    if (kind == "IDAT") data = true;
+                    if (kind == "IHDR" || kind == "PLTE" || kind == "tRNS" || kind == "IDAT" || kind == "IEND")
+                        output.Write(input, at, (int)size + 12);
+                    if (kind == "IEND") return data && size == 0 ? output.ToArray() : null;
+                    at += (int)size + 12;
+                }
+            }
+            return null;
+        }
         static readonly Regex Escape = new Regex(@"(?:%[0-9a-fA-F]{2})+|\\(?:u[0-9a-fA-F]{4}|[\\/""rntbf])");
         static readonly Regex Base64 = new Regex(@"[A-Za-z0-9+/_-]{8,}={0,2}");
         static readonly Regex FoldedBase64 = new Regex(@"[A-Za-z0-9+/_-]+(?:[ \t\r\n]+[A-Za-z0-9+/_-]+)+[ \t\r\n]*={0,2}");
@@ -497,26 +593,7 @@ namespace PeDiagnostics {
             return result.Append(text, cursor, text.Length - cursor).ToString();
         }
 
-        public static void MaskBytes(byte[] data, int length, string[] known) {
-            if (known.Length == 0) return;
-            var latin = Encoding.GetEncoding(28591);
-            string text = latin.GetString(data, 0, length);
-            var hits = Find(text, known);
-            foreach (string value in known) {
-                string utf8 = latin.GetString(Encoding.UTF8.GetBytes(value));
-                for (int start = 0; (start = text.IndexOf(utf8, start, StringComparison.Ordinal)) >= 0; start += utf8.Length)
-                    hits.Add(new Hit(start, start + utf8.Length));
-            }
-            foreach (var encoding in new[] { Encoding.Unicode, Encoding.BigEndianUnicode }) {
-                for (int offset = 0; offset < 2 && offset < length; offset++) {
-                    int even = (length - offset) & ~1;
-                    foreach (var hit in Find(encoding.GetString(data, offset, even), known))
-                        hits.Add(new Hit(offset + hit.Start * 2, offset + hit.End * 2));
-                }
-            }
-            foreach (var hit in hits)
-                for (int i = hit.Start; i < hit.End; i++) data[i] = (byte)'*';
-        }
+
     }
 }
 '@

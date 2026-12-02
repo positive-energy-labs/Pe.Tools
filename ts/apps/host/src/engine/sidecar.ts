@@ -36,6 +36,10 @@ function freePort(): Promise<number> {
   });
 }
 
+export function sidecarEngineHomes(baseDir: string) {
+  return { codex: join(baseDir, "codex"), claude: join(baseDir, "claude") };
+}
+
 function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   const executable = hostOwnership.installedRoot
     ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
@@ -46,11 +50,12 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       ([key]) => !/^(T3(?:CODE_|_SERVICE_)|PE_T3_|CODEX_|CLAUDE_|OPENAI_|ANTHROPIC_)/i.test(key),
     ),
   );
+  const homes = sidecarEngineHomes(baseDir);
   Object.assign(
     env,
     {
-      CODEX_HOME: join(baseDir, "codex"),
-      CLAUDE_CONFIG_DIR: join(baseDir, "claude"),
+      CODEX_HOME: homes.codex,
+      CLAUDE_CONFIG_DIR: homes.claude,
     },
     extraEnv,
     {

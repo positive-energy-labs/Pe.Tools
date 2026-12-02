@@ -32,8 +32,8 @@ $fieldDelimiter = [regex]'\G["'']?[ \t]*(?::|=[ \t]*(?=[^=\s]))'
 function Test-SecretValue([string]$name, [string]$value, [bool]$quoted) {
   if (!$value -or $value -match '^(?:<redacted>|\\u003credacted\\u003e)$') { return $false }
   $exact = ($name -replace '[._-]', '') -match $exactSecretName
-  if ((!$quoted -or !$exact) -and $value -match '^(?:true|false|null|[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$') { return $false }
   if ($exact) { return $true }
+  if ($value -match '^(?:true|false|null|[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$') { return $false }
   if ($value -match '^[a-z]+(?:-[a-z]+)+$' -and $name -match '(?i)(?:status|state|mode)$') { return $false }
   if ($value -match '^(?:[a-z]:)?[\w .()/\\-]+\.[a-z][a-z0-9]{0,7}$') { return $false }
   return $value.Length -ge 16
