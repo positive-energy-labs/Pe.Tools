@@ -89,6 +89,7 @@ export const Providers = Schema.Array(
     displayName: optional(id),
     enabled: Schema.Boolean,
     availability: optional(Schema.Literals(["available", "unavailable"])),
+    checkedAt: optional(Schema.String),
     installed: optional(Schema.Boolean),
     version: optional(Schema.NullOr(Schema.String)),
     installedVersion: optional(Schema.NullOr(Schema.String)),

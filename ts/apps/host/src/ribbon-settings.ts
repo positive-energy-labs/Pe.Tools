@@ -49,13 +49,13 @@ export async function resolveRibbonPage(
     }
   } else {
     const podsRoots = productPodsRoots(pointer);
-    const { packages, unknownHomes } = await listPackages({
+    const { packages } = await listPackages({
       podsRoots,
       packageId: ref.packageId,
     });
     const matches = packages.filter((pod) => pod.id === ref.packageId);
     const pod = matches.length === 1 ? matches[0] : undefined;
-    if (!unknownHomes?.length && pod && !pod.discoveryFailure) {
+    if (pod) {
       home = contentHomes(pointer).find(
         ({ root }) => resolve(root, productPathNames.podsDirectoryName) === dirname(pod.directory),
       )?.tier;

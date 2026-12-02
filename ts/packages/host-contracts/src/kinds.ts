@@ -8,6 +8,7 @@ export {
   derivedName,
   sha256Hex,
   read,
+  readHomeAsync,
   writeHome,
   createState,
   updateState,

@@ -9,6 +9,7 @@ export type {
 } from "./cdp.ts";
 export { getTargets, getBrowserEndpoint, getProtocol, formatProtocolHelp } from "./protocol.ts";
 export { BrowserError } from "./errors.ts";
+export { prepareWindowsProcessGuardian } from "./native-guardian.ts";
 export type { BrowserErrorContext, BrowserOutcome } from "./errors.ts";
 export { openBrowser, attachBrowser, connectBrowser, listBrowsers } from "./browser.ts";
 export type {

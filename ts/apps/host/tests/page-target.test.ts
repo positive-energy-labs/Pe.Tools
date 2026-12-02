@@ -93,6 +93,8 @@ async function fixture(
       if ("refusal" in identity) throw Error(identity.refusal.detail);
       const { caller } = identity;
       if (path === "/call") return Response.json({ caller });
+      if (path.startsWith(`${httpRoutes["capabilities.find"].path}?`))
+        return Response.json({ capabilities: [] });
       // The act door crosses to the one Do resolver (capabilities.act); this models the action it admits: the bare
       // operation, its input, and the exact opening (the resolver routes by session, which the action never names).
       const sent = capabilityActRequestSchema.parse(body);
@@ -428,4 +430,38 @@ test("aborting a Page request releases its credential before its forward settles
     release.resolve();
     await pending.catch(() => undefined);
   }
+});
+
+test("a Page's catalogue answer names the exact opening it was read for, from the host's inventory", async () => {
+  const f = await fixture();
+  const find = (doc: Open | null) =>
+    asCaller(loadedOn(doc), f.handle)(new Request("http://host/pages/probe/find?key=x"));
+  const answer = await find(first);
+  expect(answer.status, await answer.clone().text()).toBe(200);
+  expect(decodeURIComponent(answer.headers.get("x-pe-resolved-document-key")!)).toBe(first.key);
+  expect(JSON.parse(decodeURIComponent(answer.headers.get("x-pe-resolved-fence")!))).toEqual(
+    fenceOf(first),
+  );
+  expect(await answer.json()).toEqual({ capabilities: [] });
+  // On no document there is no opening to name.
+  expect((await find(null)).headers.get("x-pe-resolved-fence")).toBeNull();
+});
+
+// Review 65b5d841 #4: the answer names an opening only in the session its catalog was searched in.
+test("a strip Page's catalogue answer names no opening from another Revit session", async () => {
+  const f = await fixture();
+  const find = (session: string) =>
+    asCaller(
+      {
+        ...page,
+        load: {
+          document: first.key,
+          expiresAt: Date.now() + 60_000,
+          view: { id: "v", surface: "revit-strip", session },
+        },
+      } as Caller,
+      f.handle,
+    )(new Request("http://host/pages/probe/find?key=x"));
+  expect((await find("a")).headers.get("x-pe-resolved-fence")).not.toBeNull();
+  expect((await find("b")).headers.get("x-pe-resolved-fence")).toBeNull();
 });

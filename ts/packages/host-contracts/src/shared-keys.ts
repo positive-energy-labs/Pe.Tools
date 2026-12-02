@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
-import { homeKind, read, type StateRoot } from "./kinds.ts";
+import { homeKind, read, readHomeAsync, type StateRoot, type Stored } from "./kinds.ts";
 import {
   minimumKnownCredentialLength,
   readCredential,
@@ -43,19 +43,50 @@ const keysKind = homeKind({
  * value leaves only to the reader that asked for it by role, never into Work, receipts, logs, Pea
  * context, telemetry or error text. A refusal names the file, never its bytes.
  */
-function sharedKeys(
-  machine: StateRoot,
-): { keys: Record<string, string> } | { refused: KeyRefusal } {
+type SharedKeys = { keys: Record<string, string> } | { refused: KeyRefusal };
+export function sharedKeys(machine: StateRoot): SharedKeys {
   const root = firmHome().root;
   if (root === null) return { refused: "no-shared-root" };
+  return interpretKeys(read(keysKind.in({ root, tier: "firm", machine })));
+}
+
+export async function sharedKeysAsync(
+  machine: StateRoot,
+  root: string | null,
+  signal?: AbortSignal,
+): Promise<SharedKeys> {
+  if (root === null) return { refused: "no-shared-root" };
+  return interpretKeys(await readHomeAsync(keysKind.in({ root, tier: "firm", machine }), signal));
+}
+
+function interpretKeys(result: Stored<Record<string, string>>): SharedKeys {
   // An authored file: one that does not decode is kept and refused, and its reason stays unread
   // here because a decode reason can quote the bytes.
-  const result = read(keysKind.in({ root, tier: "firm", machine }));
   return result.kind === "ok"
     ? { keys: result.value }
     : result.kind === "missing"
       ? { keys: {} }
       : { refused: "keys-unreadable" };
+}
+
+const validKey = (role: KeyRole, value: Secret) =>
+  (role !== "openai.api-key" && role !== "anthropic.api-key") ||
+  reveal(value).length >= minimumInferenceKeyLength;
+
+export function keyForRole(shared: SharedKeys, role: KeyRole): ResolvedKey {
+  const slot = `provider:firm:${role}`;
+  if ("refused" in shared) {
+    if (shared.refused === "no-shared-root") releaseCredential(slot);
+    return shared;
+  }
+  const value = readCredential(slot, () =>
+    Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined,
+  );
+  return !value
+    ? { refused: "no-shared-key" }
+    : !validKey(role, value)
+      ? { refused: "key-too-short" }
+      : { value, from: "shared" };
 }
 
 /** The person's own key wins; else the firm key of that role; else a typed refusal. */
@@ -65,20 +96,8 @@ export function resolveKey(
   machine: StateRoot,
 ): ResolvedKey {
   const own = readCredential(`provider:local:${role}`, () => user?.trim() || undefined);
-  const valid = (value: Secret) =>
-    (role !== "openai.api-key" && role !== "anthropic.api-key") ||
-    reveal(value).length >= minimumInferenceKeyLength;
-  if (own) return valid(own) ? { value: own, from: "user" } : { refused: "key-too-short" };
-  const shared = sharedKeys(machine);
-  if ("refused" in shared) {
-    if (shared.refused === "no-shared-root") releaseCredential(`provider:firm:${role}`);
-    return shared;
-  }
-  const value = readCredential(`provider:firm:${role}`, () =>
-    Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined,
-  );
-  if (!value) return { refused: "no-shared-key" };
-  return valid(value) ? { value, from: "shared" } : { refused: "key-too-short" };
+  if (own) return validKey(role, own) ? { value: own, from: "user" } : { refused: "key-too-short" };
+  return keyForRole(sharedKeys(machine), role);
 }
 
 /** What a refusal says to a person: the reason and where it looked, never a key byte. */

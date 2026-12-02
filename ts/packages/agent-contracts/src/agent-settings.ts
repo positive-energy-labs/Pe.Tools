@@ -150,6 +150,7 @@ export type ProviderReading = typeof providerReading.Type;
 export type ProviderSignIn = typeof providerSignIn.Type;
 export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
+  startup: optional(Schema.Literal("checking")),
   spec: agentSettingsSpecSchema,
   browserForcedOnByMachine: optional(Schema.Literal(true)),
   values: Schema.StructWithRest(

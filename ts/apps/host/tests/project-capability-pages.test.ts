@@ -601,7 +601,10 @@ test("a Page catalog with no document does no native work and a scoped read read
         eventName: "document-changed",
         changedDocuments: [key],
       });
-    await vi.waitFor(async () => expect(wall(await active.find())).toBe("unavailable"));
+    // Edits settle for REVIT_EDIT_SETTLE_MS (1.5 s) before the list is read again.
+    await vi.waitFor(async () => expect(wall(await active.find())).toBe("unavailable"), {
+      timeout: 5_000,
+    });
     const marker = "catalog-test-boundary";
     expect(
       (

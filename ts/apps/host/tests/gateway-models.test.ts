@@ -78,7 +78,7 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
   }),
 );
 
-effectTest("retries failures in five seconds and bounds reuse of the last good reading", () =>
+effectTest("retries failures in five seconds and publishes current reachability after expiry", () =>
   Effect.gen(function* () {
     const failure = () => new Response(null, { status: 503 });
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => failure());
@@ -100,9 +100,9 @@ effectTest("retries failures in five seconds and bounds reuse of the last good r
     expect(fetch).toHaveBeenCalledTimes(2);
     fetch.mockImplementation(async () => failure());
     yield* TestClock.adjust("1 second");
-    expect(yield* reading).toBe(good);
+    expect(yield* reading).toBeUndefined();
     yield* TestClock.adjust("5 seconds");
-    expect(yield* reading).toBe(good);
+    expect(yield* reading).toBeUndefined();
     expect(fetch).toHaveBeenCalledTimes(4);
     yield* TestClock.adjust("10 seconds");
     expect(yield* reading).toBeUndefined();

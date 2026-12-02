@@ -1,4 +1,4 @@
-import { Cache, Effect, Option, Schema } from "effect";
+import { Cache, Clock, Effect, Option, Schema } from "effect";
 import { engineDiagnostics } from "./diagnostic.ts";
 
 export type GatewayReading = {
@@ -112,59 +112,47 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
     } satisfies GatewayReading;
   },
   Effect.timeout("2 seconds"),
-  (effect, _gateway, reference) =>
-    effect.pipe(
-      Effect.tap((reading) =>
-        engineDiagnostics.event("gateway-reading", {
-          gatewayRef: reference,
-          outcome: "reachable",
-          modelCount: reading.models.length,
-        }),
-      ),
-      Effect.tapError((error) =>
-        engineDiagnostics.event("gateway-reading", {
-          gatewayRef: reference,
-          outcome: "unavailable",
-          cause:
-            error instanceof GatewayModelsUnavailable
-              ? error.problem
-              : error._tag === "TimeoutError"
-                ? "timeout"
-                : "invalid-response",
-          status: error instanceof GatewayModelsUnavailable ? error.status : undefined,
-        }),
-      ),
-      Effect.orElseSucceed(() => undefined),
-    ),
+  (effect) =>
+    Effect.gen(function* () {
+      const started = yield* Clock.currentTimeMillis;
+      const elapsed = Clock.currentTimeMillis.pipe(Effect.map((now) => now - started));
+      return yield* effect.pipe(
+        Effect.tap((reading) =>
+          Effect.flatMap(elapsed, (durationMs) =>
+            engineDiagnostics.event("gateway-reading", {
+              outcome: "reachable",
+              modelCount: reading.models.length,
+              durationMs,
+            }),
+          ),
+        ),
+        Effect.tapError((error) =>
+          Effect.flatMap(elapsed, (durationMs) =>
+            engineDiagnostics.event("gateway-reading", {
+              outcome: "unavailable",
+              durationMs,
+              cause:
+                error instanceof GatewayModelsUnavailable
+                  ? error.problem
+                  : error._tag === "TimeoutError"
+                    ? "timeout"
+                    : "invalid-response",
+              status: error instanceof GatewayModelsUnavailable ? error.status : undefined,
+            }),
+          ),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+    }),
 );
 
 export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(function* () {
   // Room for a gateway change and back, so a pending lookup is not evicted and repeated.
-  const lastGood = yield* Cache.make({
+  const cache = yield* Cache.makeWith(readGatewayModels, {
     capacity: 4,
-    timeToLive: "75 seconds",
-    lookup: (_gateway: string): Effect.Effect<GatewayReading | undefined> =>
-      Effect.succeed(undefined),
+    timeToLive: (exit) => (exit._tag === "Success" && exit.value ? "1 minute" : "5 seconds"),
   });
-  const decodeKey = Schema.decodeUnknownSync(
-    Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)])),
-  );
-  const cache = yield* Cache.makeWith(
-    (key: string) => {
-      const [gateway, reference] = decodeKey(key);
-      return readGatewayModels(gateway, reference ?? undefined).pipe(
-        Effect.tap((reading) => (reading ? Cache.set(lastGood, gateway, reading) : Effect.void)),
-      );
-    },
-    {
-      capacity: 4,
-      timeToLive: (exit) => (exit._tag === "Success" && exit.value ? "1 minute" : "5 seconds"),
-    },
-  );
-  return Effect.fn("GatewayModels.get")(function* (gateway: string, reference?: string) {
-    const reading = yield* Cache.get(cache, JSON.stringify([gateway, reference]));
-    return reading ?? Option.getOrUndefined(yield* Cache.getOption(lastGood, gateway));
-  });
+  return (gateway: string) => Cache.get(cache, gateway);
 });
 
 export type GatewayModelReader = Effect.Success<ReturnType<typeof makeGatewayModelReader>>;

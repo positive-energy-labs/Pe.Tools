@@ -72,13 +72,10 @@ import {
   listPackages,
   productPodsRoots,
   type AdmittedPackage,
+  type PackageMember,
   type PodsRoots,
 } from "./packages.ts";
-import {
-  PackageDiscoveryExceeded,
-  packageDiscoveryTimeoutMs,
-  requirePackageAvailable,
-} from "./pod-capture.ts";
+import { PackageDiscoveryExceeded, packageDiscoveryTimeoutMs } from "./pod-capture.ts";
 import { activePackages, projectPodIds } from "./package-lifecycle.ts";
 import {
   pageDescriptors,
@@ -634,7 +631,6 @@ export function createPagesHandler(
     const discover = async () => {
       const listing = await listPackages({ podsRoots: pods, packageId: id });
       if (expired || requestWait?.expired) return [];
-      for (const pod of listing.packages) if (pod.id === id) requirePackageAvailable(pod);
       return activePackages(
         listing.packages.filter((pod) => id === undefined || pod.id === id),
         pods,
@@ -674,6 +670,8 @@ export function createPagesHandler(
           pod: pod.id,
           key: row.key,
           state: join(stored.path, slug),
+          // A Pod kept from a failed re-read serves what it admitted: its folder may now hold another Pod.
+          kept: pod.rereadFailure ? { prefix: row.path, members: pod.members } : undefined,
         };
     }
     return null;
@@ -739,13 +737,16 @@ export function createPagesHandler(
     caller: Caller,
     request: Request,
     view: PageLoad["view"],
+    kept?: { prefix: string; members: readonly PackageMember[] },
   ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
     try {
-      const directory = await realpath(dir);
-      const raw = await readPageFile(directory, segments);
+      const member = kept?.members.find((one) => one.path === [kept.prefix, ...segments].join("/"));
+      const raw = kept
+        ? member && Buffer.from(member.bytes)
+        : await readPageFile(await realpath(dir), segments);
       if (!raw) return missing();
       const extension = extname(path).toLowerCase();
       if (extension !== ".html") return pageFileBytes(raw, extension);
@@ -962,7 +963,35 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      return cross(signal, page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
+      // The answer names the exact opening it was read for, from the host's own inventory, as
+      // `/call` does: a Page's buttons then need no Revit read (`revit.context.summary`) per change.
+      // Only an opening in the searched session that stood before and after the search is named;
+      // otherwise the Page reads its opening itself.
+      const openingIn = async () => {
+        if (!document) return null;
+        const resolution = resolvePageTarget(document, await sessionsFor(caller));
+        const session =
+          resolution.kind === "resolved" && resolution.target.kind === "document"
+            ? resolution.target.session
+            : undefined;
+        return session && session === scope.bridgeSessionId ? lifetimeOf(resolution) : null;
+      };
+      const before = await openingIn();
+      const response = await cross(
+        signal,
+        page,
+        at,
+        `${host}?${query}`,
+        {},
+        undefined,
+        caller.load.view?.session,
+      );
+      const opening = before && response.ok ? await openingIn() : null;
+      if (!opening || !sameAct(before ?? undefined, opening)) return response;
+      const headers = new Headers(response.headers);
+      headers.set("x-pe-resolved-document-key", encodeURIComponent(opening.key));
+      headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));
+      return new Response(response.body, { status: response.status, headers });
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.
@@ -1193,7 +1222,13 @@ export function createPagesHandler(
    * A browser navigation opens a Page Place (ADR 0062). A registered Revit strip loads the Page
    * itself. The redirect carries the authored query and chooses a sole document only at open time.
    */
-  async function pagePlace(slug: string, dir: string, url: URL, named: DocumentKey | null) {
+  async function pagePlace(
+    slug: string,
+    dir: string,
+    url: URL,
+    named: DocumentKey | null,
+    kept?: { prefix: string; members: readonly PackageMember[] },
+  ) {
     const query = Object.fromEntries(url.searchParams);
     const { target: _target, ...pageQuery } = query;
     const open = (await live.sessions()).flatMap((session) =>
@@ -1201,7 +1236,12 @@ export function createPagesHandler(
         doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
       ),
     );
-    const needs = needsOf(await readFile(join(dir, "index.html"), "utf8").catch(() => ""));
+    const index = kept?.members.find((one) => one.path === `${kept.prefix}/index.html`);
+    const needs = needsOf(
+      kept
+        ? Buffer.from(index?.bytes ?? []).toString("utf8")
+        : await readFile(join(dir, "index.html"), "utf8").catch(() => ""),
+    );
     const target = named ?? soleOpening(needs, open);
     const address = routeAddress("page");
     return new Response(null, {
@@ -1411,7 +1451,7 @@ export function createPagesHandler(
     const html = rest.length === 0 || extname(rest.at(-1) ?? "").toLowerCase() === ".html";
     const fileTarget = documentKeySchema.safeParse(url.searchParams.get("target")).data ?? null;
     if (html && !view && request.headers.get("sec-fetch-dest") === "document")
-      return pagePlace(slug, where.dir, url, fileTarget);
+      return pagePlace(slug, where.dir, url, fileTarget, where.kept);
     return file(
       slug,
       where.dir,
@@ -1421,6 +1461,7 @@ export function createPagesHandler(
       caller,
       request,
       view,
+      where.kept,
     );
   }
 }

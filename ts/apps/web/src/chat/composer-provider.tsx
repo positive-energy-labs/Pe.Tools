@@ -44,6 +44,8 @@ export function composerModels(
     reading.state === "ready" && !catalog ? { state: "failed", message: failure } : reading,
     (value) => value?.lanes ?? [],
   );
+  const checking =
+    status === "ready" && lanes.length > 0 && lanes.every(({ state }) => state.is === "checking");
   const choice = status === "ready" && !chooseSetup ? (draftModel ?? catalog?.default) : undefined;
   const stored = isNew
     ? choice
@@ -62,7 +64,7 @@ export function composerModels(
     lane,
     selected,
     lanes,
-    status,
+    status: checking ? ("pending" as const) : status,
     failure,
   };
 }

@@ -273,7 +273,7 @@ const validateId = (shape: RegExp, value: unknown, secrets: readonly string[]) =
     : undefined;
 
 export const versionEvidence = (version: string | null | undefined) =>
-  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+)\b/)?.[1];
+  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?=\s|$)/)?.[1];
 
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(line);
