@@ -301,3 +301,42 @@ test("W7c an intact journal admits a future re-send as new work", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("conflicting opaque mappings skip affected rows, preserve others, and close replay", async () => {
+  const original = await mkdtemp(join(tmpdir(), "pe-journal-conflict-source-"));
+  const coldDir = await mkdtemp(join(tmpdir(), "pe-journal-conflict-cold-"));
+  const warm = await fixtureNative(original);
+  let cold: Awaited<ReturnType<typeof fixtureNative>> | undefined;
+  const affected = memberWrite();
+  const second = memberWrite();
+  const unaffected = { ...second, input: { ...second.input, path: "settings/other.json" } };
+  try {
+    const actions = warm.actions();
+    expect((await actions(affected)).status).toBeLessThan(400);
+    expect((await actions(unaffected)).status).toBeLessThan(400);
+    const bytes = await readFile(join(original, "partition-operations.json"), "utf8");
+    const mapping = bytes
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find(({ mapping }) => mapping?.[0] === JSON.stringify(["action", affected.id])).mapping;
+    const path = join(coldDir, "partition-operations.json");
+    const conflict =
+      bytes +
+      JSON.stringify({ mapping: [JSON.stringify(["action", "other-conflict"]), mapping[1]] }) +
+      "\n";
+    await writeFile(path, conflict);
+    cold = await fixtureNative(coldDir);
+    expect((await cold.journal.list()).map((row) => row.id)).toEqual([unaffected.id]);
+    expect(await readFile(path, "utf8")).toBe(conflict);
+    expect((await cold.actions()(affected)).status).toBe(409);
+    expect(cold.calls).toEqual([]);
+    await writeFile(path, bytes);
+    expect((await cold.journal.list()).map((row) => row.id)).toEqual([unaffected.id]);
+  } finally {
+    await warm.close();
+    await cold?.close();
+    await rm(original, { recursive: true, force: true });
+    await rm(coldDir, { recursive: true, force: true });
+  }
+});

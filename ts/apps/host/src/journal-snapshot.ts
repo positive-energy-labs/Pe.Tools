@@ -8,14 +8,18 @@ import { persistedReceiptSchema, projectReceipt, type Receipt } from "@pe/agent-
  */
 export function readJournalSnapshot(bytes: Buffer) {
   const lines = bytes.toString("utf8").split("\n");
-  let header: { version?: unknown; discarded?: unknown } | null;
+  let header: { version?: unknown; discarded?: unknown; blocked?: unknown } | null;
   try {
     header = JSON.parse(lines[0]!);
   } catch {
     return null;
   }
   if (header?.version !== 8) return null;
-  const discarded = typeof header.discarded === "string" ? header.discarded : null;
+  const cutoff = z.iso.datetime().nullable().optional().safeParse(header.discarded);
+  const fences = z.array(z.string()).optional().safeParse(header.blocked);
+  if (!cutoff.success || !fences.success) return null;
+  const discarded = cutoff.data ?? null;
+  const blocked = fences.data ?? [];
   const receipts: Receipt[] = [];
   const mappings: [string, string][] = [];
   const parseReceipt = (value: unknown) => projectReceipt(persistedReceiptSchema.parse(value));
@@ -34,5 +38,5 @@ export function readJournalSnapshot(bytes: Buffer) {
       dropped++;
     }
   }
-  return { receipts, mappings, lines: lines.length - 1, discarded, dropped };
+  return { receipts, mappings, lines: lines.length - 1, discarded, blocked, dropped };
 }

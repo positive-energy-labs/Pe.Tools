@@ -22,12 +22,13 @@ import { writeArtifact } from "./page-artifacts.ts";
  * reaches a live input. Coverage is only the kinds a bundle durably holds, never a whole document.
  */
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   readState,
   stateValue,
   appendStateLine,
+  serializeState,
   type StatePath,
   updateState,
   stateKind,
@@ -68,6 +69,10 @@ const manifestSchema = Schema.Struct({
   build: Schema.String,
   catalog: Schema.String,
 });
+const temporaryId = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
+const observationTempName = new RegExp(
+  "^(?:[a-f0-9]{64}\\.json\\." + temporaryId + "\\.tmp|\\.artifact-" + temporaryId + ")$",
+);
 const TRUNCATION = "truncation.json";
 const io = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (error) => refuse("io", String(error), 500) });
@@ -128,10 +133,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   };
   const sameIdentity = (found: RecordingIdentity) =>
     found.build === identity.build && found.catalog === identity.catalog;
-  if (storage) {
-    yield* sizeOf(manifestPath);
-    yield* sizeOf(takingsPath);
-  }
+  if (storage) yield* sizeOf(manifestPath);
   const existing = storage
     ? ((yield* readRecordingState(recordingFile.in(storage, "manifest.json").path, (bytes) => {
         const text = bytes.toString("utf8");
@@ -223,10 +225,17 @@ const loadBundle = Effect.fn("Recording.load")(function* (
   for (const name of yield* io(() =>
     readdir(observations).catch((error: unknown) => (missing(error) ? [] : Promise.reject(error))),
   )) {
+    if (observationTempName.test(name)) {
+      if (storage) yield* io(() => rm(join(observations, name), { force: true }));
+      continue;
+    }
     const sha = yield* Schema.decodeUnknownEffect(sha256Name)(
       name.endsWith(".json") ? name.slice(0, -5) : null,
     ).pipe(Effect.mapError(() => refuse("tamper", "Observation filename is not a SHA-256")));
-    if (!stored.has(sha)) used += (yield* io(() => stat(join(observations, name)))).size;
+    if (!stored.has(sha)) {
+      used += (yield* io(() => stat(join(observations, name)))).size;
+      stored.add(sha);
+    }
   }
   const names = yield* io(() =>
     readdir(join(dir, READ_SETS)).catch((error: unknown) =>
@@ -396,6 +405,7 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     used,
     takingsFile,
     replaceEmptyTakings,
+    needsTakingNewline: !!text && !text.endsWith("\n"),
     observations,
   };
 });
@@ -415,58 +425,59 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
   bounds: RecordingBounds,
 ) {
   const dir = storage.path;
-  const { reader, takings, stored, observations, ...loaded } = yield* loadBundle(
+  const { reader, takings, observations, ...loaded } = yield* loadBundle(
     dir,
     identity,
     bounds,
     storage,
   );
-  let used = loaded.used;
-  let replaceEmptyTakings = loaded.replaceEmptyTakings;
   const takingsFile = loaded.takingsFile!;
   let attempts = 0;
   let truncated = reader.truncation;
-  // In-flight observation writes, so two equal observations share one durable write.
-  const writing = new Map<string, Promise<void>>();
-  const pointWrites = new Set<string>();
-  let reserved = 0;
   const clock = yield* Clock.Clock;
-  const writeObservation = (sha: string, bytes: string) => {
-    // An opened bundle losing its observations directory is damage, not a new store.
-    const write = stat(observations)
-      .then(() =>
-        writeArtifact(observations, recordingMetadataKind.in(storage, "observations", sha), bytes),
-      )
-      .then(() => {
-        stored.add(sha);
-      })
-      .finally(() => writing.delete(sha));
-    writing.set(sha, write);
-    return write;
-  };
+  type Bundle = Effect.Success<ReturnType<typeof loadBundle>>;
+  const transaction = <A>(save: (fresh: Bundle) => Effect.Effect<A, InvalidRead>) =>
+    Effect.promise(() =>
+      serializeState(takingsFile.path, () =>
+        Effect.runPromiseExit(
+          loadBundle(dir, identity, bounds, storage).pipe(Effect.flatMap(save)),
+        ),
+      ),
+    ).pipe(
+      Effect.flatMap((result) =>
+        Exit.isSuccess(result) ? Effect.succeed(result.value) : Effect.failCause(result.cause),
+      ),
+    );
   const keepReadSet = Effect.fn("Recording.keepReadSet")(function* (record: InputReadSetRecord) {
     const bytes = yield* Schema.encodeUnknownEffect(Schema.fromJsonString(readSetRecordSchema))(
       record,
     ).pipe(Effect.mapError(() => refuse("input", "Read-set metadata is not encodable", 400)));
     if (record.identity.build !== identity.build || record.identity.catalog !== identity.catalog)
       return yield* refuse("mismatch", "Read-set metadata names another build");
-    const size = Buffer.byteLength(bytes);
-    if (used + size > bounds.maxBytes)
-      return yield* refuse("full", `Recording is full; read set ${record.id} was not kept`, 507);
-    used += size;
-    const kept = yield* Effect.exit(
-      io(async () =>
-        updateState(
-          recordingMetadataKind.in(storage, READ_SETS, record.id),
-          () => bytes,
-          (bytes) => bytes,
-        ),
-      ),
+    const file = recordingMetadataKind.in(storage, READ_SETS, record.id);
+    yield* transaction((fresh) =>
+      Effect.gen(function* () {
+        const previous = yield* io(() =>
+          stat(file.path).then(
+            (info) => info.size,
+            (error: unknown) => (missing(error) ? 0 : Promise.reject(error)),
+          ),
+        );
+        if (fresh.used - previous + Buffer.byteLength(bytes) > bounds.maxBytes)
+          return yield* refuse(
+            "full",
+            `Recording is full; read set ${record.id} was not kept`,
+            507,
+          );
+        yield* io(async () =>
+          updateState(
+            file,
+            () => bytes,
+            (text) => text,
+          ),
+        );
+      }),
     );
-    if (Exit.isFailure(kept)) {
-      used -= size;
-      return yield* Effect.failCause(kept.cause);
-    }
     if (!loaded.sets.includes(record.id)) loaded.sets.push(record.id);
   });
   return {
@@ -481,28 +492,24 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
         );
         if (point.identity.build !== identity.build || point.identity.catalog !== identity.catalog)
           return yield* refuse("mismatch", "Point belongs to another build or catalog");
-        const size = Buffer.byteLength(bytes);
-        if (reader.points.ids().includes(point.id) || pointWrites.has(point.id))
-          return yield* refuse("point", "Point already exists");
-        if (
-          used + size > bounds.maxBytes ||
-          reader.points.ids().length + pointWrites.size >= bounds.maxTakings
-        )
-          return yield* refuse("full", "Recording is full; point was not kept", 507);
-        used += size;
-        pointWrites.add(point.id);
-        // Same reservation and atomic metadata durability as read sets. Failed IO remains charged.
-        const kept = yield* Effect.exit(
-          io(async () =>
-            updateState(
-              recordingMetadataKind.in(storage, "points", point.id),
-              () => bytes,
-              (bytes) => bytes,
-            ),
-          ),
+        yield* transaction((fresh) =>
+          Effect.gen(function* () {
+            if (fresh.points.includes(point.id))
+              return yield* refuse("point", "Point already exists");
+            if (
+              fresh.used + Buffer.byteLength(bytes) > bounds.maxBytes ||
+              fresh.points.length >= bounds.maxTakings
+            )
+              return yield* refuse("full", "Recording is full; point was not kept", 507);
+            yield* io(async () =>
+              updateState(
+                recordingMetadataKind.in(storage, "points", point.id),
+                () => bytes,
+                (text) => text,
+              ),
+            );
+          }),
         );
-        pointWrites.delete(point.id);
-        if (Exit.isFailure(kept)) return yield* Effect.failCause(kept.cause);
         loaded.points.push(point.id);
       }),
     },
@@ -547,44 +554,40 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
               : outcome,
       };
       const line = `${JSON.stringify(taking)}\n`;
-      const shared = !holds || stored.has(sha) || writing.has(sha);
-      const blob = shared ? 0 : Buffer.byteLength(bytes);
-      const need = Buffer.byteLength(line) + blob;
-      // The reservation is taken before any await, so concurrent takings cannot pass the bound together.
-      if (takings.length + reserved + 1 > bounds.maxTakings || used + need > bounds.maxBytes)
-        return yield* refuse(
-          "full",
-          `Recording is full (${used} of ${bounds.maxBytes} bytes, ${takings.length} of ${bounds.maxTakings} takings); this taking was not kept`,
-          507,
-        );
-      used += need;
-      reserved++;
-      const durable = yield* Effect.exit(
-        io(async () => {
-          if (holds) await (writing.get(sha) ?? writeObservation(sha, bytes));
-          const file = takingsFile;
-          if (replaceEmptyTakings) {
-            // Only this bounded log can reclaim rejected bytes at its first real save.
-            const written = updateState(
-              file,
-              (raw) => {
-                return raw?.takings.length ? undefined : line;
-              },
-              (text) => text ?? "",
-            );
-            replaceEmptyTakings = false;
-            if (written) return;
-          }
-          appendStateLine(file.path, line.trimEnd());
+      yield* transaction((fresh) =>
+        Effect.gen(function* () {
+          const blob = holds && !fresh.stored.has(sha) ? Buffer.byteLength(bytes) : 0;
+          const delimiter = fresh.needsTakingNewline ? 1 : 0;
+          if (
+            fresh.takings.length >= bounds.maxTakings ||
+            fresh.used + Buffer.byteLength(line) + blob + delimiter > bounds.maxBytes
+          )
+            return yield* refuse("full", "Recording is full; this taking was not kept", 507);
+          yield* io(async () => {
+            if (holds) {
+              await stat(observations);
+              await writeArtifact(
+                observations,
+                recordingMetadataKind.in(storage, "observations", sha),
+                bytes,
+              );
+            }
+            if (fresh.replaceEmptyTakings) {
+              const written = updateState(
+                takingsFile,
+                (current) => (current?.takings.length ? undefined : line),
+                (text) => text ?? "",
+              );
+              if (!written) throw Error("Recording changed during its save");
+            } else {
+              appendStateLine(takingsFile.path, line.trimEnd());
+            }
+          });
+          takings.length = 0;
+          for (const row of fresh.takings) takings.push(row);
+          takings.push(taking);
         }),
       );
-      reserved--;
-      if (Exit.isFailure(durable)) {
-        // A durable blob stays counted; only the bytes never written are released.
-        used -= Buffer.byteLength(line) + (blob && !stored.has(sha) ? blob : 0);
-        return yield* Effect.failCause(durable.cause);
-      }
-      takings.push(taking);
       return taking;
     }),
   } satisfies RecordingWriter;

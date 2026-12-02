@@ -13,7 +13,7 @@ import {
   type UpdatePlan,
   type UpdateReceipt,
 } from "@pe/host-contracts/pe-revit-contract";
-import { read as readFile, updateState, stateKind } from "@pe/host-contracts/kinds";
+import { read as readFile, updateFence, fenceKind, StateRejected } from "@pe/host-contracts/kinds";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
 const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
@@ -145,14 +145,13 @@ export type UpdateFact =
       readonly exitCode: number | null;
     };
 
-export const updateAdmissionKind = stateKind<
+export const updateAdmissionKind = fenceKind<
   z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>,
   [name?: string]
 >({
   schema: z.union([storedAdmissionSchema, discardedSchema]),
   place: (_name: string = "host-update.json") => "Update status",
   segments: (name: string = "host-update.json") => [name],
-  empty: () => ({ discardedAtUtc: new Date().toISOString() }),
 });
 
 /** One persisted recovery handle. A lost acknowledgement is never permission to dispatch again. */
@@ -201,7 +200,10 @@ export function createUpdateReader(options: {
   const load = () =>
     (loading ??= (async () => {
       const read = readFile(options.file);
-      if (read.kind === "unavailable") throw read.error;
+      if (read.kind === "unavailable") {
+        if (!(read.error instanceof StateRejected)) throw read.error;
+        discardedAtUtc = now();
+      }
       if (read.kind === "ok") discardedAtUtc = read.value.discardedAtUtc;
       if (read.kind === "ok" && "requestId" in read.value) {
         admission = read.value;
@@ -232,7 +234,19 @@ export function createUpdateReader(options: {
     }));
 
   async function persist(record: Admission) {
-    updateState(options.file, () => record);
+    updateFence(options.file, (fresh) => {
+      if (fresh.kind === "unavailable" && !(fresh.error instanceof StateRejected && discardedAtUtc))
+        throw fresh.error;
+      if (
+        (fresh.kind === "ok" &&
+          "requestId" in fresh.value &&
+          fresh.value.requestId !== admission?.requestId) ||
+        (fresh.kind === "ok" && fresh.value.discardedAtUtc && !record.discardedAtUtc) ||
+        (fresh.kind === "missing" && admission)
+      )
+        throw Error("Check for updates again before applying this plan.");
+      return record;
+    });
     const before = admission?.requestId === record.requestId ? admission.receipt?.state : null;
     admission = record;
     const after = record.receipt?.state;

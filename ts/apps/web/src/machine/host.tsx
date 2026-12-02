@@ -121,21 +121,40 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
     setUser(next.config.user ?? "");
   };
   useEffect(() => {
+    setStatus(null);
     if (refusal) return;
-    void peClient.call("homes.get", {}).then(show, (error: unknown) =>
-      setSaid({
-        text: "Tools couldn’t load the content folder settings.",
-        detail: message(error),
-      }),
-    );
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const load = () =>
+      void peClient.call("homes.get", {}).then(
+        (next) => {
+          if (stopped) return;
+          show(next);
+          setSaid(null);
+        },
+        (error: unknown) => {
+          if (stopped) return;
+          setSaid({
+            text: "Could not load the content folders. Trying again.",
+            detail: message(error),
+          });
+          retry = setTimeout(load, 1000);
+        },
+      );
+    load();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+    };
   }, [refusal]);
-  const save = () =>
+  const save = () => {
+    if (refusal || !status) return;
     startTransition(async () => {
       setSaid(null);
       try {
         const body = {
-          ...(firm.trim() ? { firm: firm.trim() } : {}),
-          ...(user.trim() ? { user: user.trim() } : {}),
+          ...(firm.trim() !== (status.config.firm ?? "") ? { firm: firm.trim() || null } : {}),
+          ...(user.trim() !== (status.config.user ?? "") ? { user: user.trim() || null } : {}),
         };
         show(await peClient.call("homes.put", { body }));
         setSaid({ text: "Folders saved." });
@@ -146,6 +165,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
         });
       }
     });
+  };
   return (
     <div className="flex flex-col gap-2" aria-label="Content homes">
       <span className="font-semibold">Content homes</span>
@@ -179,7 +199,9 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
       <div className="flex flex-wrap gap-2">
         <Button
           label="save homes"
-          refusal={refusal ?? (pending ? "Saving folders…" : null)}
+          refusal={
+            refusal ?? (!status ? "Loading content folders." : pending ? "Saving folders…" : null)
+          }
           onClick={save}
         >
           save homes

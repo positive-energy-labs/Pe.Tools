@@ -10,6 +10,11 @@ export {
   read,
   writeHome,
   updateState,
+  updateFence,
+  patchState,
+  serializeState,
+  StateRejected,
+  readStateAsync,
   readState,
   readAsync,
   stateValue,
@@ -96,6 +101,7 @@ type KindSpec<T, Args extends readonly unknown[]> = {
   readonly segments: (...args: Args) => readonly string[];
   /** Replaces `JSON.parse` for a file that is not one JSON value. */
   readonly parse?: (text: string) => unknown;
+  readonly parseBytes?: (bytes: Buffer) => unknown;
 };
 
 /** What a kind says about every file of it, whatever its arguments. */
@@ -103,8 +109,9 @@ type KindRule<T, A extends At> = {
   readonly at: A;
   readonly schema: z.ZodType<T>;
   readonly parse?: (text: string) => unknown;
+  readonly parseBytes?: (bytes: Buffer) => unknown;
   readonly empty?: () => T;
-  readonly onInvalid?: "discard" | "keep";
+  readonly onInvalid?: "discard" | "keep" | "fence";
 };
 export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
@@ -165,12 +172,13 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   spec: KindSpec<T, Args>,
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
   empty?: () => T,
-  onInvalid?: "discard" | "keep",
+  onInvalid?: "discard" | "keep" | "fence",
 ): Kind<T, A, Args> {
   const made: Kind<T, A, Args> = {
     at,
     schema: spec.schema,
     parse: spec.parse,
+    parseBytes: spec.parseBytes,
     empty,
     onInvalid,
     in: (root, ...args) =>
@@ -198,6 +206,21 @@ export const stateKind = <T, Args extends readonly unknown[] = []>(
     spec.empty,
     spec.onInvalid,
   );
+/** Replay authority cannot turn rejected bytes into an empty default. */
+export const fenceKind = <T, Args extends readonly unknown[] = []>(
+  spec: KindSpec<T, Args> & { empty?: never; onInvalid?: never },
+) =>
+  kind(
+    "state",
+    spec,
+    (root, segments) => ({
+      path: mintStatePath(under("path" in root ? root.path : root.state, segments)),
+      machine: "machine" in root ? root.machine : root,
+    }),
+    undefined,
+    "fence",
+  );
+
 export type Stored<T> =
   | { kind: "ok"; value: T; sha256: string }
   | { kind: "missing" }

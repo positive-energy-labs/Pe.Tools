@@ -1,5 +1,5 @@
 import { stateDirectory } from "@pe/host-contracts/service-identity";
-import type { StateDirectory, StoredFile } from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { Clock, Context, Effect, FiberMap, Layer, Option } from "effect";
 import { NodeFileSystem, NodeHttpClient, NodePath } from "@effect/platform-node";
 import type { HttpClient } from "effect/http";
@@ -41,7 +41,7 @@ const fiberOwner = Effect.fnUntraced(function* () {
  * scope never interrupts an attempt.
  */
 const makeActionJournal = Effect.fn("ActionJournal.make")(function* (
-  path: StoredFile<unknown, "state">,
+  path: ReturnType<typeof journalKind.in>,
   now: () => number,
   stamp?: () => ReceiptStamp | null,
   retain?: number,
@@ -94,7 +94,7 @@ export class ActionJournalService extends Context.Service<ActionJournalService, 
   }
   /** The same journal over an exact file, without the log: what tests and tools own directly. */
   static at(
-    path: StoredFile<unknown, "state">,
+    path: ReturnType<typeof journalKind.in>,
     now: () => number,
     stamp: (() => ReceiptStamp | null) | undefined,
     retain: number | undefined,

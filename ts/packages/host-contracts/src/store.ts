@@ -179,6 +179,8 @@ export class StateUnavailable extends Error {
   }
 }
 
+export class StateRejected extends StateUnavailable {}
+
 const unavailable = (path: StatePath, cause: unknown) => ({
   kind: "unavailable" as const,
   error: new StateUnavailable(path, cause),
@@ -195,7 +197,7 @@ function decodeState<T>(
   path: StatePath,
   bytes: Buffer | null,
   decode: (bytes: Buffer) => T,
-  onInvalid: "discard" | "keep" = "discard",
+  onInvalid: "discard" | "keep" | "fence" = "discard",
 ): StateRead<T> {
   if (bytes === null) return { kind: "missing" };
   try {
@@ -209,7 +211,9 @@ function decodeState<T>(
         "Ignored saved state " + path + ": " + reason.replace(/\s+/g, " ").slice(0, 500),
       );
     }
-    return { kind: "missing" };
+    return onInvalid === "fence"
+      ? { kind: "unavailable", error: new StateRejected(path, error) }
+      : { kind: "missing" };
   }
 }
 
@@ -217,7 +221,7 @@ function decodeState<T>(
 export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
-  onInvalid: "discard" | "keep" = "discard",
+  onInvalid: "discard" | "keep" | "fence" = "discard",
 ): StateRead<T> {
   let bytes: Buffer | null;
   try {
@@ -228,11 +232,12 @@ export function readState<T>(
   return decodeState(path, bytes, decode, onInvalid);
 }
 
-async function readStateAsync<T>(
-  path: StatePath,
+export async function readStateAsync<T>(
+  file: string,
   decode: (bytes: Buffer) => T,
-  onInvalid: "discard" | "keep" = "discard",
+  onInvalid: "discard" | "keep" | "fence" = "discard",
 ): Promise<StateRead<T>> {
+  const path = mintStatePath(file);
   let bytes: Buffer | null;
   for (let attempt = 0; ; attempt++)
     try {
@@ -248,7 +253,9 @@ async function readStateAsync<T>(
 
 function decodeStored<T>(file: StoredFile<T, At>, bytes: Buffer) {
   const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
-  const parsed = file.kind.schema.safeParse((file.kind.parse ?? JSON.parse)(text));
+  const parsed = file.kind.schema.safeParse(
+    file.kind.parseBytes ? file.kind.parseBytes(bytes) : (file.kind.parse ?? JSON.parse)(text),
+  );
   if (!parsed.success) throw Error(z.prettifyError(parsed.error));
   return { kind: "ok", value: parsed.data, sha256: sha256Hex(bytes) } as const;
 }
@@ -457,6 +464,47 @@ export function updateState<T, Output>(
       : encode(next);
   });
   return next;
+}
+
+/** A fence replacement must explicitly handle rejection from its own fresh read. */
+export function updateFence<T, Output>(
+  file: StoredFile<T, "state">,
+  change: (current: StateRead<T>) => Output,
+  encode: (value: Output) => Uint8Array | string = JSON.stringify,
+): void {
+  StoredFile.assert(file, ["state"]);
+  if (file.kind.onInvalid !== "fence") throw Error("Expected a replay fence");
+  changeState(file.path, (bytes) =>
+    encode(change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence"))),
+  );
+}
+
+/** Patch only supplied fields. Null clears an optional field and omission preserves it. */
+export function patchState<T extends object>(
+  file: StoredFile<T, "state">,
+  patch: { [K in keyof T]?: T[K] | (undefined extends T[K] ? null : never) },
+): T | undefined {
+  return updateState(file, (current) => {
+    if (!Object.keys(patch).length) return undefined;
+    const next = { ...current } as Partial<T>;
+    for (const key of Object.keys(patch) as (keyof T)[]) {
+      const value = patch[key];
+      if (value === null) delete next[key];
+      else if (value !== undefined) next[key] = value as T[keyof T];
+    }
+    return file.kind.schema.parse(next);
+  });
+}
+
+const queues = new Map<StatePath, Promise<unknown>>();
+
+/** Serialize asynchronous operations that reserve and publish against one state file. */
+export function serializeState<A>(path: StatePath, work: () => Promise<A>): Promise<A> {
+  const next = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(work);
+  queues.set(path, next);
+  return next.finally(() => {
+    if (queues.get(path) === next) queues.delete(path);
+  });
 }
 
 /** Publish machine evidence under its content address. Valid distinct evidence is a conflict. */

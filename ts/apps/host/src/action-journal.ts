@@ -116,20 +116,24 @@ import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
 import { appendFile, open, readdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import {
   stateKind,
   read as readStoredFile,
-  readState,
-  stateValue,
-  StateUnavailable,
+  StateRejected,
+  fenceKind,
+  updateFence,
   updateState,
-  type StoredFile,
 } from "@pe/host-contracts/kinds";
-export const journalKind = stateKind({
-  schema: z.unknown(),
-  parse: (text) => readJournalSnapshot(Buffer.from(text)),
+const decodeJournal = (bytes: Buffer) => {
+  const snapshot = readJournalSnapshot(bytes);
+  if (!snapshot || (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length))
+    throw Error("Action journal contains no current-format rows");
+  return { snapshot, size: bytes.length, needsNewline: bytes.at(-1) !== 0x0a };
+};
+export const journalKind = fenceKind({
+  schema: z.custom<ReturnType<typeof decodeJournal>>(),
+  parseBytes: decodeJournal,
   place: (_name: string) => "Action journal",
   segments: (name: string) => [name],
 });
@@ -733,7 +737,7 @@ export class ActionJournal implements ReceiptReader {
   private readonly listeners = new Set<() => void>();
   private readonly reads = new Demand();
   constructor(
-    private readonly file: StoredFile<unknown, "state">,
+    private readonly file: ReturnType<typeof journalKind.in>,
     /** The host runtime's clock: every event time this journal produces reads it. */
     private readonly now: () => number,
     private readonly stamp: () => ReceiptStamp | null = () => null,
@@ -760,7 +764,7 @@ export class ActionJournal implements ReceiptReader {
 
   private loadOnce(): Promise<void> {
     return (this.loaded ??= this.load().catch((error) => {
-      if (error instanceof StateUnavailable) this.loaded = undefined;
+      this.loaded = undefined;
       throw error;
     }));
   }
@@ -770,8 +774,9 @@ export class ActionJournal implements ReceiptReader {
    * reset, a first commit, a compaction) writes it again.
    */
   private discarded: string | null = null;
+  private blockedActions = new Set<string>();
   private headerLine(): string {
-    return `${JSON.stringify({ version: 8, ...(this.discarded ? { discarded: this.discarded } : {}) })}\n`;
+    return `${JSON.stringify({ version: 8, ...(this.discarded ? { discarded: this.discarded } : {}), ...(this.blockedActions.size ? { blocked: [...this.blockedActions] } : {}) })}\n`;
   }
 
   async read(query: ReceiptQuery): Promise<Receipt[]> {
@@ -827,16 +832,16 @@ export class ActionJournal implements ReceiptReader {
       ),
     );
   }
-  private callerJoin(caller?: Caller, recovered?: ReceiptJoin): Partial<ReceiptJoin> {
+  private callerJoin(
+    caller?: Caller,
+    recovered?: ReceiptJoin,
+    mapped = this.mapped.bind(this),
+  ): Partial<ReceiptJoin> {
     return caller?.kind === "pea"
       ? {
-          threadId: this.mapped("thread", caller.run?.thread ?? caller.thread, recovered?.threadId),
+          threadId: mapped("thread", caller.run?.thread ?? caller.thread, recovered?.threadId),
           ...(caller.run && {
-            turnId: this.mapped(
-              "turn",
-              `${caller.run.thread}:${caller.run.turn}`,
-              recovered?.turnId,
-            ),
+            turnId: mapped("turn", `${caller.run.thread}:${caller.run.turn}`, recovered?.turnId),
           }),
         }
       : {};
@@ -869,11 +874,16 @@ export class ActionJournal implements ReceiptReader {
       return join;
     });
   }
-  private rootJoin(id: string, caller?: Caller, recovered?: ReceiptJoin): ReceiptJoin {
+  private rootJoin(
+    id: string,
+    caller?: Caller,
+    recovered?: ReceiptJoin,
+    mapped = this.mapped.bind(this),
+  ): ReceiptJoin {
     return {
-      actionId: this.mapped("action", id, recovered?.actionId),
-      requestId: this.mapped("action-request", id, recovered?.requestId),
-      ...this.callerJoin(caller, recovered),
+      actionId: mapped("action", id, recovered?.actionId),
+      requestId: mapped("action-request", id, recovered?.requestId),
+      ...this.callerJoin(caller, recovered, mapped),
     };
   }
   async actionJoin(id: string): Promise<ReceiptJoin> {
@@ -1530,6 +1540,11 @@ export class ActionJournal implements ReceiptReader {
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
     await this.loadOnce();
+    if (this.blockedActions.has(request.id))
+      throw refused(
+        "The saved journal has conflicting records for this action. Check its result before submitting a new action.",
+        "journal.discarded",
+      );
     const retained = this.rows.get(request.id);
     if (retained?.target.kind === "unavailable-original") {
       if (!sameCaller(retained.caller, crossing.caller))
@@ -2578,68 +2593,126 @@ export class ActionJournal implements ReceiptReader {
     return next;
   }
   private async load(): Promise<void> {
-    const discarded = new Date(this.now()).toISOString();
-    let rejected = false;
-    const read = readState(this.file.path, (bytes) => {
-      const snapshot = readJournalSnapshot(bytes);
-      if (
-        !snapshot ||
-        (snapshot.dropped && !snapshot.receipts.length && !snapshot.mappings.length)
-      ) {
-        rejected = true;
-        throw Error("Action journal contains no current-format rows");
-      }
-      return { snapshot, size: bytes.length, needsNewline: bytes.at(-1) !== 0x0a };
-    });
-    const held = stateValue(read);
-    if (!held) {
-      if (rejected) this.discarded = discarded;
+    const read = readStoredFile(this.file);
+    if (read.kind === "unavailable") {
+      if (!(read.error instanceof StateRejected)) throw read.error;
+      this.discarded = new Date(this.now()).toISOString();
       return;
     }
-    this.needsNewline = held.needsNewline;
-    this.pendingRecovery = this.fold(held.snapshot, held.size);
-    this.notify();
-  }
-  /** Replay validated rows, preserving their recorded identities and revisions. */
-  private fold(snapshot: NonNullable<ReturnType<typeof readJournalSnapshot>>, size: number) {
-    const { receipts, mappings } = snapshot;
+    if (read.kind === "missing") return;
+    const { snapshot, size, needsNewline } = read.value;
+    const folded = this.fold(snapshot);
+    // Publish the recovered indexes together, after every decode and validation succeeded.
+    for (const [key, id] of folded.mappings) this.mappings.set(key, id);
+    for (const receipt of folded.receipts.values()) this.keep(receipt);
+    for (const row of folded.rows) this.index(row);
+    for (const id of folded.interrupted) this.interrupted.add(id);
+    this.blockedActions = folded.blocked;
+    this.fresh = folded.fresh;
+    this.minted = new Set(folded.fresh);
+    this.pendingRecovery = folded.changed;
+    this.discarded =
+      snapshot.discarded ?? (snapshot.dropped ? new Date(this.now()).toISOString() : null);
     this.lines = snapshot.lines;
     this.bytes = size;
     this.header = true;
-    this.discarded = snapshot.discarded;
-    for (const [key, id] of mappings) this.mappings.set(key, id);
-    for (const r of receipts) {
-      const previous = this.receipts.get(r.id);
-      if (previous && previous.revision >= r.revision) continue;
-      this.keep(r);
-    }
-    for (const [id, r] of this.receipts)
-      if (r.body.kind === "action") {
-        // A row that does not re-parse keeps its sealed form.
-        const unsealed = receiptSchema.safeParse(this.unseal(r.body.value.id, r));
-        if (unsealed.success) this.receipts.set(id, unsealed.data);
+    this.needsNewline = needsNewline;
+    this.notify();
+  }
+
+  /** Build a complete cold projection without changing the journal or its live indexes. */
+  private fold(snapshot: NonNullable<ReturnType<typeof readJournalSnapshot>>) {
+    const blocked = new Set(snapshot.blocked);
+    const byKey = new Map<string, Set<string>>();
+    const byId = new Map<string, Set<string>>();
+    const link = (key: string, id: string) => {
+      if (!byKey.has(key)) byKey.set(key, new Set());
+      if (!byId.has(id)) byId.set(id, new Set());
+      byKey.get(key)!.add(id);
+      byId.get(id)!.add(key);
+    };
+    for (const [key, id] of snapshot.mappings) link(key, id);
+    const receipts = new Map<string, Receipt>();
+    const actionIds = new Map<string, string>();
+    const conflictingReceipts = new Set<string>();
+    const joins = new Map<string, [string, string][]>();
+    for (const receipt of snapshot.receipts) {
+      const previous = receipts.get(receipt.id);
+      const action = receipt.body.kind === "action" ? receipt.body.value : undefined;
+      const priorAction = previous?.body.kind === "action" ? previous.body.value.id : undefined;
+      if (
+        previous &&
+        (priorAction !== action?.id ||
+          (previous.revision === receipt.revision &&
+            canonicalRouteInput(previous) !== canonicalRouteInput(receipt)))
+      ) {
+        conflictingReceipts.add(receipt.id);
+        if (priorAction) blocked.add(priorAction);
+        if (action) blocked.add(action.id);
       }
-    const current = [...this.receipts.values()].flatMap((r) =>
+      if (action) {
+        const existing = actionIds.get(action.id);
+        if (existing && existing !== receipt.id) blocked.add(action.id);
+        actionIds.set(action.id, receipt.id);
+        const pairs = joins.get(action.id) ?? [];
+        const join = this.rootJoin(
+          action.id,
+          receipt.join.threadId ? action.caller : undefined,
+          receipt.join,
+          (kind, localId, id) => {
+            if (!id) return "";
+            const key = JSON.stringify([kind, localId]);
+            pairs.push([key, id]);
+            link(key, id);
+            return id;
+          },
+        );
+        joins.set(action.id, pairs);
+        if (canonicalRouteInput(join) !== canonicalRouteInput(receipt.join)) blocked.add(action.id);
+      }
+      if (!previous || receipt.revision > previous.revision) receipts.set(receipt.id, receipt);
+    }
+    const conflicts = (key: string, id: string) =>
+      (byKey.get(key)?.size ?? 0) > 1 || (byId.get(id)?.size ?? 0) > 1;
+    for (const [id, pairs] of joins)
+      if (pairs.some(([key, value]) => conflicts(key, value))) blocked.add(id);
+    for (const [key, id] of snapshot.mappings) {
+      if (!conflicts(key, id)) continue;
+      try {
+        const pair = z
+          .tuple([z.enum(["action", "action-request"]), z.string()])
+          .safeParse(JSON.parse(key));
+        if (pair.success) blocked.add(pair.data[1]);
+      } catch {
+        /* An opaque key need not carry an action ID. */
+      }
+    }
+    const mappings = new Map(snapshot.mappings.filter(([key, id]) => !conflicts(key, id)));
+    const fresh: string[] = [];
+    for (const [id, receipt] of receipts) {
+      if (conflictingReceipts.has(id)) {
+        receipts.delete(id);
+        continue;
+      }
+      if (receipt.body.kind !== "action") continue;
+      const action = receipt.body.value.id;
+      if (blocked.has(action)) {
+        receipts.delete(id);
+        continue;
+      }
+      for (const [key, value] of joins.get(action) ?? []) {
+        if (mappings.has(key)) continue;
+        mappings.set(key, value);
+        fresh.push(key);
+      }
+      const unsealed = receiptSchema.safeParse(this.unseal(action, receipt));
+      if (unsealed.success) receipts.set(id, unsealed.data);
+    }
+    const interrupted = new Set<string>();
+    const rows: ActionReceipt[] = [];
+    const current = [...receipts.values()].flatMap((r) =>
       r.body.kind === "action" ? [r.body.value] : [],
     );
-    for (const r of this.receipts.values())
-      if (
-        r.body.kind === "action" &&
-        canonicalRouteInput(r.join) !==
-          canonicalRouteInput(
-            this.rootJoin(
-              r.body.value.id,
-              r.join.threadId ? r.body.value.caller : undefined,
-              // A torn index row can lose a mapping. A valid action receipt still holds its IDs.
-              r.join,
-            ),
-          )
-      )
-        throw Error("Action receipt join does not match its persisted mapping");
-    if (new Set(this.mappings.values()).size !== this.mappings.size)
-      throw Error("Duplicate opaque identity in action journal");
-    if (new Set(current.map((r) => r.id)).size !== current.length)
-      throw Error("Duplicate action id in action journal");
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
@@ -2655,7 +2728,7 @@ export class ActionJournal implements ReceiptReader {
           result: null,
         };
       } else if (row.state === "running") {
-        this.interrupted.add(row.id);
+        interrupted.add(row.id);
         const steps = interruptedSteps(row.steps);
         next = {
           ...unsettled(row),
@@ -2666,10 +2739,10 @@ export class ActionJournal implements ReceiptReader {
       if (next.steps.some((step) => step.state === "running"))
         next = { ...next, steps: interruptedSteps(next.steps) };
       next = actionReceiptSchema.parse(next);
-      this.index(next);
+      rows.push(next);
       if (canonicalRouteInput(next) !== canonicalRouteInput(row)) changed.push(next);
     }
-    return changed;
+    return { mappings, receipts, blocked, fresh, interrupted, rows, changed };
   }
 
   /** Append the revisions these rows and facts make, and any freshly minted mappings. */
@@ -2762,13 +2835,18 @@ export class ActionJournal implements ReceiptReader {
       try {
         if (this.header) await appendFile(this.path, text, "utf8");
         else
-          updateState(
+          updateFence(
             this.file,
-            () => text,
+            (current) => {
+              if (current.kind === "ok") throw Error("Journal appeared after its last read");
+              if (current.kind === "unavailable" && !this.discarded) throw current.error;
+              return text;
+            },
             (bytes) => bytes,
           );
       } catch (error) {
-        this.appendFailed = true;
+        // An atomic first save cannot have left a partial append to truncate.
+        this.appendFailed = this.header;
         throw error;
       }
       this.header = true;

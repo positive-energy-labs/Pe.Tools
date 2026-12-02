@@ -446,3 +446,38 @@ effectTest(
       expect(failed(again.child(child("ducts.retained")))).toBe("ok");
     }),
 );
+
+effectTest(
+  "first append reclaims an oversized all-invalid log and two writers share the one-row quota",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* bundle;
+      const storage = stateFixture(dir);
+      const quota = { maxBytes: 4096, maxTakings: 1 };
+      yield* openRecordingWriter(storage, identity, quota);
+      const path = join(dir, "takings.jsonl");
+      const old = "x".repeat(8192);
+      const temp = join(dir, "observations", `${"a".repeat(64)}.json.${randomUUID()}.tmp`);
+      yield* Effect.promise(async () => {
+        await writeFile(path, old);
+        await writeFile(temp, "{torn");
+      });
+      const first = yield* openRecordingWriter(storage, identity, quota);
+      const second = yield* openRecordingWriter(storage, identity, quota);
+      expect(yield* Effect.promise(() => readFile(path, "utf8"))).toBe(old);
+      expect(yield* Effect.promise(() => readdir(join(dir, "observations")))).toEqual([]);
+      const input = { input: FIRM, scope: recipe.scope, outputVersion: "fixture/1" };
+      const save = (writer: typeof first) =>
+        Effect.result(writer.append(input, { kind: "observed", value: { fixture: true } }));
+      const results = yield* Effect.all([save(first), save(second)], { concurrency: 2 });
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect(results.find((result) => result._tag === "Failure")).toMatchObject({
+        failure: { problem: "recording.full" },
+      });
+      const reopened = yield* openRecordingWriter(storage, identity, quota);
+      expect(reopened.takingCursor()).toBe(1);
+      expect((yield* Effect.promise(() => readFile(path, "utf8"))).trim().split("\n")).toHaveLength(
+        1,
+      );
+    }),
+);

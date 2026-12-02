@@ -1,12 +1,5 @@
-import {
-  appendFileSync,
-  closeSync,
-  openSync,
-  readSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { extname } from "node:path";
 
 const segmentBytes = 5 * 1024 * 1024;
@@ -22,43 +15,37 @@ export const consoleLogSegments = (file: string) =>
 
 /** Append to the installed console output under logs/, with three previous segments. */
 export function appendConsoleLog(file: string, record: string): void {
-  const previousSize = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
-  const size = previousSize > segmentBytes ? trimPreviousLog(file, previousSize) : previousSize;
-  let remaining = Buffer.from(record);
-  if (size && size + remaining.length > segmentBytes) rotate(file);
-  // Console messages normally fit in one segment. Even an oversized write must obey retention.
-  while (remaining.length > segmentBytes) {
-    appendFileSync(file, remaining.subarray(0, segmentBytes));
-    rotate(file);
-    remaining = remaining.subarray(segmentBytes);
+  const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  if (size && size + Buffer.byteLength(record) > segmentBytes) {
+    // A held archive can prevent rotation. Keep the incoming record in the current file.
+    try {
+      rotate(file);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error)) throw error;
+    }
   }
-  appendFileSync(file, remaining);
+  appendFileSync(file, record);
 }
 
 function rotate(file: string) {
-  for (let index = segments - 1; index > 0; index--) {
-    const previous = segmentPath(file, index - 1);
+  const moved: [from: string, to: string][] = [];
+  const move = (from: string, to: string) => {
     try {
-      renameSync(previous, segmentPath(file, index));
+      renameSync(from, to);
+      moved.push([from, to]);
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-  }
-}
-
-/** The first boot after an upgrade can inherit a log larger than the entire retention budget. */
-function trimPreviousLog(file: string, size: number) {
-  const tail = Buffer.allocUnsafe(segmentBytes + 1);
-  const fd = openSync(file, "r");
-  let read: number;
+  };
+  // Hold the oldest until the rollover succeeds, so an archive lock cannot evict it early.
+  const retired = segmentPath(file, segments - 1) + "." + randomUUID() + ".txt";
   try {
-    read = readSync(fd, tail, 0, tail.length, size - tail.length);
-  } finally {
-    closeSync(fd);
+    move(segmentPath(file, segments - 1), retired);
+    for (let index = segments - 1; index > 0; index--)
+      move(segmentPath(file, index - 1), segmentPath(file, index));
+  } catch (error) {
+    for (const [from, to] of moved.reverse()) renameSync(to, from);
+    throw error;
   }
-  const bytes = tail.subarray(1, read);
-  const line = tail[0] === 0x0a ? -1 : bytes.indexOf(0x0a);
-  const retained = bytes.subarray(line + 1);
-  writeFileSync(file, retained);
-  return retained.length;
+  rmSync(retired, { force: true });
 }

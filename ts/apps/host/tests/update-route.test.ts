@@ -313,7 +313,7 @@ test("a disconnected admission stays pending across restart and blocks a second 
   }
 });
 
-test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admission is discarded, and a re-sent apply of its plan is refused", async () => {
+test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admission is closed to replay, and a re-sent apply of its plan is refused", async () => {
   const f = await fixture();
   try {
     const admitted = await f.reader.apply(plan.planId);
@@ -329,15 +329,13 @@ test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admi
       args[0] === "op" ? recovered(receipt("different-request")) : envelope(plan),
     );
     expect((await wrongRequest.refresh()).receiptLeg.error).toContain("different update request");
-    // A reset persists the replay cutoff. A re-sent apply never reaches the installer.
+    // Rejected bytes establish the replay cutoff until a real save. A re-sent apply never reaches the installer.
     await writeFile(f.path, "{}");
     for (const start of ["the start that discards", "the next start"])
       await expect(f.make().apply(plan.planId), start).rejects.toThrow(
         "Check for updates again before applying this plan.",
       );
-    expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
-      discardedAtUtc: expect.any(String),
-    });
+    expect(await readFile(f.path, "utf8")).toBe("{}");
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     // A plan this host checks after the discard is a new decision: it is admitted, and its record
     // carries the discard forward.
@@ -482,48 +480,48 @@ test("U-02/U-04: a lost acknowledgement is unknown, and late recovery of a runni
 
 // ADR 0039 per-request witness: a corrupt admission used to reject every apply and mark every
 // read with an error, for as long as the file stayed.
-test("an admission that does not decode is discarded on the request that meets it: the read answers and a re-sent apply is a 409, not a 500", async () => {
-  const f = await fixture();
-  const corrupt = "{ this is not JSON";
-  await writeFile(f.path, corrupt);
-  const lifecycle = await hostLifecycle();
-  const web = HttpRouter.toWebHandler(
-    updateRoutes.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          Layer.succeed(UpdateReader, f.make()),
-          Layer.succeed(HostLifecycle, lifecycle),
+test.each(["{}", "{ this is not JSON"])(
+  "a rejected admission %s stays on disk and re-sent apply returns 409",
+  async (corrupt) => {
+    const f = await fixture();
+    await writeFile(f.path, corrupt);
+    const lifecycle = await hostLifecycle();
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, f.make()),
+            Layer.succeed(HostLifecycle, lifecycle),
+          ),
         ),
       ),
-    ),
-    { disableLogger: true },
-  );
-  try {
-    const read = await web.handler(
-      new Request("http://host/host/update"),
-      Context.empty() as never,
+      { disableLogger: true },
     );
-    expect(read.status, await read.clone().text()).toBe(200);
-    expect(await read.json()).toMatchObject({ receipt: null, receiptLeg: { error: null } });
-    const admitted = await web.handler(
-      new Request("http://host/host/update", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ planId: plan.planId }),
-      }),
-      Context.empty() as never,
-    );
-    // The replay guard at the door: a plan checked before the discard is a typed 409 with the
-    // reason, and no apply is dispatched.
-    const said = await admitted.text();
-    expect(admitted.status, said).toBe(409);
-    expect(said).toContain("Check for updates again before applying this plan.");
-    expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
-    expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({
-      discardedAtUtc: expect.any(String),
-    });
-  } finally {
-    await web.dispose();
-    await f.close();
-  }
-});
+    try {
+      const read = await web.handler(
+        new Request("http://host/host/update"),
+        Context.empty() as never,
+      );
+      expect(read.status, await read.clone().text()).toBe(200);
+      expect(await read.json()).toMatchObject({ receipt: null, receiptLeg: { error: null } });
+      const admitted = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId }),
+        }),
+        Context.empty() as never,
+      );
+      // The replay guard at the door: a plan checked before the discard is a typed 409 with the
+      // reason, and no apply is dispatched.
+      const said = await admitted.text();
+      expect(admitted.status, said).toBe(409);
+      expect(said).toContain("Check for updates again before applying this plan.");
+      expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
+      expect(await readFile(f.path, "utf8")).toBe(corrupt);
+    } finally {
+      await web.dispose();
+      await f.close();
+    }
+  },
+);

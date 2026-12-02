@@ -1,6 +1,6 @@
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs";
 import * as paths from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
@@ -12,6 +12,8 @@ import {
   contentRootsResolveTimeoutMs,
   contentRootsReady,
   contentHomes,
+  homesStatus,
+  writeHomesConfig,
 } from "../src/content-roots.ts";
 import * as asyncFilesystem from "node:fs/promises";
 import { listPackages, productPodsRoots } from "../src/packages.ts";
@@ -25,7 +27,7 @@ import {
   BRIDGE_PATH,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
-import { hostOwnership } from "../src/host-ownership.ts";
+import { hostOwnership, hostState } from "../src/host-ownership.ts";
 import { settle, detachedBridge } from "./effect-test.ts";
 import { Layer } from "effect";
 import { ActionJournalService } from "../src/receipt-services.ts";
@@ -362,5 +364,38 @@ test("one 30 second background resolution picks up a late firm home for both Pod
     expect(resolve).toHaveBeenCalledTimes(2);
   } finally {
     owner.close();
+  }
+});
+
+test("a held homes file preserves both paths and an empty or partial save changes only supplied fields", async () => {
+  const { root } = await rootsFixture();
+  const originalRoot = hostOwnership.rootPath;
+  Object.defineProperty(hostOwnership, "rootPath", { value: root, configurable: true });
+  const file = paths.homesConfigKind.in(hostState());
+  const previous = paths.useHomesConfig(file);
+  const user = join(root, "user-home");
+  const firm = join(root, "firm-home");
+  const nextFirm = join(root, "another-firm-home");
+  const seed = JSON.stringify({ user, firm });
+  const real = asyncFilesystem.readFile;
+  try {
+    await mkdir(file.machine.state, { recursive: true });
+    await writeFile(file.path, seed);
+    const denied = vi.spyOn(asyncFilesystem, "readFile").mockImplementation(((path, ...args) => {
+      if (path === file.path)
+        return Promise.reject(Object.assign(Error("read held"), { code: "EBUSY" }));
+      return Reflect.apply(real, undefined, [path, ...args]);
+    }) as typeof real);
+    await expect(homesStatus()).rejects.toThrow("unavailable");
+    denied.mockRestore();
+    expect(await readFile(file.path, "utf8")).toBe(seed);
+    expect((await homesStatus()).config).toEqual({ user, firm });
+    expect((await writeHomesConfig({})).config).toEqual({ user, firm });
+    expect(await readFile(file.path, "utf8")).toBe(seed);
+    expect((await writeHomesConfig({ firm: nextFirm })).config).toEqual({ user, firm: nextFirm });
+    expect((await writeHomesConfig({ firm: null })).config).toEqual({ user });
+  } finally {
+    paths.useHomesConfig(previous);
+    Object.defineProperty(hostOwnership, "rootPath", { value: originalRoot, configurable: true });
   }
 });

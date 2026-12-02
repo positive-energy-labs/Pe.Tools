@@ -1,6 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { updateState, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
+import {
+  readStateAsync,
+  stateValue,
+  updateState,
+  stateKind,
+  type StateDirectory,
+} from "@pe/host-contracts/kinds";
 import { z } from "zod";
 type PublicationName = "session.json" | "terminal.json" | "closing.json" | "attached-cleanup.json";
 const receiptKind = stateKind({
@@ -12,11 +18,30 @@ import type { SessionReceipt } from "./browser.ts";
 import { BrowserError } from "./errors.ts";
 // One owner budget covers graceful root exit, joined job termination, and profile cleanup.
 export const CLOSE_BUDGET_MS = 60000;
-export async function readClosingState(
-  file: string,
-): Promise<{ deadlineMs: number; receiptId: string } | undefined> {
-  const text = await readPublication(join(dirname(file), "closing.json"), true);
-  return text ? JSON.parse(text) : undefined;
+const closingSchema = z.object({ deadlineMs: z.int().nonnegative(), receiptId: z.string() });
+const cleanupSchema = z.object({
+  remainingOwned: z.array(z.string()),
+  errors: z.array(z.string()),
+});
+const sessionSchema = z.custom<SessionReceipt>((value) => {
+  const receipt = value as Partial<SessionReceipt> | null;
+  return Boolean(
+    receipt &&
+    receipt.info &&
+    typeof receipt.info.id === "string" &&
+    typeof receipt.info.receiptId === "string" &&
+    typeof receipt.token === "string" &&
+    Number.isInteger(receipt.controlPort) &&
+    (receipt.status === "active" || receipt.status === "closed"),
+  );
+});
+async function readJsonPublication<T>(path: string, schema: z.ZodType<T>) {
+  return stateValue(
+    await readStateAsync(path, (bytes) => schema.parse(JSON.parse(bytes.toString("utf8")))),
+  );
+}
+export async function readClosingState(file: string) {
+  return readJsonPublication(join(dirname(file), "closing.json"), closingSchema);
 }
 
 async function readPublication(file: string, optional: boolean): Promise<string | undefined> {
@@ -39,22 +64,17 @@ export async function readSessionReceipt(
   allowMissing = false,
   requireKeeperTerminal = false,
 ): Promise<SessionReceipt | undefined> {
-  const terminal = await readPublication(join(dirname(file), "terminal.json"), true);
-  const source = terminal ?? (await readPublication(file, allowMissing));
-  if (source === undefined) return undefined;
-  const receipt: SessionReceipt = JSON.parse(source);
-  if (
-    !receipt ||
-    !receipt.info ||
-    typeof receipt.info.id !== "string" ||
-    typeof receipt.info.receiptId !== "string" ||
-    typeof receipt.token !== "string" ||
-    !Number.isInteger(receipt.controlPort) ||
-    !["active", "closed"].includes(receipt.status)
-  )
-    throw new BrowserError("InvalidReceipt", `Invalid browser receipt ${file}`, {
+  const terminal = await readJsonPublication(
+    join(dirname(file), "terminal.json"),
+    sessionSchema.refine((receipt) => receipt.status === "closed"),
+  );
+  const receipt = terminal ?? (await readJsonPublication(file, sessionSchema));
+  if (!receipt) {
+    if (allowMissing) return undefined;
+    throw new BrowserError("InvalidReceipt", `No readable browser receipt at ${file}`, {
       outcome: "not-sent",
     });
+  }
   if (
     !requireKeeperTerminal &&
     !terminal &&
@@ -70,9 +90,11 @@ export async function readSessionReceipt(
     receipt.status === "active" &&
     receipt.info.custody === "attached"
   ) {
-    const guardian = await readPublication(join(dirname(file), "attached-cleanup.json"), true);
-    if (guardian) {
-      const cleanup: { remainingOwned: string[]; errors: string[] } = JSON.parse(guardian);
+    const cleanup = await readJsonPublication(
+      join(dirname(file), "attached-cleanup.json"),
+      cleanupSchema,
+    );
+    if (cleanup) {
       return {
         ...receipt,
         status: "closed",

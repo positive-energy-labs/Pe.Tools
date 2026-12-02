@@ -4,6 +4,7 @@ Content homes: where Pods, Pages, Catalogs, settings and keys live, how a second
 
 ## Decided
 
+- 2026-12-01, the Content homes form retries failed reads and enables saving after a successful load. Updates keep omitted choices and clear only explicitly blanked fields.
 - 2026-12-01, rejected host state reads as the current default. Only an explicit save changes its bytes, and an unavailable read blocks that save. See [ADR 0065](../../adr/0065-reset-only-rejected-host-state.md).
 - 2026-11-12, `homes/c2-cs`: `BridgeProjectHomeTests` went red on all three absent wire fields and green on set-pointer, no-pointer and family fixtures. `CSharpStorePolicyTests` and `SpaceGeometryIndexBoundProofTests` passed on fresh controlled Revit 2025. `StoredFileTests` and `PodRunAtomicTests` passed eight deterministic cases after the malformed CSV and overwriting receipt falsifiers went red. No real model was opened or saved. The TS pointer test rejects an omitted `projectHome`; host `tsc --noEmit` passes. Installed behavior and a non-author review remain unverified.
 

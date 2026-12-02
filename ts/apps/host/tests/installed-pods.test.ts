@@ -457,7 +457,7 @@ test("the real examples stage and first-boot import unchanged: same members, pro
   );
 });
 
-test("an unreadable ledger resets and the shipped pod is offered again", async () => {
+test("an unreadable ledger reads as absent and an import saves a fresh ledger", async () => {
   await mkdir(join(root, "state"), { recursive: true });
   await writeFile(ledger, "{ this is not JSON");
 

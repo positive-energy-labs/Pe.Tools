@@ -13,7 +13,7 @@ import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 
-test("the thread-work Reading resets an unreadable record silently", async () => {
+test("the thread-work Reading skips an unreadable record silently", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
   const key = bindWork("thread-work-discard", null);
   const name =
@@ -58,7 +58,7 @@ test("the thread-work Reading resets an unreadable record silently", async () =>
     expect((await app.fetch(new Request(`http://host/pe/route-state/${key.route}`))).status).toBe(
       200,
     );
-    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(dir)).toEqual([name]);
     await expect.poll(() => unread(frames.at(-1)), { timeout: 10_000, interval: 250 }).toEqual([]);
   } finally {
     release?.();

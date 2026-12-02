@@ -270,7 +270,7 @@ test("a share intent that does not decode is discarded on the request that meets
   }
 });
 
-test("unreadable share intent resets to off and accepts a new intent", async () => {
+test("unreadable share intent reads as off and accepts a new intent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-share-reset-"));
   const machine = stateTree(dir);
   const path = shareKind.in(machine).path;
@@ -278,8 +278,8 @@ test("unreadable share intent resets to off and accepts a new intent", async () 
   try {
     await writeFile(path, "{ torn");
     const intent = shareIntentFile(machine);
-    expect(await intent.load!()).toEqual({ desired: "off", mapping: null });
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ desired: "off", mapping: null });
+    expect(await intent.load!()).toBeNull();
+    expect(await readFile(path, "utf8")).toBe("{ torn");
     await intent.save!({ desired: "on", mapping: null });
     expect(await intent.load!()).toEqual({ desired: "on", mapping: null });
   } finally {

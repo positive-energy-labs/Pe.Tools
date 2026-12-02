@@ -20,6 +20,7 @@ import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
 import { read, readAsync, stateValue, stateKind, type StoredFile } from "./kinds.ts";
 export {
   homesConfigSchema,
+  homesPatchSchema,
   homesStatusSchema,
   type HomesConfig,
   type HomesStatus,

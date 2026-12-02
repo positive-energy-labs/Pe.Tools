@@ -59,7 +59,11 @@ export function DeviceSettings({
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const refresh = () => peClient.call("device.list", {}).then(setListing);
+  const refresh = () =>
+    peClient.call("device.list", {}).then((next) => {
+      setListing(next);
+      setError(null);
+    });
   useEffect(() => {
     if (refusal) return;
     void refresh().catch((error) => setError(message(error)));
@@ -79,7 +83,13 @@ export function DeviceSettings({
         setError(message(error));
       }
     });
-  const unavailable = refusal ?? (pending ? "Saving device settings…" : null);
+  const unavailable =
+    refusal ??
+    (!listing || error
+      ? "Waiting for device settings."
+      : pending
+        ? "Saving device settings…"
+        : null);
   const columns: Column<DeviceSession>[] = [
     {
       key: "device",

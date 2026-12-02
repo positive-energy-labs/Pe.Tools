@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hostDescriptorSchema } from "./host-descriptor.ts";
-import { homesConfigSchema, homesStatusSchema } from "./homes-config.ts";
+import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
 import { deviceListingSchema, deviceSessionSchema, pairingSchema } from "./remote-device.ts";
 import type { SessionObservation } from "./vendor/generated/pe-revit-contract.ts";
@@ -270,7 +270,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "homes.put": route(
       "PUT",
       "/pe/homes",
-      homesConfigSchema,
+      homesPatchSchema,
       homesStatusSchema,
       "human",
       "pe",

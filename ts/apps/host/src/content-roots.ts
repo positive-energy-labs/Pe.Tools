@@ -2,7 +2,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import {
   homesConfigPath,
   homesConfigKind,
-  homesConfigSchema,
+  homesPatchSchema,
   knownUserRoot,
   refreshHomesConfig,
   resolveHomes,
@@ -14,7 +14,7 @@ import {
   type FoundHome,
   type HomesStatus,
 } from "@pe/host-contracts/product-paths";
-import { updateState } from "@pe/host-contracts/kinds";
+import { patchState } from "@pe/host-contracts/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 
 export const contentRootsRefreshMs = 30_000;
@@ -333,7 +333,7 @@ export async function homesStatus(): Promise<HomesStatus> {
  * missing folder is accepted and answered with the Settings notice.
  */
 export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
-  const parsed = homesConfigSchema.safeParse(value);
+  const parsed = homesPatchSchema.safeParse(value);
   if (!parsed.success)
     throw Error(
       parsed.error.issues
@@ -343,6 +343,7 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
   const next = parsed.data;
   const state = resolve(hostOwnership.rootPath);
   for (const [tier, path] of Object.entries(next)) {
+    if (path == null) continue;
     const away = relative(resolve(path), state);
     if (!away.startsWith("..") && !isAbsolute(away))
       throw Error(
@@ -350,11 +351,7 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
       );
   }
   const file = homesConfigKind.in(hostState());
-  updateState(
-    file,
-    () => next,
-    (config) => `${JSON.stringify(config, null, 2)}\n`,
-  );
+  patchState(file, next);
   await reresolveContentRoots();
   return homesStatus();
 }

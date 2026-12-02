@@ -23,6 +23,10 @@ export const homesConfigSchema = z.strictObject({
   /** The user home. Needs no marker: the user home always exists. */
   user: absolutePath.optional(),
 });
+export const homesPatchSchema = z.strictObject({
+  firm: absolutePath.nullable().optional(),
+  user: absolutePath.nullable().optional(),
+});
 export type HomesConfig = z.infer<typeof homesConfigSchema>;
 
 /** How a home was found: env override (dev/test isolation), this machine's homes.json, or the default. */

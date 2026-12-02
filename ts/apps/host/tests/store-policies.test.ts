@@ -2,12 +2,7 @@ import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-/**
- * ADR 0039 falsifiers, one seeded corrupt file per stored kind the host reads through `readStored`.
- * `keep`: the file is listed "can't read, kept" and its bytes are unchanged. `discard`: the corrupt
- * bytes are gone, with exactly one notice that a second read or start does not repeat. No reader
- * throws, so no stored file can stop the host.
- */
+/** ADR 0065. Rejected bytes stay on disk, and replay fences stay closed. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,7 +78,7 @@ describe("corrupt saved files read as empty", () => {
   test.each(kinds)("$name", async ({ place, file, read }) => {
     const path = seed(file(), CORRUPT);
     await read(path);
-    expect(holds(path, CORRUPT), "the corrupt bytes are gone").toBe(false);
+    expect(holds(path, CORRUPT), "the corrupt bytes stay in place").toBe(true);
     // A second read, and a second start over the same store, post nothing new.
     await read(path);
     await read(path);
@@ -91,10 +86,10 @@ describe("corrupt saved files read as empty", () => {
     if (place === "Captures") return; // `unknown` accepts any JSON; a stale reading is refused typed.
     seed(path, WRONG_SHAPE);
     await read(path);
-    expect(holds(path, WRONG_SHAPE)).toBe(false);
+    expect(holds(path, WRONG_SHAPE)).toBe(true);
   });
 
-  test("Work listing and its addressed read both clear malformed records", async () => {
+  test("Work listing and its addressed read both skip malformed records", async () => {
     const dir = join(root, "Work");
     const store = fileRouteDocumentStore(stateFixture(dir));
     const filename = (route: string, key: string) =>
@@ -105,8 +100,8 @@ describe("corrupt saved files read as empty", () => {
     const listed = seed(join(dir, filename("fans", "doc-b")), WRONG_SHAPE);
     expect(await store.getState({ route: "duct-systems", targetKey: "doc-a" })).toBeNull();
     expect(await store.listState!()).toMatchObject({ records: [], unreadable: 0 });
-    expect(existsSync(addressed)).toBe(false);
-    expect(existsSync(listed)).toBe(false);
+    expect(readFileSync(addressed, "utf8")).toBe(CORRUPT);
+    expect(readFileSync(listed, "utf8")).toBe(WRONG_SHAPE);
   });
 
   test.each([
@@ -118,40 +113,35 @@ describe("corrupt saved files read as empty", () => {
     const path = seed(join(root, "journal", "journal.jsonl"), bytes);
     const journal = journalAt(path, Date.now);
     expect(await journal.list()).toEqual([]);
-    // The replay cutoff lives in the journal header.
-    const header = readFileSync(path, "utf8").split("\n")[0]!;
-    expect(JSON.parse(header)).toEqual({ version: 8, discarded: expect.any(String) });
-    // Before this, the throw was cached and every later journal write rejected.
+    expect(readFileSync(path, "utf8")).toBe(bytes);
     const join_ = await journal.actionJoin("first-action");
-    expect(readFileSync(path, "utf8").split("\n")[0]).toBe(header);
-    // A second start recovers the existing action identity.
+    const saved = readFileSync(path, "utf8");
+    expect(JSON.parse(saved.split("\n")[0]!)).toMatchObject({ version: 8 });
+    if (!bytes.includes('"mapping"'))
+      expect(JSON.parse(saved.split("\n")[0]!)).toHaveProperty("discarded", expect.any(String));
     expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
-    // Every rewrite carries the flag: a torn tail makes the next start compact the file.
     writeFileSync(path, '{"torn', { flag: "a" });
     expect(await journalAt(path, Date.now).list()).toEqual([]);
-    const rewritten = readFileSync(path, "utf8");
-    expect(rewritten).not.toContain('{"torn');
-    expect(JSON.parse(rewritten.split("\n")[0]!)).toMatchObject({
-      version: 8,
-      discarded: expect.any(String),
-    });
+    const held = readFileSync(path, "utf8");
+    expect(held).toBe(saved + '{"torn');
+    expect(JSON.parse(held.split("\n")[0]!)).toMatchObject({ version: 8 });
     expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
   });
 
-  test("captures read by id: a corrupt one is discarded, then reads as missing", async () => {
+  test("captures read by id: a corrupt one reads as missing on each read", async () => {
     const store = captures();
     const family = seed(join(root, "captures", "family", `${HEX}.json`), CORRUPT);
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(family)).toBe(false);
+    expect(readFileSync(family, "utf8")).toBe(CORRUPT);
 
     const families = seed(join(root, "captures", "families", `${HEX}.json`), WRONG_SHAPE);
     await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(families)).toBe(false);
+    expect(readFileSync(families, "utf8")).toBe(WRONG_SHAPE);
 
     const progress = seed(join(root, "captures", "families", "progress", `${HEX}.json`), CORRUPT);
     await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(progress)).toBe(false);
+    expect(readFileSync(progress, "utf8")).toBe(CORRUPT);
   });
 });
 
@@ -193,15 +183,24 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
   expect(thrown).toBe(0);
   // Pairing credentials remain intact. Unavailable pairings cannot authorize use.
   expect(readFileSync(devices, "utf8")).toBe(CORRUPT);
-  // The journal and update reset leave the replay cutoff in place.
-  expect(JSON.parse(readFileSync(journal, "utf8"))).toEqual({
-    version: 8,
-    discarded: expect.any(String),
-  });
-  expect(JSON.parse(readFileSync(update, "utf8"))).toEqual({ discardedAtUtc: expect.any(String) });
-  // A second update reader can open the current cutoff directly.
+  expect(readFileSync(journal, "utf8")).toBe(CORRUPT);
+  expect(readFileSync(update, "utf8")).toBe(TORN_UPDATE);
+  // A second reader derives the same closed replay policy.
   await expect(updates(update).refresh(false)).resolves.toBeDefined();
   expect(inputs!.source).toMatchObject({ kind: "live", capturing: true });
-  expect(readFileSync(join(bundle, "takings.jsonl"), "utf8")).toBe("");
+  expect(readFileSync(join(bundle, "takings.jsonl"), "utf8")).toBe('{"torn');
   expect((await record()).source).toMatchObject({ capturing: true });
+});
+
+test("a journal owner retries a failed load on the same instance", async () => {
+  const path = join(root, "journal", "unavailable.json");
+  mkdirSync(path, { recursive: true });
+  const journal = journalAt(path, Date.now);
+  await expect(journal.list()).rejects.toThrow("Saved state is unavailable");
+  rmSync(path, { recursive: true, force: true });
+  writeFileSync(path, '{"version":8}\n');
+  expect(await journal.list()).toEqual([]);
+  expect(await journal.actionJoin("after-read-failure")).toMatchObject({
+    requestId: expect.any(String),
+  });
 });
