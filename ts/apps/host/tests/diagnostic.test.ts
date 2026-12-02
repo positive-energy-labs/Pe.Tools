@@ -1,7 +1,9 @@
-import { Effect, References } from "effect";
+import { Effect, FileSystem, References } from "effect";
+import { readApsCredentials } from "../src/aps-auth.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import {
   diagnosticLineWriter,
+  diagnosticStdioCapture,
   redactDiagnosticLines,
   redactDiagnosticText,
   registerDiagnosticSecrets,
@@ -16,6 +18,62 @@ import {
 import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { captureLogs, effectTest } from "./effect-test.ts";
+
+effectTest("reading fake APS credentials enrolls the client secret in log redaction", () =>
+  Effect.gen(function* () {
+    yield* readApsCredentials("aps.auth.token", true);
+    expect(redactDiagnosticLines("APS error fake-aps-fixture-0000")).toBe("APS error [redacted]");
+  }).pipe(
+    Effect.provide(
+      FileSystem.layerNoop({
+        readFileString: () =>
+          Effect.succeed(
+            JSON.stringify({
+              ApsWebClientId1: "fixture-client",
+              ApsWebClientSecret1: "fake-aps-fixture-0000",
+            }),
+          ),
+      }),
+    ),
+  ),
+);
+
+test.each([false, true])(
+  "private key blocks are masked in fatal, captured and forwarded lines (split %s)",
+  (split) => {
+    const block = [
+      "-----BEGIN RSA PRIVATE KEY-----\n",
+      "fixture-private-body\n",
+      "-----END RSA PRIVATE KEY-----\n",
+    ];
+    const captured: string[] = [];
+    const tee = diagnosticStdioCapture((line) => captured.push(line));
+    const forwarded = (split ? block : [block.join("")]).map(tee.push).join("");
+    expect(captured.join("")).toBe("[redacted]\n");
+    expect(forwarded).toBe("[redacted]\n");
+    expect(redactDiagnosticLines(`Error: ${block.join("")}    at fixture`)).toBe(
+      "Error: [redacted]\n    at fixture",
+    );
+  },
+);
+
+test("an unterminated private key flushes masked at the line bound", () => {
+  const lines: string[] = [];
+  const tee = diagnosticLineWriter((line) => lines.push(line));
+  tee.push("-----BEGIN PRIVATE KEY-----\n" + "fixture-private-body\n".repeat(62));
+  expect(lines).toEqual([]);
+  tee.push("fixture-private-body\nfixture-private-tail\n");
+  expect(lines).toEqual(["[redacted]\n"]);
+  tee.flush();
+  expect(lines).toEqual(["[redacted]\n"]);
+});
+
+test("the diagnostic text cap includes the truncation marker", () => {
+  const input = "a ".repeat(6000);
+  const output = redactDiagnosticText(input);
+  expect(output.length).toBeLessThanOrEqual(8192);
+  expect(output.endsWith("[truncated]")).toBe(true);
+});
 
 effectTest("event, debug and raw log lines mask encoded credentials already in memory", () => {
   const logs = captureLogs();

@@ -1,3 +1,4 @@
+import { readCredential } from "@pe/host-contracts/credential-read";
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -196,9 +197,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const baseDir = join(machine.state, "t3");
   const sqliteRoot = resolve(baseDir, "lane-state");
   const identityRoot = join(baseDir, "provider-identities");
-  const exchangeSecret = randomBytes(32).toString("base64url");
+  const exchangeSecret = readCredential(() => randomBytes(32).toString("base64url"));
   // Keep retired credentials in the filter while their old engine processes may still report.
-  const diagnosticSecrets = new Set([exchangeSecret]);
+  const diagnosticSecrets = new Set<string>();
   const unregisterSecrets = registerDiagnosticSecrets(() => diagnosticSecrets);
   yield* Effect.addFinalizer(() => Effect.sync(unregisterSecrets));
   yield* fs.makeDirectory(identityRoot, { recursive: true });
@@ -268,7 +269,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const savedKey = (instanceId: string, name: string) => {
     // The pinned T3 saves sensitive environment values outside its Settings document.
     const slot = `provider-env-${Buffer.from(instanceId).toString("base64url")}-${Buffer.from(name).toString("base64url")}.bin`;
-    return fs.readFileString(join(baseDir, "userdata", "secrets", slot));
+    return fs
+      .readFileString(join(baseDir, "userdata", "secrets", slot))
+      .pipe(Effect.map((value) => readCredential(() => value)));
   };
   const keyFingerprint = Effect.fn("InferencePolicy.readKeyFingerprint")(
     function* (entry: LaneRoute, environment: unknown) {
@@ -286,7 +289,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       if (!(yield* fingerprint.isCurrent)) return;
       const key = yield* savedKey(instanceId, name);
       if (key.length < minimumInferenceKeyLength) return;
-      diagnosticSecrets.add(key);
       const digest = fingerprint.digest(key);
       if (pays === "firm-key") {
         const current = resolveKey(
@@ -426,7 +428,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         try: () => writeState(identity, JSON.stringify(lane)),
         catch: () => new InferencePolicyFailure({ operation: "write" }),
       });
-    if (key && key.length >= minimumInferenceKeyLength) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
     const config = gatewayModelConfig(
       {
@@ -550,8 +551,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     for (const [id, instance] of Object.entries(providerInstances)) {
       if (!managedInstance(id)) continue;
       for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? [])
-        if (row.value && row.value.length >= 12 && isCredentialName(row.name))
-          diagnosticSecrets.add(row.value);
+        readCredential(() => (isCredentialName(row.name) ? row.value : undefined));
     }
     const { override, firm } = yield* policy.gateway();
     const preferred = override === "direct" ? "" : override || firm;
@@ -612,10 +612,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             ? yield* savedKey(entry.instanceId, laneKeyName[kind]).pipe(
                 Effect.orElseSucceed(() => undefined),
               )
-            : row?.value;
+            : readCredential(() => row?.value);
           if (row?.valueRedacted && stored === undefined)
             return { ...entry, unavailable: "saved-key-unreadable" as const };
-          if (stored && stored.length >= 12) diagnosticSecrets.add(stored);
           return stored && stored.trim().length >= minimumInferenceKeyLength
             ? entry
             : laneRoute(kind, { gateway: "", credential: "personal-key" });
@@ -635,7 +634,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         const entry = laneRoute(kind, { gateway: "", credential: "firm-key" }, revision);
         if (value && revision) {
           firmKeys.set(entry.instanceId, value);
-          diagnosticSecrets.add(value);
         }
         return seed ? entry : { ...entry, unavailable: "saved-secret-unreadable" as const };
       }),
@@ -790,7 +788,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (lane.lane.pays !== "personal-key")
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const kind = lane.lane.engine;
-    const value = key?.trim();
+    const value = readCredential(() => key?.trim());
     if (value && value.length < minimumInferenceKeyLength)
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const revision = value ? randomPersonalRevision() : undefined;

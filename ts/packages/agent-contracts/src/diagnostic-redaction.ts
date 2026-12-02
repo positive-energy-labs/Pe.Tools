@@ -1,20 +1,17 @@
+import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
+export {
+  currentDiagnosticSecrets,
+  registerDiagnosticSecrets,
+} from "@pe/host-contracts/credential-read";
+
 export const redacted = "[redacted]";
 const fieldLimit = 8 * 1024;
 const cut = " [truncated]";
 
-const secretSources = new Set<() => Iterable<string>>();
-export function registerDiagnosticSecrets(source: () => Iterable<string>) {
-  secretSources.add(source);
-  return () => {
-    secretSources.delete(source);
-  };
-}
-export const currentDiagnosticSecrets = () =>
-  new Set(Array.from(secretSources).flatMap((source) => [...source()]));
-
 export function boundDiagnosticText(text: string, limit = fieldLimit): string {
   if (text.length <= limit) return text;
-  let end = limit;
+  if (limit <= cut.length) return cut.slice(0, limit);
+  let end = limit - cut.length;
   while (end > 0 && !/\s/.test(text[end]!)) end--;
   return text.slice(0, end).trimEnd() + cut;
 }
@@ -171,19 +168,45 @@ export function redactDiagnosticText(
 }
 
 export const redactDiagnosticLines = (text: string) => {
-  const known = currentDiagnosticSecrets();
-  return text
-    .split("\n")
-    .map((line) => redactDiagnosticText(line, known))
-    .join("\n");
+  let redacted = "";
+  const writer = diagnosticLineWriter((line) => {
+    redacted += line;
+  });
+  writer.push(text);
+  writer.flush("");
+  return redacted;
 };
 
 /** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
 export function diagnosticLineWriter(write: (line: string) => void) {
   let pending = "";
+  let privateKey: { end: string; masked: string; lines: number } | undefined;
   const finish = (ending: string) => {
     const line = pending;
     pending = "";
+    if (privateKey) {
+      if (line.includes(privateKey.end)) {
+        if (privateKey.masked) write(privateKey.masked + ending);
+        privateKey = undefined;
+      } else if (++privateKey.lines === 64) {
+        write(privateKey.masked + ending);
+        // Keep dropping the body after the bound until the matching END arrives.
+        privateKey.masked = "";
+      }
+      return;
+    }
+    const open = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----/.exec(line);
+    if (open) {
+      const end = `-----END ${open[1]}-----`;
+      if (!line.includes(end, open.index + open[0].length)) {
+        privateKey = {
+          end,
+          masked: redactDiagnosticText(line.slice(0, open.index)) + redacted,
+          lines: 1,
+        };
+        return;
+      }
+    }
     write(redactDiagnosticText(line) + ending);
   };
   return {
@@ -199,8 +222,34 @@ export function diagnosticLineWriter(write: (line: string) => void) {
         offset = newline + 1;
       }
     },
+    flush(ending = "\n") {
+      if (pending) finish(ending);
+      if (privateKey?.masked) write(privateKey.masked + ending);
+      privateKey = undefined;
+    },
+  };
+}
+
+/** The file and the terminal receive the same projected text. */
+export function diagnosticStdioCapture(append: (line: string) => void) {
+  let forwarded = "";
+  const writer = diagnosticLineWriter((line) => {
+    forwarded += line;
+    append(line);
+  });
+  const take = () => {
+    const output = forwarded;
+    forwarded = "";
+    return output;
+  };
+  return {
+    push(text: string) {
+      writer.push(text);
+      return take();
+    },
     flush() {
-      if (pending) finish("\n");
+      writer.flush();
+      return take();
     },
   };
 }

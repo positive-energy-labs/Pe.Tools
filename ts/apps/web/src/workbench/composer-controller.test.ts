@@ -75,6 +75,34 @@ describe("composer controller", () => {
   const carry = (f: ReturnType<typeof fixture>) =>
     f.dispatch({ kind: "carry", to: fresh, revision: f.view().editor.revision, model: pick });
 
+  it("refuses a retired-chat carry while the source send is pending", async () => {
+    let resolve!: (result: typeof accepted) => void;
+    const send = vi
+      .fn<Deps["agent"]["send"]>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      )
+      .mockResolvedValue(accepted);
+    const f = fixture({}, { send });
+    await f.patch("Only send this once");
+    const old = f.dispatch(submit);
+    const carried = await f.dispatch({
+      kind: "carry",
+      to: fresh,
+      revision: f.view().editor.revision,
+      chooseSetup: true,
+    });
+    await f.controller.dispatch({ key: fresh, intent: { kind: "chooseModel", choice: pick } });
+    await f.controller.dispatch({ key: fresh, intent: { ...submit, model: pick } });
+    resolve(accepted);
+    await old;
+    expect(carried).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("a carried retired-setup draft clears the target's earlier pick and requires a new pick", async () => {
     const f = fixture();
     await f.patch("Carried text");

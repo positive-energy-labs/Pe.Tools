@@ -11,7 +11,7 @@ import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
 import { setSendAuditSink } from "./engine/diagnostic.ts";
 import {
-  diagnosticLineWriter,
+  diagnosticStdioCapture,
   redactDiagnosticLines,
 } from "@pe/agent-contracts/diagnostic-redaction";
 
@@ -31,7 +31,6 @@ if (hostOwnership.lane === "installed") {
   setSendAuditSink((line) => appendLog(`${line}\n`));
   for (const stream of [process.stdout, process.stderr] as const) {
     const write = stream.write.bind(stream);
-    const tee = diagnosticLineWriter(appendLog);
     const append = (capture: () => void) => {
       try {
         capture();
@@ -40,12 +39,12 @@ if (hostOwnership.lane === "installed") {
         // The log is a courtesy; never let it take the host down.
       }
     };
-    process.once("exit", () => append(tee.flush));
+    const tee = diagnosticStdioCapture((line) => append(() => appendLog(line)));
+    process.once("exit", () => write(tee.flush()));
     stream.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
       const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
       // eslint-disable-next-line no-control-regex -- the logger colors its console lines
-      append(() => tee.push(text.replace(/\x1b\[[0-9;]*m/g, "")));
-      return write(chunk, ...rest);
+      return write(tee.push(text.replace(/\x1b\[[0-9;]*m/g, "")), ...rest);
     }) as typeof stream.write;
   }
 }

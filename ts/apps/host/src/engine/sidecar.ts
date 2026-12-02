@@ -236,6 +236,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
         new SidecarFailure({ operation: "authenticate", cause: "T3 session issue failed" }),
     }).pipe(
       Effect.flatMap(decodeBearer),
+      Effect.map((value) => readCredential(() => value)),
       Effect.mapError(
         () =>
           new SidecarFailure({
@@ -264,3 +265,4 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
       ),
     ),
 );
+import { readCredential } from "@pe/host-contracts/credential-read";

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
 import { homeKind, read, type StateRoot } from "./kinds.ts";
+import { readCredential } from "./credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -37,7 +38,7 @@ const keysKind = homeKind({
  * value leaves only to the reader that asked for it by role, never into Work, receipts, logs, Pea
  * context, telemetry or error text. A refusal names the file, never its bytes.
  */
-export function sharedKeys(
+function sharedKeys(
   machine: StateRoot,
 ): { keys: Record<string, string> } | { refused: KeyRefusal } {
   const root = firmHome().root;
@@ -58,14 +59,16 @@ export function resolveKey(
   role: KeyRole,
   machine: StateRoot,
 ): ResolvedKey {
-  const own = user?.trim();
+  const own = readCredential(() => user?.trim());
   const valid = (value: string) =>
     (role !== "openai.api-key" && role !== "anthropic.api-key") ||
     value.length >= minimumInferenceKeyLength;
   if (own) return valid(own) ? { value: own, from: "user" } : { refused: "key-too-short" };
   const shared = sharedKeys(machine);
   if ("refused" in shared) return shared;
-  const value = Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined;
+  const value = readCredential(() =>
+    Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined,
+  );
   if (!value) return { refused: "no-shared-key" };
   return valid(value) ? { value, from: "shared" } : { refused: "key-too-short" };
 }

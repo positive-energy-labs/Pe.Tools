@@ -95,9 +95,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   );
   // A new chat takes the unsent draft with it, so nothing typed is left behind. A way Pea offers
   // is that draft's own pick: where new chats start is set only in Settings.
-  const newChatHeld = controller.view(newDraft).pending
-    ? "Waiting for the new chat to start"
-    : undefined;
+  const newChatHeld = controller.carryHeld(key, newDraft);
   const [pickerRequest, requestPicker] = useState<{ session: SessionRef | undefined }>();
   const newChat = async (choice?: LaneChoice, chooseSetup?: boolean) => {
     const carried = await controller.dispatch({

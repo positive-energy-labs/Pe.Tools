@@ -1,3 +1,4 @@
+import { readCredential } from "@pe/host-contracts/credential-read";
 import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -363,9 +364,10 @@ function toPersistedTokenRecord(
   if (typeof response.access_token !== "string" || !response.access_token)
     throw new Error("APS token response did not include an access token.");
   return {
-    accessToken: response.access_token,
-    refreshToken:
+    accessToken: readCredential(() => response.access_token!),
+    refreshToken: readCredential(() =>
       typeof response.refresh_token === "string" ? response.refresh_token : fallbackRefreshToken,
+    ),
     expiresAtUtc: resolveExpiryUtc(response).toISOString(),
   };
 }
@@ -405,7 +407,7 @@ function readApsError(text: string): string {
   }
 }
 
-const readApsCredentials = Effect.fnUntraced(function* (
+export const readApsCredentials = Effect.fnUntraced(function* (
   operationKey: string,
   requireSecret: boolean,
 ) {
@@ -433,10 +435,11 @@ const readApsCredentials = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new LocalOpError(operationKey, `ApsWebClientId1 is not configured in '${settingsPath}'.`),
     );
-  const clientSecret =
-    typeof settings.ApsWebClientSecret1 === "string" && settings.ApsWebClientSecret1.trim()
-      ? settings.ApsWebClientSecret1.trim()
-      : null;
+  const clientSecret = readCredential(() =>
+    typeof settings.ApsWebClientSecret1 === "string"
+      ? settings.ApsWebClientSecret1.trim() || null
+      : null,
+  );
   if (requireSecret && !clientSecret)
     return yield* Effect.fail(
       new LocalOpError(
@@ -505,9 +508,9 @@ function parsePersistedTokenRecord(value: string): PersistedTokenRecord | null {
   try {
     const parsed = Schema.decodeUnknownSync(persistedTokenRecordSchema)(JSON.parse(value));
     return {
-      accessToken: parsed.accessToken,
+      accessToken: readCredential(() => parsed.accessToken),
       expiresAtUtc: parsed.expiresAtUtc,
-      refreshToken: parsed.refreshToken ?? "",
+      refreshToken: readCredential(() => parsed.refreshToken ?? ""),
     };
   } catch (error) {
     console.warn("ts/apps/host/src/aps-auth.ts: fallback after failure", error);

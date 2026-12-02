@@ -196,6 +196,13 @@ export function createComposer(deps: {
   const patch = (key: DraftKey, slot: Slot, value: Partial<Omit<Editor, "revision">>) =>
     write(key, slot, { ...slot.draft, normal: editor({ ...slot.draft.normal, ...value }) });
 
+  const carryHeld = (from: DraftKey, to: DraftKey) =>
+    slotOf(from).pending
+      ? "Waiting for this message to send"
+      : slotOf(to).pending
+        ? "Waiting for the new chat to start"
+        : undefined;
+
   // A retired controller can still receive an acknowledgement after the pane has remounted.
   const stillCurrent = (key: DraftKey, slot: Slot, captured: Editor) => {
     const durable = stored(key);
@@ -228,7 +235,7 @@ export function createComposer(deps: {
         return;
       case "carry": {
         const target = slotOf(intent.to);
-        if (target.pending || normal.revision !== intent.revision) return false;
+        if (carryHeld(key, intent.to) || normal.revision !== intent.revision) return false;
         const into = target.draft;
         const { model: previousModel, ...previousEditor } = into.normal;
         const carried = keyOf(key) !== keyOf(intent.to) && hasContent(normal);
@@ -379,6 +386,7 @@ export function createComposer(deps: {
   return {
     view,
     dispatch,
+    carryHeld,
     version: () => version,
     subscribe(listener: () => void) {
       listeners.add(listener);
