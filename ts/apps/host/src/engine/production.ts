@@ -1,4 +1,4 @@
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -244,7 +244,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       if (row?.name !== name || !row.valueRedacted || row.value) return;
       if (!(yield* fingerprint.isCurrent)) return;
       const key = yield* savedKey(instanceId, name);
-      if (key.length < minimumInferenceKeyLength) return;
+      if (reveal(key).length < minimumInferenceKeyLength) return;
       const digest = fingerprint.digest(key);
       if (pays === "firm-key") {
         const current = resolveKey(
@@ -343,7 +343,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     closeBrowser: browser && ((thread) => Effect.tryPromise(() => browser.closeThread(thread))),
     env: {
       PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
-      [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
+      [T3_CONTEXT_SECRET_VARIABLE]: reveal(exchangeSecret),
     },
     bindRuns: (feed) =>
       attachRunBinding(feed, exchangeSecret, (thread) =>
@@ -382,7 +382,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const configure = Effect.fn("InferencePolicy.configure")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
-    key?: string,
+    key?: Secret,
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identityKind.in(machine, instanceId);
@@ -431,7 +431,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ? [
               ...Object.entries(env).map(([name, value]) => ({ name, value })),
               ...(key !== undefined
-                ? [{ name: laneKeyName[lane.engine], value: key, sensitive: true }]
+                ? [{ name: laneKeyName[lane.engine], value: reveal(key), sensitive: true }]
                 : []),
             ]
           : (saved.environment ?? []),
@@ -554,7 +554,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }),
       );
     });
-    const firmKeys = new Map<string, string>();
+    const firmKeys = new Map<string, Secret>();
     const wanted = [
       ...gatewayLanes.filter(
         ({ route }) => route.gateway === preferred && route.credential === "subscription",
@@ -578,7 +578,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             : readCredential(() => row?.value);
           if (row?.valueRedacted && stored === undefined)
             return { ...entry, unavailable: "saved-key-unreadable" as const };
-          return stored && stored.trim().length >= minimumInferenceKeyLength
+          return stored && reveal(stored).trim().length >= minimumInferenceKeyLength
             ? entry
             : laneRoute(kind, { gateway: "", credential: "personal-key" });
         }),
@@ -747,15 +747,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       codexSetup.path,
     ),
   );
-  const setKey = Effect.fn("InferencePolicy.setKey")(function* (lane: LaneRoute, key?: string) {
+  const setKey = Effect.fn("InferencePolicy.setKey")(function* (lane: LaneRoute, value?: Secret) {
     if (lane.lane.pays !== "personal-key")
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     const kind = lane.lane.engine;
-    const value = readCredential(() => key?.trim());
-    if (value && value.length < minimumInferenceKeyLength)
+    if (value && reveal(value).length < minimumInferenceKeyLength)
       return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-    const revision = value ? randomPersonalRevision() : undefined;
-    const replacement = value
+    const revision = value && reveal(value) ? randomPersonalRevision() : undefined;
+    const replacement = revision
       ? laneRoute(kind, { gateway: "", credential: "personal-key" }, revision)
       : undefined;
     if (replacement && value) {

@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -59,7 +60,7 @@ test("a script needs authority over its target alone, whatever else is open besi
   const device: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
   const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
-    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
+    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(minted.token) });
     if ("refusal" in identity) throw Error(identity.refusal.detail);
     for (const caller of [identity.caller]) {
       const footprint = admitScript(caller, docA, "/actions", false);
@@ -161,7 +162,7 @@ test("a page native read keeps only its minted door through request admission", 
   bind();
   const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
-    const transport = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
+    const transport = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(minted.token) });
     if ("refusal" in transport) throw Error(transport.refusal.detail);
     const identity = admittedRequestIdentity(transport.caller, {});
     expect(identity.caller).toBe(transport.caller);

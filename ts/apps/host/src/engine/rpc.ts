@@ -1,3 +1,4 @@
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { NodeSocket } from "@effect/platform-node";
 import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
@@ -127,9 +128,9 @@ const rpcs = RpcGroup.make(
 );
 
 export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
-  sidecar: { origin: string; bearer: string },
+  sidecar: { origin: string; bearer: Secret },
   recordFrame?: FrameSink,
-  diagnostics = makeEngineDiagnostics(() => [sidecar.bearer]),
+  diagnostics = makeEngineDiagnostics(() => []),
 ) {
   const socket = yield* Socket.makeWebSocket(
     `${sidecar.origin.replace(/^http:/, "ws:")}/ws?orchestrationProtocol=2`,
@@ -139,7 +140,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   ).pipe(
     Effect.provideService(Socket.WebSocketConstructor, (url) => {
       const ws = new NodeSocket.NodeWS.WebSocket(url, {
-        headers: { authorization: `Bearer ${sidecar.bearer}` },
+        headers: { authorization: `Bearer ${reveal(sidecar.bearer)}` },
         maxPayload: 64 * 1024 * 1024,
       });
       // Effect removes its listeners before closing the socket. Closing a

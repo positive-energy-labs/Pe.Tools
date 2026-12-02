@@ -1,3 +1,8 @@
+import {
+  readCredential,
+  reveal as revealCredential,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { NodeServices } from "@effect/platform-node";
 import * as SharedKeys from "@pe/host-contracts/shared-keys";
@@ -256,7 +261,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
       },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
     );
     expect(
       yield* engine.handle.cancel({
@@ -400,7 +405,7 @@ effectTest("the host refuses a pending question once with zero or two transcript
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
     );
     const refusalFor = (requestId: string) =>
       expect.objectContaining({ type: "runtime-request.respond", requestId, decision: "cancel" });
@@ -449,7 +454,7 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
-      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+      { origin: "http://127.0.0.1", bearer: readCredential(() => "fixture"), pid: undefined },
     );
     const request = { kind: "agent-session", session: SessionRef.make("retired-chat") } as const;
     const publish = vi.fn();
@@ -1346,7 +1351,7 @@ effectTest(
           .spyOn(SharedKeys, "resolveKey")
           .mockImplementation((_key, role) =>
             role === "openai.api-key"
-              ? { value: firmCredential, from: "shared" }
+              ? { value: readCredential(() => firmCredential), from: "shared" }
               : { refused: "no-shared-key" },
           );
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
@@ -3358,7 +3363,7 @@ effectTest(
     TestClock.withLive(
       Effect.gen(function* () {
         const runs = yield* RunRegistry;
-        const secret = "fixture-exchange-credential";
+        const secret = readCredential(() => "fixture-exchange-credential");
         const fenced = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const closed: RunRef[] = [];
@@ -3436,8 +3441,8 @@ effectTest(
               const originalEvidence = yield* evidence(original);
               const rootEvidence = yield* evidence(root);
               const rootContext = yield* exchangeT3Context(secret, rootEvidence);
-              const admit = (context: string) =>
-                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+              const admit = (context: Secret) =>
+                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) });
               expect(admit(rootContext.context)).toHaveProperty("caller");
               const stop = yield* engine.handle
                 .cancel({ session: root.thread, target: yield* activeAttempt(engine, root) })

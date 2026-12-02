@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -22,7 +23,10 @@ import { requestIdentityLayer, type IdentityOptions } from "../src/request-ident
 import { withInvocationContext } from "@pe/runtime/context";
 import { createServer, request as httpRequest } from "node:http";
 import { once } from "node:events";
-import { callerOf, mintContext, retireContext } from "../src/control.ts";
+import { callerOf, mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 
 const base = "http://127.0.0.1:5180";
 const version = "2025-11-25";
@@ -34,7 +38,7 @@ const asPea = (headers: Record<string, string>) => {
     thread: `test-${headers["tailscale-user-login"] ?? "local"}`,
   });
   dispose.push(async () => {
-    retireContext(token);
+    retireContextFromHeader(token);
   });
   return { ...headers, "x-pe-context": token };
 };
@@ -333,8 +337,8 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
       caller: { kind: "pea", thread: "own-thread" },
     });
   } finally {
-    retireContext(token);
-    retireContext(terminal);
+    retireContextFromHeader(token);
+    retireContextFromHeader(terminal);
   }
 });
 
@@ -353,8 +357,8 @@ test("an MCP session cannot borrow another thread's context on the same local pr
       ).status,
     ).toBe(403);
   } finally {
-    retireContext(first);
-    retireContext(second);
+    retireContextFromHeader(first);
+    retireContextFromHeader(second);
   }
 });
 

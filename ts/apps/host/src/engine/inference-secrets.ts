@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { Effect, FileSystem, Option, Schema } from "effect";
@@ -70,9 +71,9 @@ function derive(
 
 export const inferenceDerivations = (seed: Buffer) => ({
   seedId: derive(seed, "seed"),
-  digest: (key: string) => derive(seed, "fingerprint", key),
-  firmSetup: (engine: string, root: string, key: string) =>
-    derive(seed, "firm-setup", engine, root, key),
+  digest: (key: Secret) => derive(seed, "fingerprint", reveal(key)),
+  firmSetup: (engine: string, root: string, key: Secret) =>
+    derive(seed, "firm-setup", engine, root, reveal(key)),
   gatewaySetup: (engine: string, payer: string, gateway: string) =>
     derive(seed, "gateway-setup", engine, payer, gateway),
   gatewayReference: (gateway: string) => derive(seed, "gateway-reference", gateway).slice(0, 16),
@@ -130,7 +131,7 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
     }
   }
 
-  const seed = Buffer.from(state.seed, "hex");
+  const seed = Buffer.from(reveal(readCredential(() => state.seed)), "hex");
   return {
     isCurrent: fs.readFileString(file.path).pipe(
       Effect.map((current) => current === bytes),

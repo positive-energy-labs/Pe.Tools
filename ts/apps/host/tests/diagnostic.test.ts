@@ -19,6 +19,30 @@ import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { captureLogs, effectTest } from "./effect-test.ts";
 
+test.each([false, true])(
+  "oversized key marker still masks the body on both streams and in the file (split %s)",
+  (split) => {
+    const chunks = [
+      "a ".repeat(4200) + "-----BEGIN PRIVATE KEY-----\n",
+      "fixture-late-pem-body\n",
+      "-----END PRIVATE KEY-----\n",
+      "done\n",
+    ];
+    const file: string[] = [];
+    const stdout = diagnosticStdioCapture((line) => file.push(line));
+    const stderr = diagnosticStdioCapture((line) => file.push(line));
+    const input = split
+      ? chunks.flatMap((chunk) => [chunk.slice(0, 8408), chunk.slice(8408)])
+      : [chunks.join("")];
+    for (const stream of [stdout, stderr]) {
+      const result = input.map(stream.push).join("");
+      expect(result).not.toContain("fixture-late-pem-body");
+      expect(result).toContain("[redacted]\ndone\n");
+    }
+    expect(file.join("")).not.toContain("fixture-late-pem-body");
+  },
+);
+
 effectTest("reading fake APS credentials enrolls the client secret in log redaction", () =>
   Effect.gen(function* () {
     yield* readApsCredentials("aps.auth.token", true);

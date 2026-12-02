@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -132,7 +133,7 @@ const bindingDependencies = {
       `http://127.0.0.1:${file.port}${hostProcessIdentity.shutdownPath}`,
       {
         method: "POST",
-        headers: { "x-pe-service-token": file.token },
+        headers: { "x-pe-service-token": reveal(readCredential(() => file.token)) },
         signal: AbortSignal.timeout(5_000),
       },
     );

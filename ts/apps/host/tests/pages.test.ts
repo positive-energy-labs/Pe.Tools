@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -30,10 +31,12 @@ import {
   bindControl,
   callerOf,
   currentCaller,
-  mintPageLoad,
+  mintPageLoad as registeredMintPageLoad,
   OPAQUE_ORIGIN,
   PAGE_LOAD_HEADER,
 } from "../src/control.ts";
+const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
+  reveal(registeredMintPageLoad(...args));
 import { Refused } from "@pe/host-internal/refused";
 import { asCaller, human, pea, serviceHeaders } from "./callers.ts";
 import * as packages from "../src/packages.ts";

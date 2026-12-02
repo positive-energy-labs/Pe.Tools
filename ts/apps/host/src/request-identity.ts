@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
@@ -327,7 +328,7 @@ export async function readRequestIdentity(
                 ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
                 : {}),
               ...(credential?.audience === "mcp"
-                ? { authorization: `Bearer ${credential.token}` }
+                ? { authorization: `Bearer ${reveal(credential.token)}` }
                 : {}),
             },
           };
@@ -355,7 +356,7 @@ export async function readRequestIdentity(
       const cookies = [
         selected.cookie,
         browser && device && credential?.audience === "browser"
-          ? `${DEVICE_COOKIE}=${credential.token}`
+          ? `${DEVICE_COOKIE}=${reveal(credential.token)}`
           : undefined,
       ].filter((value): value is string => value !== undefined);
       result = {
@@ -480,7 +481,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
               { status: 400 },
             );
           const exchange = yield* exchangeT3Context(
-            request.headers[T3_CONTEXT_SECRET_HEADER] ?? "",
+            readCredential(() => request.headers[T3_CONTEXT_SECRET_HEADER] ?? ""),
             body.success,
           ).pipe(Effect.result);
           if (exchange._tag === "Failure") {
@@ -498,14 +499,17 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           const evidence = body.success;
           if (options.telemetry && "toolName" in evidence && evidence.toolName) {
             const bound = callerOf(identity.principal, {
-              [HOST_CONTEXT_HEADER]: exchange.success.context,
+              [HOST_CONTEXT_HEADER]: reveal(exchange.success.context),
             });
             if ("caller" in bound)
               recordBoundMcpCall(options.telemetry, bound.caller, evidence.toolName);
           }
-          return HttpServerResponse.jsonUnsafe(exchange.success, {
-            headers: { "cache-control": "no-store" },
-          });
+          return HttpServerResponse.jsonUnsafe(
+            { context: reveal(exchange.success.context) },
+            {
+              headers: { "cache-control": "no-store" },
+            },
+          );
         }
         const admission = yield* Effect.try({
           try: () => admittedRequestIdentity(identity.caller, readSessionScope(request.headers)),

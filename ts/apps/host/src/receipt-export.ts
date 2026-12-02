@@ -1,3 +1,4 @@
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { Context, Effect, Layer } from "effect";
@@ -775,7 +776,7 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
           const journal = yield* ActionJournalService;
           const config = stamps.host ? analyticsConfig(hostOwnership.lane) : null;
           const client = config
-            ? new PostHog(config.apiKey, {
+            ? new PostHog(reveal(config.apiKey), {
                 host: config.host,
                 disableGeoip: true,
                 flushAt: 1,

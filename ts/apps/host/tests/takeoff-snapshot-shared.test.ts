@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -11,7 +12,10 @@ import { Deferred, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 import { CANCEL_OPERATION_KEY } from "../src/bridge.ts";
-import { mintContext, retireContext } from "../src/control.ts";
+import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { hostOwnership } from "../src/host-ownership.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { SdkDriver } from "../src/sdk-session.ts";
@@ -202,7 +206,7 @@ async function harness() {
     );
   const close = async () => {
     for (const controller of controllers) controller.abort();
-    retireContext(token);
+    retireContextFromHeader(token);
     await server.close();
     await rm(root, { recursive: true, force: true });
   };

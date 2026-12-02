@@ -1,3 +1,4 @@
+import { readCredential } from "@pe/host-contracts/credential-read";
 import { laneNeedAct } from "@pe/agent-contracts/pea-session";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import { gatewayHostForAudit, type GatewayHost } from "@pe/agent-contracts/gateway";
@@ -49,7 +50,15 @@ effectTest("firm setup IDs defeat the old path and key guess without the seed", 
     const oldRevision = rawHash([root, key]);
     const guess = `pea-${rawHash(["codex", "firm-key", "", oldRevision]).slice(0, 60)}`;
     const id = (seed: typeof first, value: string) =>
-      laneRoute("codex", firmRoute, seed.firmSetup("codex", root, value)).instanceId;
+      laneRoute(
+        "codex",
+        firmRoute,
+        seed.firmSetup(
+          "codex",
+          root,
+          readCredential(() => value),
+        ),
+      ).instanceId;
     expect(id(first, key)).not.toBe(guess);
     expect(isKeyedSetup(id(first, key))).toBe(true);
     expect(id(first, key).slice(5)).not.toBe(guess.slice(4, 63));

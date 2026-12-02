@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -46,9 +47,12 @@ import {
   admitCrossing,
   bindControl,
   callerOf,
-  mintContext,
+  mintContext as registeredMintContext,
   retireContext,
 } from "../../src/control.ts";
+const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { Refused } from "@pe/host-internal/refused";
 import { memoryLanding } from "@pe/runtime";
 import { servePeRoute } from "@pe/mcps/product-catalog";
@@ -469,7 +473,7 @@ test.each(["http", "stdio"])(
     } finally {
       for (const client of clients) await client.close();
       await door.close();
-      retireContext(peaToken);
+      retireContextFromHeader(peaToken);
       bindControl({ acquired: () => null, acquiredSession: () => null });
       backend.closeAllConnections();
       await new Promise<void>((resolve) => backend.close(() => resolve()));

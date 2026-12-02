@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -89,7 +90,7 @@ test("a firm PostHog key exports receipts yet never lands in a receipt file or a
   );
   const dir = mkdtempSync(join(tmpdir(), "pe-receipts-"));
   let sent = 0;
-  const client = new PostHog(config!.apiKey, {
+  const client = new PostHog(reveal(config!.apiKey), {
     disableCompression: true,
     disableGeoip: true,
     flushInterval: 0,

@@ -1,4 +1,6 @@
-﻿import {
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { isCredentialName } from "@pe/agent-contracts/diagnostic-redaction";
+import {
   agentSettingsSpecSchema,
   type AgentSettingsAct,
   type AgentSettingsField,
@@ -440,7 +442,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       if (act.name.toUpperCase() !== laneKeyName[lane.engine])
         return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
       yield* port.inference
-        .setKey(entry, act.kind === "set-environment" ? act.value : undefined)
+        .setKey(
+          entry,
+          readCredential(() =>
+            act.kind === "set-environment" ? act.value.trim() || undefined : undefined,
+          ),
+        )
         .pipe(
           Effect.mapError((cause) =>
             cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
@@ -480,7 +487,17 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         ...current,
         environment:
           act.kind === "set-environment"
-            ? [...environment, { name, value: act.value, sensitive: act.secret }]
+            ? [
+                ...environment,
+                {
+                  name,
+                  value:
+                    act.secret || isCredentialName(name)
+                      ? reveal(readCredential(() => act.value))
+                      : act.value,
+                  sensitive: act.secret,
+                },
+              ]
             : environment,
       });
     }

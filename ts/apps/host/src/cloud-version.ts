@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHash } from "node:crypto";
 import { mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -63,7 +64,7 @@ export async function downloadCloudVersion(
   const request = dependencies.fetch ?? fetch;
   const json = async (path: string) => {
     const response = await request(`${API}${path}`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${reveal(readCredential(() => token))}` },
       redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });

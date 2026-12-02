@@ -1,3 +1,5 @@
+import { readCredential } from "@pe/host-contracts/credential-read";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { Context, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
@@ -19,7 +21,9 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { serveRoutes } from "./real-server.ts";
-import { mintContext, retireContext } from "../src/control.ts";
+import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
@@ -487,7 +491,7 @@ export async function fixtureNative(
     close: async () => {
       // A corrupt journal can reject startup; still retire contexts and close the owning scope.
       const stopped = await Promise.allSettled(handlers.map(async (web) => (await web).close()));
-      for (const token of tokens.values()) retireContext(token);
+      for (const token of tokens.values()) retireContext(readCredential(() => token));
       await settle(Scope.close(scope, Exit.void));
       const failed = stopped.find((result) => result.status === "rejected");
       if (failed?.status === "rejected") throw failed.reason;

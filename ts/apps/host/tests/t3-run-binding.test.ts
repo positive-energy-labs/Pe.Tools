@@ -1,3 +1,8 @@
+import {
+  readCredential,
+  reveal as revealCredential,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { notices } from "@pe/host-contracts/kinds";
 import { createServer } from "node:http";
@@ -35,7 +40,7 @@ const root = { thread: "T", turn: "R" };
 const later = { thread: "T", turn: "next" };
 const child = { thread: "child", turn: "child-run" };
 const grandchild = { thread: "grandchild", turn: "grandchild-run" };
-const secret = "fixture-exchange-credential";
+const secret = readCredential(() => "fixture-exchange-credential");
 const running = (ref: typeof root): Extract<RunBindingEvent, { kind: "run" }> => ({
   kind: "run",
   ref,
@@ -102,10 +107,13 @@ effectTest("Claude startup proves connection for its own thread or records one n
     source.publish({ kind: "claude-session", thread: "missing" });
     expect(
       (yield* Effect.result(
-        exchangeT3Context("bad-secret", {
-          kind: "claude-startup",
-          thread: "missing",
-        }),
+        exchangeT3Context(
+          readCredential(() => "bad-secret"),
+          {
+            kind: "claude-startup",
+            thread: "missing",
+          },
+        ),
       ))._tag,
     ).toBe("Failure");
     yield* TestClock.adjust("14 seconds");
@@ -202,7 +210,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
           method: "POST",
           headers: {
             "content-type": "application/json",
-            [T3_CONTEXT_SECRET_HEADER]: credential,
+            [T3_CONTEXT_SECRET_HEADER]: revealCredential(credential),
             ...headers,
           },
           body: JSON.stringify({ ...codex(ref), toolName: "pe_find" }),
@@ -225,7 +233,14 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         refusal: { code: "run.closed" },
       });
       expect((await probe(parent.context)).headers.get("x-pe-refusal")).toBe("run.closed");
-      expect((await exchange(later, "bad")).status).toBe(403);
+      expect(
+        (
+          await exchange(
+            later,
+            readCredential(() => "bad"),
+          )
+        ).status,
+      ).toBe(403);
       expect((await exchange(later, secret, { origin: base })).status).toBe(403);
       expect((await exchange(later)).status).toBe(200);
       await telemetry.close();
@@ -287,7 +302,9 @@ effectTest("a native Codex child retains its spawning run's Stop fence across pa
     const binding = yield* attachRunBinding(source.feed, secret);
     const exchange = () => exchangeT3Context(secret, native);
     const { context } = yield* exchange();
-    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context })).toMatchObject({
+    expect(
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) }),
+    ).toMatchObject({
       caller: { run: root, root },
     });
     binding.closePeRunAuthority(root);
@@ -314,7 +331,9 @@ effectTest("shell calls bind the second run and refuse overlapping or settled ru
     const binding = yield* attachRunBinding(source.feed, secret);
     const shell = () => exchangeT3Context(secret, { kind: "shell", thread: root.thread });
     const { context } = yield* shell();
-    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context })).toMatchObject({
+    expect(
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) }),
+    ).toMatchObject({
       caller: { run: root },
     });
     binding.closePeRunAuthority(root);
@@ -329,7 +348,9 @@ effectTest("shell calls bind the second run and refuse overlapping or settled ru
     });
     source.publish({ kind: "run", ref: root, phase: "interrupted" });
     const second = yield* shell();
-    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: second.context })).toMatchObject({
+    expect(
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(second.context) }),
+    ).toMatchObject({
       caller: { run: later },
     });
     source.publish({ kind: "run", ref: later, phase: "completed" });
@@ -357,7 +378,10 @@ effectTest("the feed closes exact runs, preserves ancestry, and tombstones delet
     const context = (ref: typeof root) =>
       Effect.gen(function* () {
         const result = yield* exchange(ref);
-        const admitted = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: result.context });
+        const admitted = callerOf(
+          { kind: "local" },
+          { [HOST_CONTEXT_HEADER]: revealCredential(result.context) },
+        );
         if (!("caller" in admitted)) return yield* Effect.die(admitted.refusal);
         return originOf(admitted.caller);
       });
@@ -394,7 +418,8 @@ effectTest("an explicit ancestor Stop fences existing calls and children admitte
     );
     const binding = yield* attachRunBinding(source.feed, secret);
     const { context } = yield* exchangeT3Context(secret, codex(child));
-    const caller = () => callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+    const caller = () =>
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) });
     expect(caller()).toHaveProperty("caller");
     binding.closePeRunAuthority(root);
     source.publish(lineage(grandchild.thread, child));
@@ -414,7 +439,10 @@ for (const phase of ["interrupted", "cancelled"] as const) {
       const source = fakeFeed(lineage(root.thread, null), running(root));
       yield* attachRunBinding(source.feed, secret);
       const result = yield* exchangeT3Context(secret, codex(root));
-      const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: result.context });
+      const identity = callerOf(
+        { kind: "local" },
+        { [HOST_CONTEXT_HEADER]: revealCredential(result.context) },
+      );
       if (!("caller" in identity)) return yield* Effect.die(identity.refusal);
       const startup = yield* exchangeT3Context(secret, {
         kind: "claude-startup",
@@ -491,7 +519,9 @@ effectTest(
         ref: later,
       });
       const next = yield* exchange("new-tool");
-      expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: next.context })).toMatchObject({
+      expect(
+        callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(next.context) }),
+      ).toMatchObject({
         caller: { run: later, root: later },
       });
       const missing = yield* Effect.forkChild(Effect.result(exchange("missing-tool")));

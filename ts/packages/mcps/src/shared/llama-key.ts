@@ -1,3 +1,4 @@
+import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
 /**
  * The node-only half of a hosted parse: the key lookup and the send notice. `llama-parse.ts` holds
  * no node-only import, so nothing that reaches it reaches the key resolver or the notice store
@@ -34,9 +35,9 @@ export const runtimeMachine = () => stateTree(runtimeRoot());
  * rule 9), else a refusal that says where it looked and never quotes a key. The machine state root
  * is read only when no own key is set.
  */
-export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): string {
-  const own = env[LLAMA_CLOUD_KEY_VAR];
-  if (own?.trim()) return own.trim();
+export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): Secret {
+  const own = readCredential(() => env[LLAMA_CLOUD_KEY_VAR]?.trim());
+  if (own) return own;
   const key = resolveKey(null, "llamaparse.api-key", runtimeMachine());
   if ("refused" in key)
     throw new Error(

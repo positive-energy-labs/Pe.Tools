@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,10 +19,13 @@ import {
   admitScript,
   bindControl,
   callerOf,
-  mintContext,
+  mintContext as registeredMintContext,
   readsOnly,
   retireContext,
 } from "../src/control.ts";
+const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { guardSave } from "../src/guards.ts";
 import { scratchPageDescriptors } from "../src/page-libraries.ts";
 import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
@@ -224,7 +228,7 @@ test("a Pea token enters the Page door and the path supplies the forwarded princ
     );
     expect(await response.json()).toMatchObject({ caller: page, basis: null });
   } finally {
-    retireContext(token);
+    retireContextFromHeader(token);
   }
 });
 

@@ -4,13 +4,13 @@ import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction"
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { readCredential, type Secret } from "@pe/host-contracts/credential-read";
 import { read as readFile, stateKind, writeState } from "@pe/host-contracts/kinds";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { runtimeRoot } from "./runtime-owner.ts";
 
 export interface AnalyticsConfig {
-  apiKey: string;
+  apiKey: Secret;
   host: string;
 }
 export const ANALYTICS_PAYLOAD_BUDGET = 256 * 1024;
@@ -27,7 +27,7 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
       ? undefined
       : (
           readJson(join(runtimeRoot(), "product.payloads.json")) as
-            | { telemetry?: { posthog?: AnalyticsConfig } }
+            | { telemetry?: { posthog?: { apiKey: string; host: string } } }
             | undefined
         )?.telemetry?.posthog;
   const installedKey = readCredential(() =>

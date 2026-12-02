@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
 import { homeKind, read, type StateRoot } from "./kinds.ts";
-import { readCredential } from "./credential-read.ts";
+import { readCredential, reveal, type Secret } from "./credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -21,7 +21,7 @@ export const harnessKeyRole = {
 // Eight characters excludes placeholders and is a lower bound, not a provider format check.
 export const minimumInferenceKeyLength = 8;
 export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
-export type ResolvedKey = { value: string; from: "user" | "shared" } | { refused: KeyRefusal };
+export type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
 
 const keysFile = z.record(z.string(), z.string().trim().min(1));
 const keysKind = homeKind({
@@ -60,9 +60,9 @@ export function resolveKey(
   machine: StateRoot,
 ): ResolvedKey {
   const own = readCredential(() => user?.trim());
-  const valid = (value: string) =>
+  const valid = (value: Secret) =>
     (role !== "openai.api-key" && role !== "anthropic.api-key") ||
-    value.length >= minimumInferenceKeyLength;
+    reveal(value).length >= minimumInferenceKeyLength;
   if (own) return valid(own) ? { value: own, from: "user" } : { refused: "key-too-short" };
   const shared = sharedKeys(machine);
   if ("refused" in shared) return shared;

@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -187,7 +188,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   if (!kept) {
     if (hosted) {
       const result = await parseWithLlamaCloud({
-        apiKey: requireLlamaCloudKey(),
+        apiKey: reveal(requireLlamaCloudKey()),
         sent: noteLlamaSend(runtimeMachine()),
         file: new File([new Uint8Array(bytes)], path.basename(file)),
         targetPages: input.pages,

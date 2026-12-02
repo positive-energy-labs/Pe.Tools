@@ -199,10 +199,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   options: EngineOptions,
   sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
 ) {
-  const diagnostics = makeEngineDiagnostics(() => [
-    sidecar.bearer,
-    ...(options.diagnosticSecrets?.() ?? []),
-  ]);
+  const diagnostics = makeEngineDiagnostics(() => [...(options.diagnosticSecrets?.() ?? [])]);
   const rpc = yield* connectT3(sidecar, options.recordFrame, diagnostics);
   const engineScope = yield* Effect.scope;
   const observers = yield* FiberSet.make();
@@ -1652,30 +1649,34 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         Effect.Error<ReturnType<typeof view>>
       > = () => Effect.succeed(undefined),
       mapFailure: (error: E) => unknown = (error) => error,
-    ) =>
-      Effect.gen(function* () {
-        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false });
-        const clear = receipts.write(entries, messageId);
-        const changed = yield* checkTarget().pipe(Effect.tapError(() => clear));
-        if (changed) {
-          yield* clear;
-          return changed;
-        }
+    ) => {
+      let pendingPersisted = false;
+      let dispatched = false;
+      let stopWatching: Effect.Effect<void> = Effect.void;
+      const clear = receipts.write(entries, messageId);
+      return Effect.gen(function* () {
+        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              pendingPersisted = true;
+            }),
+          ),
+          Effect.uninterruptible,
+        );
+        const changed = yield* checkTarget();
+        if (changed) return changed;
         // Follow the message ID before issuing the command. The stream can
         // reveal an accepted run while its command reply is still in flight.
-        const watcher = yield* watchSend(
-          session,
-          messageId,
-          { entry, life, model, order },
-          !current,
+        yield* watchSend(session, messageId, { entry, life, model, order }, !current).pipe(
+          Effect.tap((watcher) =>
+            Effect.sync(() => {
+              stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
+            }),
+          ),
+          Effect.uninterruptible,
         );
-        const stopWatching = watcher ? Fiber.interrupt(watcher) : Effect.void;
-        const abandon = stopWatching.pipe(Effect.andThen(clear));
-        const final = yield* stillReady.pipe(Effect.tapError(() => abandon));
-        if (final.problem) {
-          yield* abandon;
-          return decline("refused", final.problem, final.cause);
-        }
+        const final = yield* stillReady;
+        if (final.problem) return decline("refused", final.problem, final.cause);
         // Grant first so a failed grant never creates an attempt. Leave the raw dispatch
         // failure inside both wrappers for audit classification and authority revocation.
         const result = yield* sendWithBrowserAuthority(
@@ -1690,13 +1691,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             savedSetup,
             session,
             messageId,
-            operation,
+            () => {
+              dispatched = true;
+              return operation();
+            },
           ),
         ).pipe(Effect.result);
         if (Result.isFailure(result))
           return yield* deliveryFailure(mapFailure(result.failure), stopWatching);
         return yield* accepted(runId(result.success));
-      });
+      }).pipe(
+        Effect.onExit(() =>
+          dispatched || !pendingPersisted
+            ? Effect.void
+            : stopWatching.pipe(Effect.andThen(clear), Effect.orDie),
+        ),
+      );
+    };
     if (!current) {
       const selection = modelSelection(entry, choice);
       const project = yield* ensureProject();

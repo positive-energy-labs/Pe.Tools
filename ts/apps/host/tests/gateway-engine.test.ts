@@ -1,3 +1,10 @@
+import {
+  readCredential,
+  reveal as revealCredential,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
+import { LocalBrowserSend } from "../src/run-registry.ts";
+import type { EngineOptions } from "../src/engine/engine.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +102,7 @@ const engineFixture = (
   },
   createProject?: Mock,
   fence?: Mock,
+  browserSend?: EngineOptions["browserSend"],
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -237,6 +245,7 @@ const engineFixture = (
         baseDir: mkdtempSync(join(tmpdir(), "pe-gateway-engine-")),
         workspaceRoot,
         lanes,
+        browserSend,
         ...(fence ? { bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }) } : {}),
         ...(defaultChoice
           ? { defaultChoice }
@@ -244,7 +253,11 @@ const engineFixture = (
             ? { defaultChoice: choice(saved, Boolean(gatewayCatalog)) }
             : {}),
       },
-      { origin: "http://127.0.0.1", bearer: "fixture-sidecar-access", pid: undefined },
+      {
+        origin: "http://127.0.0.1",
+        bearer: readCredential(() => "fixture-sidecar-access"),
+        pid: undefined,
+      },
     );
     return { engine, dispatch, get, launch, projection, thread };
   });
@@ -417,6 +430,55 @@ const firstCatalog = (engine: SessionEngine) =>
       return yield* Deferred.await(catalog);
     }),
   );
+
+effectTest("a failed browser grant leaves the same draft revision retryable", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    let fail = true;
+    const grant = vi.fn(() => {
+      if (fail) throw new Error("fixture browser grant failed");
+    });
+    const { engine, dispatch } = yield* engineFixture(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        allowBrowserMessage: grant,
+        revokeBrowserMessage: vi.fn(),
+      },
+    );
+    yield* firstCatalog(engine);
+    dispatch.mockReturnValue(Effect.succeed({ sequence: 1 }));
+    const send = () =>
+      engine.handle
+        .send({
+          session,
+          draftRevision: "retry-browser-grant",
+          text: "fixture",
+          delivery: { kind: "send" },
+          attachments: [],
+          context: {},
+        })
+        .pipe(Effect.provideService(LocalBrowserSend, {}));
+    yield* Effect.exit(send());
+    expect(dispatch).not.toHaveBeenCalled();
+    fail = false;
+    expect(yield* send()).toMatchObject({ ok: true });
+    expect(grant).toHaveBeenCalledTimes(2);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(
+      logs.lines
+        .flatMap(({ message }) => (Array.isArray(message) ? message : [message]))
+        .filter((line) => typeof line === "string" && line.includes('"phase":"attempt"')),
+    ).toHaveLength(1);
+  }).pipe(Effect.provide(logs.layer));
+});
 
 for (const settle of ["timeout", "scope closed", "refused"] as const) {
   effectTest(`send audit records before dispatch and reports the reply evidence: ${settle}`, () => {

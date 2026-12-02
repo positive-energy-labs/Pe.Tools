@@ -1,3 +1,4 @@
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { mkdir } from "node:fs/promises";
 import { openBrowser, type BrowserPage, type OpenBrowserOptions } from "@pe/browser";
 import { z } from "zod";
@@ -40,7 +41,7 @@ async function authenticate(page: BrowserPage, proxy: BrowserProxy) {
         .send("Fetch.continueWithAuth", {
           requestId,
           authChallengeResponse: trusted
-            ? { response: "ProvideCredentials", username: "pea", password: proxy.password }
+            ? { response: "ProvideCredentials", username: "pea", password: reveal(proxy.password) }
             : { response: "CancelAuth" },
         })
         .catch(() => {});

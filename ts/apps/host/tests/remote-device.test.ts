@@ -1,7 +1,13 @@
 import { serviceHeaders } from "./callers.ts";
 import { expect, test } from "vite-plus/test";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { createDevices, devicesKind, DEVICE_COOKIE } from "../src/remote-device.ts";
+import {
+  createDevices,
+  deviceCredential,
+  devicesKind,
+  DEVICE_COOKIE,
+} from "../src/remote-device.ts";
+import { redactDiagnosticText } from "@pe/agent-contracts/diagnostic-redaction";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +30,12 @@ const options: IdentityOptions = {
   },
 };
 const remote = { host: "box.tailabc.ts.net", "tailscale-user-login": "person@example.com" };
+
+test("device credential reads protect unlabeled diagnostics", () => {
+  const fake = "fixture-short-device-value";
+  expect(deviceCredential({ authorization: `Bearer ${fake}` })?.audience).toBe("mcp");
+  expect(redactDiagnosticText(`Device error ${fake}`)).toBe("Device error [redacted]");
+});
 
 test("five wrong attempts exhaust a code across transports, including the correct sixth attempt", () => {
   const devices = createDevices();

@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -50,11 +51,11 @@ type MintSpec =
   | { kind: "pea"; thread: string; run?: RunRef; root?: RunRef }
   | { kind: "external-mcp"; label: string; device?: string }
   | { kind: "human"; via: "cli" };
-const contexts = new Map<string, Caller>();
-const t3Runs = new Map<string, RunRegistry["Service"]>();
+const contexts = new Map<Secret, Caller>();
+const t3Runs = new Map<Secret, RunRegistry["Service"]>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
 const browserContexts = new Map<
-  string,
+  Secret,
   { caller: Extract<Caller, { kind: "human" }>; transport: string }
 >();
 const transportKey = (principal: RequestPrincipal) => JSON.stringify(principal);
@@ -69,12 +70,14 @@ export function mintBrowserContext(
   principal: RequestPrincipal,
   headers: Readonly<Record<string, string | undefined>> = {},
 ): string {
-  const existing = browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1);
+  const existing = readCredential(() =>
+    browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1),
+  );
   // Navigation in another tab must not change the owner of already-open Readings.
   const token =
     existing && browserContexts.get(existing)?.transport === transportKey(principal)
       ? existing
-      : randomBytes(24).toString("base64url");
+      : readCredential(() => randomBytes(24).toString("base64url"));
   browserContexts.set(token, {
     transport: transportKey(principal),
     caller:
@@ -86,12 +89,12 @@ export function mintBrowserContext(
             login: principal.login,
           },
   });
-  return `${BROWSER_CONTEXT_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/${principal.kind === "local" ? "" : "; Secure"}`;
+  return `${BROWSER_CONTEXT_COOKIE}=${reveal(token)}; HttpOnly; SameSite=Strict; Path=/${principal.kind === "local" ? "" : "; Secure"}`;
 }
 
 /** A secret bearer token for one caller. The receipt names `context` (an id), never the token. */
-export function mintContext(spec: MintSpec): string {
-  const token = randomBytes(24).toString("base64url");
+export function mintContext(spec: MintSpec): Secret {
+  const token = readCredential(() => randomBytes(24).toString("base64url"));
   const bound = structuredClone(spec);
   if (bound.kind === "pea") {
     if (bound.run) Object.freeze(bound.run);
@@ -103,7 +106,7 @@ export function mintContext(spec: MintSpec): string {
   );
   return token;
 }
-export const retireContext = (token: string) => {
+export const retireContext = (token: Secret) => {
   contexts.delete(token);
   t3Runs.delete(token);
 };
@@ -124,9 +127,9 @@ export class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3
 }) {}
 
 type T3ContextExchange = (
-  secret: string,
+  secret: Secret,
   evidence: T3ContextRequest,
-) => Effect.Effect<{ context: string }, T3ContextRefused>;
+) => Effect.Effect<{ context: Secret }, T3ContextRefused>;
 let t3Exchange: T3ContextExchange | undefined;
 export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
   t3Exchange = exchange;
@@ -134,7 +137,7 @@ export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
     if (t3Exchange === exchange) t3Exchange = undefined;
   };
 };
-export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
+export const exchangeT3Context = (secret: Secret, evidence: T3ContextRequest) =>
   Effect.suspend(
     () =>
       t3Exchange?.(secret, evidence) ??
@@ -164,12 +167,13 @@ export function writeTerminalContext(serviceName: string) {
   const token = mintContext({ kind: "human", via: "cli" });
   const path = hostContextTokenPath(hostOwnership.rootPath, serviceName);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, token, { mode: 0o600 });
+  writeFileSync(path, reveal(token), { mode: 0o600 });
   return {
     retire() {
       retireContext(token);
       // A competing host may have written the path since (acceptance R4d): remove only our own.
-      if (existsSync(path) && readFileSync(path, "utf8") === token) rmSync(path);
+      if (existsSync(path) && readCredential(() => readFileSync(path, "utf8")) === token)
+        rmSync(path);
     },
   };
 }
@@ -199,7 +203,7 @@ export const PAGE_LOAD_HEADER = "x-pe-page-load";
 export const PAGE_LOAD_QUERY = "pe-page-load";
 // ponytail: one day per load, in memory; a host restart ends every load, so an open Page must reload.
 const PAGE_LOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
-const pageLoads = new Map<string, PageLoad>();
+const pageLoads = new Map<Secret, PageLoad>();
 /** Mint the load of one served Page document; its token goes into that document only. */
 export function mintPageLoad(
   page: string,
@@ -211,13 +215,13 @@ export function mintPageLoad(
     if (now - load.issuedAt <= load.lifetimeMs) continue;
     pageLoads.delete(token);
   }
-  const token = randomBytes(24).toString("base64url");
+  const token = readCredential(() => randomBytes(24).toString("base64url"));
   pageLoads.set(token, { page, target, view, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
   return token;
 }
 
 /** The live load a token names, or null. */
-export function pageLoadOf(token: string | undefined, now = Date.now()): PageLoad | null {
+export function pageLoadOf(token: Secret | undefined, now = Date.now()): PageLoad | null {
   const load = token ? pageLoads.get(token) : undefined;
   return load && now - load.issuedAt <= load.lifetimeMs ? load : null;
 }
@@ -242,7 +246,7 @@ export function callerOf(
   principal: RequestPrincipal,
   headers: Readonly<Record<string, string | undefined>>,
 ): { caller: Caller } | { refusal: { code: RefusalCode; detail: string } } {
-  const token = headers[HOST_CONTEXT_HEADER];
+  const token = readCredential(() => headers[HOST_CONTEXT_HEADER]);
   const browser = headers.origin !== undefined || headers["sec-fetch-site"] !== undefined;
   if (token !== undefined) {
     if (browser || (t3Runs.has(token) && principal.kind !== "local"))
@@ -269,7 +273,7 @@ export function callerOf(
   }
   const anonymous = { caller: { kind: "anonymous" } } as const;
   if (headers.origin === OPAQUE_ORIGIN) {
-    const load = pageLoadOf(headers[PAGE_LOAD_HEADER]);
+    const load = pageLoadOf(readCredential(() => headers[PAGE_LOAD_HEADER]));
     return load
       ? {
           caller: {
@@ -286,7 +290,9 @@ export function callerOf(
   }
   if (!browser || headers[HOST_RUNTIME_SERVICE_HEADER] === undefined || !headers.referer)
     return anonymous;
-  const cookie = browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1);
+  const cookie = readCredential(() =>
+    browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1),
+  );
   const minted = cookie ? browserContexts.get(cookie) : undefined;
   return minted?.transport === transportKey(principal) ? { caller: minted.caller } : anonymous;
 }
@@ -303,8 +309,9 @@ export function browserContextHeaders(
   for (const key of ["origin", "referer", "sec-fetch-site"])
     if (headers[key] !== undefined) selected[key] = headers[key];
   // A Page carries no browser credential; its identity is its load, on its own Page's paths only.
-  const cookie = admitted.caller.kind === "human" ? browserCookiePair(headers) : undefined;
-  if (cookie) selected.cookie = cookie;
+  const cookie =
+    admitted.caller.kind === "human" ? readCredential(() => browserCookiePair(headers)) : undefined;
+  if (cookie) selected.cookie = reveal(cookie);
   return selected;
 }
 
@@ -639,7 +646,7 @@ export function retainActionCaller(caller: Caller): Caller {
 
 export function mintPageDoor(page: string, door: string, catalogSession?: string) {
   const caller: Caller = { kind: "page", page };
-  const token = randomBytes(24).toString("base64url");
+  const token = readCredential(() => randomBytes(24).toString("base64url"));
   contexts.set(token, caller);
   pageDoors.set(caller, { door, catalogSession });
   return {

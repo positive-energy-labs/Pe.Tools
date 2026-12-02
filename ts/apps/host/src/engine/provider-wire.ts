@@ -1,3 +1,4 @@
+import type { Secret } from "@pe/host-contracts/credential-read";
 import type { LaneId } from "@pe/agent-contracts/pea-session";
 import { engineDiagnostics } from "./diagnostic.ts";
 import type { AppliedLanes, LaneRoute } from "./lanes.ts";
@@ -136,7 +137,7 @@ export interface ProviderRuntime {
     readonly retryUnavailable?: () => Effect.Effect<void, unknown>;
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
-    readonly setKey: (lane: LaneRoute, key?: string) => Effect.Effect<void, unknown>;
+    readonly setKey: (lane: LaneRoute, key?: Secret) => Effect.Effect<void, unknown>;
     readonly keyFingerprint?: (
       lane: LaneRoute,
       environment: unknown,

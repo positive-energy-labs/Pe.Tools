@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { peMountKind, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import {
@@ -757,7 +758,12 @@ export function createPagesHandler(
         });
       const load = mints ? mintPageLoad(page, target, undefined, view) : undefined;
       return pageFileBytes(
-        withPageKey(raw.toString("utf8"), page, load, mints ? view?.surface : undefined),
+        withPageKey(
+          raw.toString("utf8"),
+          page,
+          load === undefined ? undefined : reveal(load),
+          mints ? view?.surface : undefined,
+        ),
         extension,
       );
     } catch (error) {
@@ -864,7 +870,7 @@ export function createPagesHandler(
     try {
       return await live.forward(
         path,
-        { ...headers, [HOST_CONTEXT_HEADER]: minted.token, [HOST_RPC_ORIGIN_HEADER]: page },
+        { ...headers, [HOST_CONTEXT_HEADER]: reveal(minted.token), [HOST_RPC_ORIGIN_HEADER]: page },
         body,
       );
     } finally {

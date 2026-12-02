@@ -1,6 +1,9 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { testRegistry } from "./effect-test.ts";
 import { randomUUID } from "node:crypto";
-import { bindControl, mintContext } from "../src/control.ts";
+import { bindControl, mintContext as registeredMintContext } from "../src/control.ts";
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { hostOwnership } from "../src/host-ownership.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import type { Caller } from "@pe/agent-contracts";

@@ -1,4 +1,4 @@
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -48,7 +48,7 @@ type NormalizedApsTokenRequest = {
 
 type ApsCredentials = {
   readonly clientId: string;
-  readonly clientSecret: string | null;
+  readonly clientSecret: Secret | null;
 };
 
 const persistedTokenRecordSchema = Schema.Struct({
@@ -57,8 +57,10 @@ const persistedTokenRecordSchema = Schema.Struct({
   refreshToken: Schema.optional(Schema.String),
 });
 
-type PersistedTokenRecord = Schema.Schema.Type<typeof persistedTokenRecordSchema> & {
-  readonly refreshToken: string;
+type PersistedTokenRecord = {
+  readonly accessToken: Secret;
+  readonly expiresAtUtc: string;
+  readonly refreshToken: Secret;
 };
 
 const persistedTokenFileSchema = Schema.Struct({
@@ -80,7 +82,7 @@ type ApsTokenResponse = {
 };
 
 type AuthorizationCallback = {
-  readonly code: string | null;
+  readonly code: Secret | null;
   readonly state: string | null;
   readonly error: string | null;
   readonly errorDescription: string | null;
@@ -226,10 +228,10 @@ function toTokenResult(
   token: PersistedTokenRecord,
 ): ApsTokenResult {
   return {
-    accessToken: token.accessToken,
+    accessToken: reveal(token.accessToken),
     expiresAtUtc: token.expiresAtUtc,
     flowKind: request.flowKind,
-    refreshToken: token.refreshToken || null,
+    refreshToken: reveal(token.refreshToken) || null,
     scopeProfile: request.scopeProfile,
   };
 }
@@ -252,11 +254,11 @@ const acquireClientCredentialsToken = Effect.fnUntraced(function* (
 const refreshApsToken = Effect.fnUntraced(function* (
   credentials: ApsCredentials,
   request: NormalizedApsTokenRequest,
-  refreshToken: string,
+  refreshToken: Secret,
 ) {
   const response = yield* requestToken("aps.auth.token", credentials, {
     grant_type: "refresh_token",
-    refresh_token: refreshToken,
+    refresh_token: reveal(refreshToken),
     scope: resolveApsScopes(request).join(" "),
   });
   return yield* parseTokenResponse("aps.auth.token", response, refreshToken);
@@ -299,7 +301,7 @@ const acquireInteractiveToken = Effect.fnUntraced(function* (
     );
 
   const response = yield* requestToken("aps.auth.login", credentials, {
-    code: callback.code,
+    code: reveal(callback.code),
     grant_type: "authorization_code",
     redirect_uri: CALLBACK_URI,
   });
@@ -335,7 +337,7 @@ const requestToken = Effect.fnUntraced(function* (
   const response = yield* HttpClient.post(`${APS_AUTH_BASE_URL}/token`, {
     body: HttpBody.urlParams(UrlParams.fromInput(form)),
     headers: {
-      authorization: `Basic ${Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`).toString("base64")}`,
+      authorization: `Basic ${Buffer.from(`${credentials.clientId}:${reveal(credentials.clientSecret)}`).toString("base64")}`,
     },
   }).pipe(
     Effect.timeout(REQUEST_TIMEOUT_MS),
@@ -359,7 +361,7 @@ const requestToken = Effect.fnUntraced(function* (
 
 function toPersistedTokenRecord(
   response: ApsTokenResponse,
-  fallbackRefreshToken = "",
+  fallbackRefreshToken: Secret = readCredential(() => ""),
 ): PersistedTokenRecord {
   const accessToken = readCredential(() =>
     typeof response.access_token === "string" ? response.access_token : undefined,
@@ -368,7 +370,9 @@ function toPersistedTokenRecord(
   return {
     accessToken,
     refreshToken: readCredential(() =>
-      typeof response.refresh_token === "string" ? response.refresh_token : fallbackRefreshToken,
+      typeof response.refresh_token === "string"
+        ? response.refresh_token
+        : reveal(fallbackRefreshToken),
     ),
     expiresAtUtc: resolveExpiryUtc(response).toISOString(),
   };
@@ -377,7 +381,7 @@ function toPersistedTokenRecord(
 const parseTokenResponse = Effect.fnUntraced(function* (
   operationKey: string,
   response: ApsTokenResponse,
-  fallbackRefreshToken = "",
+  fallbackRefreshToken: Secret = readCredential(() => ""),
 ) {
   return yield* Effect.try({
     try: () => toPersistedTokenRecord(response, fallbackRefreshToken),
@@ -527,9 +531,13 @@ const writePersistedTokenMap = Effect.fnUntraced(function* (
     [...map.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, record]) =>
-        protectUserSecret(JSON.stringify(record)).pipe(
-          Effect.map((protectedPayload) => ({ key, protectedPayload })),
-        ),
+        protectUserSecret(
+          JSON.stringify({
+            ...record,
+            accessToken: reveal(record.accessToken),
+            refreshToken: reveal(record.refreshToken),
+          }),
+        ).pipe(Effect.map((protectedPayload) => ({ key, protectedPayload }))),
       ),
   );
   const fs = yield* FileSystem.FileSystem;
@@ -633,7 +641,7 @@ function createCallbackListener(): {
         return;
       }
       const result: AuthorizationCallback = {
-        code: parsed.searchParams.get("code"),
+        code: readCredential(() => parsed.searchParams.get("code")),
         state: parsed.searchParams.get("state"),
         error: parsed.searchParams.get("error"),
         errorDescription: parsed.searchParams.get("error_description"),

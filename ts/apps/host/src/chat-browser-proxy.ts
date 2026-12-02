@@ -73,7 +73,9 @@ export async function openBrowserProxy(
   decideRoute: BrowserRoutePolicy = windowsBrowserRoutes,
 ) {
   const password = readCredential(() => randomBytes(32).toString("base64url"));
-  const credential = Buffer.from("Basic " + Buffer.from("pea:" + password).toString("base64"));
+  const credential = Buffer.from(
+    "Basic " + Buffer.from("pea:" + reveal(password)).toString("base64"),
+  );
   const sockets = new Set<Socket>();
   const outbound = new Map<Socket, Address>();
   let unwatch: (() => void) | undefined;
@@ -81,7 +83,9 @@ export async function openBrowserProxy(
   let authenticated = false;
   let closing = false;
   const admits = (incoming: IncomingMessage) => {
-    const auth = Buffer.from(incoming.headers["proxy-authorization"] ?? "");
+    const auth = Buffer.from(
+      reveal(readCredential(() => incoming.headers["proxy-authorization"] ?? "")),
+    );
     return auth.length === credential.length && timingSafeEqual(auth, credential);
   };
   const connectDestination = async (url: URL, alive: () => boolean) => {
@@ -280,4 +284,4 @@ export async function openBrowserProxy(
 }
 
 export type BrowserProxy = Awaited<ReturnType<typeof openBrowserProxy>>;
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";

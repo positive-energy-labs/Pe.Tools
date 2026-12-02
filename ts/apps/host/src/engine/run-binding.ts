@@ -1,3 +1,4 @@
+import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RunRef } from "@pe/agent-contracts";
 import type { RunPhase } from "@pe/agent-contracts/pea-session";
@@ -73,7 +74,7 @@ const refused = (code: T3ContextRefused["code"], detail: string) =>
 /** Run the feed and context exchange for as long as the sidecar owns this scope. */
 export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   feed: RunBindingFeed,
-  exchangeSecret: string,
+  exchangeSecret: Secret,
   startupNotice: (thread: string) => Effect.Effect<void> = (thread) =>
     engineDiagnostics.claudeStartupNotice(thread).warning,
 ) {
@@ -81,11 +82,13 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const startupChecks = yield* FiberSet.make();
   const startCheck = yield* FiberSet.runtime(startupChecks)();
   const startup = new Map<string, "pending" | "connected" | "noticed">();
-  const secret = Buffer.from(exchangeSecret);
+  const secret = Buffer.from(reveal(exchangeSecret));
   const claudeThreadCredential = (thread: string) =>
-    createHmac("sha256", secret)
-      .update(JSON.stringify(["claude", thread]))
-      .digest("base64url");
+    readCredential(() =>
+      createHmac("sha256", secret)
+        .update(JSON.stringify(["claude", thread]))
+        .digest("base64url"),
+    );
   const lineage = new Map<string, RunRef | null>();
   const deleted = new Set<string>();
   const phases = new Map<string, RunPhase>();
@@ -95,7 +98,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const codexChildren = new Map<string, RunRef | null>();
   const claude = new Map<string, RunRef | null>();
   const activeRuns = new Map<string, Map<string, RunRef>>();
-  const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
+  const contexts = new Map<string, { readonly ref: RunRef; readonly token: Secret }>();
   let ended = false;
   let changed = Deferred.makeUnsafe<void>();
   const wake = () => {
@@ -253,12 +256,14 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   });
 
   const exchange = Effect.fn("T3.exchangeContext")(function* (
-    credential: string,
+    credential: Secret,
     evidence: T3ContextRequest,
   ) {
-    const given = Buffer.from(credential);
+    const given = Buffer.from(reveal(credential));
     const expected =
-      evidence.kind === "claude" ? Buffer.from(claudeThreadCredential(evidence.thread)) : secret;
+      evidence.kind === "claude"
+        ? Buffer.from(reveal(claudeThreadCredential(evidence.thread)))
+        : secret;
     if (
       secret.length === 0 ||
       given.length !== expected.length ||

@@ -180,12 +180,42 @@ export const redactDiagnosticLines = (text: string) => {
 /** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
 export function diagnosticLineWriter(write: (line: string) => void) {
   let pending = "";
+  let tail = "";
+  let scanned = 0;
+  let opening: { index: number; end: string } | undefined;
+  let closed = false;
   let privateKey: { end: string; masked: string; lines: number } | undefined;
+  const scanMarkers = (part: string) => {
+    const data = tail + part;
+    const start = scanned - tail.length;
+    scanned += part.length;
+    tail = data.slice(-128);
+    let cursor = 0;
+    if (!privateKey && !opening) {
+      const begin = "-----BEGIN ";
+      for (let i = data.indexOf(begin); i !== -1; i = data.indexOf(begin, i + begin.length)) {
+        const label = /^[A-Z0-9 ]*PRIVATE KEY-----/.exec(data.slice(i + begin.length, i + 128));
+        if (label) {
+          opening = { index: start + i, end: "-----END " + label[0] };
+          cursor = i + begin.length + label[0].length;
+          break;
+        }
+      }
+    }
+    const end = privateKey?.end ?? opening?.end;
+    if (end && data.indexOf(end, cursor) !== -1) closed = true;
+  };
   const finish = (ending: string) => {
     const line = pending;
+    const open = opening;
+    const hasEnd = closed;
     pending = "";
+    tail = "";
+    scanned = 0;
+    opening = undefined;
+    closed = false;
     if (privateKey) {
-      if (line.includes(privateKey.end)) {
+      if (hasEnd) {
         if (privateKey.masked) write(privateKey.masked + ending);
         privateKey = undefined;
       } else if (++privateKey.lines === 64) {
@@ -195,13 +225,15 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       }
       return;
     }
-    const open = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----/.exec(line);
     if (open) {
-      const end = `-----END ${open[1]}-----`;
-      if (!line.includes(end, open.index + open[0].length)) {
+      if (!hasEnd) {
         privateKey = {
-          end,
-          masked: redactDiagnosticText(line.slice(0, open.index)) + redacted,
+          end: open.end,
+          masked:
+            boundDiagnosticText(
+              redactDiagnosticText(line.slice(0, open.index)),
+              fieldLimit - redacted.length,
+            ) + redacted,
           lines: 1,
         };
         return;
@@ -215,6 +247,8 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       while (offset < text.length) {
         const newline = text.indexOf("\n", offset);
         const end = newline === -1 ? text.length : newline;
+        // Marker scanning keeps its own small tail and sees bytes beyond the text cap.
+        scanMarkers(text.slice(offset, end));
         // Retain one character beyond the limit so the redactor can identify a cut token.
         pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
         if (newline === -1) return;
