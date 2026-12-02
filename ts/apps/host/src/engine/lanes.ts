@@ -7,6 +7,7 @@ import {
   type ModelTrait,
 } from "@pe/agent-contracts/pea-session";
 import type { InferenceRoute } from "../t3-provider-homes.ts";
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import type { SecretDigest } from "./inference-secrets.ts";
 import {
   gatewayModelMatch,
@@ -52,14 +53,6 @@ const directInstanceId = (
       .slice(0, 60)}`,
   );
 
-/** A gateway as people read it: its host, and its path when it has one, so two gateways on one
- *  host never read alike ("gateway.example/team-a"). */
-const gatewayName = (gateway: string) => {
-  const url = new URL(gateway);
-  const path = url.pathname.replace(/\/+$/, "");
-  return `${url.host}${path}`;
-};
-
 const keyedInstanceId = (revision: SecretDigest) => LaneId.make(`pea-k${revision.slice(0, 59)}`);
 
 export function laneRoute(
@@ -101,7 +94,7 @@ function makeLaneRoute(
 ): LaneRoute {
   const { gateway, credential: pays } = route;
   const via = gateway
-    ? { kind: "gateway" as const, name: gatewayName(gateway) }
+    ? { kind: "gateway" as const, name: projectGatewayOrigin(gateway) }
     : { kind: "direct" as const };
   const name = engine === "codex" ? "Codex" : "Claude";
   const payer = {

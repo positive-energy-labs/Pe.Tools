@@ -7,6 +7,7 @@
   type ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";
+import { projectGatewayOrigin, type GatewayDisplay } from "@pe/agent-contracts/gateway";
 import { laneKeyName } from "../t3-provider-homes.ts";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
@@ -88,12 +89,19 @@ function admits(field: AgentSettingsField, value: AgentSettingsValue) {
 }
 
 const decodeValue = Schema.decodeUnknownOption(Schema.Json);
-function projectValues(fields: readonly AgentSettingsField[], values: unknown) {
+function projectValues(
+  fields: readonly AgentSettingsField[],
+  values: unknown,
+  throughGateway = false,
+) {
   return Object.fromEntries(
     fields.flatMap((field) => {
       if (field.hidden) return [];
       const value = field.path.reduce(objectValue, values);
       const key = field.path.join(".");
+      if (key === "inferenceGateway") return [];
+      // The engine's launch arguments contain its private gateway address in several options.
+      if (throughGateway && key === "launchArgs") return [];
       if (field.secret) return [[key, value !== undefined && value !== null && value !== ""]];
       const parsed = decodeValue(value);
       return Option.isSome(parsed) && admits(field, parsed.value) ? [[key, parsed.value]] : [];
@@ -129,6 +137,8 @@ const gatewayField: AgentSettingsField = {
   hidden: false,
   placeholder: "https://aperture.example.ts.net",
 };
+const publicGatewayField = (firm?: GatewayDisplay): AgentSettingsField =>
+  firm ? { ...gatewayField, placeholder: firm } : gatewayField;
 
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
@@ -152,7 +162,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
     spec,
     values: projectValues(spec.general, current),
-    instances: (runtime?.()?.lanes?.() ?? []).flatMap(({ instanceId, lane }) => {
+    instances: (runtime?.()?.lanes?.() ?? []).flatMap(({ instanceId, lane, displayName }) => {
       const instance = current.providerInstances[instanceId];
       const driver = spec.drivers.find((definition) => definition.driver === instance?.driver);
       return instance && driver
@@ -160,8 +170,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             {
               id: lane.id,
               driver: instance.driver,
-              label: instance.displayName ?? driver.label,
-              values: projectValues(driver.fields, instance.config),
+              label:
+                lane.via.kind === "gateway" ? displayName : (instance.displayName ?? driver.label),
+              values: projectValues(driver.fields, instance.config, lane.via.kind === "gateway"),
             },
           ]
         : [];
@@ -174,7 +185,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const snapshot = project(current);
       const port = runtime?.();
       if (!port) return snapshot;
-      const { redact, log } = port.diagnostics ?? engineDiagnostics;
+      const { redact, publicText, log } = port.diagnostics ?? engineDiagnostics;
       const gateway = yield* (
         port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
           Effect.succeed(undefined)
@@ -192,7 +203,14 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         port.lanes?.() ?? [],
         (entry) =>
           Effect.gen(function* () {
-            const { instanceId: id, setupInstanceId: setupId, lane, route, missingKey } = entry;
+            const {
+              instanceId: id,
+              setupInstanceId: setupId,
+              lane,
+              route,
+              missingKey,
+              displayName,
+            } = entry;
             const driver = lane.engine === "codex" ? "codex" : "claudeAgent";
             const directStatus = providers.find((row) => row.instanceId === setupId);
             const actual = providers.find((row) => row.instanceId === id);
@@ -262,17 +280,31 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               label,
               enabled,
               status,
-              displayName: saved?.displayName ?? actual?.displayName ?? label,
+              displayName:
+                lane.via.kind === "gateway"
+                  ? displayName
+                  : (saved?.displayName ?? actual?.displayName ?? label),
               mark: lane.engine,
               lockedFields: port.inference
                 ? (definition?.fields.map(({ path }) => path[0]!) ?? [])
                 : [],
-              values: projectValues(definition?.fields ?? [], saved?.config),
+              values: projectValues(
+                definition?.fields ?? [],
+                saved?.config,
+                lane.via.kind === "gateway",
+              ),
               ...(installed !== undefined ? { installed } : {}),
               ...(version ? { version } : {}),
-              ...(actual?.auth.label ? { account: redact(actual.auth.label) } : {}),
+              ...(actual?.auth.label ? { account: publicText(actual.auth.label) } : {}),
               signedIn: accountSignedIn,
-              ...(port.inference ? { inference: route } : {}),
+              ...(port.inference
+                ? {
+                    inference: {
+                      credential: route.credential,
+                      gateway: route.gateway ? projectGatewayOrigin(route.gateway) : ("" as const),
+                    },
+                  }
+                : {}),
               ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
               canInstall,
               canSignIn,
@@ -341,18 +373,24 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               spec: {
                 ...snapshot.spec,
                 general: [
-                  { ...gatewayField, ...(gateway.firm ? { placeholder: gateway.firm } : {}) },
+                  publicGatewayField(gateway.firm ? projectGatewayOrigin(gateway.firm) : undefined),
                   ...snapshot.spec.general,
                 ],
               },
-              values: { ...snapshot.values, inferenceGateway: gateway.override },
+              values: {
+                ...snapshot.values,
+                inferenceGateway:
+                  gateway.override === "direct" || gateway.override === ""
+                    ? gateway.override
+                    : projectGatewayOrigin(gateway.override),
+              },
             }
           : {}),
         providers: projected,
         ...(gatewayReading
           ? {
               gatewayProbe: {
-                gateway: gatewayReading.gateway,
+                gateway: projectGatewayOrigin(gatewayReading.gateway),
                 hasModels: gatewayReading.models.length > 0,
               },
             }

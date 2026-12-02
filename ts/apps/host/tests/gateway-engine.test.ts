@@ -6,6 +6,10 @@ import { SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-sessi
 import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
+import * as Production from "../src/engine/production.ts";
+import { startHostEngine } from "../src/engine/background.ts";
+import { NodeServices } from "@effect/platform-node";
+import { RunRegistry } from "../src/run-registry.ts";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import { laneRoute, randomPersonalRevision, type AppliedLanes } from "../src/engine/lanes.ts";
 import type { SecretDigest } from "../src/engine/inference-secrets.ts";
@@ -16,6 +20,36 @@ import { setSendAuditSink, unrecordedSendCount } from "../src/engine/diagnostic.
 import { getHostStatus } from "../src/local-ops.ts";
 
 const gateway = "https://gateway.test";
+effectTest("an unavailable engine logs other for a model received without a catalog", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const starting = vi.spyOn(Production, "openHostEngine").mockReturnValue(Effect.never);
+    yield* Effect.addFinalizer(() => Effect.sync(() => starting.mockRestore()));
+    const { engine } = yield* startHostEngine("http://127.0.0.1:1");
+    const marker = "opaque-model-not-in-a-catalog-fixture";
+    const outcome = yield* engine.handle.send({
+      draftRevision: "no-catalog",
+      text: "Fixture",
+      attachments: [],
+      context: {},
+      model: { lane: directCodex.instanceId, model: marker },
+    });
+    expect(outcome.ok).toBe(false);
+    const output = JSON.stringify(logs.lines);
+    expect(output.includes(marker)).toBe(false);
+    const event = logs.lines
+      .flatMap(({ message }) => (Array.isArray(message) ? message : [message]))
+      .find((line) => typeof line === "string" && line.startsWith('Pea {"event":"send"'));
+    expect(JSON.parse(String(event).slice(4))).toMatchObject({
+      model: "other",
+      cause: "engine-unavailable",
+    });
+  }).pipe(
+    Effect.provide(logs.layer),
+    Effect.provide(RunRegistry.layer),
+    Effect.provide(NodeServices.layer),
+  );
+});
 const directCodex = laneRoute("codex", { gateway: "", credential: "subscription" });
 const gatewayCodex = fixtureGatewayLane("codex", gateway, "gateway-key");
 const directClaude = laneRoute("claude", { gateway: "", credential: "subscription" });

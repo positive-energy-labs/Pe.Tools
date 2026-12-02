@@ -1,5 +1,6 @@
 import { laneNeedAct } from "@pe/agent-contracts/pea-session";
-import { expect, test } from "vite-plus/test";
+import { expect, expectTypeOf, test } from "vite-plus/test";
+import { gatewayHostForAudit, type GatewayHost } from "@pe/agent-contracts/gateway";
 import {
   creditRefusal,
   isKeyedSetup,
@@ -10,8 +11,8 @@ import {
 } from "../src/engine/lanes.ts";
 import {
   catalogModelForAudit,
-  gatewayHostForAudit,
   makeEngineDiagnostics,
+  type AuditedModel,
   safeKeyFingerprint,
 } from "../src/engine/diagnostic.ts";
 import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.ts";
@@ -122,13 +123,17 @@ effectTest("a one-character key cannot corrupt a typed send fingerprint or payer
   }),
 );
 
-effectTest("send audit omits an opaque requested model and credential-bearing gateway path", () =>
+effectTest("send audit screens catalog models and decoded gateway hosts", () =>
   Effect.gen(function* () {
     const lines: string[] = [];
-    const marker = "opaqueCredentialFixture";
-    const gateway = new URL(
-      "https://fixture.test:8443/%6FpaqueCredentialFixture?opaqueCredentialFixture",
-    );
+    expectTypeOf<string>().not.toExtend<AuditedModel>();
+    expectTypeOf<string>().not.toExtend<GatewayHost>();
+    expectTypeOf<string>().not.toExtend<
+      Parameters<ReturnType<typeof makeEngineDiagnostics>["unavailable"]>[1]
+    >();
+    const marker = "gpt-sk-fake-catalog-fixture";
+    const hostname = "sk-fake-hostname-fixture";
+    const gateway = new URL(`https://%73${hostname.slice(1)}.test:8443/gateway-path-fixture`);
     const diagnostics = makeEngineDiagnostics(
       () => [marker],
       (line) => {
@@ -146,7 +151,7 @@ effectTest("send audit omits an opaque requested model and credential-bearing ga
         payer: "gateway-key",
         engine: "codex",
         routeKind: "gateway",
-        model: catalogModelForAudit(marker, [{ model: "actual-model" }]),
+        model: catalogModelForAudit(marker, [{ model: marker }, { model: "actual-model" }]),
       },
       savedSetup: {
         source: "saved-settings",
@@ -161,11 +166,15 @@ effectTest("send audit omits an opaque requested model and credential-bearing ga
       },
     });
     expect(lines.join("").includes(marker)).toBe(false);
+    expect(lines.join("").includes(hostname)).toBe(false);
     expect(lines.join("").includes(gateway.pathname)).toBe(false);
     expect(JSON.parse(lines[0]!.slice(4))).toMatchObject({
       requested: { model: "other", engine: "codex", routeKind: "gateway" },
-      savedSetup: { destination: { host: "fixture.test" } },
+      savedSetup: { destination: { host: "other" } },
     });
+    expect(catalogModelForAudit("actual-model", [{ model: "actual-model" }])).toBe("actual-model");
+    expect(catalogModelForAudit("opaque-fixture-without-a-catalog", [])).toBe("other");
+    expect(gatewayHostForAudit(new URL("https://Fixture.test:8443/private"))).toBe("fixture.test");
   }),
 );
 
@@ -256,16 +265,16 @@ test("payer, route and key revision determine the provider instance", () => {
   ];
   expect(new Set(variants.map(({ instanceId }) => instanceId)).size).toBe(variants.length);
   expect(variants.every(({ lane, instanceId }) => lane.id === instanceId)).toBe(true);
-  // Two gateways on one host read apart by their paths; a bare host keeps its plain name.
+  // Routes on one origin share a label while their setup IDs stay distinct.
   const via = (gateway: string) => fixtureGatewayLane("codex", gateway, "gateway-key").lane.via;
   expect([
     via("https://gateway.example/team-a/"),
     via("https://gateway.example/team-b"),
     via(gateway),
   ]).toEqual([
-    { kind: "gateway", name: "gateway.example/team-a" },
-    { kind: "gateway", name: "gateway.example/team-b" },
-    { kind: "gateway", name: "gateway.test" },
+    { kind: "gateway", name: "https://gateway.example" },
+    { kind: "gateway", name: "https://gateway.example" },
+    { kind: "gateway", name: "https://gateway.test" },
   ]);
 });
 

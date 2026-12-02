@@ -1,4 +1,4 @@
-import { fixtureLanes } from "./fixtures/t3-engine/provider.ts";
+import { fixtureGatewayLane, fixtureLanes } from "./fixtures/t3-engine/provider.ts";
 import { Cause, Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -369,13 +369,38 @@ effectTest(
     expect(updateSettings).toHaveBeenCalledTimes(2);
   }),
 );
-test("the settings HTTP door maps invalid input and a missing instance to 400 and 409", async () => {
-  const wire = { providerInstances: {} };
+test("the settings HTTP door projects gateway origins and maps invalid input and missing instances", async () => {
+  const marker = "fake-gateway-path-fixture";
+  const origin = "https://fixture-gateway.test:8443";
+  const gateway = `${origin}/${marker}?not-public=fixture`;
+  const lane = fixtureGatewayLane("codex", gateway, "gateway-key");
+  const wire = {
+    providerInstances: {
+      [lane.instanceId]: {
+        driver: "codex",
+        displayName: gateway,
+        config: { launchArgs: `--api ${gateway}` },
+      },
+    },
+  };
   const door = await settle(
-    makeAgentSettingsDoor({
-      getSettings: () => Effect.succeed(wire),
-      updateSettings: () => Effect.succeed(wire),
-    }),
+    makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        ...baseRuntime,
+        lanes: () => [lane],
+        inference: {
+          gateway: () =>
+            Effect.succeed({
+              override: gateway,
+              firm: `https://fake-user-info@firm-gateway.test/${marker}`,
+            }),
+          setGateway: () => Effect.void,
+          setKey: () => Effect.void,
+        },
+      }),
+      () => Effect.succeed({ gateway, models: [] }),
+    ),
   );
   const app = HttpRouter.toWebHandler(
     HttpRouter.use((router) =>
@@ -421,6 +446,29 @@ test("the settings HTTP door maps invalid input and a missing instance to 400 an
       }),
     );
   try {
+    const returned = await app.handler(
+      new Request("http://127.0.0.1:5180/pe/agent-settings", {
+        headers: { host: "127.0.0.1:5180", ...contextHeaders() },
+      }),
+    );
+    expect(returned.status).toBe(200);
+    const body = await returned.text();
+    expect(body.includes(marker)).toBe(false);
+    expect(body.includes("fake-user-info")).toBe(false);
+    expect(body.includes("not-public")).toBe(false);
+    expect(JSON.parse(body)).toMatchObject({
+      values: { inferenceGateway: origin },
+      gatewayProbe: { gateway: origin, hasModels: false },
+      providers: [{ inference: { gateway: origin } }],
+      spec: {
+        general: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["inferenceGateway"],
+            placeholder: "https://firm-gateway.test",
+          }),
+        ]),
+      },
+    });
     const malformed = await post("{");
     expect(malformed.status, await malformed.text()).toBe(400);
     expect(

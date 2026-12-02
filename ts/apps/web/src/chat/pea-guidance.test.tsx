@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // When a chat cannot answer, Pea says why in the transcript and the message carries its fix.
 // Pure derivation first, then the message drawn alone, then the real chat pane over fixture readings.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -66,7 +67,9 @@ const lane = (
   id: LaneId.make(id),
   engine,
   pays,
-  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  via: gateway
+    ? { kind: "gateway", name: projectGatewayOrigin(`https://${gateway}`) }
+    : { kind: "direct" },
   state,
 });
 const ready = (id: string, engine: Lane["engine"], pays: Lane["pays"], gateway?: string) =>
@@ -354,7 +357,7 @@ test("a coworker's chat names the firm, continues in a new chat on a way that wo
       await screen.findByText(`I can't answer through ${laneTitle(gatewayKey)}.`),
     ).toBeTruthy();
     expect(
-      screen.getByText("aperture offers no Claude model. Your firm must set one up."),
+      screen.getByText("https://aperture offers no Claude model. Your firm must set one up."),
     ).toBeTruthy();
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
     expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
@@ -416,7 +419,7 @@ test("Pea's message goes when the reading changes, and only the typed text is se
       default: { lane: gatewayKey.id, model: model.model },
       lanes: [{ ...gatewayKey, state: { is: "needs", why: "gateway-unreachable" } }, firmKey],
     });
-    expect(await screen.findByText("aperture did not answer.")).toBeTruthy();
+    expect(await screen.findByText("https://aperture did not answer.")).toBeTruthy();
     expect(screen.queryByText(/Your firm must set one up/)).toBeNull();
     await emit({
       default: { lane: gatewayKey.id, model: model.model },

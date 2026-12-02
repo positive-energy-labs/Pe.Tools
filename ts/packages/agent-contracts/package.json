@@ -21,6 +21,7 @@
       "import": "./src/pe-api.ts"
     },
     "./agent-settings": "./src/agent-settings.ts",
+    "./gateway": "./src/gateway.ts",
     "./pea-session": "./src/pea-session.ts",
     "./route": "./src/route.ts",
     "./route-kernel-codecs": {

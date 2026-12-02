@@ -695,6 +695,22 @@ effectTest(
         const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-lanes-")));
         const { binaryPath, env } = yield* Effect.tryPromise(() => fixtureProvider(root));
         const machine = stateTree(stateRoot("dev", root, root));
+        const fs = yield* FileSystem.FileSystem;
+        const historyRoot = join(machine.state, "t3", "provider-identities");
+        yield* fs.makeDirectory(historyRoot, { recursive: true });
+        const incompatible = `pea-${"1".repeat(60)}`;
+        const compatible = `pea-${"2".repeat(60)}`;
+        const incompatibleBytes = JSON.stringify({ id: incompatible, driver: "codex" });
+        yield* fs.writeFileString(join(historyRoot, incompatible), incompatibleBytes);
+        yield* fs.writeFileString(
+          join(historyRoot, compatible),
+          JSON.stringify({
+            id: compatible,
+            engine: "codex",
+            pays: "gateway-key",
+            via: { kind: "gateway", name: "https://history-fixture.test/private-fixture-path" },
+          }),
+        );
         const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
         const firmCredential = crypto.randomUUID();
         const firstCredential = crypto.randomUUID();
@@ -729,10 +745,29 @@ effectTest(
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
         const open = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
           Effect.gen(function* () {
+            expect(options.retiredLanes).toEqual([
+              expect.objectContaining({
+                id: compatible,
+                via: { kind: "gateway", name: "https://history-fixture.test" },
+              }),
+            ]);
+            expect(
+              yield* fs.readFileString(join(historyRoot, incompatible)).pipe(Effect.orDie),
+            ).toBe(incompatibleBytes);
             const started = yield* startSidecar(options.baseDir, {
               ...options.env,
               ...env,
-              // Discovery can start an installed Claude CLI even though the sends use fake Codex.
+              // Keep discovery and provider homes inside the fixture. The fake Codex launcher
+              // runs Node by absolute path, so the user's provider binaries are never on PATH.
+              PATH:
+                process.platform === "win32"
+                  ? [root, join(process.env.SystemRoot ?? "C:\\Windows", "System32")].join(";")
+                  : root,
+              HOME: root,
+              USERPROFILE: root,
+              CODEX_HOME: join(root, "isolated-codex"),
+              CLAUDE_CONFIG_DIR: join(root, "isolated-claude"),
+              npm_config_offline: "true",
               ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
               OPENAI_BASE_URL: "http://127.0.0.1:1",
@@ -1279,7 +1314,6 @@ effectTest(
         const beforeUnreadable = yield* lanes((catalog) =>
           catalog.lanes.some((lane) => lane.id === routed.id && ready(lane)),
         );
-        const fs = yield* FileSystem.FileSystem;
         const seedPath = join(machine.state, "secrets", "inference.json");
         const backup = `${seedPath}.fixture-backup`;
         yield* fs.rename(seedPath, backup);

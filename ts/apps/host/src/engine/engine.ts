@@ -161,7 +161,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   ]);
   const rpc = yield* connectT3(
     sidecar,
-    options.recordFrame && ((frame) => options.recordFrame!(diagnostics.redact(frame))),
+    options.recordFrame && ((frame) => options.recordFrame!(diagnostics.publicText(frame))),
   );
   const engineScope = yield* Effect.scope;
   const observers = yield* FiberSet.make();
@@ -1122,7 +1122,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                   runId: run.id,
                   messageId,
                   setupId: entry.lane.id,
-                  model: model.model,
+                  model: catalogModelForAudit(model.model, [model], options.diagnosticSecrets?.()),
                   failureClass: failure.raw.class,
                   failureCode: failure.raw.code,
                   retryable: failure.raw.retryable,
@@ -1323,7 +1323,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const launched = yield* auditDispatch(
         facts,
         entry,
-        catalogModelForAudit(choice.model, final.model ? [final.model] : []),
+        catalogModelForAudit(
+          choice.model,
+          final.model ? [final.model] : [],
+          options.diagnosticSecrets?.(),
+        ),
         savedSetup,
         session,
         messageId,
@@ -1366,7 +1370,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     yield* auditDispatch(
       facts,
       entry,
-      catalogModelForAudit(choice.model, final.model ? [final.model] : []),
+      catalogModelForAudit(
+        choice.model,
+        final.model ? [final.model] : [],
+        options.diagnosticSecrets?.(),
+      ),
       savedSetup,
       session,
       messageId,
@@ -1490,15 +1498,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const work = act(setModel(input));
       if (input.session !== undefined) return work;
       return work.pipe(
-        Effect.tap((outcome) =>
-          diagnostics.event("settings-act", {
+        Effect.tap((outcome) => {
+          const lane = projectLanes(evidence, true).lanes.find(({ id }) => id === input.lane);
+          return diagnostics.event("settings-act", {
             act: "set-default",
             setupId: input.lane,
-            model: input.model,
+            model: catalogModelForAudit(
+              input.model,
+              lane?.state.is === "ready" ? lane.state.models : [],
+              options.diagnosticSecrets?.(),
+            ),
             outcome: outcome.ok ? "accepted" : "refused",
             cause: outcome.ok ? undefined : outcome.refusal,
-          }),
-        ),
+          });
+        }),
       );
     },
     organize: (input) => act(organize(input)),

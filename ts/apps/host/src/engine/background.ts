@@ -23,7 +23,8 @@ const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: 
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
   const reader = yield* Effect.cached(Effect.suspend(makeGatewayModelReader));
-  const gatewayModels = (gateway: string) => Effect.flatMap(reader, (read) => read(gateway));
+  const gatewayModels = (gateway: string, reference?: string) =>
+    Effect.flatMap(reader, (read) => read(gateway, reference));
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;
@@ -88,12 +89,9 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
           ready
             ? ready.handle.send(input)
             : engineDiagnostics
-                .event("send", {
+                .unavailable("send", "other", {
                   sessionId: input.session,
                   setupId: input.model?.lane,
-                  model: input.model?.model,
-                  outcome: "refused",
-                  cause: "engine-unavailable",
                 })
                 .pipe(Effect.andThen(unavailable)),
         ),
@@ -105,12 +103,8 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
             ? ready.handle.setModel(input)
             : input.session === undefined
               ? engineDiagnostics
-                  .event("settings-act", {
-                    act: "set-default",
+                  .unavailable("set-default", "other", {
                     setupId: input.lane,
-                    model: input.model,
-                    outcome: "refused",
-                    cause: "engine-unavailable",
                   })
                   .pipe(Effect.andThen(unavailable))
               : unavailable,

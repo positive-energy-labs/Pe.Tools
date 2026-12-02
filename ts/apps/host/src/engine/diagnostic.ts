@@ -2,6 +2,11 @@ import { stripVTControlCharacters } from "node:util";
 import { Effect } from "effect";
 import { minimumInferenceKeyLength } from "@pe/host-contracts/shared-keys";
 import type { LaneIdentity } from "@pe/agent-contracts/pea-session";
+import {
+  passesCredentialScreen,
+  projectGatewayOrigin,
+  type GatewayHost,
+} from "@pe/agent-contracts/gateway";
 
 const redacted = "[redacted]";
 const token =
@@ -13,8 +18,6 @@ const credentials = [
   /\b(?:credential|api[ -]?key|access token)\s+[\w.+/=-]{8,}/gi,
 ];
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
-const hideUrlDetails = (url: string) =>
-  url.replace(/^(https?:\/\/)[^/]*@/i, "$1[redacted]@").replace(/[?#].*$/, "?[redacted]");
 const quotedCredentials =
   /("[\w-]*(?:key|token|secret|password|credential)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi;
 type LogValue = string | number | boolean | null | undefined;
@@ -22,9 +25,17 @@ type LogValue = string | number | boolean | null | undefined;
 declare const fingerprint: unique symbol;
 type KeyFingerprint = string & { readonly [fingerprint]: true };
 declare const auditedModel: unique symbol;
-type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
-declare const gatewayHost: unique symbol;
-type GatewayHost = string & { readonly [gatewayHost]: true };
+export type AuditedModel = (string & { readonly [auditedModel]: true }) | "other";
+type DiagnosticFields = Record<string, LogValue> & { model?: AuditedModel; host?: GatewayHost };
+type DiagnosticEvent =
+  | "settings-act"
+  | "setup-state"
+  | "provider-diagnostic"
+  | "turn-failed"
+  | "setup-lifecycle"
+  | "gateway-reading"
+  | "setup-operation"
+  | "sidecar";
 export const safeKeyFingerprint = (value: string | undefined): KeyFingerprint | "unknown" =>
   value && /^[0-9a-f]{16}$/i.test(value) ? (value.toLowerCase() as KeyFingerprint) : "unknown";
 
@@ -87,9 +98,11 @@ export const countUnrecordedSend = () => {
 export const catalogModelForAudit = (
   requested: string,
   models: readonly { model: string }[],
+  secrets?: Iterable<string>,
 ): AuditedModel =>
-  models.some(({ model }) => model === requested) ? (requested as AuditedModel) : "other";
-export const gatewayHostForAudit = (gateway: URL) => gateway.hostname as GatewayHost;
+  models.some(({ model }) => model === requested) && passesCredentialScreen(requested, secrets)
+    ? (requested as AuditedModel)
+    : "other";
 
 const safeId = (value: string) =>
   /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value) ? value : "unknown";
@@ -111,6 +124,8 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     for (const pattern of credentials) text = text.replace(pattern, redacted);
     return text;
   };
+  const publicText = (text: string) =>
+    redact(text).replace(urlDetails, (url) => projectGatewayOrigin(url, knownSecrets()));
   const send = Effect.fn("EngineDiagnostics.send")(function* (record: SendAudit) {
     const ids =
       record.phase === "outcome"
@@ -127,24 +142,35 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
       Effect.orElseSucceed(() => false),
     );
   });
+  const event = (event: DiagnosticEvent | "send", fields: DiagnosticFields) => {
+    const safe = Object.fromEntries(
+      Object.entries(fields).map(([key, value]) => [
+        key,
+        typeof value === "string"
+          ? publicText(value).replace(quotedCredentials, '$1"[redacted]"').slice(0, 300)
+          : value,
+      ]),
+    );
+    return Effect.logInfo(`Pea ${JSON.stringify({ event, ...safe })}`);
+  };
   return {
     redact,
+    publicText,
     send,
-    log: (text: string) => Effect.logDebug("Engine diagnostic", redact(text).slice(0, 300)),
-    event: (event: string, fields: Record<string, LogValue>) => {
-      const safe = Object.fromEntries(
-        Object.entries(fields).map(([key, value]) => [
-          key,
-          typeof value === "string"
-            ? redact(value)
-                .replace(quotedCredentials, '$1"[redacted]"')
-                .replace(urlDetails, hideUrlDetails)
-                .slice(0, 300)
-            : value,
-        ]),
-      );
-      return Effect.logInfo(`Pea ${JSON.stringify({ event, ...safe })}`);
-    },
+    log: (text: string) => Effect.logDebug("Engine diagnostic", publicText(text).slice(0, 300)),
+    event: (name: DiagnosticEvent, fields: DiagnosticFields) => event(name, fields),
+    unavailable: (
+      kind: "send" | "set-default",
+      model: AuditedModel,
+      refs: { sessionId?: string | undefined; setupId?: string | undefined },
+    ) =>
+      event(kind === "send" ? "send" : "settings-act", {
+        ...refs,
+        ...(kind === "set-default" ? { act: kind } : {}),
+        model,
+        outcome: "refused",
+        cause: "engine-unavailable",
+      }),
   };
 }
 

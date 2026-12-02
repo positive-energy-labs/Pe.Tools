@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The lane list drawn inline, as a page other than the composer draws it: sections, the marker,
 // the caller's row under a title, a section's fix, and the fold.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { LaneId, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
@@ -23,7 +24,7 @@ const codex: Lane = {
   id: LaneId.make("codex-sub"),
   engine: "codex",
   pays: "subscription",
-  via: { kind: "gateway", name: "Aperture" },
+  via: { kind: "gateway", name: projectGatewayOrigin("https://aperture.test") },
   state: { is: "needs", why: "not-signed-in" },
 };
 const lanes: Lanes = { default: { lane: firm.id, model: "sonnet" }, lanes: [codex, firm] };
@@ -52,7 +53,7 @@ test("an inline list: sections, marker, the caller's rows, a fix by its act, and
   );
   expect([...document.querySelectorAll(".dl-row-head")].map((h) => h.textContent)).toEqual([
     "Claude · Firm key",
-    "Codex · Your subscription through Aperture",
+    "Codex · Your subscription through https://aperture.test",
   ]);
   expect(screen.getByText("Remove key")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Fix sign-in" })).toBeTruthy();
@@ -126,7 +127,7 @@ test("two gateways on one host are two sections, even when their titles read ali
     id: LaneId.make(id),
     engine: "codex",
     pays: "gateway-key",
-    via: { kind: "gateway", name },
+    via: { kind: "gateway", name: projectGatewayOrigin(`https://${name}`) },
     state: { is: "ready", models: [{ model, label: model }] },
   });
   const heads = () => [...document.querySelectorAll(".dl-row-head")].map((h) => h.textContent);
@@ -143,8 +144,8 @@ test("two gateways on one host are two sections, even when their titles read ali
     onGateway("team-b", "gateway.example/team-b", "b-model"),
   ]);
   expect(heads()).toEqual([
-    "Codex · Gateway key through gateway.example/team-a",
-    "Codex · Gateway key through gateway.example/team-b",
+    "Codex · Gateway key through https://gateway.example",
+    "Codex · Gateway key through https://gateway.example",
   ]);
   cleanup();
   // Grouping is by setup: two setups that read alike still keep their own models apart.

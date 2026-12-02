@@ -30,12 +30,8 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth } from "./provider-wire.ts";
-import {
-  gatewayHostForAudit,
-  safeKeyFingerprint,
-  unknownEvidence,
-  type SavedSetupEvidence,
-} from "./diagnostic.ts";
+import { safeKeyFingerprint, unknownEvidence, type SavedSetupEvidence } from "./diagnostic.ts";
+import { gatewayHostForAudit, projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { openKeyFingerprint } from "./inference-secrets.ts";
 
 const providerSettings = Schema.Struct({
@@ -141,7 +137,19 @@ const engines = ["codex", "claude"] as const;
 const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
 const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
 const usesSeed = ({ pays, via }: LaneIdentity) => pays === "firm-key" || via.kind === "gateway";
-const decodeIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(LaneIdentity));
+// History labels were presentation strings. Keep a compatible identity while projecting its
+// address at the same boundary as a live lane. Files with an incompatible identity are skipped.
+const decodeIdentity = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...LaneIdentity.fields,
+      via: Schema.Union([
+        Schema.Struct({ kind: Schema.Literal("direct") }),
+        Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+      ]),
+    }),
+  ),
+);
 const identityKind = stateKind<LaneIdentity, [string]>({
   schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
   place: () => "Chat engine history",
@@ -187,10 +195,25 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   // Keep retired credentials in the filter while their old engine processes may still report.
   const diagnosticSecrets = new Set([exchangeSecret]);
   yield* fs.makeDirectory(identityRoot, { recursive: true });
-  const descriptions = yield* Effect.forEach(
+  const history = yield* Effect.forEach(
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
-    (id) => fs.readFileString(join(identityRoot, id)).pipe(Effect.flatMap(decodeIdentity)),
+    (id) =>
+      fs.readFileString(join(identityRoot, id)).pipe(
+        Effect.flatMap(decodeIdentity),
+        Effect.map((identity): LaneIdentity | undefined =>
+          identity.id !== id
+            ? undefined
+            : identity.via.kind === "gateway"
+              ? {
+                  ...identity,
+                  via: { kind: "gateway", name: projectGatewayOrigin(identity.via.name) },
+                }
+              : { ...identity, via: identity.via },
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
   );
+  const descriptions = history.filter((identity) => identity !== undefined);
   const savedIdentities = new Map(descriptions.map((identity) => [identity.id, identity]));
   // Old firm and gateway ids are credential verifiers. Keep them for chat lookup only.
   for (const identity of descriptions)
@@ -315,7 +338,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
                   ? {
                       source: "host-configured",
                       kind: "gateway",
-                      host: gatewayHostForAudit(new URL(route.gateway)),
+                      host: gatewayHostForAudit(new URL(route.gateway), diagnosticSecrets),
                       payer: "gateway-decides",
                     }
                   : { source: "host-configured", kind: "direct" }

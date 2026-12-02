@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Settings → Pea as a view of the lanes reading plus its acts: the picker's list laid open, with
 // what only Settings has in each section's slot.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { LaneNeed, laneNeedAct, type Lane } from "@pe/agent-contracts/pea-session";
@@ -64,8 +65,8 @@ test("sections are the payers present, ready first; a missing engine is one Inst
     "Claude · Firm key",
     "Claude · Your subscription",
     "Claude · Your key",
-    "Claude · Your subscription through aperture.firm.example",
-    "Claude · Gateway key through aperture.firm.example",
+    "Claude · Your subscription through https://aperture.firm.example",
+    "Claude · Gateway key through https://aperture.firm.example",
     "Codex",
   ]);
   expect(screen.getByText("Codex is not installed.")).toBeTruthy();
@@ -179,7 +180,7 @@ test("each section's controls send the Settings act they always were", async () 
   await waitFor(() => expect(screen.queryByLabelText("API key for Claude · Your key")).toBeNull());
   press("Replace key: Codex · Your key");
   expect(screen.getByLabelText("API key for Codex · Your key")).toBeTruthy();
-  press("Fix gateway: Claude · Your subscription through aperture.firm.example");
+  press("Fix gateway: Claude · Your subscription through https://aperture.firm.example");
   expect(
     screen.getByText("Agent defaults").closest("[aria-expanded]")?.getAttribute("aria-expanded"),
   ).toBe("true");
@@ -190,7 +191,7 @@ test("Fix gateway opens the gateway address and Save sends it", async () => {
   const { apply } = show(lanes, {
     snapshot: sampleSnapshot(lanes, { firm: "https://aperture.firm.example" }),
   });
-  press("Fix gateway: Claude · Your subscription through aperture.firm.example");
+  press("Fix gateway: Claude · Your subscription through https://aperture.firm.example");
   fireEvent.change(screen.getByLabelText("Inference gateway"), {
     target: { value: "https://gw.mine.example" },
   });
@@ -248,7 +249,10 @@ test("an install in progress offers Cancel; an installed engine offers Update on
 test("the foot names the gateway and who set it", () => {
   const lanes = [sampleLane("claude", "gw-sub", ready)];
   show(lanes, {
-    snapshot: { ...sampleSnapshot(lanes), values: { inferenceGateway: "https://gw.example" } },
+    snapshot: {
+      ...sampleSnapshot(lanes),
+      values: { inferenceGateway: projectGatewayOrigin("https://gw.example") },
+    },
   });
   expect(screen.getByText("Gateway https://gw.example · set here")).toBeTruthy();
   cleanup();

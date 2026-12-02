@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { capabilityKindSchema } from "./capability.ts";
+import { GatewayDisplay } from "./gateway.ts";
 
 export const SessionRef = Schema.NonEmptyString.pipe(Schema.brand("SessionRef"));
 export type SessionRef = typeof SessionRef.Type;
@@ -190,7 +191,7 @@ export const LaneIdentity = Schema.Struct({
   pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
   via: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("direct") }),
-    Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+    Schema.Struct({ kind: Schema.Literal("gateway"), name: GatewayDisplay }),
   ]),
 });
 export type LaneIdentity = typeof LaneIdentity.Type;
