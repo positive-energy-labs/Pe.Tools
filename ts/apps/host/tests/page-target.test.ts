@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +23,10 @@ import {
   readsOnly,
   retireContext,
 } from "../src/control.ts";
-const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { guardSave } from "../src/guards.ts";

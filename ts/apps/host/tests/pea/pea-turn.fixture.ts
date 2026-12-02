@@ -1,11 +1,14 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { onTestFinished } from "vite-plus/test";
 import {
   bindControl,
   mintContext as registeredMintContext,
   retireContext,
 } from "../../src/control.ts";
-const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { testRegistry } from "../effect-test.ts";

@@ -1,4 +1,4 @@
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { findCredential } from "@pe/host-contracts/credential-read";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -491,7 +491,10 @@ export async function fixtureNative(
     close: async () => {
       // A corrupt journal can reject startup; still retire contexts and close the owning scope.
       const stopped = await Promise.allSettled(handlers.map(async (web) => (await web).close()));
-      for (const token of tokens.values()) retireContext(readCredential(() => token));
+      for (const header of tokens.values()) {
+        const token = findCredential(header);
+        if (token) retireContext(token);
+      }
       await settle(Scope.close(scope, Exit.void));
       const failed = stopped.find((result) => result.status === "rejected");
       if (failed?.status === "rejected") throw failed.reason;

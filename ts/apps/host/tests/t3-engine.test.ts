@@ -263,7 +263,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       },
       {
         origin: "http://127.0.0.1",
-        bearer: readCredential(() => "fixture"),
+        bearer: readCredential("fixture:t3-engine.test:0", () => "fixture"),
         pid: undefined,
         environment: "fixture-env",
       },
@@ -412,7 +412,7 @@ effectTest("the host refuses a pending question once with zero or two transcript
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
       {
         origin: "http://127.0.0.1",
-        bearer: readCredential(() => "fixture"),
+        bearer: readCredential("fixture:t3-engine.test:1", () => "fixture"),
         pid: undefined,
         environment: "fixture-env",
       },
@@ -466,7 +466,7 @@ effectTest("a missing chat publishes absence once without opening a transcript s
       { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
       {
         origin: "http://127.0.0.1",
-        bearer: readCredential(() => "fixture"),
+        bearer: readCredential("fixture:t3-engine.test:2", () => "fixture"),
         pid: undefined,
         environment: "fixture-env",
       },
@@ -1368,7 +1368,10 @@ effectTest(
           .spyOn(SharedKeys, "resolveKey")
           .mockImplementation((_key, role) =>
             role === "openai.api-key"
-              ? { value: readCredential(() => firmCredential), from: "shared" }
+              ? {
+                  value: readCredential("fixture:t3-engine.test:3", () => firmCredential),
+                  from: "shared",
+                }
               : { refused: "no-shared-key" },
           );
         let sidecar: Effect.Success<ReturnType<typeof startSidecar>> | undefined;
@@ -3380,7 +3383,10 @@ effectTest(
     TestClock.withLive(
       Effect.gen(function* () {
         const runs = yield* RunRegistry;
-        const secret = readCredential(() => "fixture-exchange-credential");
+        const secret = readCredential(
+          "fixture:t3-engine.test:4",
+          () => "fixture-exchange-credential",
+        );
         const fenced = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const closed: RunRef[] = [];

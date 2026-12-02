@@ -1,3 +1,4 @@
+import { minimumKnownCredentialLength } from "@pe/host-contracts/credential-read";
 import { stripVTControlCharacters } from "node:util";
 import { Brand, Effect, Option, Schema } from "effect";
 import type { Lane, LaneIdentity, LaneNeed, SendDelivery } from "@pe/agent-contracts/pea-session";
@@ -283,7 +284,7 @@ const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(lin
 export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => [], sink?: SendSink) {
   const knownSecrets = () =>
     Array.from(new Set([...currentDiagnosticSecrets(), ...secrets()]))
-      .filter((value) => value.length >= 12)
+      .filter((value) => value.length >= minimumKnownCredentialLength)
       .sort((a, b) => b.length - a.length);
   const redact = (text: string) =>
     redactTranscriptText(stripVTControlCharacters(text), knownSecrets());

@@ -34,7 +34,10 @@ const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();
 export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
   const headers = new Headers(value.headers);
-  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined);
+  const token = readCredential(
+    "caller:terminal",
+    () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
+  );
   if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
   // Capture transport identity before async tool/process entry; retain live caller capabilities.
   return context.run({ ...value, headers: Object.freeze(Object.fromEntries(headers)) }, run);
@@ -170,6 +173,9 @@ export const carriesCallerContext = (): boolean =>
 /** This process's caller context (a harness child's, or the owner's terminal's) rides every host call. */
 function carryContext(headers: Headers) {
   if (invocationContext()) return;
-  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined);
+  const token = readCredential(
+    "caller:terminal",
+    () => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined,
+  );
   if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
 }

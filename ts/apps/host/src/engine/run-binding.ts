@@ -1,4 +1,9 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import {
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RunRef } from "@pe/agent-contracts";
 import type { RunPhase } from "@pe/agent-contracts/pea-session";
@@ -125,6 +130,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     if (event.kind === "thread-deleted") {
       startup.delete(event.thread);
       deleted.add(event.thread);
+      releaseCredential(`t3:claude:${event.thread}`);
       for (const { ref } of contexts.values())
         if (ref.thread === event.thread) closePeRunAuthority(ref);
       return;
@@ -258,7 +264,11 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     // Claude's process can start before its first run appears and be reused by later turns.
     if (evidence.kind === "claude-startup") {
       startup.set(evidence.thread, "connected");
-      return { context: readCredential(() => claudeThreadCredential(evidence.thread)) };
+      return {
+        context: readCredential(`t3:claude:${evidence.thread}`, () =>
+          claudeThreadCredential(evidence.thread),
+        ),
+      };
     }
     const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
     if (Option.isNone(matched))
@@ -300,6 +310,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     ({ unbind, unsubscribe }) =>
       Effect.sync(() => {
         unbind();
+        for (const thread of startup.keys()) releaseCredential(`t3:claude:${thread}`);
         ended = true;
         wake();
         unsubscribe();

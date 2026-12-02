@@ -304,7 +304,6 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-11-17, a Workflow command core beside the journal (`ts/apps/host/src/commands/`, code at git `73d17472`); rejected by the owner after the spike, because the journal already owns admission, claims, receipts and settlement, and the Workflow column gave a false answer on case 3f-post ([ADR 0050](../../adr/0050-workflow-owns-durable-commands.md)).
 
 ## Owed
-- 2026-12-01, the exact-value diagnostic redactor starts at 12 characters. Eight-character device pairing codes fall below that cutoff. Pairing codes are short-lived and single-use.
 
 - 2026-12-01, SDK beta.227 needs an exclusive recent-files source shared by `doc list --recent` and `DocSelector.ResolveDocSelector`, which bypass redirected `APPDATA` on Windows. Isolated homes use `Revit/recents.json` until the SDK exposes that source.
 - 2026-12-01, prove an upgrade between two installed builds with Machine update state watched from a browser tab, installed app window, tray and Revit pane. Race requests, hold the old address permanently, deliver a result after the dialog bound, exercise real installer failure and cancellation, preserve Revit documents with unsaved edits, and check keyboard and screen-reader behavior in the real shells.

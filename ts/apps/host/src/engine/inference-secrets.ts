@@ -131,7 +131,10 @@ export const openKeyFingerprint = Effect.fn("InferenceSecrets.open")(function* (
     }
   }
 
-  const seed = Buffer.from(reveal(readCredential(() => state.seed)), "hex");
+  const seed = Buffer.from(
+    reveal(readCredential("inference:fingerprint-seed", () => state.seed)),
+    "hex",
+  );
   return {
     isCurrent: fs.readFileString(file.path).pipe(
       Effect.map((current) => current === bytes),

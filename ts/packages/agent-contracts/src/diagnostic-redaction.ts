@@ -1,4 +1,7 @@
-import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
+import {
+  currentDiagnosticSecrets,
+  minimumKnownCredentialLength,
+} from "@pe/host-contracts/credential-read";
 export {
   currentDiagnosticSecrets,
   registerDiagnosticSecrets,
@@ -53,7 +56,7 @@ function redactRun(run: string) {
 
 function redactKnownValues(text: string, knownValues: Iterable<string>, encoded = false) {
   for (const value of knownValues) {
-    if (value.length < 12) continue;
+    if (value.length < minimumKnownCredentialLength) continue;
     text = text
       .replaceAll(value, redacted)
       .replaceAll(JSON.stringify(value).slice(1, -1), redacted);

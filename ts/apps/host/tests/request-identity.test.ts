@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { serviceHeaders } from "./callers.ts";
 import { createServer, request } from "node:http";
 import { Deferred, Effect, Layer } from "effect";
@@ -11,7 +11,10 @@ import { browserProxyMarker } from "../src/chat-browser-proxy.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
-const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { admitNativeCaller } from "../src/native-read-policy.ts";

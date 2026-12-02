@@ -1,4 +1,4 @@
-import { readCredential as fromWire } from "@pe/host-contracts/credential-read";
+import { findCredential } from "@pe/host-contracts/credential-read";
 import { expect, test, vi } from "vite-plus/test";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -163,9 +163,9 @@ test.each([
         const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(html)?.[1];
         expect(html).toContain(`<title>${title}</title>`);
         expect(html).toContain('rel="stylesheet" href="./style.css"');
-        expect(pageLoadOf(fromWire(() => load))?.target).toBe(key);
+        expect(pageLoadOf(findCredential(load))?.target).toBe(key);
         if (surface)
-          expect(pageLoadOf(fromWire(() => load))?.view).toMatchObject({
+          expect(pageLoadOf(findCredential(load))?.view).toMatchObject({
             surface,
             session: "fixture",
           });

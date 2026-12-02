@@ -1,4 +1,9 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import {
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { stateSegments } from "@pe/host-contracts/service-identity";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -316,7 +321,7 @@ const acquireInteractiveToken = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback state did not match."),
     );
-  const code = readCredential(() => callback.code || undefined);
+  const code = readCredential("aps:authorization-code", () => callback.code || undefined);
   if (!code)
     return yield* Effect.fail(
       new LocalOpError("aps.auth.login", "APS authorization callback did not include a code."),
@@ -326,7 +331,7 @@ const acquireInteractiveToken = Effect.fnUntraced(function* (
     code: reveal(code),
     grant_type: "authorization_code",
     redirect_uri: CALLBACK_URI,
-  });
+  }).pipe(Effect.ensuring(Effect.sync(() => releaseCredential("aps:authorization-code", code))));
   return yield* parseTokenResponse("aps.auth.login", response);
 });
 
@@ -383,15 +388,15 @@ const requestToken = Effect.fnUntraced(function* (
 
 function toPersistedTokenRecord(
   response: ApsTokenResponse,
-  fallbackRefreshToken: Secret = readCredential(() => ""),
+  fallbackRefreshToken: Secret = readCredential("aps:empty-refresh", () => ""),
 ): PersistedTokenRecord {
-  const accessToken = readCredential(() =>
+  const accessToken = readCredential("aps:access", () =>
     typeof response.access_token === "string" ? response.access_token || undefined : undefined,
   );
   if (!accessToken) throw new Error("APS token response did not include an access token.");
   return {
     accessToken,
-    refreshToken: readCredential(() =>
+    refreshToken: readCredential("aps:refresh", () =>
       typeof response.refresh_token === "string"
         ? response.refresh_token
         : reveal(fallbackRefreshToken),
@@ -403,7 +408,7 @@ function toPersistedTokenRecord(
 const parseTokenResponse = Effect.fnUntraced(function* (
   operationKey: string,
   response: ApsTokenResponse,
-  fallbackRefreshToken: Secret = readCredential(() => ""),
+  fallbackRefreshToken: Secret = readCredential("aps:empty-refresh", () => ""),
 ) {
   return yield* Effect.try({
     try: () => toPersistedTokenRecord(response, fallbackRefreshToken),
@@ -457,7 +462,10 @@ export const readApsCredentials = Effect.fnUntraced(function* (
     );
 
   const clientId = settings.value.apswebclientid1;
-  const clientSecret = readCredential(() => settings.value.apswebclientsecret1?.trim() || null);
+  const clientSecret = readCredential(
+    "aps:client",
+    () => settings.value.apswebclientsecret1?.trim() || null,
+  );
   if (requireSecret && !clientSecret)
     return yield* Effect.fail(
       new LocalOpError(
@@ -492,9 +500,9 @@ const loadPersistedToken = Effect.fnUntraced(function* (
     );
     if (token._tag === "Some")
       return {
-        accessToken: readCredential(() => token.value.accessToken),
+        accessToken: readCredential("aps:access", () => token.value.accessToken),
         expiresAtUtc: token.value.expiresAtUtc,
-        refreshToken: readCredential(() => token.value.refreshToken),
+        refreshToken: readCredential("aps:refresh", () => token.value.refreshToken),
       };
   }
   if (allowSignIn) return null;
@@ -515,7 +523,14 @@ const savePersistedToken = Effect.fnUntraced(function* (key: string, token: Pers
 });
 
 const deletePersistedTokensByClientId = (clientId: string) =>
-  changeSignIns("aps.auth.logout", ["remove", clientId + "|", ""]);
+  changeSignIns("aps.auth.logout", ["remove", clientId + "|", ""]).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        releaseCredential("aps:access");
+        releaseCredential("aps:refresh");
+      }),
+    ),
+  );
 
 /** Auth writes share exclusion with Revit. They cannot default a damaged credentials file. */
 const changeSignIns = (operation: string, change: readonly string[]) =>

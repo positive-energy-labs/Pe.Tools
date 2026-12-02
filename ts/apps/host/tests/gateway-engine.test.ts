@@ -255,7 +255,7 @@ const engineFixture = (
       },
       {
         origin: "http://127.0.0.1",
-        bearer: readCredential(() => "fixture-sidecar-access"),
+        bearer: readCredential("fixture:gateway-engine.test:0", () => "fixture-sidecar-access"),
         pid: undefined,
         environment: "fixture-env",
       },
@@ -501,6 +501,32 @@ effectTest("a dispatch error keeps the revision unconfirmed and cannot dispatch 
   }),
 );
 
+effectTest("an unexpected target recheck failure leaves the revision unconfirmed", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch, get, projection } = yield* engineFixture();
+    yield* firstCatalog(engine);
+    get
+      .mockReturnValueOnce(Effect.succeed(projection))
+      .mockReturnValueOnce(Effect.fail(new Error("fixture target recheck failed")));
+    dispatch.mockReturnValue(Effect.succeed({ sequence: 1 }));
+    const draft = {
+      session,
+      draftRevision: "target-read-failure",
+      delivery: { kind: "send" as const },
+      text: "fixture",
+      attachments: [],
+      context: {},
+    };
+    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false });
+    expect(yield* engine.handle.send(draft)).toMatchObject({
+      ok: false,
+      refusal: "unavailable",
+      detail: expect.stringContaining("could not confirm"),
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }),
+);
+
 for (const settle of ["timeout", "scope closed", "authorization error"] as const) {
   effectTest(`send audit records before dispatch and reports the reply evidence: ${settle}`, () => {
     const logs = captureLogs();
@@ -615,7 +641,7 @@ effectTest(
         inferenceDerivations(Buffer.alloc(32)).firmSetup(
           "codex",
           "/fixture",
-          readCredential(() => "fixture-firm-api-key"),
+          readCredential("fixture:gateway-engine.test:1", () => "fixture-firm-api-key"),
         ),
       );
       const { engine, dispatch } = yield* engineFixture(undefined, original, undefined, [

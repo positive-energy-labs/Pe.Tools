@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
 import { homeKind, read, type StateRoot } from "./kinds.ts";
-import { readCredential, reveal, type Secret } from "./credential-read.ts";
+import { readCredential, releaseCredential, reveal, type Secret } from "./credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -58,14 +58,17 @@ export function resolveKey(
   role: KeyRole,
   machine: StateRoot,
 ): ResolvedKey {
-  const own = readCredential(() => user?.trim() || undefined);
+  const own = readCredential(`provider:local:${role}`, () => user?.trim() || undefined);
   const valid = (value: Secret) =>
     (role !== "openai.api-key" && role !== "anthropic.api-key") ||
     reveal(value).length >= minimumInferenceKeyLength;
   if (own) return valid(own) ? { value: own, from: "user" } : { refused: "key-too-short" };
   const shared = sharedKeys(machine);
-  if ("refused" in shared) return shared;
-  const value = readCredential(() =>
+  if ("refused" in shared) {
+    if (shared.refused === "no-shared-root") releaseCredential(`provider:firm:${role}`);
+    return shared;
+  }
+  const value = readCredential(`provider:firm:${role}`, () =>
     Object.hasOwn(shared.keys, role) ? shared.keys[role] : undefined,
   );
   if (!value) return { refused: "no-shared-key" };

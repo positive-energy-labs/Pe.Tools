@@ -58,7 +58,7 @@ export async function downloadCloudVersion(
           Effect.provide(NodeServices.layer),
         ),
       );
-      return readCredential(() => result.accessToken);
+      return readCredential("aps:access", () => result.accessToken);
     })
   )();
   const request = dependencies.fetch ?? fetch;

@@ -38,7 +38,7 @@ const root = { thread: "T", turn: "R" };
 const later = { thread: "T", turn: "next" };
 const child = { thread: "child", turn: "child-run" };
 const grandchild = { thread: "grandchild", turn: "grandchild-run" };
-const secret = readCredential(() => "fixture-exchange-credential");
+const secret = readCredential("fixture:t3-run-binding.test:0", () => "fixture-exchange-credential");
 const running = (ref: typeof root): Extract<RunBindingEvent, { kind: "run" }> => ({
   kind: "run",
   ref,
@@ -229,7 +229,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         (
           await exchange(
             later,
-            readCredential(() => "bad"),
+            readCredential("fixture:t3-run-binding.test:1", () => "bad"),
           )
         ).status,
       ).toBe(403);

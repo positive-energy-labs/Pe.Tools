@@ -153,6 +153,7 @@ export async function adoptTerminalContext() {
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
     const token = readCredential(
+      "caller:terminal",
       () =>
         readFileSync(
           hostContextTokenPath(runtimeRoot(), resolveLaneAndRoot().serviceName),

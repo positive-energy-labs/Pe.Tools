@@ -30,7 +30,7 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
             | { telemetry?: { posthog?: { apiKey: string; host: string } } }
             | undefined
         )?.telemetry?.posthog;
-  const installedKey = readCredential(() =>
+  const installedKey = readCredential("analytics:installed", () =>
     typeof config?.apiKey === "string" ? config.apiKey.trim() : undefined,
   );
   const key =

@@ -1,4 +1,5 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { randomUUID } from "node:crypto";
+import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";
 import { isCredentialName } from "@pe/agent-contracts/diagnostic-redaction";
 import {
   agentSettingsSpecSchema,
@@ -441,10 +442,11 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     if (port.inference && (act.kind === "set-environment" || act.kind === "remove-environment")) {
       if (act.name.toUpperCase() !== laneKeyName[lane.engine])
         return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+      const slot = `provider:settings-request:${randomUUID()}`;
       yield* port.inference
         .setKey(
           entry,
-          readCredential(() =>
+          readCredential(slot, () =>
             act.kind === "set-environment" ? act.value.trim() || undefined : undefined,
           ),
         )
@@ -452,6 +454,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           Effect.mapError((cause) =>
             cause instanceof AgentSettingsRefusal ? cause : settingsFailure("update")(cause),
           ),
+          Effect.ensuring(Effect.sync(() => releaseCredential(slot))),
         );
       applied();
       return project(yield* settings);
@@ -482,6 +485,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     }
     if (act.kind === "set-environment" || act.kind === "remove-environment") {
       const { name } = act;
+      const slot = `provider:environment:${instanceId}:${name}`;
+      if (act.kind === "remove-environment") releaseCredential(slot);
       const environment = (current.environment ?? []).filter((entry) => entry.name !== name);
       return yield* save({
         ...current,
@@ -493,7 +498,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                   name,
                   value:
                     act.secret || isCredentialName(name)
-                      ? reveal(readCredential(() => act.value))
+                      ? reveal(readCredential(slot, () => act.value))
                       : act.value,
                   sensitive: act.secret,
                 },

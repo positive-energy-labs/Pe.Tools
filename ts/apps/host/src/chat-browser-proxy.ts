@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
@@ -72,7 +72,8 @@ export async function openBrowserProxy(
   dial: (address: Address) => Socket = connect,
   decideRoute: BrowserRoutePolicy = windowsBrowserRoutes,
 ) {
-  const password = readCredential(() => randomBytes(32).toString("base64url"));
+  const slot = `browser-proxy:${randomUUID()}`;
+  const password = readCredential(slot, () => randomBytes(32).toString("base64url"));
   const credential = Buffer.from(
     "Basic " + Buffer.from("pea:" + reveal(password)).toString("base64"),
   );
@@ -272,6 +273,7 @@ export async function openBrowserProxy(
       return value;
     },
     close: () => {
+      releaseCredential(slot, password);
       closing = true;
       unwatch?.();
       unwatch = undefined;
@@ -282,4 +284,4 @@ export async function openBrowserProxy(
 }
 
 export type BrowserProxy = Awaited<ReturnType<typeof openBrowserProxy>>;
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";

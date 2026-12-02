@@ -1,4 +1,9 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import {
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-contracts/pea-session";
 import { randomBytes } from "node:crypto";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -156,11 +161,19 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const baseDir = join(machine.state, "t3");
   const sqliteRoot = resolve(baseDir, "lane-state");
   const identityRoot = join(baseDir, "provider-identities");
-  const exchangeSecret = readCredential(() => randomBytes(32).toString("base64url"));
-  // Keep retired credentials in the filter while their old engine processes may still report.
+  const exchangeSlot = `t3:exchange:${baseDir}`;
+  const exchangeSecret = readCredential(exchangeSlot, () => randomBytes(32).toString("base64url"));
+  // Retired setup IDs can be credential verifiers and still appear in chat history.
   const diagnosticSecrets = new Set<string>();
   const unregisterSecrets = registerDiagnosticSecrets(() => diagnosticSecrets);
-  yield* Effect.addFinalizer(() => Effect.sync(unregisterSecrets));
+  const providerSlots = new Set<string>();
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      unregisterSecrets();
+      releaseCredential(exchangeSlot, exchangeSecret);
+      for (const slot of providerSlots) releaseCredential(slot);
+    }),
+  );
   yield* fs.makeDirectory(identityRoot, { recursive: true });
   const history = yield* Effect.forEach(
     (yield* fs.readDirectory(identityRoot)).filter(managedInstance),
@@ -223,9 +236,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const savedKey = (instanceId: string, name: string) => {
     // The pinned T3 saves sensitive environment values outside its Settings document.
     const slot = `provider-env-${Buffer.from(instanceId).toString("base64url")}-${Buffer.from(name).toString("base64url")}.bin`;
-    return fs
-      .readFileString(join(baseDir, "userdata", "secrets", slot))
-      .pipe(Effect.map((value) => readCredential(() => value)));
+    return fs.readFileString(join(baseDir, "userdata", "secrets", slot));
   };
   const keyFingerprint = Effect.fn("InferencePolicy.readKeyFingerprint")(
     function* (entry: LaneRoute, environment: unknown) {
@@ -241,9 +252,16 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       const row = rows?.length === 1 ? rows[0] : undefined;
       if (row?.name !== name || !row.valueRedacted || row.value) return;
       if (!(yield* fingerprint.isCurrent)) return;
-      const key = yield* savedKey(instanceId, name);
-      if (reveal(key).length < minimumInferenceKeyLength) return;
-      const digest = fingerprint.digest(key);
+      const raw = yield* savedKey(instanceId, name);
+      if (raw.length < minimumInferenceKeyLength) return;
+      const slot = `provider:evidence:${instanceId}:${name}`;
+      const key = readCredential(slot, () => raw);
+      let digest: ReturnType<typeof fingerprint.digest>;
+      try {
+        digest = fingerprint.digest(key);
+      } finally {
+        releaseCredential(slot, key);
+      }
       if (pays === "firm-key") {
         const current = resolveKey(
           undefined,
@@ -516,11 +534,29 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (gateway._tag === "Failure") return;
     const { override, firm } = gateway.success;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
+    const currentSlots = new Set<string>();
     for (const [id, instance] of Object.entries(providerInstances)) {
       if (!managedInstance(id)) continue;
-      for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? [])
-        readCredential(() => (isCredentialName(row.name) ? row.value : undefined));
+      for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? []) {
+        if (
+          !isCredentialName(row.name) ||
+          row.name.toUpperCase() === "OPENAI_API_KEY" ||
+          row.name.toUpperCase() === "ANTHROPIC_API_KEY" ||
+          !row.value
+        )
+          continue;
+        const slot = `provider:environment:${id}:${row.name}`;
+        currentSlots.add(slot);
+        readCredential(slot, () => row.value);
+      }
     }
+    for (const slot of providerSlots) {
+      if (slot.startsWith("provider:environment:") && !currentSlots.has(slot)) {
+        releaseCredential(slot);
+        providerSlots.delete(slot);
+      }
+    }
+    for (const slot of currentSlots) providerSlots.add(slot);
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
     for (const address of lastCatalog.keys()) {
@@ -579,10 +615,13 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             ? yield* savedKey(entry.instanceId, laneKeyName[kind]).pipe(
                 Effect.orElseSucceed(() => undefined),
               )
-            : readCredential(() => row?.value);
+            : row?.value;
+          const slot = `provider:personal:${kind}`;
+          providerSlots.add(slot);
           if (row?.valueRedacted && stored === undefined)
             return { ...entry, unavailable: "saved-key-unreadable" as const };
-          return stored && reveal(stored).trim().length >= minimumInferenceKeyLength
+          readCredential(slot, () => stored);
+          return stored && stored.trim().length >= minimumInferenceKeyLength
             ? entry
             : laneRoute(kind, { gateway: "", credential: "personal-key" });
         }),
@@ -770,6 +809,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       try: () => updateState(personalLanes, (current) => ({ ...current, [kind]: revision })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
+    const slot = `provider:personal:${kind}`;
+    providerSlots.add(slot);
+    readCredential(slot, () => (replacement && value ? reveal(value) : undefined));
     yield* reconcileLanes(replacement?.instanceId);
   });
 

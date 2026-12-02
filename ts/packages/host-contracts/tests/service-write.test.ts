@@ -19,7 +19,7 @@ const receipt: ServiceFile = {
   port: 12345,
   version: "test",
   lane: "dev",
-  token: readCredential(() => "test-token"),
+  token: readCredential("fixture:service-write.test:0", () => "test-token"),
 };
 
 beforeEach(async () => {

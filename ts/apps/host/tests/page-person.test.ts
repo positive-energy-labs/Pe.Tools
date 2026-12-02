@@ -1,4 +1,4 @@
-import { readCredential as fromWire } from "@pe/host-contracts/credential-read";
+import { findCredential } from "@pe/host-contracts/credential-read";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -145,7 +145,7 @@ test("a pane iframe mints from its person's cookie, and native credentials mint 
       handle,
     )(new Request(base + path, { headers: sent }));
     const load = /<meta name="pe-page-load" content="([^"]+)">/.exec(await served.text())?.[1];
-    return pageLoadOf(fromWire(() => load));
+    return pageLoadOf(findCredential(load));
   };
   expect(
     await request({ ...appFrame, cookie, referer: base + "/page?place=opened" }),

@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -24,7 +24,10 @@ import { withInvocationContext } from "@pe/runtime/context";
 import { createServer, request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { callerOf, mintContext as registeredMintContext, retireContext } from "../src/control.ts";
-const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 

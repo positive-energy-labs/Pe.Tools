@@ -36,7 +36,7 @@ const firmRoute = { gateway: "", credential: "firm-key" } as const;
 const fixtureFirmRevision = inferenceDerivations(Buffer.alloc(32)).firmSetup(
   "codex",
   "/fixture",
-  readCredential(() => "fixture-firm-api-key"),
+  readCredential("fixture:lanes.test:0", () => "fixture-firm-api-key"),
 );
 
 effectTest("firm setup IDs defeat the old path and key guess without the seed", () =>
@@ -60,7 +60,7 @@ effectTest("firm setup IDs defeat the old path and key guess without the seed", 
         seed.firmSetup(
           "codex",
           root,
-          readCredential(() => value),
+          readCredential("fixture:lanes.test:1", () => value),
         ),
       ).instanceId;
     expect(id(first, key)).not.toBe(guess);

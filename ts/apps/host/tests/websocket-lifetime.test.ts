@@ -51,7 +51,7 @@ test.each(attempts)(
           Effect.gen(function* () {
             yield* connectT3({
               origin: fixture.origin,
-              bearer: readCredential(() => "fixture-token"),
+              bearer: readCredential("fixture:websocket-lifetime.test:0", () => "fixture-token"),
             });
             // Close the owning scope only after the remote endpoint saw an upgrade request.
             yield* Effect.promise(() => fixture.upgraded);

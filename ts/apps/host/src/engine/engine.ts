@@ -148,6 +148,21 @@ const sendWatchBackoff = Schedule.exponential("750 millis").pipe(
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
   reason: Schema.Literals(["read", "ended"]),
 }) {}
+// Only these host decisions prove that a pending receipt can be forgotten.
+type PreDispatchRefusal =
+  | {
+      kind: "target-busy" | "target-changed" | "target-not-interruptible";
+      outcome: Outcome<never>;
+    }
+  | { kind: "setup-unavailable" }
+  | { kind: "browser-grant-refused" };
+type TargetRefusal = Extract<PreDispatchRefusal, { outcome: Outcome<never> }>;
+
+class BrowserGrantRefused extends Schema.TaggedError<BrowserGrantRefused>()(
+  "BrowserGrantRefused",
+  {},
+) {}
+
 class ActUnavailable extends Schema.TaggedError<ActUnavailable>()("ActUnavailable", {
   refusal: Schema.Literals(["missing", "refused", "unavailable"]),
   detail: Schema.String,
@@ -1526,14 +1541,21 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     }
     if (prior) return unconfirmed();
     if (current?.archived) return decline("closed", "The session is archived", "archived");
-    const checkDelivery = (state: ThreadView | undefined) => {
+    const checkDelivery = (state: ThreadView | undefined): TargetRefusal | undefined => {
       if (delivery.kind === "send" && state?.delivery.busy)
-        return decline("refused", "Pea is still running. Interrupt or queue your message.", "busy");
+        return {
+          kind: "target-busy",
+          outcome: decline(
+            "refused",
+            "Pea is still running. Interrupt or queue your message.",
+            "busy",
+          ),
+        };
       if (delivery.kind === "interrupt") {
         const stale = checkAttempt(session, state, delivery);
         if (stale) {
           facts.cause = "run-changed";
-          return stale;
+          return { kind: "target-changed", outcome: stale };
         }
         const run = state?.activeRun;
         if (
@@ -1542,15 +1564,18 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             (turn) => turn.runAttemptId === delivery.attempt && turn.status === "running",
           )
         )
-          return decline(
-            "refused",
-            "Pea can’t interrupt this turn right now. Queue your message or wait.",
-            "turn-not-interruptible",
-          );
+          return {
+            kind: "target-not-interruptible",
+            outcome: decline(
+              "refused",
+              "Pea can’t interrupt this turn right now. Queue your message or wait.",
+              "turn-not-interruptible",
+            ),
+          };
       }
     };
     const blocked = checkDelivery(current);
-    if (blocked) return blocked;
+    if (blocked) return blocked.outcome;
     const entry = current
       ? byInstance(current.modelSelection.instanceId)
       : byLane(input.model?.lane);
@@ -1598,9 +1623,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     );
     const localBrowser = yield* LocalBrowserSend;
     const browserSend = options.browserSend;
-    const sendWithBrowserAuthority = <A, E>(send: Effect.Effect<A, E>) =>
+    const sendWithBrowserAuthority = <A, E>(
+      send: Effect.Effect<A, E>,
+      rejected: (refusal: Extract<PreDispatchRefusal, { kind: "browser-grant-refused" }>) => void,
+    ) =>
       localBrowser && browserSend
-        ? Effect.sync(() => browserSend.allowBrowserMessage(session, messageId, localBrowser)).pipe(
+        ? Effect.try({
+            try: () => browserSend.allowBrowserMessage(session, messageId, localBrowser),
+            catch: () => new BrowserGrantRefused(),
+          }).pipe(
+            Effect.tapError(() => Effect.sync(() => rejected({ kind: "browser-grant-refused" }))),
             Effect.andThen(send),
             Effect.onError(() =>
               Effect.sync(() => browserSend.revokeBrowserMessage(session, messageId)),
@@ -1636,7 +1668,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       > = () => Effect.succeed(undefined),
     ) => {
       let pendingPersisted = false;
-      let dispatched = false;
+      let refused: PreDispatchRefusal | undefined;
       let stopWatching: Effect.Effect<void> = Effect.void;
       const clear = receipts.write(entries, messageId);
       return Effect.gen(function* () {
@@ -1649,7 +1681,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.uninterruptible,
         );
         const changed = yield* checkTarget();
-        if (changed) return changed;
+        if (changed) {
+          refused = changed;
+          return changed.outcome;
+        }
         // Follow the message ID before issuing the command. The stream can
         // reveal an accepted run while its command reply is still in flight.
         yield* watchSend(session, messageId, { entry, life, model, order }, !current).pipe(
@@ -1661,7 +1696,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.uninterruptible,
         );
         const final = yield* stillReady;
-        if (final.problem) return decline("refused", final.problem, final.cause);
+        if (final.problem) {
+          refused = { kind: "setup-unavailable" };
+          return decline("refused", final.problem, final.cause);
+        }
         // Grant first so a failed grant never creates an attempt. Leave the raw dispatch
         // failure inside both wrappers for audit classification and authority revocation.
         const result = yield* sendWithBrowserAuthority(
@@ -1676,19 +1714,27 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             savedSetup,
             session,
             messageId,
-            () => {
-              dispatched = true;
-              return operation();
-            },
+            operation,
           ),
+          (reason) => {
+            refused = reason;
+          },
         ).pipe(Effect.result);
-        if (Result.isFailure(result)) return yield* deliveryFailure(result.failure);
+        if (Result.isFailure(result)) {
+          if (result.failure instanceof BrowserGrantRefused)
+            return decline(
+              "unavailable",
+              "Pea could not grant browser access for this message. Try again.",
+              "unclassified",
+            );
+          return yield* deliveryFailure(result.failure);
+        }
         return yield* accepted(runId(result.success));
       }).pipe(
         Effect.onExit(() =>
-          dispatched || !pendingPersisted
-            ? Effect.void
-            : stopWatching.pipe(Effect.andThen(clear), Effect.orDie),
+          pendingPersisted && refused
+            ? stopWatching.pipe(Effect.andThen(clear), Effect.orDie)
+            : Effect.void,
         ),
       );
     };

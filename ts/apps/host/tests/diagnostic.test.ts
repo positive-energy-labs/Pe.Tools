@@ -1,3 +1,4 @@
+import { stateTree } from "@pe/host-contracts/service-identity";
 import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { readServiceFile, serviceFilePath } from "@pe/host-contracts/pe-service";
 import { Effect, References } from "effect";
@@ -306,7 +307,7 @@ effectTest("each diagnostic writer projects credentials out before writing", () 
 
 test.each([
   ["unknown cast", "fixture-forged-credential"],
-  ["spread", { ...readCredential(() => "fixture-issued-credential") }],
+  ["spread", { ...readCredential("fixture:diagnostic.test:0", () => "fixture-issued-credential") }],
   ["parsed JSON", JSON.parse('"fixture-parsed-credential"')],
 ])("reveal rejects a %s at runtime", (_source, forged) => {
   // Reflect simulates an untyped caller at the sink boundary.
@@ -337,4 +338,24 @@ test("reading a service file masks its shutdown credential in an unlabeled diagn
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
+import { resolveKey } from "@pe/host-contracts/shared-keys";
+test("rotating the local provider key releases the previous credential", () => {
+  const state = stateTree(join(tmpdir(), "fixture-provider-key"));
+  const previous = "fixture-old-provider-rotation";
+  const next = "fixture-new-provider-rotation";
+  expect(resolveKey(previous, "openai.api-key", state)).toHaveProperty("value");
+  expect(currentDiagnosticSecrets().has(previous)).toBe(true);
+  expect(resolveKey(next, "openai.api-key", state)).toHaveProperty("value");
+  const current = currentDiagnosticSecrets();
+  expect(current.has(previous)).toBe(false);
+  expect(current.has(next)).toBe(true);
+});
+
+test("a nine-character admitted provider key is masked in unlabelled text", () => {
+  const state = stateTree(join(tmpdir(), "fixture-short-provider-key"));
+  const key = "R9v3mZ7qx";
+  expect(resolveKey(key, "openai.api-key", state)).toHaveProperty("value");
+  expect(redactDiagnosticText(`provider returned ${key}`)).toBe("provider returned [redacted]");
 });

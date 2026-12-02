@@ -204,3 +204,13 @@ test("one thousand refused caller headers leave the credential inventory unchang
   }
   expect(currentDiagnosticSecrets().size).toBe(before);
 });
+
+test("retiring one thousand Page requests releases their credentials", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_000; i++) {
+    const request = mintPageDoor("page:@pages/fixture", "/pages/fixture/act");
+    expect(currentDiagnosticSecrets().has(reveal(request.token))).toBe(true);
+    request.retire();
+  }
+  expect(currentDiagnosticSecrets().size).toBe(before);
+});

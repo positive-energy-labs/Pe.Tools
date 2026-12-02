@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
 import { nativeDispatchDeclaration } from "../src/command-registry.ts";
@@ -1204,7 +1204,10 @@ import { addressSchema } from "@pe/agent-contracts";
 import { RetainedReadings } from "@pe/host-internal/retained-readings";
 import { HostNativeReadLive } from "../src/native-read.ts";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
-const retireContextFromHeader = (token: string) => retireContext(readCredential(() => token));
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { serveRoutes } from "./real-server.ts";

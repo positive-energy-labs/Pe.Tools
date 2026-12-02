@@ -10,7 +10,7 @@ import type { T3ContextRequest } from "./server.ts";
 export const T3_THREAD_VARIABLE = "T3CODE_THREAD_ID";
 
 export const t3ExchangeCredential = () =>
-  readCredential(() => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim() || undefined);
+  readCredential("t3:exchange", () => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim() || undefined);
 
 const exchanged = Schema.Struct({ context: Schema.NonEmptyString });
 const refusal = Schema.Struct({
@@ -54,5 +54,8 @@ export async function exchangeT3Context(
   const result = Schema.decodeUnknownOption(exchanged)(body);
   if (Option.isNone(result))
     throw new T3ExchangeError({ message: "The host returned an invalid T3 context." });
-  return readCredential(() => result.value.context);
+  return readCredential(
+    evidence.kind === "claude-startup" ? "t3:startup" : "t3:context",
+    () => result.value.context,
+  );
 }

@@ -1,6 +1,7 @@
 import {
   findCredential,
   readCredential,
+  releaseCredential,
   reveal,
   type Secret,
 } from "@pe/host-contracts/credential-read";
@@ -56,6 +57,18 @@ type MintSpec =
   | { kind: "pea"; thread: string; run?: RunRef; root?: RunRef }
   | { kind: "external-mcp"; label: string; device?: string }
   | { kind: "human"; via: "cli" };
+const credentialSlots = new WeakMap<Secret, string>();
+const mintHostCredential = (owner: string) => {
+  const slot = `${owner}:${randomUUID()}`;
+  const token = readCredential(slot, () => randomBytes(24).toString("base64url"));
+  credentialSlots.set(token, slot);
+  return token;
+};
+const retireHostCredential = (token: Secret) => {
+  const slot = credentialSlots.get(token);
+  if (slot) releaseCredential(slot, token);
+  credentialSlots.delete(token);
+};
 const contexts = new Map<Secret, Caller>();
 const t3Runs = new Map<Secret, RunRegistry["Service"]>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
@@ -82,7 +95,7 @@ export function mintBrowserContext(
   const token =
     existing && browserContexts.get(existing)?.transport === transportKey(principal)
       ? existing
-      : readCredential(() => randomBytes(24).toString("base64url"));
+      : mintHostCredential("browser-session");
   browserContexts.set(token, {
     transport: transportKey(principal),
     caller:
@@ -99,7 +112,7 @@ export function mintBrowserContext(
 
 /** A secret bearer token for one caller. The receipt names `context` (an id), never the token. */
 export function mintContext(spec: MintSpec): Secret {
-  const token = readCredential(() => randomBytes(24).toString("base64url"));
+  const token = mintHostCredential("caller-context");
   const bound = structuredClone(spec);
   if (bound.kind === "pea") {
     if (bound.run) Object.freeze(bound.run);
@@ -114,6 +127,7 @@ export function mintContext(spec: MintSpec): Secret {
 export const retireContext = (token: Secret) => {
   contexts.delete(token);
   t3Runs.delete(token);
+  retireHostCredential(token);
 };
 
 /** A context from the T3 exchange remains bound to its original registry and run. */
@@ -218,8 +232,9 @@ export function mintPageLoad(
   for (const [token, load] of pageLoads) {
     if (now - load.issuedAt <= load.lifetimeMs) continue;
     pageLoads.delete(token);
+    retireHostCredential(token);
   }
-  const token = readCredential(() => randomBytes(24).toString("base64url"));
+  const token = mintHostCredential("page-load");
   pageLoads.set(token, { page, target, view, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
   return token;
 }
@@ -650,7 +665,7 @@ export function retainActionCaller(caller: Caller): Caller {
 
 export function mintPageDoor(page: string, door: string, catalogSession?: string) {
   const caller: Caller = { kind: "page", page };
-  const token = readCredential(() => randomBytes(24).toString("base64url"));
+  const token = mintHostCredential("page-request");
   contexts.set(token, caller);
   pageDoors.set(caller, { door, catalogSession });
   return {
