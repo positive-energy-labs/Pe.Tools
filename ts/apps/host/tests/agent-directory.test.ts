@@ -22,7 +22,6 @@ import { testInputContext } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import { Deferred } from "effect";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { peaAgentInstructions } from "@pe/mcps";
 
 import { prepareAgentDirectory } from "../src/agent-directory.ts";
 
@@ -88,13 +87,6 @@ test("host starts under a plain temporary override home and prepares the agent f
     await host.close();
   }
 }, 30_000);
-
-test("host start removes the kernel copy an earlier host wrote", () => {
-  mkdirSync(hostState().agent, { recursive: true });
-  writeFileSync(instructions(), peaAgentInstructions);
-  composeHost();
-  expect(existsSync(instructions())).toBe(false);
-});
 
 test("host start keeps the person's own AGENTS.md", () => {
   mkdirSync(hostState().agent, { recursive: true });

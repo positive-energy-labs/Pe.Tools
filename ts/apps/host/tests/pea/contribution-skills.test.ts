@@ -130,16 +130,25 @@ test("a corrupt projection receipt cannot turn skill retirement into a path esca
   try {
     const root = projections[0]!;
     await mkdir(root, { recursive: true });
-    await writeFile(
-      join(root, ".pe-projection.json"),
-      JSON.stringify({ "../../outside": "a".repeat(64) }),
-    );
-    await writeFile(join(agent, "outside"), "keep");
+    const receipt = join(root, ".pe-projection.json");
+    const outside = join(agent, "outside");
+    const contents = "keep";
+    const hash = createHash("sha256").update(contents).digest("hex");
+    const signature = createHash("sha256").update(`SKILL.md:${hash}`).digest("hex");
+    const prior = JSON.stringify({ "../../outside": signature });
+    await writeFile(receipt, prior);
+    await mkdir(outside);
+    await writeFile(join(outside, "SKILL.md"), contents);
     await publishPeaSkills(options);
-    const prior = JSON.stringify({ "../../outside": "a".repeat(64) });
     const sha = createHash("sha256").update(prior).digest("hex");
-    expect(await readFile(join(options.agent.machine.blobs, "sha256", sha), "utf8")).toBe(prior);
-    expect(await readFile(join(agent, "outside"), "utf8")).toBe("keep");
+    await expect(access(join(options.agent.machine.blobs, "sha256", sha))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readFile(join(outside, "SKILL.md"), "utf8")).toBe(contents);
+    const repaired = JSON.parse(await readFile(receipt, "utf8"));
+    expect(Object.keys(repaired).sort()).toEqual(bundledPeaSkills.map(({ name }) => name).sort());
+    await publishPeaSkills(options);
+    expect(await readFile(join(outside, "SKILL.md"), "utf8")).toBe(contents);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

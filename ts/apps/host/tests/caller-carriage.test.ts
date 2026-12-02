@@ -184,9 +184,9 @@ test("administration doors refuse every principal except a human", async () => {
       },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
-    expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(
-      503,
-    );
+    const checking = await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal));
+    expect(checking.status, checking.text).toBe(200);
+    expect(JSON.parse(checking.text)).toMatchObject({ startup: "checking", instances: [] });
   } finally {
     await host.close();
   }

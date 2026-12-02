@@ -15,7 +15,6 @@ import { readJournalSnapshot } from "../src/journal-snapshot.ts";
 import {
   actionAdmissionSchema,
   actionReceiptSchema,
-  executionTargetSchema,
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   persistActionReceipt,
@@ -116,6 +115,7 @@ const action = (
       : { error: "unanswered", status: 503 }),
     caller,
     basis: null,
+    effects: [{ kind: "document", key: broker.key }],
     target,
     input: { originalWorkKey: "families/open:session-bfc14fe1f03e7233/original-open" },
     consumes: [
@@ -241,7 +241,7 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
   }
 });
 
-test("malformed complete rows still fail closed instead of becoming unavailable originals", () => {
+test("malformed receipt rows grant no authority and readable rows retain their identity", () => {
   const valid = bytes(action());
   for (const target of [
     { kind: "document", key: { session: "pe.app-25" } },
@@ -250,11 +250,13 @@ test("malformed complete rows still fail closed instead of becoming unavailable 
   ]) {
     const lines = valid.toString("utf8").trimEnd().split("\n");
     const row = JSON.parse(lines.at(-1)!);
-    row.receipt.body.value.target = target;
-    lines[lines.length - 1] = JSON.stringify(row);
-    expect(() => readJournalSnapshot(Buffer.from(`${lines.join("\n")}\n`))).toThrow();
+    row.receipt.id = uuid(5);
+    row.receipt.body.value = { ...row.receipt.body.value, id: "malformed-action", target };
+    lines.splice(lines.length - 1, 0, JSON.stringify(row));
+    const snapshot = readJournalSnapshot(Buffer.from(`${lines.join("\n")}\n`));
+    expect(snapshot).toMatchObject({ discarded: null, dropped: 1, receipts: [{ id: uuid(3) }] });
+    expect(snapshot?.receipts).toEqual(readJournalSnapshot(valid)?.receipts);
   }
-  expect(readJournalSnapshot(valid)?.receipts).toHaveLength(1);
 });
 
 test("unavailable-original is inspectable and never a fresh admission target", () => {

@@ -18,16 +18,18 @@ async function fixture() {
 
 test("immutable concurrent writers keep exact consumed bytes and refuse a conflicting artifact", async () => {
   const root = await fixture(),
-    path = join(root, "exports", "same.html");
-  const bytes = Buffer.from("original");
+    path = join(root, "exports", "same.json");
+  const original = '{ "value": "original" }\n';
+  const bytes = Buffer.from(original);
   const pending = writeArtifact(root, artifactFixture(path), bytes);
   bytes.fill(0);
-  await Promise.all([pending, writeArtifact(root, artifactFixture(path), "original")]);
-  expect(await readFile(path, "utf8")).toBe("original");
-  await expect(writeArtifact(root, artifactFixture(path), "different")).rejects.toThrow(
-    "collision",
+  await Promise.all([pending, writeArtifact(root, artifactFixture(path), original)]);
+  expect(await readFile(path, "utf8")).toBe(original);
+  await expect(writeArtifact(root, artifactFixture(path), '{"value":"different"}')).rejects.toThrow(
+    "ContentAddressCorruption",
   );
-  expect(await readdir(join(root, "exports"))).toEqual(["same.html"]);
+  expect(await readFile(path, "utf8")).toBe(original);
+  expect(await readdir(join(root, "exports"))).toEqual(["same.json"]);
 });
 
 test("redirected export directories and existing artifact links cannot cross the root", async () => {
