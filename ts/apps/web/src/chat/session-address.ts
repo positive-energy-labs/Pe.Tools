@@ -1,6 +1,7 @@
-import { useNavigate, useRouterState, type HistoryState } from "@tanstack/react-router";
+import { useNavigate, useRouter, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { useCallback } from "react";
+import { captureVisit, type Visit } from "#/route/address-transport";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -29,6 +30,7 @@ export const newThreadAddress = sessionDestination();
 
 export function useSessionAddress() {
   const navigate = useNavigate();
+  const { history } = useRouter();
   const search = useRouterState({ select: (state) => state.location.search });
   const composing = useRouterState({ select: (state) => state.location.state.peaCompose === true });
   const missing = useRouterState({
@@ -36,8 +38,11 @@ export function useSessionAddress() {
   });
   const ref =
     typeof search.thread === "string" && search.thread ? SessionRef.make(search.thread) : undefined;
+  const openFrom = (visit: Visit, session?: SessionRef, replace = false) => {
+    if (visit.current()) visit(() => void navigate({ ...sessionDestination(session), replace }));
+  };
   const open = (session?: SessionRef, replace = false) =>
-    void navigate({ ...sessionDestination(session), replace });
+    openFrom(captureVisit(history), session, replace);
   const replaceMissing = useCallback(
     () => void navigate({ ...sessionDestination(undefined, true), replace: true }),
     [navigate],
@@ -45,6 +50,7 @@ export function useSessionAddress() {
   return {
     ref,
     open,
+    openFrom,
     composing,
     missing,
     replaceMissing,

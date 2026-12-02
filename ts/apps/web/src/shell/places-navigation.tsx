@@ -52,8 +52,14 @@ import { peReadings, READING_DEADLINE_MS, useHostEvents } from "#/host/resource-
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
-import { addressHref } from "#/route/address-transport";
-import { commitAddress, rawQuery } from "#/route/url";
+import {
+  addressHref,
+  captureVisit,
+  commitAddress,
+  rawQuery,
+  VisitEnded,
+  type Visit,
+} from "#/route/address-transport";
 import { useRouteViewBridge } from "#/route/view-bridge";
 import type { ClosedWork, Resumed } from "#/workbench/thread-work";
 import type { createShellKernel, PlacePublication, ShellFrame } from "./kernel";
@@ -118,7 +124,6 @@ const TIMED_OUT = "The app took too long to load your tabs.";
 type OpenReceipt = { id: string; revision: Basis };
 type OpenAct = Extract<PlaceAct, { kind: "open-place" }>;
 type OpenRetry = OpenReceipt | OpenAct;
-type Visit = (<T>(action: () => T) => T) & { current(): boolean };
 
 class PlaceTimeout extends Error {
   constructor(readonly retry?: OpenRetry) {
@@ -171,7 +176,6 @@ class OpenUnconfirmed extends Refused {
     super("Couldn't confirm this opened.", code);
   }
 }
-class OpenAbandoned extends Error {}
 
 const refusalOf = (error: unknown) => {
   if (error instanceof Refused) return error.code;
@@ -252,26 +256,16 @@ function useNavigationInput() {
   const keyOf = (at: { href: string; state: { __TSR_key?: string } }) =>
     at.state.__TSR_key ?? at.href;
   const entryKey = keyOf(location);
-  const captureVisit = (): Visit => {
-    const origin = router.history.location;
-    const current = () => router.history.location === origin;
-    return Object.assign(
-      <T,>(action: () => T) => {
-        if (!current()) throw new OpenAbandoned();
-        return action();
-      },
-      { current },
-    );
-  };
+  const visitHere = () => captureVisit(router.history);
   const [failure, setFailure] = useState<{
     entry: string;
     message: string;
     retry?: () => void;
     retryLabel: string;
-    visit?: Visit;
+    visit: Visit;
   } | null>(null);
-  const fail = (error: unknown, entry = entryKey, retry?: () => void, visit?: Visit) => {
-    if (keyOf(router.state.location) !== entry || (visit && !visit.current())) return;
+  const fail = (error: unknown, entry = entryKey, retry?: () => void, visit = visitHere()) => {
+    if (keyOf(router.state.location) !== entry || !visit.current()) return;
     setFailure({
       entry,
       visit,
@@ -280,18 +274,17 @@ function useNavigationInput() {
       retry:
         error instanceof PlaceTimeout || (retry && error instanceof OpenUnconfirmed)
           ? () => {
-              if (visit && !visit.current()) return;
+              if (!visit.current()) return;
               setFailure(null);
               if (remote) peReadings.dirty({ kind: "shell" }, "subject");
               if (retry) retry();
-              else window.location.reload();
+              else visit(() => window.location.reload());
             }
           : undefined,
     });
     if (error instanceof PlaceTimeout && remote) peReadings.dirty({ kind: "shell" }, "subject");
   };
-  const problem =
-    failure?.entry === entryKey && (failure.visit?.current() ?? true) ? failure : null;
+  const problem = failure?.entry === entryKey && failure.visit.current() ? failure : null;
   const receipt = (
     source: Source,
     destination: string | null,
@@ -452,7 +445,7 @@ function useNavigationInput() {
       if (error.code !== "open-expired") throw error;
       // This first send was definitively refused. Renew its ticket while keeping its UUID.
       const renewed = await readTicket().catch((failure: unknown) => {
-        if (failure instanceof OpenAbandoned) throw failure;
+        if (failure instanceof VisitEnded) throw failure;
         throw new OpenUnconfirmed("open-expired");
       });
       return send({ ...act, ...renewed }).catch((failure: unknown) => {
@@ -500,7 +493,7 @@ function useNavigationInput() {
    * An entry (a load, a reload, Back or Forward, a paste, a link): a live `?place=` is shown as
    * its row stands; otherwise the address's fields open a Place and the entry becomes its `?place=`.
    */
-  const enter = (at: typeof location, retry?: OpenRetry, visit = captureVisit()) => {
+  const enter = (at: typeof location, retry?: OpenRetry, visit = visitHere()) => {
     if (!visit.current()) return;
     const key = keyOf(at);
     const firstEntry = entered.current === null;
@@ -528,13 +521,11 @@ function useNavigationInput() {
       show({ kind: "opening" });
       receipt(source, live.route, direction ?? "replace", live.id);
       const { pathname, query: own } = addressOf(live, query);
-      return void visit(() =>
-        commitAddress(router, pathname, own, {
-          state: { ...router.state.location.state, pePlaceSource: "internal" },
-          replace: true,
-          ignoreBlocker: true,
-        }),
-      );
+      return void commitAddress(visit, router, pathname, own, {
+        state: { ...router.state.location.state, pePlaceSource: "internal" },
+        replace: true,
+        ignoreBlocker: true,
+      });
     }
     // A native ribbon open can reach this pane ahead of the host stream that owns its row.
     if (id && surface === "revit-pane" && !direction) {
@@ -576,7 +567,7 @@ function useNavigationInput() {
           const { pathname, query } = addressOf(row, rawQuery(router));
           show({ kind: "place", id: row.id });
           receipt(source, row.route, direction ?? (source === "link" ? "push" : "replace"), row.id);
-          void commitAddress(router, pathname, query, {
+          void commitAddress(visit, router, pathname, query, {
             state: { ...router.state.location.state, pePlaceSource: "internal" },
             replace: true,
             ignoreBlocker: true,
@@ -584,7 +575,7 @@ function useNavigationInput() {
         }),
       )
       .catch((error: unknown) => {
-        if (error instanceof OpenAbandoned || !visit.current() || entered.current !== key) return;
+        if (error instanceof VisitEnded || !visit.current() || entered.current !== key) return;
         show({ kind: "none" });
         receipt(source, route, "none", null, refusalOf(error));
         fail(
@@ -605,7 +596,11 @@ function useNavigationInput() {
   }, [location.href, entryKey, ready, problem]);
   useEffect(() => {
     if (ready || (!route && !addressed)) return;
-    const timer = setTimeout(() => fail(new PlaceTimeout(), entryKey), READING_DEADLINE_MS);
+    const visit = visitHere();
+    const timer = setTimeout(
+      () => fail(new PlaceTimeout(), entryKey, undefined, visit),
+      READING_DEADLINE_MS,
+    );
     return () => clearTimeout(timer);
   }, [entryKey, ready, route, addressed]);
 
@@ -666,6 +661,7 @@ function useNavigationInput() {
     new Promise<Landing>((settle) => {
       const at = drawn.current;
       if (!at || !reached(outcome, at)) {
+        const visit = visitHere();
         const waiter = {
           ...outcome,
           settle: (landing: Landing) => {
@@ -675,16 +671,17 @@ function useNavigationInput() {
         };
         const timer = setTimeout(() => {
           waiters.current = waiters.current.filter((other) => other !== waiter);
-          settle(stayed(new PlaceTimeout()));
+          settle(stayed(new PlaceTimeout(), visit));
         }, READING_DEADLINE_MS);
         waiters.current.push(waiter);
       } else if (outcome.places) settle({ kind: "landed", href: at.href, places: at.places! });
       else settle({ kind: "stayed", reason: "unchanged" });
       write?.();
     });
-  const stayed = (error: unknown): Landing => {
-    if (error instanceof OpenAbandoned) return { kind: "stayed", reason: "superseded" };
-    fail(error);
+  const stayed = (error: unknown, visit?: Visit): Landing => {
+    if (error instanceof VisitEnded || (visit && !visit.current()))
+      return { kind: "stayed", reason: "superseded" };
+    fail(error, entryKey, undefined, visit);
     return {
       kind: "stayed",
       reason: error instanceof Refused ? "refused" : "failed",
@@ -720,7 +717,7 @@ function useNavigationInput() {
       const action = href === router.state.location.href ? "none" : replace ? "replace" : "push";
       let rendered: Promise<unknown> = Promise.resolve();
       const landing = land({ href, tab: row?.id ?? null, places }, () => {
-        rendered = commitAddress(router, pathname, query, {
+        rendered = commitAddress(visit, router, pathname, query, {
           state: { ...router.state.location.state, pePlaceSource: "internal" },
           replace,
           ignoreBlocker: source === "close",
@@ -750,14 +747,14 @@ function useNavigationInput() {
 
   function replaceClosed() {
     closingVisit.current = false;
-    void navigate(captureVisit(), stream().rows.at(-1) ?? null, { replace: true, source: "close" });
+    void navigate(visitHere(), stream().rows.at(-1) ?? null, { replace: true, source: "close" });
   }
 
   const showPlace = async (
     id: string,
     revision: Basis,
     current: () => boolean,
-    visit = captureVisit(),
+    visit = visitHere(),
   ) => {
     try {
       await streamReaches(revision);
@@ -767,13 +764,13 @@ function useNavigationInput() {
       setFailure(null);
       await navigate(visit, row, { source: "page" }).landing;
     } catch (error) {
-      if (error instanceof OpenAbandoned || !current()) return;
+      if (error instanceof VisitEnded || !current()) return;
       receipt("page", null, "none", null, refusalOf(error));
       fail(error, entryKey, () => void showPlace(id, revision, current, visit), visit);
     }
   };
   const select = async (tab: Place) => {
-    const visit = captureVisit();
+    const visit = visitHere();
     const { landing } = await serial(async () => {
       const row = rowOf(tab.id);
       if (!row) throw new Refused(CLOSED);
@@ -810,19 +807,20 @@ function useNavigationInput() {
    * A window-key move (the desk, the face, a recorded point): never a save, and never a Back
    * step. It replaces the entry, so Back and Forward switch Places only.
    */
-  const write = (search: URLSearchParams) => {
-    const at = router.history.location;
-    const query = withView(new URLSearchParams(at.search), search);
-    return land(
-      { href: drawnHref(addressHref(at.pathname, query)), tab: shownRow?.id ?? null },
-      () =>
-        void commitAddress(router, at.pathname, query, {
-          state: { ...at.state },
-          replace: true,
-          ignoreBlocker: true,
-        }),
-    );
-  };
+  const write = (visit: Visit, search: URLSearchParams) =>
+    visit(() => {
+      const at = router.history.location;
+      const query = withView(new URLSearchParams(at.search), search);
+      return land(
+        { href: drawnHref(addressHref(at.pathname, query)), tab: shownRow?.id ?? null },
+        () =>
+          void commitAddress(visit, router, at.pathname, query, {
+            state: { ...at.state },
+            replace: true,
+            ignoreBlocker: true,
+          }),
+      );
+    });
   // Each Place's page port: stable per id, so a redraw never remounts the page.
   const verbs = useRef({ patch, write });
   verbs.current = { patch, write };
@@ -850,7 +848,7 @@ function useNavigationInput() {
       read,
       // A refused patch redraws the page from the row it left as it was.
       patch: (fields) => void verbs.current.patch(id, fields).catch(notify),
-      view: (search) => void verbs.current.write(search),
+      view: (search) => void verbs.current.write(visitHere(), search),
       subscribe(listener) {
         let last = read().toString();
         const changed = () => {
@@ -885,7 +883,7 @@ function useNavigationInput() {
     explicit?: Pick<Carry, "target" | "work">,
     source: Source = "typed",
     retry?: OpenRetry,
-    visit = captureVisit(),
+    visit = visitHere(),
   ): Promise<Landing> => {
     if (placePolicy(targetRoute) === "none") {
       const message = "This screen opens outside the tool tabs.";
@@ -909,7 +907,7 @@ function useNavigationInput() {
       }, !!retry);
       return await landing;
     } catch (error) {
-      if (error instanceof OpenAbandoned) return { kind: "stayed", reason: "superseded" };
+      if (error instanceof VisitEnded) return { kind: "stayed", reason: "superseded" };
       receipt(source, targetRoute, "none", null, refusalOf(error));
       if (error instanceof PlaceTimeout || error instanceof OpenUnconfirmed) {
         fail(
@@ -966,7 +964,7 @@ function useNavigationInput() {
     if (follow.current.tuple !== followTuple)
       follow.current = { tuple: followTuple, attempted: false };
     const visit = follow.current;
-    const navigationVisit = captureVisit();
+    const navigationVisit = visitHere();
     if (!eligible || !followTuple || !paneDocument || !shownRow || visit.attempted) return;
     const { id, document } = shownRow;
     const current = () =>
@@ -1009,7 +1007,7 @@ function useNavigationInput() {
           }).landing;
         })
         .catch((error) => {
-          if (!(error instanceof OpenAbandoned) && current())
+          if (!(error instanceof VisitEnded) && current())
             fail(
               error,
               entryKey,
@@ -1037,7 +1035,7 @@ function useNavigationInput() {
       )
         return;
       const entry = keyOf(router.state.location);
-      const visit = captureVisit();
+      const visit = visitHere();
       void serial(async () => {
         await waitForPlaces(() => rowOf(event.place) !== null);
         const row = rowOf(event.place);
@@ -1050,7 +1048,7 @@ function useNavigationInput() {
             setPeaOpens((n) => n + 1);
         })
         .catch((error) => {
-          if (error instanceof OpenAbandoned || !visit.current()) return;
+          if (error instanceof VisitEnded || !visit.current()) return;
           receipt("pea", event.route, "none", null, refusalOf(error));
           fail(error, entry, () => onOpen(event), visit);
         });
@@ -1063,7 +1061,7 @@ function useNavigationInput() {
   const duplicate = async (
     id: string,
     retry?: OpenRetry,
-    visit = captureVisit(),
+    visit = visitHere(),
   ): Promise<Landing> => {
     try {
       const { row, places } = await serial(
@@ -1073,7 +1071,7 @@ function useNavigationInput() {
       if (!row) throw new Refused(CLOSED);
       return await navigate(visit, row, { places, source: "duplicate" }).landing;
     } catch (error) {
-      if (error instanceof OpenAbandoned) return { kind: "stayed", reason: "superseded" };
+      if (error instanceof VisitEnded) return { kind: "stayed", reason: "superseded" };
       if (error instanceof PlaceTimeout || error instanceof OpenUnconfirmed) {
         fail(
           error,
@@ -1099,7 +1097,7 @@ function useNavigationInput() {
     resumed?: Resumed,
     closed?: ClosedWork,
     retry?: OpenRetry,
-    visit = captureVisit(),
+    visit = visitHere(),
   ): Promise<Landing> => {
     try {
       const { row, places } = await serial(async () => {
@@ -1210,12 +1208,13 @@ function useNavigationInput() {
         return stayed(error);
       }
     },
-    write: (search: URLSearchParams) => write(search).catch(stayed),
+    write: (search: URLSearchParams) => write(visitHere(), search).catch(stayed),
     /**
      * Move a Place onto document `key`: the shown Place, or `tab`. The host resets what the old
      * document owned. The page redraws from the moved row: a move never navigates.
      */
     retarget: async (tab: Place | null, key: string | null): Promise<Landing> => {
+      const visit = visitHere();
       try {
         const document = key === null ? null : documentKeySchema.safeParse(key).data;
         if (document === undefined || (key !== null && parseTarget(key) === null))
@@ -1224,16 +1223,21 @@ function useNavigationInput() {
           const id = tab?.id ?? shownRow?.id;
           if (id === undefined) {
             // No Place is shown: the window's own document pick, on a page that is no Place.
-            const at = router.history.location;
-            const query = new URLSearchParams(at.search);
-            if (key) query.set("target", key);
-            else query.delete("target");
-            return {
-              landing: land(
-                { href: drawnHref(addressHref(at.pathname, query)), tab: null },
-                () => void commitAddress(router, at.pathname, query, { state: { ...at.state } }),
-              ),
-            };
+            return visit(() => {
+              const at = router.history.location;
+              const query = new URLSearchParams(at.search);
+              if (key) query.set("target", key);
+              else query.delete("target");
+              return {
+                landing: land(
+                  { href: drawnHref(addressHref(at.pathname, query)), tab: null },
+                  () =>
+                    void commitAddress(visit, router, at.pathname, query, {
+                      state: { ...at.state },
+                    }),
+                ),
+              };
+            });
           }
           const row = rowOf(id);
           if (!row) throw new Refused(CLOSED);
@@ -1265,7 +1269,7 @@ function useNavigationInput() {
     },
     chat: async (): Promise<Landing> => {
       try {
-        return await navigate(captureVisit(), null, { source: "chat" }).landing;
+        return await navigate(visitHere(), null, { source: "chat" }).landing;
       } catch (error) {
         return stayed(error);
       }

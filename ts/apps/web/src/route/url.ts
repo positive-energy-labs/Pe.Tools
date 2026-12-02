@@ -1,6 +1,6 @@
 import type { useRouter } from "@tanstack/react-router";
 
-export { commitAddress, rawQuery } from "./address-transport";
+export { rawQuery } from "./address-transport";
 
 type AnyRouter = ReturnType<typeof useRouter>;
 const parsed = new WeakMap<object, ReturnType<AnyRouter["parseLocation"]>>();

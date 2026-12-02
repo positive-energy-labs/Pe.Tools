@@ -255,7 +255,6 @@ function Reply({
         getItem: (key) => sessionStorage.getItem(`notice:${key}`),
         setItem: (key, value) => sessionStorage.setItem(`notice:${key}`, value),
       },
-      onCreated: () => {},
       onSent: setRun,
     }),
   );

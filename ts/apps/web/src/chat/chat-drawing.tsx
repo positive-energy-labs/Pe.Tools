@@ -20,6 +20,7 @@ import { ComposerDrawing } from "./composer";
 import { useComposer } from "#/workbench/use-composer";
 
 import { useSessionAddress } from "./session-address";
+import { captureVisit } from "#/route/address-transport";
 import { CurrentThreadViewOwner } from "#/workbench/thread-view";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -43,7 +44,8 @@ function sessionStorageForTab() {
 }
 
 export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
-  const { ref, open, prompt, turn, composing, missing, replaceMissing } = useSessionAddress();
+  const { ref, open, openFrom, prompt, turn, composing, missing, replaceMissing } =
+    useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
@@ -58,8 +60,11 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         const reading = registry.get(sessionAtom(key.session));
         if (reading.state === "ready") return reading.observation;
       },
-      onCreated: (_key, session) => {
-        if (!router.state.location.search.thread) open(session, true);
+      onCreating: () => {
+        const visit = captureVisit(router.history);
+        return (session) => {
+          if (!router.state.location.search.thread) openFrom(visit, session, true);
+        };
       },
     }),
   );
@@ -97,6 +102,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
     ? "Waiting for the new chat to start"
     : undefined;
   const newChat = async (choice?: LaneChoice) => {
+    const visit = captureVisit(router.history);
     const carried = await controller.dispatch({
       key,
       intent: {
@@ -106,17 +112,18 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         ...(choice && { model: choice }),
       },
     });
-    if (carried) open();
+    if (carried) openFrom(visit);
   };
   const [pickerAsked, askPicker] = useState(0);
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
   const fork = async () => {
     if (!ref || !remote) return;
+    const visit = captureVisit(router.history);
     setForkError(undefined);
     try {
       const outcome = await forkSession(ref);
       if (outcome.ok) {
-        if (router.state.location.search.thread === ref) open(outcome.value.session);
+        if (router.state.location.search.thread === ref) openFrom(visit, outcome.value.session);
       } else setForkError({ ref, message: outcome.detail });
     } catch (error) {
       setForkError({ ref, message: error instanceof Error ? error.message : String(error) });

@@ -43,7 +43,6 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
         cells.set(id, value);
       },
     },
-    onCreated: () => {},
   };
   const controller = createComposer(deps);
   const dispatch = (intent: Parameters<typeof controller.dispatch>[0]["intent"]) =>

@@ -2,6 +2,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { shellActSchema, type RegisterRow } from "@pe/agent-contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
 import { noticeRegister } from "./notice-register.test-support";
@@ -147,7 +148,7 @@ function fakeNotifications() {
 
 test("OS delivery starts only after the browser grants opt-in", async () => {
   const raised = fakeNotifications();
-  render(<OsNotices />);
+  render(<OsNotices history={createMemoryHistory({ initialEntries: ["/pea"] })} />);
   const publish = () => act(async () => void register.publish([row], false));
   await publish();
   expect(raised).not.toHaveBeenCalled();
@@ -164,10 +165,11 @@ test("OS delivery starts only after the browser grants opt-in", async () => {
 
 test("mounted OS followers defer to the tray and attended threads, then claim delivery once", async () => {
   const raised = fakeNotifications();
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
   render(
     <>
-      <OsNotices />
-      <OsNotices />
+      <OsNotices history={history} />
+      <OsNotices history={history} />
     </>,
   );
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));

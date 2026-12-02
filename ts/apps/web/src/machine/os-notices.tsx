@@ -1,9 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { RouterHistory } from "@tanstack/react-router";
 
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
 import { followBeat, shellReadings } from "#/host/resource-stream";
+import { captureVisit } from "#/route/address-transport";
 
 /** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
 export function useThreadPresence(thread: string | null) {
@@ -86,7 +88,7 @@ export async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied"
   return answer;
 }
 
-export function OsNotices() {
+export function OsNotices({ history }: { history: RouterHistory }) {
   const host = useSurfaceHost();
   const on = useSyncExternalStore(subscribe, enabled, () => false);
   // The tray's own WebView is the card; a native shell has its own delivery.
@@ -100,17 +102,18 @@ export function OsNotices() {
         tag: notice.id,
       });
       os.onclick = () => {
+        const visit = captureVisit(history);
         window.focus();
         const href = notice.href;
         void markSeen(notice.id, notice.revision)
           .catch(console.error)
           .finally(() => {
-            if (href) window.location.assign(href);
+            if (href && visit.current()) visit(() => window.location.assign(href));
           });
         os.close();
       };
     });
-  }, [follows]);
+  }, [follows, history]);
   return null;
 }
 

@@ -1,7 +1,29 @@
 import { serializeRouteQuery } from "@pe/agent-contracts";
-import { defaultParseSearch, defaultStringifySearch, type useRouter } from "@tanstack/react-router";
+import {
+  defaultParseSearch,
+  defaultStringifySearch,
+  type RouterHistory,
+  type useRouter,
+} from "@tanstack/react-router";
 
 type AnyRouter = ReturnType<typeof useRouter>;
+
+export type Visit = (<T>(action: () => T) => T) & { current(): boolean };
+
+export class VisitEnded extends Error {}
+
+/** Capture before waiting or enqueueing. Back and Forward start new visits to existing entries. */
+export function captureVisit(history: RouterHistory): Visit {
+  const origin = history.location;
+  const current = () => history.location === origin;
+  return Object.assign(
+    <T>(action: () => T) => {
+      if (!current()) throw new VisitEnded();
+      return action();
+    },
+    { current },
+  );
+}
 
 /**
  * Commit an already-encoded address: its query reaches history as these bytes. The router's
@@ -10,19 +32,22 @@ type AnyRouter = ReturnType<typeof useRouter>;
  * query is read from `rawQuery`, never from `location.searchStr` (that is the re-stringified copy).
  */
 export function commitAddress(
+  visit: Visit,
   router: AnyRouter,
   pathname: string,
   query: URLSearchParams,
   { state, replace = false, ignoreBlocker = false, hash = "" }: CommitOptions = {},
 ) {
   const href = addressHref(pathname, query, hash);
-  return router.commitLocation({
-    href,
-    publicHref: href,
-    state: { ...state },
-    replace,
-    ignoreBlocker,
-  } as never);
+  return visit(() =>
+    router.commitLocation({
+      href,
+      publicHref: href,
+      state: { ...state },
+      replace,
+      ignoreBlocker,
+    } as never),
+  );
 }
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {

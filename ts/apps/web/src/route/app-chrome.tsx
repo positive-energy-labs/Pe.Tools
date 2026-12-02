@@ -4,7 +4,7 @@
  * Their doors are projections in the shared topbar, not separate floating controls.
  * The receipt card has its own shell. A web surface with no tray following can raise OS notifications.
  */
-import { useRouterState } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { InstallScrim } from "#/machine/install-scrim";
 import { FeedbackPicker } from "#/components/feedback-picker";
 import { MachineAttention } from "#/machine/attention";
@@ -14,10 +14,11 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 import { OwnerInspector } from "#/state/owner-inspector";
 
 function AppChrome() {
+  const { history } = useRouter();
   return (
     <>
       <MachineAttention />
-      <OsNotices />
+      <OsNotices history={history} />
       <FeedbackPicker hideTrigger />
     </>
   );

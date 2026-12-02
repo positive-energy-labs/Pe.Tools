@@ -177,7 +177,6 @@ export function GuidanceSpecimen({ name }: { name: GuidanceCase }) {
         setModel: refused,
       },
       assets: { stage: refused },
-      onCreated() {},
     }),
   );
   const composer = useComposer(

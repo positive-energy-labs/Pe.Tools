@@ -61,7 +61,7 @@ export function createComposer(deps: {
   agent: PromisePort<AgentHandle, AgentActs>;
   assets: PromisePort<AssetPort, "stage">;
   storage?: Pick<Storage, "getItem" | "setItem">;
-  onCreated(key: DraftKey, session: SessionRef): void;
+  onCreating?(): (session: SessionRef) => void;
   onSent?(run: SessionView["runs"][number]["ref"] | undefined): void;
 }) {
   type Slot = {
@@ -259,6 +259,7 @@ export function createComposer(deps: {
         if (face.primary !== "send" || face.disabled) return;
         const { text, attachments, context, revision: draftRevision } = normal;
         const input = { text: text.trim(), attachments, context, draftRevision };
+        const created = "local" in key ? deps.onCreating?.() : undefined;
         return run(slot, "pending", async () => {
           const fields = { ...input, context: { ...context, ...intent.context } };
           const submission: typeof SendInput.Type | undefined =
@@ -292,7 +293,7 @@ export function createComposer(deps: {
               if (slot.draft.normal.revision === latest.revision)
                 write(key, slot, { normal: editor() });
             }
-            deps.onCreated(key, outcome.session);
+            created?.(outcome.session);
           }
         });
       }

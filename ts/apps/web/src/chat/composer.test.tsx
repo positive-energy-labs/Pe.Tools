@@ -125,7 +125,6 @@ function mount({
     agent,
     assets: { stage: async () => ({ ok: true, value: AssetRef.make("staged") }) },
     storage: { getItem: () => stored, setItem() {} },
-    onCreated() {},
   });
   const handle = { value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings } };
   function Box({ local }: { local: string }) {
