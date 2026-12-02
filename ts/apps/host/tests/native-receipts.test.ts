@@ -23,6 +23,13 @@ const step: ActionStep = {
   status: 503,
 };
 
+test("a timed-out result without a receipt records an unknown verdict", async () => {
+  const recovered = await readNativeReceipt(step, originalProcess, async () =>
+    sdkEnvelope({ requestId: step.id, state: "timed-out" }),
+  );
+  expect(recovered.observation.verdict).toBe("unknown");
+});
+
 test("process-exit recovery marks only a dispatched bridge request uncertain", async () => {
   const envelope = JSON.parse(sdkEnvelope({ requestId: step.id, state: "abandoned" }));
   envelope.diagnostics = [
@@ -180,7 +187,9 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
         },
       }),
     );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toMatchObject({
+    const refused = await readNativeReceipt(step, originalProcess, read);
+    expect(refused.observation.verdict).toBe("refused");
+    expect(refused.step).toMatchObject({
       id: step.id,
       state: "failed",
       notDispatched: true,
