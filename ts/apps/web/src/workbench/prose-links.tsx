@@ -96,7 +96,7 @@ function LinkOf({
     const words = (
       <>
         <bdi>{children}</bdi>{" "}
-        <bdi dir="ltr" data-link-host="" className="inline-block text-[0.85em] text-ink-mute">
+        <bdi dir="ltr" data-link-host="" className="inline-block t-small text-ink-mute">
           {target.host}
         </bdi>
       </>

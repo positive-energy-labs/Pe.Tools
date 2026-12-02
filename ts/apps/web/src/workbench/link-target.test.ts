@@ -172,8 +172,19 @@ test("another local service is text, never a link: only this app's own origin li
     "http://0.0.0.0:80/",
     "http://[::1]:5180/fans",
     "http://[::ffff:127.0.0.1]/",
+    "http://localhost.:9000/",
+    "http://foo.localhost./",
   ])
     expect(kind(href), href).toBe("text");
   // This app's own address on the same loopback host still links.
   expect(kind("http://127.0.0.1:5180/fans")).toBe("app");
+});
+
+test("a mailto recipient list is text, so no chip can name only its last domain", () => {
+  for (const href of [
+    "mailto:a@evil.example,bank.com",
+    "mailto:a@evil.example;bank.com",
+    "mailto:a@evil.example%2Cbank.com",
+  ])
+    expect(kind(href), href).toBe("text");
 });

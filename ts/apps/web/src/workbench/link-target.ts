@@ -72,7 +72,8 @@ export function linkTarget(
       ? chat(id!, scope)
       : text(raw);
   }
-  const [, address, domain] = /^mailto:([^?#\s@]+@([^?#\s@]+))(?:[?#]|$)/i.exec(raw) ?? [];
+  // Mail clients split recipients on "," and ";": a list is text, never one chip.
+  const [, address, domain] = /^mailto:([^?#\s@,;%]+@([^?#\s@,;%]+))(?:[?#]|$)/i.exec(raw) ?? [];
   if (address && domain && URL.canParse(`http://${domain}`))
     return { kind: "external", href: `mailto:${address}`, host: new URL(`http://${domain}`).host };
   const rooted = raw.startsWith("/");
@@ -84,7 +85,8 @@ export function linkTarget(
   const own = new URL(scope.frontend).origin;
   if (url.origin === own || (runtime && url.origin === new URL(runtime).origin))
     return internal(url, url.origin === own, scope) ?? text(raw);
-  if (rooted || LOOPBACK.test(url.hostname)) return text(raw);
+  // Browsers treat a trailing-dot "localhost." as localhost.
+  if (rooted || LOOPBACK.test(url.hostname.replace(/\.$/, ""))) return text(raw);
   return { kind: "external", href: url.href, host: url.host };
 }
 
