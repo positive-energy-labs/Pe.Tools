@@ -1,8 +1,26 @@
-import { execFile, spawn, type ExecFileOptions } from "node:child_process";
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ExecFileOptions,
+  type SpawnOptions,
+} from "node:child_process";
 import { promisify } from "node:util";
 import { Effect } from "effect";
 import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
 export { logChildStreamErrors };
+export type { ChildProcess } from "node:child_process";
+export const execHostFileSync = execFileSync;
+
+export function spawnHostChild(
+  role: string,
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+  onStreamError?: (error: Error) => void,
+) {
+  return logChildStreamErrors(role, spawn(command, args, options), onStreamError);
+}
 
 const execFilePromise = promisify(execFile);
 export function execHostFile(

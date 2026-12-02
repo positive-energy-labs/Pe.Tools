@@ -23,7 +23,7 @@ import { checkoutLayout } from "@pe/host-contracts/service-identity";
 import { hostRevitState, type HostLane } from "./host-ownership.ts";
 import { peRevitLauncher, validatePeRevitEnvelope, withStderr } from "./pe-revit-launch.ts";
 import { runHostChild } from "@pe/host-internal/host-child";
-import { homeSdkArgs, readHomeRecents } from "./revit-home.ts";
+import { homeSdkRequest } from "./revit-home.ts";
 
 /**
  * Control plane for Revit sessions — NOT a catalog op. Session lifecycle belongs to the SDK
@@ -128,16 +128,26 @@ export function executeSessionCli<R>(
 export const runPeRevitCli: SessionCliRunner = (args) =>
   Effect.gen(function* () {
     const launch = peRevitLauncher();
-    const scopedArgs = yield* Effect.tryPromise({
-      try: () => homeSdkArgs(args),
+    const request = yield* Effect.tryPromise({
+      try: () => {
+        if (hostRevitState.kind === "machine")
+          return Promise.resolve({ kind: "sdk" as const, args });
+        if (args[0] === "bootstrap")
+          throw Error(
+            "Align Revit add-ins from the machine host. This home's census is scoped to its own sessions.",
+          );
+        return homeSdkRequest(hostRevitState.recentsFile, args);
+      },
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),
     });
-    const { stdout, stderr } = yield* runHostChild(launch.cmd, [...launch.args, ...scopedArgs], {
+    if (request.kind === "local")
+      return JSON.stringify({ result: { recents: request.value.result.recents } });
+    const { stdout, stderr } = yield* runHostChild(launch.cmd, [...launch.args, ...request.args], {
       cwd: launch.cwd,
       env: launch.env,
     });
     return yield* Effect.try({
-      try: () => validatePeRevitEnvelope(stdout, scopedArgs, launch),
+      try: () => validatePeRevitEnvelope(stdout, request.args, launch),
       catch: (error) => withStderr(error, stderr),
     });
   });
@@ -180,10 +190,6 @@ export function observeSdkReading(
         return readHoldings(readMachine(), request);
       }
       if (hostRevitState.kind === "isolated") {
-        if (request.read === "recents")
-          return {
-            result: { recents: await readHomeRecents(hostRevitState.recentsFile, request.year) },
-          };
         if (request.read === "doctor")
           throw Error("Machine Revit diagnostics are unavailable in an isolated home.");
       }

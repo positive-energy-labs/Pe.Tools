@@ -3,7 +3,8 @@ import { expect } from "vite-plus/test";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
+import { RevitProcessAlive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 

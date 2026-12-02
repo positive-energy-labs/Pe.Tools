@@ -1,6 +1,12 @@
 // A linked worktree borrows the main checkout's formatter and has no install of its own, so
 // vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
 // because it injects the Vitest resolver and inline plugins.
+const rawSocketImports = [
+  { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
+  { name: "@effect/platform-node", importNames: ["NodeSocket"] },
+  "@effect/platform-node/NodeSocket",
+  "@effect/platform-node-shared/NodeSocket",
+];
 const config = {
   fmt: {
     ignorePatterns: [
@@ -74,11 +80,21 @@ const config = {
           "no-restricted-imports": [
             "error",
             {
+              paths: rawSocketImports,
+            },
+          ],
+        },
+      },
+      {
+        files: ["apps/host/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
               paths: [
-                { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
-                { name: "@effect/platform-node", importNames: ["NodeSocket"] },
-                "@effect/platform-node/NodeSocket",
-                "@effect/platform-node-shared/NodeSocket",
+                ...rawSocketImports,
+                { name: "child_process", message: "Use @pe/host-internal/host-child." },
+                { name: "node:child_process", message: "Use @pe/host-internal/host-child." },
               ],
             },
           ],

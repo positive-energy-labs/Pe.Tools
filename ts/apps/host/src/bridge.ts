@@ -40,7 +40,11 @@ import {
 import { ActionJournalService } from "./receipt-services.ts";
 import { receiptProducerSchema, type OpenFence, type ReceiptProducer } from "@pe/agent-contracts";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState } from "./host-ownership.ts";
+import { runPeRevitCli } from "./session-route.ts";
+import { sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
+import { nativeProcessSchema } from "@pe/agent-contracts";
+import { z } from "zod";
 /** Decode native inventory once: detached PathName values are labels, not file addresses. */
 export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSnapshot => ({
   ...state,
@@ -243,8 +247,54 @@ const encodeFrame = Effect.fnUntraced(function* (frame: BridgeFrame) {
   });
 });
 
-export const RevitBridgeLive = Layer.effect(
-  RevitBridge,
+const homeSessionCensus = z.object({
+  exitCode: z.literal(0),
+  diagnostics: z.tuple([]),
+  result: z.object({
+    sessions: z.tuple([
+      z.object({
+        id: z.string(),
+        case: z.string(),
+        process: nativeProcessSchema.optional(),
+        attempt: z
+          .object({ attempt: z.string(), process: nativeProcessSchema.optional() })
+          .optional(),
+      }),
+    ]),
+    unreadableReceipts: z.tuple([]),
+    processReadErrors: z.tuple([]),
+  }),
+});
+
+const admitHomeRegistration = Effect.fn("RevitBridge.admitHomeRegistration")(function* (
+  registration: BridgeRegistrationRequest,
+) {
+  if (hostRevitState.kind !== "isolated") return true;
+  const id = registration.sdkSessionId;
+  if (!id) return false;
+  const outcome = yield* Effect.result(
+    runPeRevitCli(sessionListArgv({ id })).pipe(
+      Effect.flatMap((stdout) => Effect.try(() => homeSessionCensus.parse(JSON.parse(stdout)))),
+      Effect.timeout("5 seconds"),
+    ),
+  );
+  if (outcome._tag === "Failure") return false;
+  const [row] = outcome.success.result.sessions;
+  const process =
+    row.case === "controlled-active"
+      ? row.process
+      : row.case === "controlled-pending" && row.attempt?.attempt === "launched"
+        ? row.attempt.process
+        : undefined;
+  return (
+    row.id === id &&
+    process?.pid === registration.processId &&
+    Date.parse(process.processStartUtc) === registration.processStartUtcUnixMs
+  );
+});
+
+type RegistrationAdmission = (registration: BridgeRegistrationRequest) => Effect.Effect<boolean>;
+const bridgeService = (admitRegistration: RegistrationAdmission) =>
   Effect.gen(function* () {
     // Queue facts go to this runtime's journal, which outlives the bridge (its Layer is built first, so
     // released last). The one bridge composed without a journal is `liveNativeRecipe` (native-read-root.ts),
@@ -395,6 +445,11 @@ export const RevitBridgeLive = Layer.effect(
                 },
               });
               return;
+            }
+            if (!(yield* admitRegistration(frame.registration))) {
+              const reason = "The bridge session is outside this home's SDK census.";
+              yield* Ref.set(lastRegistrationRefusal, reason);
+              return yield* Effect.fail(reason);
             }
             // Registration admitted a valid process incarnation before assigning its broker id.
             const registration = {
@@ -663,8 +718,11 @@ export const RevitBridgeLive = Layer.effect(
       subscribe,
       lastRegistrationRefusal: Ref.get(lastRegistrationRefusal),
     };
-  }),
-);
+  });
+
+export const makeRevitBridge = (admitRegistration: RegistrationAdmission) =>
+  Layer.effect(RevitBridge, bridgeService(admitRegistration));
+export const RevitBridgeLive = makeRevitBridge(admitHomeRegistration);
 
 /**
  * {@link RevitBridgeLive} with no socket attached: every member it does not override gives the live

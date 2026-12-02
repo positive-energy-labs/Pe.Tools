@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { execHostFile } from "@pe/host-internal/host-child";
+import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -70,7 +69,11 @@ export function relaunchOutOfGuard(o: {
     writeFileSync(o.marker, new Date().toISOString());
     (
       o.launch ??
-      ((exe) => spawn("explorer.exe", [exe], { detached: true, stdio: "ignore" }).unref())
+      ((exe) =>
+        spawnHostChild("Desktop relaunch", "explorer.exe", [exe], {
+          detached: true,
+          stdio: "ignore",
+        }).unref())
     )(o.exe);
   } catch (error) {
     log(`pe-host redirection-guard shell relaunch failed (${String(error)}); continuing guarded`);

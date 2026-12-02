@@ -137,7 +137,7 @@ vi.mock("../../src/bridge.ts", async (original) => {
             liveFactories.service = subscribed;
             return subscribed;
           }),
-        ).pipe(Layer.provide(actual.RevitBridgeLive));
+        ).pipe(Layer.provide(actual.makeRevitBridge(() => Effect.succeed(true))));
       }),
     ),
   };

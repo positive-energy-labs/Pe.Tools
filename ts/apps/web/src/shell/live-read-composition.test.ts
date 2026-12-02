@@ -30,6 +30,12 @@ import { dirname, join } from "node:path";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
 import { firmRootPath } from "@pe/host-internal/home-files";
 
+vi.mock("../../../host/src/bridge.ts", async (original) => {
+  const actual = await original<typeof import("../../../host/src/bridge.ts")>();
+  const { Effect } = await import("effect");
+  return { ...actual, RevitBridgeLive: actual.makeRevitBridge(() => Effect.succeed(true)) };
+});
+
 // Forward the services already owned by makeHttpLive; optional lookup keeps these test layers closed.
 const ambient = <S, I>(tag: Context.Key<S, I>) =>
   Layer.effect(tag, Effect.serviceOption(tag).pipe(Effect.map(Option.getOrThrow)));

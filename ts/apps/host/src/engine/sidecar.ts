@@ -1,5 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { execHostFile, logChildStreamErrors } from "@pe/host-internal/host-child";
+import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -62,7 +61,8 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   );
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.
-  const child = spawn(
+  const child = spawnHostChild(
+    "T3 sidecar",
     executable,
     ["serve", "--base-dir", baseDir, "--host", loopback, "--port", String(port)],
     {
@@ -74,7 +74,6 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       windowsHide: true,
     },
   );
-  logChildStreamErrors("T3 sidecar", child);
   // The launcher context also advertises a remote update handoff. Only Pe can replace this payload.
   child.on("message", (message) => {
     if (

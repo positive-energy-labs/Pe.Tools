@@ -7,11 +7,11 @@ import { instancesReadingsRoute, runPeRevitCli } from "../src/session-route.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 import { runHostChild } from "@pe/host-internal/host-child";
 import type { ReadingFrame } from "@pe/agent-contracts";
-import { Effect } from "effect";
+import { Effect, Fiber, Queue } from "effect";
 import { readBootstrapIdle } from "../src/bootstrap.ts";
-import { machineSources } from "../src/machine.ts";
+import { machineSources, type MachineSources } from "../src/machine.ts";
 import { createUpdateReader, updateAdmissionKind } from "../src/update-reader.ts";
-import { connectTestBridge } from "./bridge-fixture.ts";
+import { connectTestBridge, registerTestBridge } from "./bridge-fixture.ts";
 import { machineOwner, settle, testJournal } from "./effect-test.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { RevitBridgeLive } from "../src/bridge.ts";
@@ -90,6 +90,65 @@ test("the Desk's SDK reading and the HTTP relay only see the isolated home's rec
 const sdkAnswer = (stdout: string) =>
   Effect.succeed({ stdout, stderr: "", exitCode: 0, output: stdout });
 
+function refreshFixtureMachine(sources: MachineSources) {
+  return machineOwner({
+    ...sources,
+    host: async () => {
+      throw Error("This fixture has no host claim");
+    },
+    peers: async () => [],
+    sessions: () => settle(sources.sessions()),
+    documents: (process) => settle(sources.documents(process)),
+    holdings: (process) => settle(sources.holdings(process)),
+    years: () => settle(sources.years()),
+    attachments: () => settle(sources.attachments()),
+  }).refresh();
+}
+
+function fixtureUpdate() {
+  return createUpdateReader({
+    file: updateAdmissionKind.in(hostState()),
+    run: async () => {
+      throw Error("The isolated fixture does not run an updater");
+    },
+    installed: false,
+    pid: process.pid,
+  });
+}
+
+test("a matching runtime identity without a home census row gets no acknowledgement or Machine PID", async () => {
+  const sdk = vi.mocked(runHostChild).mockReturnValue(
+    sdkAnswer(
+      replay("session-list", {
+        result: { sessions: [], processReadErrors: [], unreadableReceipts: [] },
+      }),
+    ),
+  );
+  const journal = testJournal();
+  try {
+    await settle(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { bridge, outgoing, connection } = yield* registerTestBridge(4242);
+          const outcome = yield* Effect.race(
+            Fiber.join(connection).pipe(Effect.as("closed")),
+            Queue.take(outgoing).pipe(Effect.as("acknowledged")),
+          );
+          expect(outcome).toBe("closed");
+          expect(yield* Queue.size(outgoing)).toBe(0);
+          const machine = yield* Effect.promise(() =>
+            refreshFixtureMachine(machineSources(journal, bridge, fixtureUpdate())),
+          );
+          expect(machine.revit.sessions).toEqual([]);
+          expect(machine.revit.unclassifiedAttachments).toEqual([]);
+        }).pipe(Effect.provide(RevitBridgeLive)),
+      ),
+    );
+  } finally {
+    sdk.mockReset();
+  }
+});
+
 test("both census calls carry only the home's roots and Machine joins its controlled bridge", async () => {
   const expectedEnv = {
     PE_SESSION_FILES_ROOT: join(hostOwnership.rootPath, "sdk", "files"),
@@ -120,14 +179,7 @@ test("both census calls carry only the home's roots and Machine joins its contro
   });
   try {
     await expect(readBootstrapIdle()).rejects.toThrow("Close every Revit");
-    const update = createUpdateReader({
-      file: updateAdmissionKind.in(hostState()),
-      run: async () => {
-        throw Error("The isolated fixture does not run an updater");
-      },
-      installed: false,
-      pid: process.pid,
-    });
+    const update = fixtureUpdate();
     const journal = testJournal();
     await settle(
       Effect.scoped(
@@ -136,19 +188,7 @@ test("both census calls carry only the home's roots and Machine joins its contro
           expect(ack.registrationAck?.accepted).toBe(true);
           const sources = machineSources(journal, bridge, update);
           expect(yield* sources.sessions(row.process.pid)).toMatchObject([row]);
-          const owner = machineOwner({
-            ...sources,
-            host: async () => {
-              throw Error("This fixture has no host claim");
-            },
-            peers: async () => [],
-            sessions: () => settle(sources.sessions()),
-            documents: (process) => settle(sources.documents(process)),
-            holdings: (process) => settle(sources.holdings(process)),
-            years: () => settle(sources.years()),
-            attachments: () => settle(sources.attachments()),
-          });
-          const packet = yield* Effect.promise(() => owner.refresh());
+          const packet = yield* Effect.promise(() => refreshFixtureMachine(sources));
           expect(packet.revit).toMatchObject({
             sessions: [{ row: { id: row.id }, attachment: { pid: row.process.pid } }],
             unclassifiedAttachments: [],
@@ -158,6 +198,7 @@ test("both census calls carry only the home's roots and Machine joins its contro
     );
     expect(calls).toContainEqual(["session", "list", "--all", "--json"]);
     expect(calls).toContainEqual(["session", "list", "--pid", "4242", "--json"]);
+    expect(calls).toContainEqual(["session", "list", "--id", "4242", "--json"]);
   } finally {
     stub.mockReset();
   }

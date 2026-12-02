@@ -38,8 +38,7 @@ import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
 import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { spawn } from "node:child_process";
-import { execHostFile, logChildStreamErrors } from "@pe/host-internal/host-child";
+import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join, resolve } from "node:path";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
@@ -400,7 +399,7 @@ async function startInstalledTray(
   let stopping = false;
   let retries = 0;
   let recovery: ReturnType<typeof setTimeout> | undefined;
-  let current: { child: ReturnType<typeof spawn>; exited: Promise<void> };
+  let current: { child: ReturnType<typeof spawnHostChild>; exited: Promise<void> };
   const recover = () => {
     if (stopping || recovery) return;
     if (retries >= 3) {
@@ -420,12 +419,12 @@ async function startInstalledTray(
     );
   };
   const launch = async () => {
-    const child = spawn(
+    const child = spawnHostChild(
+      "Tray",
       installedTrayExecutable(),
       installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
-    logChildStreamErrors("Tray", child);
     const exited = new Promise<void>((resolve) => {
       child.once("close", (code, signal) => {
         if (code !== 0) console.warn(`pe-host tray exited: ${code ?? signal}`);

@@ -59,7 +59,7 @@ import {
 import { ActionIncomplete } from "./action-journal.ts";
 import { type ActionExecution } from "@pe/host-internal/action-execution";
 import { guardDiscard, guardSave, guards, type GuardedDocument } from "./guards.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import { resolveHomeRecent } from "./revit-home.ts";
 import type { SdkReceiptReader } from "./native-receipts.ts";
 import { worksharingHint } from "./pea-source.ts";
@@ -662,7 +662,11 @@ async function bindLaunch(
 ) {
   const source =
     launch && !launch.template && !launch.reload
-      ? await resolveHomeRecent(launch.source, start?.year).catch((error: unknown) => {
+      ? await resolveHomeRecent(
+          hostRevitState.kind === "isolated" ? hostRevitState.recentsFile : undefined,
+          launch.source,
+          start?.year,
+        ).catch((error: unknown) => {
           throw refused(error instanceof Error ? error.message : String(error));
         })
       : launch?.source;
