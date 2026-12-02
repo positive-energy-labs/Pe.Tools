@@ -458,8 +458,16 @@ export function bindCommandRuntime(
     ),
   });
   // K1b: recover has no door, so the journal calls it itself: once at boot, then on each connect.
-  void owner.reconcile();
+  const reconcile = (session?: string) => {
+    void owner.reconcile(session).catch((error) => {
+      console.warn(
+        "Action journal reconciliation deferred:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
+  };
+  reconcile();
   bridge.subscribe((event) => {
-    if (event.kind === "connected") void owner.reconcile(event.sessionId);
+    if (event.kind === "connected") reconcile(event.sessionId);
   });
 }

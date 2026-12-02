@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { statSync } from "node:fs";
 import { join, resolve, win32 } from "node:path";
-import { stateKind, writeState } from "@pe/host-contracts/kinds";
+import { stateKind, updateState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { z } from "zod";
 import { hostOwnership, hostState } from "../host-ownership.ts";
@@ -45,7 +45,7 @@ let lastManifest: z.infer<typeof manifestKind.schema> | undefined;
 
 function writeManifest(manifest: NonNullable<typeof lastManifest>) {
   if (JSON.stringify(lastManifest) === JSON.stringify(manifest)) return;
-  writeState(manifestKind.in(hostState()), JSON.stringify(manifest));
+  updateState(manifestKind.in(hostState()), () => manifest);
   lastManifest = manifest;
 }
 

@@ -76,14 +76,21 @@ function Get-ConfigShape($node, [string]$kind, [string]$path = '') {
 function ConvertTo-ConfigSummary([string]$text, [string]$fileName) {
   if ($fileName -eq 'config.toml') {
     $document = [ordered]@{}
-    foreach ($entry in Get-CodexConfig $text) {
+    foreach ($entry in Get-CodexConfig $text -IncludeArrayTables) {
       $object = $document
       for ($i = 0; $i -lt $entry.path.Length - 1; $i++) {
         $key = $entry.path[$i]
         if (!$object.Contains($key)) { $object[$key] = [ordered]@{} }
         $object = $object[$key]
+        if ($object -is [array]) { $object = $object[-1] }
       }
-      $object[$entry.path[-1]] = $entry.node
+      $key = $entry.path[-1]
+      if ($entry.arrayTable) {
+        if (!$object.Contains($key)) { $object[$key] = @() }
+        $object[$key] += [ordered]@{}
+      } else {
+        $object[$key] = $entry.node
+      }
     }
     return (ConvertTo-Json -InputObject (Get-ConfigShape $document 'codex') -Depth 80 -Compress)
   }
@@ -213,9 +220,8 @@ function Export-Screenshots([string]$source, [string]$relative, [string]$names) 
 
 # These locations and names are the archive's evidence boundary. Never traverse a profile or engine home.
 Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'Pea and host logs'
-# T3 writes timing samples and relay transport diagnostics here. Its trace sink also accepts browser
-# spans, and service/desktop child stdout, provider events, and terminal history can contain user text.
-Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^(?:event-loop-stalls|relay-client)\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
+# The relay log is excluded because raw Cloudflare connector output can contain URL credentials.
+Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
 Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
 Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
@@ -294,6 +300,7 @@ function Protect-ExportOutput([string]$text) {
 try {
   . (Join-Path $PSScriptRoot 'Export-Privacy.ps1')
   . (Join-Path $PSScriptRoot 'Export-KnownSecrets.ps1')
+  if ($args.Count) { throw 'Unrecognized diagnostics arguments.' }
   $failed = $false
   Invoke-DiagnosticsExport *>&1 | ForEach-Object {
     if ($_ -is [Management.Automation.ErrorRecord]) {

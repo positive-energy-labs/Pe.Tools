@@ -187,6 +187,12 @@ customHeader = "$($probes['codex-env'])"
 customMulti = """
 $($multilineValue.Substring(0,12))\
   $($multilineValue.Substring(12))"""
+[[extras]]
+name = "one"
+[[extras]]
+frequency = 2
+[[extras]]
+enabled = true
 "@
 $environment = @{
   ANTHROPIC_API_KEY = $environmentKey; CLAUDE_CODE_OAUTH_TOKEN = $probes['claude-oauth']
@@ -345,7 +351,6 @@ foreach ($test in @(
   @{ path = "installer\update\$request.1-1.started.json.msi.log.tail"; text = 'safe final log line' },
   @{ path = 'state\browser\fixture-session\worker-error.txt'; text = 'safe worker detail' },
   @{ path = 'state\t3\logs\event-loop-stalls.ndjson'; text = '5315' },
-  @{ path = 'state\t3\logs\relay-client.ndjson.1'; text = 'synthetic transport warning' },
   @{ path = 'state\browser\fixture-session\lifecycle-timeline.jsonl'; text = 'ready' }
 )) {
   if (!([IO.File]::ReadAllText((Join-Path $expanded $test.path)).Contains($test.text))) {
@@ -398,7 +403,7 @@ try {
     '^product/logs/host(?:[-.][\w.-]+)?\.log(?:\.\d+)?(?:\.tail)?$',
     '^state/(?:install\.json|browser/fixture-session/(?:session\.json|worker-error\.txt|lifecycle-timeline\.jsonl|screen\.png)|captures/blobs/[a-f0-9]{64}\.png)$',
     '^(?:update-receipts/dir/[a-f0-9.-]+\.started\.json\.(?:legs\.jsonl|timings\.json)|installer/update/[a-f0-9.-]+\.started\.json\.msi\.log\.tail)$',
-    '^state/t3/logs/(?:event-loop-stalls\.ndjson|relay-client\.ndjson\.1)$',
+    '^state/t3/logs/event-loop-stalls\.ndjson$',
     '^config/\d{3}-(?:settings\.json|managed-settings\.json|config\.toml|pea-mcp\.json)\.summary\.json$'
   ) -join '|'
   foreach ($entry in $publishedZip.Entries) {
@@ -425,6 +430,10 @@ if ($permissions.defaultMode.value -ne 'plan' -or $permissions.allow.type -ne 'a
   throw 'Claude summary exposed array elements, lost scalar types, or misplaced the approved enum.'
 }
 $toml = $shapes | Where-Object { $_.fields.approval_policy } | Select-Object -First 1
+$extras = @($toml.fields.'<key>'.shapes | Where-Object { $_.type -eq 'array' -and $_.length -eq 3 })
+if ($extras.Count -ne 1 -or @($extras[0].PSObject.Properties).Count -ne 2) {
+  throw 'Repeated TOML tables did not summarize as length only.'
+}
 if ($toml.fields.approval_policy.value -ne 'on-request' -or
     !($toml.fields.'<key>'.shapes | Where-Object { $_.type -eq 'array' -and $_.length -eq 2 -and !$_.PSObject.Properties['items'] })) {
   throw 'Codex summary did not preserve the approved enum and unknown-key count.'
@@ -487,6 +496,23 @@ exit `$LASTEXITCODE
 "@
 Invoke-FailureFixture $invalidArgs 'MaxFileBytes must be an integer' 'parameter-error'
 
+foreach ($typo in '-MaxFielBytes 1','-Destinaton x') {
+  $label = $typo.Split(' ')[0].TrimStart('-')
+  $destinationPath = Join-Path $Root $label
+  $typoCaller = Join-Path $Root "$label.ps1"
+  Put $typoCaller @"
+`$e = '$exporter'
+`$r = '$Root'
+`$d = '$destinationPath'
+& `$e $typo -FixtureRoot `$r -Destination `$d # $($probes.stderr)
+exit `$LASTEXITCODE
+"@
+  Invoke-FailureFixture $typoCaller 'Unrecognized diagnostics arguments' $label
+  if (Get-ChildItem -LiteralPath $destinationPath -Filter '*.zip' -ErrorAction SilentlyContinue) {
+    throw 'A mistyped argument published a ZIP.'
+  }
+}
+
 # Exercise the production-mode manifest parser without probing a drive root or a network path.
 foreach ($invalidPath in 'C:\', 'C:\test\..', '\\example.invalid\export') {
   $invalid = $manifest.Clone()
@@ -533,51 +559,32 @@ Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
 
 if ($BaselineExporter) {
   $baseline = [IO.Path]::GetFullPath($BaselineExporter)
-  Put $manifestPath ($baselineManifest | ConvertTo-Json -Depth 8)
-  foreach ($rootPath in 'C:\', '\\example.invalid\export') {
-    $oldPaths = $baselineManifest.Clone()
-    $oldPaths.codex = @($rootPath)
-    Put $manifestPath ($oldPaths | ConvertTo-Json -Depth 8)
-    $p = Join-Path $Root 'baseline-manifest.ps1'
-    Put $p ". '$(Join-Path (Split-Path $baseline) 'Export-KnownSecrets.ps1')'`n`$null = Read-DiagnosticHomes '$state' ''"
-    # Parse-only. In particular, never pass these paths to the baseline inventory.
-    & $p
+  foreach ($label in 'MaxFielBytes','Destinaton') {
+    $callerFile = Join-Path $Root "$label-baseline.ps1"
+    $original = Get-Content -LiteralPath (Join-Path $Root "$label.ps1") -Raw
+    $output = Join-Path $Root "$label-baseline"
+    Put $callerFile ($original.Replace($exporter, $baseline).Replace((Join-Path $Root $label), $output))
+    $stdout = Join-Path $Root "$label-baseline.stdout.txt"
+    $stderr = Join-Path $Root "$label-baseline.stderr.txt"
+    $process = Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $callerFile) -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $zipFile = Get-ChildItem -LiteralPath $output -Filter '*.zip'
+    if ($process.ExitCode -ne 0 -or !$zipFile -or ([IO.File]::ReadAllText($stderr)).Trim()) {
+      throw 'The baseline did not reproduce publication after a mistyped argument.'
+    }
   }
-  function Expand-Baseline($document, [string]$label) {
-    Put $manifestPath ($document | ConvertTo-Json -Depth 8)
-    $dest = Join-Path $Root $label
-    $argsText = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -FixtureRoot "{1}" -Destination "{2}"' -f $baseline, $Root, $dest
-    $process = Start-Process powershell.exe -ArgumentList $argsText -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw 'Baseline fixture did not publish.' }
-    $outputPath = Join-Path $Root "$label-expanded"
-    Expand-Archive -LiteralPath (Get-ChildItem -LiteralPath $dest -Filter '*.zip').FullName -DestinationPath $outputPath
-    $outputPath
+  $expandedBaseline = Join-Path $Root 'baseline-expanded'
+  Expand-Archive -LiteralPath $zipFile.FullName -DestinationPath $expandedBaseline
+  if (!(Test-Path -LiteralPath (Join-Path $expandedBaseline 'state\t3\logs\relay-client.ndjson.1'))) {
+    throw 'The baseline did not include the planted relay log.'
   }
-  $oldFiles = Expand-Baseline $baselineManifest 'baseline-current'
-  if (!(Test-Path -LiteralPath (Join-Path $oldFiles 'state\t3\logs\review-transcript.jsonl'))) { throw 'Did not reproduce the baseline transcript exposure.' }
-  $oldConfig = (Get-ChildItem -LiteralPath (Join-Path $oldFiles 'config') -Filter '*-settings.json.summary.json' |
-    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join ''
-  foreach ($needle in '"items"', 'privateArrayKey', 'privateObjectKey', '"on-request"') {
-    if (!$oldConfig.Contains($needle)) { throw 'Did not reproduce a baseline summary exposure.' }
+  $oldToml = Get-ChildItem -LiteralPath (Join-Path $expandedBaseline 'config') -Filter '*-config.toml.summary.json' |
+    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json } |
+    Where-Object { $_.fields.approval_policy } | Select-Object -First 1
+  if (!($oldToml.fields.'<key>'.shapes | Where-Object { $_.type -eq 'object' -and $_.fields.'<key>'.count -eq 3 }) -or
+      ($oldToml.fields.'<key>'.shapes | Where-Object { $_.type -eq 'array' -and $_.length -eq 3 })) {
+    throw 'The baseline did not merge the repeated TOML table members.'
   }
-  $oldStale = $baselineManifest.Clone()
-  $oldStale.codex = @((Join-Path $Root 'missing-codex'))
-  $oldStale.claude = @((Join-Path $Root 'missing-claude'))
-  $oldStale.claudeConfigFiles = @()
-  $oldFiles = Expand-Baseline $oldStale 'baseline-stale'
-  $oldLogs = (Get-ChildItem -LiteralPath (Join-Path $oldFiles 'product\logs') | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join ''
-  if (!$oldLogs.Contains($probes['explicit-engine']) -or !$oldLogs.Contains($probes['managed-claude'])) {
-    throw 'Did not reproduce the stale manifest baseline leak.'
-  }
-  $p = Join-Path $Root 'baseline-parameter.ps1'
-  Put $p ((Get-Content -LiteralPath $invalidArgs -Raw).Replace($exporter, $baseline))
-  $stderr = Join-Path $Root 'baseline-parameter.stderr.txt'
-  $process = Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $p) -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru -RedirectStandardError $stderr
-  if ($process.ExitCode -ne 0 -or !(Get-Content -LiteralPath $stderr -Raw).Contains($probes.stderr)) {
-    throw 'Did not reproduce the baseline parameter invocation leak and zero exit.'
-  }
-  Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
-  Write-Output 'The baseline reproduced the stale manifest, root and UNC acceptance, transcript, summary, and parameter failures.'
+  Write-Output 'The baseline reproduced both argument publications, relay-log exposure, and merged array tables.'
 }
 Put (Join-Path $Root 'engine-environment.json') ('{ "bad": "' + $probes.stderr)
 $caller = Join-Path $Root 'parser-caller.ps1'

@@ -53,12 +53,13 @@ $tomlText = @'
 function Get-CodexTomlSettings([string]$text) {
   $table = ''
   $end = 0
-  $rows = '(?m)^[ \t]*(?:\[\[?[ \t]*(?<table>' + $tomlKey + ')[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?|(?<name>' +
+  $rows = '(?m)^[ \t]*(?:\[(?<arrayTable>\[)?[ \t]*(?<table>' + $tomlKey + ')[ \t]*\]\]?[ \t]*(?:#[^\r\n]*)?|(?<name>' +
     $tomlKey + ')[ \t]*=[ \t]*(?<value>(?:' + $tomlText + ')[^\r\n]*|[^\r\n]*))'
   foreach ($row in [regex]::Matches($text, $rows)) {
     if ($row.Index -lt $end) { continue }
     if ($row.Groups['table'].Success) {
       $table = $row.Groups['table'].Value
+      if ($row.Groups['arrayTable'].Success) { [pscustomobject]@{ table = $table; arrayTable = $true } }
     } else {
       $group = $row.Groups['value']
       $value = $group.Value
@@ -151,13 +152,17 @@ function Read-TomlNode([Text.RegularExpressions.Match[]]$tokens, [ref]$position)
   return $null
 }
 
-function Get-CodexConfig([string]$text) {
+function Get-CodexConfig([string]$text, [switch]$IncludeArrayTables) {
   foreach ($row in Get-CodexTomlSettings $text) {
+    $qualified = (@($row.table, $row.name) | Where-Object { $_ }) -join '.'
+    $parts = @([regex]::Matches($qualified, $tomlKeyPart) | ForEach-Object { $_.Value.Trim([char]34,[char]39) })
+    if ($row.arrayTable) {
+      if ($IncludeArrayTables) { [pscustomobject]@{ path = $parts; arrayTable = $true } }
+      continue
+    }
     $value = [regex]::Matches($row.value, "(?:$tomlText)|#[^\r\n]*|[{}\[\],.=]|[^\s{}\[\],.=#]+") |
       Where-Object { !$_.Value.StartsWith('#') }
     $position = 0
-    $qualified = (@($row.table, $row.name) | Where-Object { $_ }) -join '.'
-    $parts = @([regex]::Matches($qualified, $tomlKeyPart) | ForEach-Object { $_.Value.Trim([char]34,[char]39) })
     [pscustomobject]@{ path = $parts; node = (Read-TomlNode @($value) ([ref]$position)) }
   }
 }

@@ -12,9 +12,9 @@ import {
   type PodsRoots,
 } from "./packages.ts";
 import {
-  read as readFile,
-  writeState,
-  keptStateKind,
+  readAsync,
+  updateState,
+  stateKind,
   type StateRoot,
   type StoredFile,
 } from "@pe/host-contracts/kinds";
@@ -34,12 +34,13 @@ type Contribution =
   | { kind: "package"; package: AdmittedPackage }
   | { kind: "skill"; skill: SkillSnapshot };
 const decisionsSchema = z.record(z.string(), z.boolean());
-export const decisionsKind = keptStateKind({
+export const decisionsKind = stateKind({
   schema: decisionsSchema,
   place: () => "Pod on and off choices",
   segments: () => stateSegments("pluginDecisions"),
+  empty: () => ({}),
 });
-type DecisionsFile = StoredFile<z.infer<typeof decisionsSchema>, "state-kept">;
+type DecisionsFile = StoredFile<z.infer<typeof decisionsSchema>, "state">;
 let serving: ReturnType<typeof createPackageLifecycle> | undefined;
 export function bindPackageLifecycle(
   lifecycle: ReturnType<typeof createPackageLifecycle> | undefined,
@@ -66,14 +67,9 @@ export async function activateImportedPackage(pod: string | AdmittedPackage, pod
   await lifecycle.admit(pod);
   await lifecycle.setEnabled(`pod:${pod}`, true);
 }
-/**
- * A person's choices, so `keep` (MAP decision log 92bdf2df names `plugins.json`). A file that does
- * not decode is refused with a notice and its bytes stay. Defaults hold, and no choice is saved
- * over it until a person fixes or removes the file.
- */
-const storedDecisions = (file: DecisionsFile) => readFile(file);
 const readDecisions = async (file: DecisionsFile) => {
-  const read = storedDecisions(file);
+  const read = await readAsync(file);
+  if (read.kind === "unavailable") throw read.error;
   return read.kind === "ok" ? read.value : {};
 };
 /**
@@ -155,7 +151,7 @@ export function createPackageLifecycle(
   let inFlight: Promise<Awaited<ReturnType<typeof listPackages>>> | undefined;
   let closed = false;
   const decisionsFile = decisionsKind.in(options.machine ?? hostState());
-  let decisions: Record<string, boolean> = {};
+  let installedSkills = false;
   let initialized = false;
   const signatures = new Map<string, string>();
   const installations = new Map<string, Promise<void>>();
@@ -172,14 +168,7 @@ export function createPackageLifecycle(
   };
   const runtime = createPluginRuntime<Contribution>({
     persist: async (id, enabled) => {
-      const stored = storedDecisions(decisionsFile);
-      if (stored.kind === "kept")
-        throw Error(
-          `Pod on and off choices can't be read, so the file is kept and this choice is not saved: ${stored.reason}`,
-        );
-      const next = { ...decisions, [id]: enabled };
-      writeState(decisionsFile, JSON.stringify(next));
-      decisions = next;
+      updateState(decisionsFile, (current) => ({ ...current, [id]: enabled }));
     },
   });
   const ready = initialize().catch((error) => {
@@ -193,8 +182,10 @@ export function createPackageLifecycle(
   let settled: Promise<unknown> = ready;
   async function initialize() {
     await rootsOwner?.ready;
-    decisions = await readDecisions(decisionsFile);
-    if (closed) return;
+    if (!closed) await synchronize();
+  }
+  async function installSkills(decisions: Record<string, boolean>) {
+    if (installedSkills) return;
     await runtime.install(
       {
         id: "product:skills",
@@ -205,7 +196,7 @@ export function createPackageLifecycle(
       },
       decisions["product:skills"] !== false,
     );
-    await synchronize();
+    installedSkills = true;
   }
   async function synchronize(packageId?: string, imported?: AdmittedPackage) {
     const previousListing = initialListing;
@@ -252,6 +243,9 @@ export function createPackageLifecycle(
           ? options.packages({ packageId })
           : listPackages({ podsRoots: roots, wait: "background", packageId }));
     if (closed) return initialListing;
+    const decisions = await readDecisions(decisionsFile);
+    if (closed) return initialListing;
+    await installSkills(decisions);
     const current = new Set(listing.packages.map((p) => `pod:${p.id}`));
     for (const id of signatures.keys())
       if (!current.has(id)) {
@@ -375,6 +369,7 @@ export function createPackageLifecycle(
         ? { revision, state: "ready" as const }
         : { revision, state: "unknown" as const, reason: listingProblem },
     inventory: runtime.inventory,
+    requireReadableChoices: () => readDecisions(decisionsFile),
     active: (id: string) => runtime.active(`pod:${id}`),
     setEnabled: async (id: string, enabled: boolean) => {
       await ready;

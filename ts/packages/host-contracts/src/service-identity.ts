@@ -17,6 +17,7 @@ import {
   firmHome,
   insideTestRoot,
   useHomesConfig,
+  homesConfigKind,
   type Home,
 } from "./product-paths.ts";
 import { mintStatePath } from "./store-paths.ts";
@@ -105,7 +106,7 @@ export function productRoot(owner: RuntimeOwner): string {
   insideTestRoot(root);
   // The fence above is drawn before the file is read: homes.json lives under this root, and its
   // writer refuses a home that holds the root, so a chosen home never moves or fences the state.
-  useHomesConfig(stateTree(root).homesConfig);
+  useHomesConfig(homesConfigKind.in(stateTree(root)));
   return root;
 }
 
@@ -127,8 +128,6 @@ export function stateTree(root: string): StateRoot & {
   const paths = {
     /** The `state` folder itself: every state kind's root. */
     state: state(),
-    /** The machine's one notice file; every process that refuses a stored file posts here. */
-    notices: state(productPathNames.storedNoticesFileName),
     work: state("Work"),
     /** Page state, one folder per slug. */
     pages: state("Pages"),
@@ -147,8 +146,6 @@ export function stateTree(root: string): StateRoot & {
     derived: state(productPathNames.derivedDirectoryName),
     apsCredentials: state("aps-auth", "credentials.json"),
     apsTokens: state("aps-auth", "tokens.json"),
-    /** Retired archive path, checked for the cutover notice only. */
-    retiredConversations: state("harness-threads"),
     /** The copies Pea opens, so a person's own file is never her scratch. Model copies must not upload. */
     peaWork: state("pea-work"),
     /** The firm and user homes a person chose in Settings (`product-paths` `toldHome`). */
@@ -171,7 +168,7 @@ export function stateSegments(row: keyof StateRoot): string[] {
   return relative(layout.state, layout[row]).split(/[\\/]/).filter(Boolean);
 }
 
-/** Bind a table row to its machine, retaining the machine's one notice and blob root. */
+/** Bind a table row to its machine, retaining the machine root. */
 export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
   const scope = relative(machine.state, path);
   if (scope === ".." || scope.startsWith(`..${sep}`) || isAbsolute(scope))

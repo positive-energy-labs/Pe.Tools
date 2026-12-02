@@ -157,7 +157,7 @@ effectTest(
             }
             // Projecting Register rows is pure.
             project.mockClear();
-            buildRuns({ threads: [], works: [], receipts: [], machine: null, stored: [] }, 0);
+            buildRuns({ threads: [], works: [], receipts: [], machine: null }, 0);
             expect(project).not.toHaveBeenCalled();
             const before = shell.read();
             vi.mocked(buildRuns).mockClear();

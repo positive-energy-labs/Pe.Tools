@@ -56,6 +56,7 @@ const row = (state: Record<string, unknown>, steps: object[]) => ({
   startedAt: "2026-11-17T22:56:00Z",
   effects: [],
   claims: [],
+  consumes: [],
   ...state,
   steps,
 });

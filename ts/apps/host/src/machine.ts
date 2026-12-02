@@ -6,9 +6,9 @@ import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
 import {
-  read as readState,
+  createStateCache,
   stateKind,
-  writeState,
+  updateState,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import {
@@ -312,7 +312,9 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let sessions: readonly SessionObservation[] | null = null;
   let attachments: readonly AttachmentRead[] = [];
   const yearsFile = options.yearsState && installedYearsKind.in(options.yearsState);
-  const storedYears = yearsFile && readState(yearsFile);
+  const savedYears = yearsFile && createStateCache(yearsFile, (value) => value);
+  const storedYears = savedYears && savedYears.read();
+  let liveYears = false;
   const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
   let share: MachineShare | null = null;
@@ -396,9 +398,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     const check = Effect.gen(function* () {
       const readYears = yield* read("years", sources.years(), (value, observedAtUtc) => {
         years = value;
+        liveYears = true;
         if (yearsFile)
           try {
-            writeState(yearsFile, JSON.stringify({ years, observedAtUtc }));
+            updateState(yearsFile, () => ({ years, observedAtUtc }));
           } catch (error) {
             console.warn("Could not keep installed Revit versions for the next host start", error);
           }
@@ -832,9 +835,28 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
+  function readRetainedYears() {
+    if (liveYears || !savedYears) return latest;
+    const saved = savedYears.read();
+    const prior = saved.kind === "ok" ? saved.value : undefined;
+    const known = prior?.years ?? null;
+    const observedAtUtc = prior?.observedAtUtc ?? null;
+    if (years !== known || (legs.years?.observedAtUtc ?? null) !== observedAtUtc) {
+      years = known;
+      legs.years = { ...unreadLeg(), observedAtUtc };
+      latest = {
+        ...latest,
+        revit: { ...latest.revit, years },
+        legs: { ...latest.legs, years: legs.years },
+      };
+    }
+    return latest;
+  }
+
   function observe(accept: MachineListener) {
     if (closed) throw new MachineRetired();
     listeners.add(accept);
+    readRetainedYears();
     if (published || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
@@ -862,7 +884,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     sessionCensus,
     roster: sources.attachments,
     observe,
-    current: () => latest,
+    current: readRetainedYears,
     acquisitions: () => acquisitions,
   };
 });

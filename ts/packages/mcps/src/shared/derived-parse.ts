@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { derivedFor } from "@pe/host-contracts/service-identity";
-import { refuseDerived, readDerivedIn, type DerivedDir } from "@pe/host-contracts/kinds";
+import { readDerivedIn, type DerivedDir } from "@pe/host-contracts/kinds";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { LLAMA_TIER } from "./llama-parse.ts";
 
@@ -27,8 +27,7 @@ export function readDerivedJson<T>(store: DerivedDir, key: string, schema: z.Zod
   if (!found) return null;
   try {
     return schema.parse(JSON.parse(Buffer.from(found.bytes).toString("utf8")));
-  } catch (error) {
-    refuseDerived(store, found, error instanceof Error ? error.message : String(error));
+  } catch {
     return null;
   }
 }

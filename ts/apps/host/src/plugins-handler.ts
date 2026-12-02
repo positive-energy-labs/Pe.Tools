@@ -1,3 +1,4 @@
+import { StateUnavailable } from "@pe/host-contracts/kinds";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import type { createContributionContent } from "./pe-routes.ts";
@@ -11,8 +12,16 @@ export function createPluginsHandler(
     const declared = matchPeRoute(request.method, new URL(request.url).pathname)!;
     await content.lifecycle.ready;
     const json = (value: unknown, status = 200) => Response.json(value, { status });
+    try {
+      await content.lifecycle.requireReadableChoices();
+    } catch (error) {
+      if (error instanceof StateUnavailable)
+        return json({ error: "Could not read your saved Pod choices. Try again shortly." }, 503);
+      throw error;
+    }
     if (request.method === "GET") {
-      content.lifecycle.requestRefresh();
+      if (!content.lifecycle.initialized()) await content.lifecycle.refresh();
+      else content.lifecycle.requestRefresh();
       return json(content.lifecycle.inventory());
     }
     await content.lifecycle.refresh();

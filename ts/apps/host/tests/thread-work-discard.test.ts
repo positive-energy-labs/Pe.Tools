@@ -1,4 +1,3 @@
-import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
@@ -14,12 +13,7 @@ import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 
-// Driver defect (gate 7e350aba): the sidebar kept "Work partly read" after the only unreadable Work
-// record was discarded. The cause was the host: a read that discards raises no workspace event, so
-// the `thread-work` Reading was never read again. The notice file is the event.
-// Mutant, run red once (2026-11-12): drop the `watchFile(hostState().notices, …)` beside
-// `work.subscribeUncaptured` in `pe-routes.ts`.
-test("after a read discards the only unreadable Work record, the thread-work Reading says so", async () => {
+test("the thread-work Reading skips an unreadable record silently", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
   const key = bindWork("thread-work-discard", null);
   const name =
@@ -60,12 +54,11 @@ test("after a read discards the only unreadable Work record, the thread-work Rea
         null as never,
       ) ?? undefined;
     await expect.poll(() => frames.length, { timeout: 5_000 }).toBeGreaterThan(0);
-    // The sentinel: the census does count the torn record.
-    expect(unread(frames.at(-1))).toHaveLength(1);
+    expect(unread(frames.at(-1))).toEqual([]);
     expect((await app.fetch(new Request(`http://host/pe/route-state/${key.route}`))).status).toBe(
       200,
     );
-    expect(await readdir(dir)).toEqual([]);
+    expect(await readdir(dir)).toEqual([name]);
     await expect.poll(() => unread(frames.at(-1)), { timeout: 10_000, interval: 250 }).toEqual([]);
   } finally {
     release?.();
