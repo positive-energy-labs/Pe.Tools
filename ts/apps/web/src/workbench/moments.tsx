@@ -28,6 +28,7 @@ import {
   type ChatMessage,
   type ChatPart,
   type ToolCall,
+  type Shown,
   formatBytes,
   peTool,
 } from "./transcript";
@@ -582,6 +583,51 @@ function succeededDiagram(call: ToolCall): DiagramSpec | undefined {
   return spec.success ? spec.data : undefined;
 }
 
+/** Everything a closed tool row shows, capped: its props take only `Shown` text, so a raw title,
+ *  path or command cannot reach the row. Full values stay in the opened call's escaped I/O. */
+export type ClosedFace = {
+  label: Shown;
+  detail?: { text: Shown; mono: boolean };
+  note?: Shown;
+  revision?: number;
+  target?: Shown;
+};
+
+export function closedCallFace(call: ToolCall): ClosedFace {
+  const detail = toolDetail(call);
+  // The result names the resolved session and document. Older tool results carry their revision.
+  const ran = readRecord(call.result);
+  const ranTarget = readRecord(ran?.target);
+  const target = [ranTarget?.session, ranTarget?.document].filter(Boolean).join(" · ");
+  return {
+    label: call.label,
+    ...(detail ? { detail: { text: toolCaption(detail.text), mono: detail.emitted } } : {}),
+    ...(call.status === "cancelled" ? { note: toolCaption(" — cancelled") } : {}),
+    ...(typeof ran?.revision === "number" ? { revision: ran.revision } : {}),
+    ...(target ? { target: toolCaption(target) } : {}),
+  };
+}
+
+function ClosedCall({ face }: { face: ClosedFace }) {
+  return (
+    <>
+      <span>⌗ {face.label}</span>
+      {face.detail?.mono ? (
+        <code>{face.detail.text}</code>
+      ) : face.detail ? (
+        <span>{face.detail.text}</span>
+      ) : null}
+      {face.note ? <span>{face.note}</span> : null}
+      {face.revision !== undefined ? (
+        <span className="face-mono" data-testid="tool-revision">
+          r{face.revision}
+        </span>
+      ) : null}
+      {face.target ? <span data-testid="tool-target">{face.target}</span> : null}
+    </>
+  );
+}
+
 const OPEN_TIP = "open this call's input and output";
 const CLOSE_TIP = "close this call";
 
@@ -597,16 +643,9 @@ const ToolCallPart = memo(
     const failed = call.status === "failed";
     // The runtime's cancel record rides the same record path: a word, no tag, nothing to press.
     const cancelled = call.status === "cancelled";
-    const record = cancelled ? " — cancelled" : null;
     // TODO: Manual D drive-7 verdict E (S9): "The Pea transcript shows its tool rows' paths" to raw-id tool-result files. Present inspectable names here.
-    const title = call.label;
-    const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
     const { result, proposed, action, diagram } = callRecords(call);
-    // The result names the resolved session and document. Older tool results carry their revision.
-    const ran = readRecord(result);
-    const ranTarget = readRecord(ran?.target);
-    const revision = typeof ran?.revision === "number" ? ran.revision : undefined;
     return (
       // An opened call is one object: its row is the head and its I/O the body, inside one artifact edge.
       <div
@@ -631,25 +670,8 @@ const ToolCallPart = memo(
               }}
               className={tone}
             >
-              <span>⌗ {title}</span>
-              {detail?.emitted ? (
-                <code>{detail.text}</code>
-              ) : detail ? (
-                <span>{detail.text}</span>
-              ) : null}
-              {record ? <span>{record}</span> : null}
-              {revision !== undefined ? (
-                <span className="face-mono" data-testid="tool-revision">
-                  r{revision}
-                </span>
-              ) : null}
-              {ranTarget && (ranTarget.session || ranTarget.document) ? (
-                <span data-testid="tool-target">
-                  {[ranTarget.session, ranTarget.document].filter(Boolean).join(" · ")}
-                </span>
-              ) : null}
-
-              {record ? null : (
+              <ClosedCall face={closedCallFace(call)} />
+              {cancelled ? null : (
                 <ToolStatus state={failed ? "failed" : running ? "working" : "done"} />
               )}
             </div>

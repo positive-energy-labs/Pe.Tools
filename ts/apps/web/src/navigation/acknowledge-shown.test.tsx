@@ -61,10 +61,13 @@ const publish = (rev: number, run = "run-1", seen = {}) => {
   for (const listener of listeners) listener();
 };
 
-// Geometry: the transcript's scroller holds y 0..600; the marker sits at `markTop`.
+// Geometry: the transcript's scroller's border box is y 0..600 by x 0..400; its visible client
+// area is `client` (a horizontal scrollbar takes its foot). The marker sits at `markTop`, `markSize`.
 let markTop = 300;
-const rect = (top: number, height: number) =>
-  ({ top, bottom: top + height, left: 0, right: 400, width: 400, height, x: 0, y: top }) as DOMRect;
+let markSize = { width: 400, height: 1 };
+let client = { height: 600, width: 400 };
+const rect = (top: number, height: number, width = 400) =>
+  ({ top, bottom: top + height, left: 0, right: width, width, height, x: 0, y: top }) as DOMRect;
 // The observer reports whatever it last sampled, or nothing at all when `silent`.
 let silent = false;
 const observers: (() => void)[] = [];
@@ -91,14 +94,26 @@ beforeEach(() => {
   observers.length = 0;
   answer = async () => ({ kind: "committed" });
   markTop = 300;
+  markSize = { width: 400, height: 1 };
+  client = { height: 600, width: 400 };
   silent = false;
   cut = null;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      if (this.hasAttribute("data-run-end")) return rect(markTop, 1);
+      if (this.hasAttribute("data-run-end")) return rect(markTop, markSize.height, markSize.width);
       if (this.hasAttribute("data-scroller")) return rect(0, 600);
       return rect(0, 768);
     },
+  );
+  const scrollerOr = (fallback: number, value: () => number) =>
+    function (this: Element) {
+      return this.hasAttribute("data-scroller") ? value() : fallback;
+    };
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+    scrollerOr(768, () => client.height),
+  );
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    scrollerOr(1024, () => client.width),
   );
   vi.stubGlobal(
     "IntersectionObserver",
@@ -238,4 +253,48 @@ test("another run's read mark does not read this run", async () => {
   await settle();
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ body: { items: [{ run: "run-b", revision: 10 }] } });
+});
+
+// Verifier repros (34deb923): a marker with no area in one dimension cannot have been seen.
+test.each([
+  { width: 100, height: 0 },
+  { width: 0, height: 1 },
+])("a %o marker is never read", async (size) => {
+  markSize = size;
+  publish(1);
+  render(<Transcript run="run-1" />);
+  await settle();
+  fireObserver();
+  publish(2);
+  await settle(3_000);
+  expect(calls).toHaveLength(0);
+});
+
+// Verifier repro (34deb923): inside the scroller's border box but under its scrollbar, outside the
+// area that actually shows content.
+test("a marker under the scroller's scrollbar is not read", async () => {
+  client = { height: 584, width: 400 };
+  markTop = 590;
+  publish(1);
+  render(<Transcript run="run-1" />);
+  await settle();
+  publish(2);
+  await settle(3_000);
+  expect(calls).toHaveLength(0);
+});
+
+test("polling under a dialog stops once another window has read the run", async () => {
+  publish(1);
+  const close = modal();
+  render(<Transcript run="run-1" />);
+  await settle(1_000);
+  expect(calls).toHaveLength(0);
+  const timers = vi.getTimerCount();
+  publish(2, "run-1", { "thread:t": { run: "run-1", revision: 10 } });
+  await settle(1_000);
+  expect(vi.getTimerCount(), "no timer left").toBeLessThan(timers);
+  await settle(5_000);
+  close();
+  await settle(1_000);
+  expect(calls).toHaveLength(0);
 });

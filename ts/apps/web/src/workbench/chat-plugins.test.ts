@@ -298,3 +298,36 @@ it("only Pe's own browser_takeover offers the handoff", () => {
   expect(browserHandoffOf(call("acme", "completed") as never)).toBeUndefined();
   expect(browserHandoffOf(call(undefined, "completed") as never)).toBeUndefined();
 });
+
+// Verifier repro (34deb923): a completed call with a 192-character path showed the full input path
+// and the full result document in its closed row.
+it("a closed tool row shows only capped words; the full path stays in the details", async () => {
+  const { closedCallFace } = await import("./moments");
+  const path = `C:/Projects/${"Level 2 Mechanical Coordination ".repeat(6)}`.slice(0, 188) + ".rvt";
+  expect(path).toHaveLength(192);
+  const face = closedCallFace({
+    id: "c",
+    server: "pea",
+    name: "read_document",
+    label: toolLabel("Read a document"),
+    args: { path },
+    target: path,
+    images: [],
+    status: "completed",
+    result: { target: { document: path } },
+  });
+  const shown = [face.label, face.detail?.text, face.note, face.target].filter(
+    (text): text is NonNullable<typeof text> => text !== undefined,
+  );
+  expect(shown.length).toBeGreaterThan(1);
+  for (const text of shown) {
+    expect(text.length).toBeLessThanOrEqual(120);
+    expect(text).not.toContain(path);
+  }
+});
+
+it("the closed row's props take capped text only", () => {
+  // @ts-expect-error a raw path cannot be a closed row's detail
+  const raw: import("./moments").ClosedFace = { label: toolLabel("x"), target: "C:/raw.rvt" };
+  void raw;
+});

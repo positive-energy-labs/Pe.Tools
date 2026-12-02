@@ -86,20 +86,27 @@ const clips = (el: Element) =>
 
 /**
  * Whether the reply's end has been seen, read from the page as it is now, never from an earlier
- * sample: a visible page, nothing in the app covering it (`obscuredByApp`), and the marker wholly
- * inside the viewport and inside every clipping ancestor (the transcript's scroller, a folded pane).
+ * sample: a visible page, nothing in the app covering it (`obscuredByApp`), and the marker, with real
+ * width and height, wholly inside the viewport and inside the visible client area (inside borders,
+ * without scrollbars) of every clipping ancestor: the transcript's scroller, a folded pane.
  */
 export function isReplySeen(mark: HTMLElement): boolean {
   if (!mark.isConnected || document.visibilityState !== "visible" || obscuredByApp(mark))
     return false;
   const box = mark.getBoundingClientRect();
-  if (box.width === 0 && box.height === 0) return false;
+  if (box.width === 0 || box.height === 0) return false;
   const holds = (r: { top: number; bottom: number; left: number; right: number }) =>
     box.top >= r.top && box.bottom <= r.bottom && box.left >= r.left && box.right <= r.right;
   if (!holds({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }))
     return false;
-  for (let el = mark.parentElement; el && el !== document.body; el = el.parentElement)
-    if (clips(el) && !holds(el.getBoundingClientRect())) return false;
+  for (let el = mark.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (!clips(el)) continue;
+    const outer = el.getBoundingClientRect();
+    const top = outer.top + el.clientTop;
+    const left = outer.left + el.clientLeft;
+    if (!holds({ top, left, bottom: top + el.clientHeight, right: left + el.clientWidth }))
+      return false;
+  }
   return true;
 }
 
@@ -132,15 +139,16 @@ export function useAcknowledgeShown(thread: string | undefined, turn: string | u
     // Every write, first or retry, decides here, immediately before it is sent.
     const attempt = () => {
       if (disposed || done || sending) return;
-      if (mark.isConnected && document.visibilityState === "visible" && obscuredByApp(mark))
-        return later();
-      if (!isReplySeen(mark)) return;
       const register = currentRegister(readings.read());
       const row = register?.rows.find(
         (candidate) => candidate.key === key && candidate.run === turn,
       );
+      // Already read (another window may have committed it): nothing to write or wait for.
+      if (register && row && !isUnseen(register, row)) return void (done = true);
+      if (mark.isConnected && document.visibilityState === "visible" && obscuredByApp(mark))
+        return later();
+      if (!isReplySeen(mark)) return;
       if (!register || !row || row.group === "working" || row.group === "waits") return;
-      if (!isUnseen(register, row)) return void (done = true);
       sending = true;
       void putSeen(register, row)
         .then(

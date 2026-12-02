@@ -239,12 +239,15 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     "waits",
     "working",
   ]);
-  expect(by["thread:cut:u1"]?.act).toEqual({ kind: "resume", threadId: "cut" });
-  expect(by["thread:died:u1"]).toMatchObject({
+  // One row per chat, keyed by the chat; the run it describes is its own field.
+  expect(by["thread:cut"]).toMatchObject({ run: "u1", act: { kind: "resume", threadId: "cut" } });
+  expect(by["thread:died"]).toMatchObject({
+    run: "u1",
     verb: "failed",
     says: "The run failed",
   });
-  expect(by["thread:done:u1"]).toMatchObject({
+  expect(by["thread:done"]).toMatchObject({
+    run: "u1",
     verb: "done",
     says: "Resized 41 of 43.",
     act: { kind: "reply", threadId: "done" },
