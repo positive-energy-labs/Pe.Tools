@@ -43,7 +43,13 @@ export async function homeSdkArgs(args: readonly string[]) {
     );
   if (command === "doc" && verb === "list" && args.includes("--recent"))
     throw Error("Read recent documents from the isolated home.");
-  if (command === "doc" && verb === "open" && source && /^recent:/i.test(source)) {
+  if (
+    command === "doc" &&
+    verb === "open" &&
+    source &&
+    !args.includes("--reload") &&
+    /^recent:/i.test(source)
+  ) {
     const year = args.indexOf("--year", 3);
     return [
       command,

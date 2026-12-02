@@ -34,6 +34,9 @@ export const hostOwnership = resolveHostOwnership();
 
 /** A home override owns the SDK's session registry, endpoint files and recent documents. */
 const userHome = toldHome("user");
+// The SDK splits PE_SESSION_FILES_ROOT on semicolons without an escaping rule.
+if (userHome?.found === "override" && hostOwnership.rootPath.includes(";"))
+  throw Error("The isolated home path cannot contain the SDK session-root separator (;).");
 export const hostRevitState =
   userHome?.found === "override"
     ? {

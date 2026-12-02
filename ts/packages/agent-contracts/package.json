@@ -62,6 +62,7 @@
     "./command-handle": "./src/command-handle.ts",
     "./list-search": "./src/list-search.ts",
     "./page-keys": "./src/page-keys.ts",
+    "./browser": "./src/browser.ts",
     "./product": "./src/product.ts"
   },
   "publishConfig": {

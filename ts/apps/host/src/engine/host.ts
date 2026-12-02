@@ -29,6 +29,8 @@ import {
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEnginePort } from "./background.ts";
+import { invocationContext } from "@pe/runtime/context";
+import { LocalBrowserSend } from "../run-registry.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
@@ -147,14 +149,22 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
     });
   switch (id) {
     case "agent-session.send": {
+      const context = invocationContext();
+      const local =
+        context?.principal?.kind === "local" &&
+        !context.device &&
+        context.caller?.kind === "human" &&
+        context.caller.via === "local";
       const input = yield* decodeBody(SendInput, { onExcessProperty: "error" });
-      const outcome = yield* engine.handle.send(input);
+      const outcome = yield* engine.handle
+        .send(input)
+        .pipe(Effect.provideService(LocalBrowserSend, local ? {} : undefined));
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SendOutcome)(outcome).pipe(Effect.orDie),
       );
     }
     case "agent-session.cancel": {
-      const input = yield* decodeBody(CancelInput);
+      const input = yield* decodeBody(CancelInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.cancel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(CancelOutcome)(outcome).pipe(Effect.orDie),

@@ -127,7 +127,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       ? session.runs.findLast(
           ({ phase }) => phase === "starting" || phase === "running" || phase === "waiting",
         )
-      : session?.runs.at(-1)
+      : session?.runs.findLast(
+          ({ phase, startedAt }) => phase !== "queued" && (phase !== "cancelled" || startedAt),
+        )
   )?.phase;
   // The tray's idle Chat is its register; Threads' pane act is the one way to start a thread.
   if (compact && !ref && !prompt && !composing) return <RegisterTray />;

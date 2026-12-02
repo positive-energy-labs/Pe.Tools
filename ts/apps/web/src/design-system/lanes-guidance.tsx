@@ -84,6 +84,7 @@ const chat = (started: SessionLane, extra: Partial<SessionView> = {}): SessionVi
   items: DUCTS,
   children: [],
   background: [],
+  queued: [],
   ...extra,
 });
 

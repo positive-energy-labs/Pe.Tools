@@ -37,60 +37,70 @@ async function holdHandshake() {
   };
 }
 
-test("closing the engine scope while the T3 RPC handshake is pending survives and logs", async () => {
-  const fixture = await holdHandshake();
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    await settle(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* connectT3({ origin: fixture.origin, bearer: "fixture-token" });
-          // Close the owning scope only after the remote endpoint saw an upgrade request.
-          yield* Effect.promise(() => fixture.upgraded);
-        }),
-      ),
-    );
-    await setImmediate();
-    expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
-      socket: "T3 engine RPC",
-      peer: fixture.peer,
-      error: "WebSocket was closed before the connection was established",
-    });
-    expect(await (await fetch(fixture.origin)).text()).toBe("still serving");
-  } finally {
-    warn.mockRestore();
-    await fixture.close();
-  }
-});
+const attempts = [1, 2, 3, 4];
 
-test.each(["browser", "page"])(
-  "closing a %s CDP connection before its handshake survives and logs",
-  async (target) => {
+test.each(attempts)(
+  "T3 RPC cancellation %i survives with a single socket error listener",
+  async () => {
     const fixture = await holdHandshake();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const cancel = new AbortController();
+    const close = vi.spyOn(NodeSocket.NodeWS.WebSocket.prototype, "close");
     try {
-      const connected = connectCdp(`${fixture.peer}/devtools/${target}/fixture`, {
-        signal: cancel.signal,
-      });
-      const rejected = expect(connected).rejects.toMatchObject({ code: "Aborted" });
-      await fixture.upgraded;
-      cancel.abort();
-      await rejected;
+      await settle(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* connectT3({ origin: fixture.origin, bearer: "fixture-token" });
+            // Close the owning scope only after the remote endpoint saw an upgrade request.
+            yield* Effect.promise(() => fixture.upgraded);
+          }),
+        ),
+      );
       await setImmediate();
+      expect(close.mock.contexts).toHaveLength(1);
+      const socket = close.mock.contexts[0];
+      if (!(socket instanceof NodeSocket.NodeWS.WebSocket)) throw Error("Expected the RPC socket");
+      expect(socket.listenerCount("error")).toBe(1);
       expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
-        socket: target === "page" ? "Page CDP" : "Browser CDP",
+        socket: "T3 engine RPC",
         peer: fixture.peer,
         error: "WebSocket was closed before the connection was established",
       });
       expect(await (await fetch(fixture.origin)).text()).toBe("still serving");
     } finally {
-      cancel.abort();
+      close.mockRestore();
       warn.mockRestore();
       await fixture.close();
     }
   },
 );
+
+test.each(
+  ["browser", "page"].flatMap((role) => attempts.map((attempt) => [role, attempt] as const)),
+)("%s CDP pre-handshake cancellation %i survives and logs", async (target) => {
+  const fixture = await holdHandshake();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const cancel = new AbortController();
+  try {
+    const connected = connectCdp(`${fixture.peer}/devtools/${target}/fixture`, {
+      signal: cancel.signal,
+    });
+    const rejected = expect(connected).rejects.toMatchObject({ code: "Aborted" });
+    await fixture.upgraded;
+    cancel.abort();
+    await rejected;
+    await setImmediate();
+    expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
+      socket: target === "page" ? "Page CDP" : "Browser CDP",
+      peer: fixture.peer,
+      error: "WebSocket was closed before the connection was established",
+    });
+    expect(await (await fetch(fixture.origin)).text()).toBe("still serving");
+  } finally {
+    cancel.abort();
+    warn.mockRestore();
+    await fixture.close();
+  }
+});
 
 test("the incoming Revit bridge client can disconnect before the host sends a handshake", async () => {
   const server = createServer();

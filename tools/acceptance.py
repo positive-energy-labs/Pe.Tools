@@ -182,6 +182,8 @@ def env(state: dict) -> dict:
         result["PE_TOOLS_PRODUCT_HOME"] = state["home"]
         # Match the host's home-owned SDK directories so controlled sessions survive the handoff.
         sdk_root = Path(state["home"]) / ".local-state" / "sdk"
+        if ";" in str(sdk_root):
+            raise ValueError("The isolated home path cannot contain the SDK session-root separator (;).")
         result["PE_SESSION_FILES_ROOT"] = str(sdk_root / "files")
         result["PE_SESSION_REGISTRY_ROOT"] = str(sdk_root / "registry")
     return result
