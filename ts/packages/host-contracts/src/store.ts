@@ -78,10 +78,14 @@ export class StateOverLimit extends Error {
   }
 }
 
-/** Through one open handle, at most `maxBytes` + 1 bytes: one more than the limit is the refusal. */
+/**
+ * Through one open handle: a file already over the limit is refused before any byte is read, and
+ * one that grows while it is read stops at `maxBytes` + 1 bytes.
+ */
 function readAtMost(path: string, maxBytes: number): Buffer {
   const file = openSync(path, "r");
   try {
+    if (fstatSync(file).size > maxBytes) throw new StateOverLimit(path, maxBytes);
     const chunks: Buffer[] = [];
     let total = 0;
     for (;;) {
@@ -284,6 +288,8 @@ export async function readStateAsync<T>(
   maxBytes?: number,
 ): Promise<StateRead<T>> {
   const path = mintStatePath(file);
+  // A bounded kind reads through the one bounded handle read, never the whole-file reader.
+  if (maxBytes !== undefined) return readState(path, decode, onInvalid, maxBytes);
   let bytes: Buffer | null;
   for (let attempt = 0; ; attempt++)
     try {
@@ -294,9 +300,6 @@ export async function readStateAsync<T>(
       if (attempt >= 3 || !TRANSIENT.has(errno(error))) return unavailable(path, error);
       await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
     }
-  // ponytail: the async read sizes after reading; give it a bounded handle read when one is hot.
-  if (maxBytes !== undefined && bytes.length > maxBytes)
-    return unavailable(path, new StateOverLimit(path, maxBytes));
   return decodeState(path, bytes, decode, onInvalid);
 }
 

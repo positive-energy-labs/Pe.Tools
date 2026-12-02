@@ -112,11 +112,40 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
 
   // The host exclusively owns this local state root. Compare, publish and replay without yielding
   // so every store handle sees either side of the move. The atomically published journal owns the
-  // full postimage until replay finishes. On failure leave it for the next operation or host.
-  const recoverMove = () => {
+  // full postimage until replay finishes. On failure leave it for the next operation or host, and
+  // answer the file names it holds: those read as unavailable, every other record reads normally.
+  // A journal that cannot be read at all names nothing, so it still holds the whole store.
+  let reported = false;
+  const recoverMove = (): ReadonlySet<string> => {
     const pending = valueOf(pendingMove);
-    if (!pending) return;
-    const { lineages, moves } = pending;
+    if (!pending) return new Set();
+    try {
+      replay(pending);
+      return new Set();
+    } catch (error) {
+      if (!reported) {
+        reported = true;
+        console.warn(
+          "A committed Work move could not land; its records read as unavailable: " +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+      return new Set(
+        pending.moves.flatMap(({ fromTargetKey, to }) => [
+          workFileName(fromTargetKey, to.route),
+          workFileName(to.targetKey, to.route),
+        ]),
+      );
+    }
+  };
+  const held = (name: string, stuck: ReadonlySet<string>) => {
+    if (stuck.has(name))
+      throw new StateUnavailable(
+        workFile(name).path,
+        Error("A committed Work move naming this record has not landed"),
+      );
+  };
+  const replay = ({ lineages, moves }: z.infer<typeof movesSchema>) => {
     const writes = moves.map(({ fromTargetKey, to }) => {
       const source = work(fromTargetKey, to.route);
       const destination = work(to.targetKey, to.route);
@@ -155,14 +184,15 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   };
   return {
     retireRoutes: async (routes) => {
+      let stuck: ReadonlySet<string>;
       try {
-        recoverMove();
+        stuck = recoverMove();
       } catch (error) {
         if (error instanceof StateUnavailable) return;
         throw error;
       }
       // The envelope names its route, so retirement requires no decoder for the retired value.
-      for (const file of files()) {
+      for (const file of files().filter((file) => !stuck.has(file))) {
         const account = workFile(file);
         const stored = readStoredFile(account);
         if (stored.kind === "ok" && stored.value && routes.has(stored.value.route))
@@ -170,7 +200,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       }
     },
     getState: async ({ targetKey, route }) => {
-      recoverMove();
+      held(workFileName(targetKey, route), recoverMove());
       return valueOf(work(targetKey, route))?.value ?? null;
     },
     landedMoves: async () => {
@@ -193,7 +223,8 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       );
     },
     moveState: async ({ lineages, moves }) => {
-      recoverMove();
+      // A stuck move keeps the journal: a new one would overwrite it, so none commits until it lands.
+      if (recoverMove().size) return false;
       if (
         !moves.length ||
         moves.some(
@@ -204,30 +235,36 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
             !isDeepStrictEqual(
               valueOf(work(fromTargetKey, route)),
               record(fromTargetKey, route, expectedSource),
-            ),
+            ) ||
+            // The destination's key differs, so its record can cross the limit the source fit
+            // under: refused here, before the commit, with the source untouched.
+            Buffer.byteLength(JSON.stringify(record(toTargetKey, route, expectedSource))) >
+              MAX_SAVED_BYTES,
         )
       )
         return false;
       // This rename is the commit point for every route at once. A move is custody transfer, so
       // source removal is part of recovery, which runs before any API can expose the
       // intermediate files, so no reader sees one route moved and another not.
-      updateState(pendingMove, () => ({
+      const journal = {
         lineages: [...lineages],
         moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
           fromTargetKey,
           to: record(toTargetKey, route, expectedSource),
         })),
-      }));
+      };
+      updateState(pendingMove, () => journal);
       emitRuntimeTrace(trace, () => ({
         kind: "work-move",
         phase: "commit",
         routes: moves.map(({ route }) => route),
       }));
-      recoverMove();
+      // The mover hears its own landing fail; readers then hold only the records it names.
+      replay(journal);
       return true;
     },
     setState: async ({ targetKey, route, value, rejected }) => {
-      recoverMove();
+      held(workFileName(targetKey, route), recoverMove());
       const file = work(targetKey, route);
       if (value == null) {
         if (rejected)
@@ -241,6 +278,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
                 if (isDeepStrictEqual(current?.value, rejected.value)) throw Error(rejected.reason);
               },
               invalidWork,
+              MAX_SAVED_BYTES,
             ),
           );
         else updateState(file, (current) => (current == null ? undefined : null));
@@ -250,7 +288,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     },
     // After settling committed moves, list Work through the same decoder as the addressed read.
     listState: async () => {
-      recoverMove();
+      const stuck = recoverMove();
       const names = files();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
       let unreadable = 0;
@@ -259,17 +297,20 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       const unreadableFiles: string[] = [];
       let bytesRead = 0;
       let truncated = names.length > 2000;
-      // A snapshot reads at most 2,000 files, 16 MiB per file, and 32 MiB in total.
+      // A snapshot reads at most 2,000 files, 16 MiB per file, and 32 MiB in total. A file over
+      // 16 MiB is refused before any of it is read (the kind's bound), so it costs nothing; the
+      // listing stops at the first file the total cannot take.
       for (const file of names.slice(0, 2000)) {
         try {
-          // Only the snapshot's total budget is sized here; the per-file bound is the kind's, whose
-          // refusal lands in the catch below as unreadable.
+          held(file, stuck);
           const size = statSync(join(dir, file), { throwIfNoEntry: false })?.size ?? 0;
-          if (size <= MAX_SAVED_BYTES && bytesRead + size > READ_VALUE_BYTES) {
-            truncated = true;
-            continue;
+          if (size <= MAX_SAVED_BYTES) {
+            if (bytesRead + size > READ_VALUE_BYTES) {
+              truncated = true;
+              break;
+            }
+            bytesRead += size;
           }
-          if (size <= MAX_SAVED_BYTES) bytesRead += size;
           const record = valueOf(workFile(file));
           if (record?.value != null) records.push(record);
         } catch {
