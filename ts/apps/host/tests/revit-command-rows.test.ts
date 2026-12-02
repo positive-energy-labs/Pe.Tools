@@ -197,6 +197,33 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
   }
 });
 
+// Review 4787434b: one failed read must not grey working buttons for the whole 15 s cadence.
+test("a failed command-list read retries at the usual cadence, not the slow one", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockRejectedValueOnce(Error("Revit is busy"))
+    .mockResolvedValue(list(wall));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await catalog.search(selected, "revit")).capabilities).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await catalog.search(selected, "revit");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await catalog.search(selected, "revit")).capabilities[0]).toMatchObject({
+      availability: { state: "available" },
+    });
+  } finally {
+    release();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 // Review 706593a1 #4: a read that lands after an edit made while it was out did not see that edit.
 test("an edit made while the command list is being read gets its own read", async () => {
   vi.useFakeTimers();

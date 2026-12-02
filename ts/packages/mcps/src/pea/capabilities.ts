@@ -387,7 +387,11 @@ export function createCapabilityCatalogSource(options: {
     const part = entry.parts.revit;
     if (revalidate) await refresh(entry, part, reads.revit);
     else if (
-      due(part, REVIT_REFRESH_MS) ||
+      // A failed read retries at the usual cadence: its empty rows grey out buttons that work.
+      due(
+        part,
+        part.sample?.value.status.state === "unknown" ? HELD_REFRESH_MS : REVIT_REFRESH_MS,
+      ) ||
       (part.edited && Date.now() - part.edited.first >= REVIT_EDIT_SETTLE_MS)
     ) {
       const task = refresh(entry, part, reads.revit);
