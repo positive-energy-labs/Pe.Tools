@@ -65,44 +65,33 @@ test("access-084: one device persists across LAN, tailnet and SSH; revoke refuse
       "tailnet",
       remote["tailscale-user-login"],
     );
+    const presented = reveal(claimed.token);
+    const cookie = `${DEVICE_COOKIE}=${presented}`;
     expect(() => devices.claim(pairing.code, "Replay", "tailnet")).toThrow("device.pairing");
-    expect(readFileSync(path, "utf8")).not.toContain(reveal(claimed.token));
+    expect(readFileSync(path, "utf8")).not.toContain(presented);
     devices = createDevices(file);
     expect(devices.list().environmentId).toBe(pairing.environmentId);
     const settings = { ...options, devices };
-    expect(
-      await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
-        "/pe/threads",
-        settings,
-      ),
-    ).toMatchObject({
-      device: claimed.session.id,
-      caller: { kind: "human", device: claimed.session.id },
-    });
+    expect(await readRequestIdentity({ ...remote, cookie }, "/pe/threads", settings)).toMatchObject(
+      {
+        device: claimed.session.id,
+        caller: { kind: "human", device: claimed.session.id },
+      },
+    );
     // A host name that is neither loopback nor the sharing authority is no door (remote ingress
     // was deleted in homes slice 4), even with a paired credential.
     for (const host of ["office.lan:5180", "localhost:65180"])
-      expect(
-        await readRequestIdentity(
-          { host, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
-          "/pe/threads",
-          settings,
-        ),
-      ).toMatchObject({ refusal: { code: "identity.host" } });
+      expect(await readRequestIdentity({ host, cookie }, "/pe/threads", settings)).toMatchObject({
+        refusal: { code: "identity.host" },
+      });
     expect(devices.list().sessions).toHaveLength(1);
     expect(devices.list().sessions[0]?.transports).toEqual(["tailnet"]);
     devices.revoke(claimed.session.id);
-    expect(
-      await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
-        "/pe/threads",
-        settings,
-      ),
-    ).toMatchObject({ refusal: { code: "device.revoked" } });
-    expect(() => createDevices(file).authenticate(reveal(claimed.token), "ssh")).toThrow(
-      "device.revoked",
+    expect(() => reveal(claimed.token)).toThrow("Expected a live registered credential");
+    expect(await readRequestIdentity({ ...remote, cookie }, "/pe/threads", settings)).toMatchObject(
+      { refusal: { code: "device.revoked" } },
     );
+    expect(() => createDevices(file).authenticate(presented, "ssh")).toThrow("device.revoked");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
