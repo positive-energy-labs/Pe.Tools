@@ -5,6 +5,7 @@ import * as ProductPaths from "@pe/host-contracts/product-paths";
 import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as EnginePath from "../src/engine/engine-path.ts";
+import * as ClaudeSetup from "../src/engine/claude-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { startHostEngine } from "../src/engine/background.ts";
 import * as BrowserLaunch from "../src/chat-browser-launch.ts";
@@ -1829,12 +1830,16 @@ effectTest(
           }),
         );
         let installs = 0;
-        const fakeInstaller = ChildProcessSpawner.make(() =>
+        let installExit = 2;
+        const fakeInstaller = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
+            if (command._tag === "StandardCommand" && command.args[0] === "--version")
+              return yield* actual.spawn(command);
             installs++;
-            yield* Effect.promise(() => fixtureProvider(installHome, "claude"));
+            if (installExit === 0)
+              yield* Effect.promise(() => fixtureProvider(installHome, "claude"));
             return yield* actual.spawn(
-              ChildProcess.make(process.execPath, ["-e", "process.exit(0)"]),
+              ChildProcess.make(process.execPath, ["-e", `process.exit(${installExit})`]),
             );
           }),
         );
@@ -1873,7 +1878,37 @@ effectTest(
           value: "https://fixture.test",
         });
         yield* snapshot(missing);
+        const chosen = join(root, "chosen", "claude.exe");
+        yield* door.act({ kind: "field", instanceId: direct, path: ["binaryPath"], value: chosen });
+        const installation = () =>
+          engine.providers.installation(direct).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("100 millis"),
+              until: (state) => state?.phase === "succeeded" || state?.phase === "failed",
+            }),
+            Effect.timeout("35 seconds"),
+          );
         yield* door.act({ kind: "install", instanceId: direct });
+        expect((yield* installation())?.phase).toBe("failed");
+        expect((yield* door.read()).providers).toContainEqual(
+          expect.objectContaining({
+            id: direct,
+            binaryPath: chosen,
+            installed: false,
+            canInstall: true,
+          }),
+        );
+        installExit = 0;
+        yield* door.act({ kind: "install", instanceId: direct });
+        expect((yield* installation())?.phase).toBe("succeeded");
+        expect((yield* door.read()).providers).toContainEqual(
+          expect.objectContaining({
+            id: direct,
+            binaryPath: null,
+            installed: true,
+            canInstall: false,
+          }),
+        );
         const rows = yield* snapshot(
           (rows) =>
             rows.length === 4 &&
@@ -1886,22 +1921,14 @@ effectTest(
                 id === direct && state.is === "needs" && state.why === "not-signed-in",
             ),
         );
-        expect(installs).toBe(1);
+        expect(installs).toBe(2);
         const settingsRows = (yield* door.read()).providers?.filter(({ id }) =>
           rows.some((row) => row.id === id),
         );
         expect(settingsRows).toHaveLength(4);
         expect(settingsRows?.every((row) => row.installed && !row.canInstall)).toBe(true);
-        const installation = yield* engine.providers.installation(direct).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("100 millis"),
-            until: (state) => state?.phase === "succeeded" || state?.phase === "failed",
-          }),
-          Effect.timeout("35 seconds"),
-        );
-        expect(installation?.phase).toBe("succeeded");
         yield* fs.rename(installHome, join(root, "removed"));
-        yield* door.act({ kind: "check-again", instanceId: direct });
+        yield* engine.reconcile();
         yield* snapshot(missing);
         console.info(
           "One fixture Claude install removed Install across four setups, direct needs Sign in; removal restored Install",
@@ -1937,7 +1964,7 @@ effectTest(
         yield* fs.makeDirectory(join(managed, "releases", "0.181.0"), { recursive: true });
         const current = join(managed, "current", "bin", "codex.exe");
         yield* fs.copy(dirname(dirname(old.binaryPath)), join(managed, "current"));
-        const user = yield* build(join(root, "custom programs"), "codex", "0.172.0");
+        const user = yield* build(join(root, "custom codex"), "codex", "0.172.0");
         const claude = yield* build(join(root, "custom programs"), "claude", "0.172.0");
         const relocatedHome = join(root, "relocated");
         yield* fs.makeDirectory(relocatedHome);
@@ -1994,6 +2021,7 @@ effectTest(
           }),
         );
         let release = "0.173.0";
+        let installExit = 0;
         const bindingsFile = join(machine.state, "agent-programs.json");
         let bindingAtRepair: unknown;
         const commands: { command: string; args: readonly string[] }[] = [];
@@ -2009,6 +2037,10 @@ effectTest(
             }
             if (release === "0.175.0")
               bindingAtRepair = JSON.parse(yield* fs.readFileString(bindingsFile)).codex;
+            if (installExit)
+              return yield* actual.spawn(
+                ChildProcess.make(process.execPath, ["-e", `process.exit(${installExit})`]),
+              );
             yield* build(join(stage, "package", "bin"), "codex", release).pipe(Effect.orDie);
             return yield* actual.spawn(
               ChildProcess.make(process.execPath, [
@@ -2134,14 +2166,30 @@ effectTest(
         // The fixture engine can still have the old executable open on Windows.
         yield* fs.rename(dirname(dirname(old.binaryPath)), join(root, "moved-release"));
         yield* engine.reconcile();
-        yield* engine.refreshProvider(codexRoute.instanceId, true);
         expect(yield* fs.exists(current)).toBe(true);
-        expect(engine.providers.engineInstallation("codex")).toEqual({ state: "missing" });
+        expect.soft(engine.providers.engineInstallation("codex")).toEqual({ state: "missing" });
         for (const kind of ["sign-in", "sign-out"] as const) {
           expect(
             yield* door.act({ kind, instanceId: codexRoute.instanceId }).pipe(Effect.flip),
           ).toMatchObject({ problem: "missing-program" });
         }
+        expect.soft((yield* door.read()).providers).toContainEqual(
+          expect.objectContaining({
+            id: codexRoute.instanceId,
+            installed: false,
+            canInstall: true,
+            binaryPath: old.binaryPath,
+          }),
+        );
+        yield* engine.refreshProvider(codexRoute.instanceId, true);
+        release = "0.175.0";
+        yield* fs.rename(join(managed, "current"), join(root, "moved-current"));
+        installExit = 2;
+        yield* door.act({ kind: "install", instanceId: codexRoute.instanceId });
+        expect(yield* installation()).toMatchObject({
+          phase: "failed",
+          message: "The Codex download failed checksum verification.",
+        });
         expect((yield* door.read()).providers).toContainEqual(
           expect.objectContaining({
             id: codexRoute.instanceId,
@@ -2150,7 +2198,7 @@ effectTest(
             binaryPath: old.binaryPath,
           }),
         );
-        release = "0.175.0";
+        installExit = 0;
         yield* door.act({ kind: "install", instanceId: codexRoute.instanceId });
         expect(yield* installation()).toMatchObject({
           phase: "succeeded",
@@ -2162,7 +2210,7 @@ effectTest(
           version: "0.175.0",
         });
         expect(yield* fs.readFileString(current + ".fixture-version")).toBe("0.175.0");
-        expect(bindingAtRepair).toEqual({ source: "discovered", path: current });
+        expect(bindingAtRepair).toEqual({ source: "chosen", path: old.binaryPath });
         expect(JSON.parse(yield* fs.readFileString(bindingsFile))).toMatchObject({
           codex: { source: "discovered", path: current },
         });
@@ -2688,6 +2736,9 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     .mockReturnValue(
       Effect.succeed(EnginePath.mergePath(root, git, system, join(system, "System32"))),
     );
+  const nativeClaude = vi
+    .spyOn(ClaudeSetup, "nativeClaudeBin")
+    .mockReturnValue(join(root, "claude-bin"));
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -2731,6 +2782,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     Effect.sync(() => {
       restore.mockRestore();
       path.mockRestore();
+      nativeClaude.mockRestore();
     }),
   );
   const host = yield* Effect.acquireRelease(
@@ -3905,9 +3957,13 @@ effectTest(
             const binary = vi
               .spyOn(EnginePath, "freshWindowsPath")
               .mockReturnValue(Effect.succeed(dirname(binaryPath)));
+            const nativeClaude = vi
+              .spyOn(ClaudeSetup, "nativeClaudeBin")
+              .mockReturnValue(join(root, "claude-bin"));
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => {
                 binary.mockRestore();
+                nativeClaude.mockRestore();
                 firmHome.mockRestore();
                 machine.mockRestore();
                 open.mockRestore();

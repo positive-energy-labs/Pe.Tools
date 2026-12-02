@@ -21,7 +21,7 @@ import { ChatBrowser } from "../chat-browser.ts";
 import { checkEngineBrowserPolicy } from "./browser-policy.ts";
 import { codexLaneArgs, laneKeyName, registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
-import { laneRoute, subscriptionSource, type LaneRoute } from "./lanes.ts";
+import { laneRoute, subscriptionSource, type EngineInstallation, type LaneRoute } from "./lanes.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { makeManagedCodex, withCodexSetup } from "./codex-setup.ts";
@@ -32,11 +32,12 @@ import {
   type GatewayReading,
 } from "./gateway-models.ts";
 import { withNativeCodexAuth, type ProviderRuntime } from "./provider-wire.ts";
-import { engineDiagnostics, gatewayReference, versionEvidence } from "./diagnostic.ts";
+import { engineDiagnostics, gatewayReference } from "./diagnostic.ts";
 import { freshWindowsPath, mergePath, resolveEngineProgram, validPath } from "./engine-path.ts";
 import { sidecarEngineHomes, sidecarEnvironment } from "./sidecar.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { publishDiagnosticHomes } from "./diagnostics-homes.ts";
+import { makeProgramProbe } from "./program-probe.ts";
 
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
@@ -147,7 +148,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   );
   const codexHome = join(machine.state, "t3-provider-homes", "codex");
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
-  const managedCodex = yield* makeManagedCodex(join(machine.state, "provider-tools", "codex"));
+  const probeProgram = yield* makeProgramProbe();
+  const managedCodex = yield* makeManagedCodex(
+    join(machine.state, "provider-tools", "codex"),
+    probeProgram,
+  );
   const enginePath = mergePath(
     dirname(managedCodex.binary),
     yield* freshWindowsPath(),
@@ -164,6 +169,34 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const unresolved = (name: Lane["engine"]) => join(baseDir, "unresolved-programs", name + ".exe");
   const programBindings = programBindingsKind.in(machine);
   const defaults = { codex: unresolved("codex"), claude: unresolved("claude") };
+  const installations: Record<Lane["engine"], EngineInstallation> = {
+    codex: { state: "checking" },
+    claude: { state: "checking" },
+  };
+  const codexEnv = {
+    ...programEnv,
+    PATH: path
+      .split(delimiter)
+      .filter((directory) => directory !== dirname(managedCodex.binary))
+      .join(delimiter),
+  };
+  const readProgram = Effect.fn("InferencePolicy.readProgram")(function* (
+    name: Lane["engine"],
+    choice: z.infer<typeof programBinding> | undefined,
+  ) {
+    const discovered = choice?.source !== "chosen";
+    const path = discovered
+      ? name === "codex" && (yield* managedCodex.ensureActive(true))
+        ? managedCodex.binary
+        : ((yield* resolveEngineProgram(name, name === "codex" ? codexEnv : programEnv)) ??
+          unresolved(name))
+      : choice.path;
+    const version = yield* probeProgram(name, path, programEnv);
+    return {
+      binding: { source: discovered ? ("discovered" as const) : ("chosen" as const), path },
+      reading: version ? { state: "installed" as const, version } : { state: "missing" as const },
+    };
+  });
   const isolatedHomes = sidecarEngineHomes(baseDir);
   publishDiagnosticHomes(codexHome, claudeHome, isolatedHomes);
   const homes = yield* registerT3ProviderHomes({
@@ -189,6 +222,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     baseDir,
     lanes: [],
     gatewayReading,
+    programInstallation: (name) => installations[name],
     retiredLanes: descriptions,
     diagnosticSecrets: () => diagnosticSecrets,
     readDefault: () => read(defaultLane),
@@ -235,8 +269,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       patch: {},
       providerInstanceMutation: { operation: "remove", instanceId },
     });
-  const refresh = (entry: LaneRoute, afterCurrent = false) =>
-    engine.refreshProvider(entry.instanceId, afterCurrent);
+  const refresh = (entry: LaneRoute) => engine.refreshProvider(entry.instanceId);
   const configuredBinary = (instance: Schema.JsonObject | undefined) => {
     const value = asObject(instance?.config).binaryPath;
     return typeof value === "string" ? value : undefined;
@@ -252,6 +285,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     entry: LaneRoute,
     saved: Schema.JsonObject | undefined,
     key?: string,
+    binaryPath = defaults[entry.lane.engine],
   ) {
     const { lane, route, instanceId } = entry;
     const identity = identityKind.in(machine, instanceId);
@@ -263,8 +297,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (lane.pays === "firm-key") knownFirmSetups.set(lane.id, lane);
     if (key) diagnosticSecrets.add(key);
     const isCodex = lane.engine === "codex";
-    const name = lane.engine;
-    const binaryPath = defaults[name];
     const config = gatewayModelConfig(
       {
         ...asObject(saved?.config),
@@ -370,7 +402,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   });
 
   const pendingRetirements = new Set<string>();
-  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (refreshNew?: LaneId) {
+  const reconcileLanes = Effect.fn("InferencePolicy.reconcile")(function* (
+    refreshNew?: LaneId,
+    install?: { name: Lane["engine"]; discover: boolean; expected?: string },
+  ) {
     const savedPersonal = read(personalLanes);
     // Never retire a setup while the file that identifies its current key is unavailable.
     if (savedPersonal.kind === "unavailable") return;
@@ -523,41 +558,28 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         }) ?? Effect.void
       );
     }
-    if (read(programBindings).kind === "unavailable") return;
-    const managedReading = yield* managedCodex.ensureActive(true);
-    const codexEnv = {
-      ...programEnv,
-      PATH: path
-        .split(delimiter)
-        .filter((directory) => directory !== dirname(managedCodex.binary))
-        .join(delimiter),
-    };
+    const savedPrograms = read(programBindings);
+    if (savedPrograms.kind === "unavailable") return;
+    const priorPrograms = savedPrograms.kind === "ok" ? savedPrograms.value : {};
+    const choice = (name: Lane["engine"]) =>
+      install?.discover && install.name === name ? undefined : priorPrograms[name];
     const programs = yield* Effect.all(
       {
-        codex: managedReading
-          ? Effect.succeed(managedCodex.binary)
-          : resolveEngineProgram("codex", codexEnv),
-        claude: resolveEngineProgram("claude", programEnv),
+        codex: readProgram("codex", choice("codex")),
+        claude: readProgram("claude", choice("claude")),
       },
       { concurrency: 2 },
     );
-    const bindings = yield* Effect.try({
-      try: () =>
-        updateState(programBindings, (current) => {
-          const next = { ...current };
-          let changed = false;
-          for (const name of engines) {
-            if (current?.[name]?.source === "chosen") continue;
-            const path = programs[name] ?? unresolved(name);
-            if (current?.[name]?.path === path) continue;
-            next[name] = { source: "discovered", path };
-            changed = true;
-          }
-          return changed ? next : current;
-        }),
-      catch: () => new InferencePolicyFailure({ operation: "write" }),
-    });
-    for (const name of engines) defaults[name] = bindings?.[name]?.path ?? unresolved(name);
+    const installed = install ? programs[install.name].reading : undefined;
+    if (
+      install &&
+      (installed?.state !== "installed" ||
+        (install.expected !== undefined && installed.version !== install.expected))
+    )
+      return;
+    const changedPrograms = engines.filter(
+      (name) => JSON.stringify(installations[name]) !== JSON.stringify(programs[name].reading),
+    );
     const added: LaneRoute[] = [];
     for (const entry of wanted) {
       const saved = providerInstances[entry.instanceId];
@@ -566,9 +588,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         entry,
         saved,
         saved ? undefined : firmKeys.get(entry.instanceId),
+        programs[entry.lane.engine].binding.path,
       );
       if (
         (changed ||
+          (changedPrograms.includes(entry.lane.engine) &&
+            programs[entry.lane.engine].reading.state === "installed") ||
           entry.instanceId === refreshNew ||
           !prior.some(({ instanceId }) => instanceId === entry.instanceId)) &&
         !entry.missingKey &&
@@ -576,11 +601,34 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       )
         added.push(entry);
     }
-    if (gatewayChanged || added.length || JSON.stringify(wanted) !== JSON.stringify(prior))
+    if (install && installed?.state === "installed") {
+      const { path } = programs[install.name].binding;
+      if ((yield* probeProgram(install.name, path, programEnv)) !== installed.version) return;
+    }
+    yield* Effect.try({
+      try: () => {
+        updateState(programBindings, (current) => {
+          const next = { codex: programs.codex.binding, claude: programs.claude.binding };
+          return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+        });
+        for (const name of engines) {
+          defaults[name] = programs[name].binding.path;
+          installations[name] = programs[name].reading;
+        }
+      },
+      catch: () => new InferencePolicyFailure({ operation: "write" }),
+    });
+    if (
+      gatewayChanged ||
+      changedPrograms.length ||
+      added.length ||
+      JSON.stringify(wanted) !== JSON.stringify(prior)
+    )
       engine.replaceLanes(
         wanted,
         added.map(({ instanceId }) => instanceId),
       );
+    return installed?.state === "installed" ? installed.version : undefined;
   });
   yield* withSettingsWrite(providerWrites, reconcileLanes());
   let nextAccountCheck = (yield* Clock.currentTimeMillis) + 60_000;
@@ -601,7 +649,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   });
   const refreshEngine = Effect.fn("InferencePolicy.refreshEngine")(function* (
     name: Lane["engine"],
-    afterCurrent = false,
   ) {
     const { providerInstances } = yield* readSettings();
     const routes = engine.providers.lanes();
@@ -613,23 +660,21 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     );
     return yield* Effect.forEach(
       siblings,
-      (entry) => refresh(entry, afterCurrent).pipe(Effect.orElseSucceed(() => undefined)),
+      (entry) => refresh(entry).pipe(Effect.orElseSucceed(() => undefined)),
       {
         concurrency: "unbounded",
       },
     );
   });
+  const finishInstall = (name: Lane["engine"], discover: boolean, expected?: string) =>
+    withSettingsWrite(providerWrites, reconcileLanes(undefined, { name, discover, expected }));
   const claudeProviders = yield* withClaudeSetup(
     engine.providers,
     direct("claude").instanceId,
     claudeHome,
     path,
     () => authBinary("claude"),
-    () =>
-      withSettingsWrite(providerWrites, reconcileLanes()).pipe(
-        Effect.andThen(refreshEngine("claude", true)),
-        Effect.map(() => engine.providers.engineInstallation("claude").state === "installed"),
-      ),
+    () => finishInstall("claude", true).pipe(Effect.map((version) => version !== undefined)),
   );
   const setBinaryPath = Effect.fn("InferencePolicy.setBinaryPath")(function* (
     name: Lane["engine"],
@@ -652,26 +697,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     claudeProviders,
     direct("codex").instanceId,
     managedCodex,
-    withSettingsWrite(
-      providerWrites,
-      Effect.gen(function* () {
-        const saved = read(programBindings);
-        if (saved.kind === "unavailable")
-          return yield* new InferencePolicyFailure({ operation: "read" });
-        if (saved.kind === "ok" && saved.value.codex?.source === "chosen")
-          yield* setBinaryPath("codex", "");
-      }),
-    ),
-    () =>
-      withSettingsWrite(providerWrites, reconcileLanes()).pipe(
-        Effect.andThen(refreshEngine("codex", true)),
-        Effect.map((reports) => {
-          const report = reports.find((row) => row?.instanceId === direct("codex").instanceId);
-          return report?.installed
-            ? versionEvidence(report.installedVersion ?? report.version)
-            : undefined;
-        }),
-      ),
+    (version, discover) => finishInstall("codex", discover, version),
   );
   const providers = codexSetup.providers(
     yield* withNativeCodexAuth(claudeProviders, direct("codex").instanceId, codexHome, path, () =>
@@ -729,8 +755,10 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
             const entry = engine.providers
               .lanes()
               .find(({ instanceId }) => instanceId === act.instanceId);
-            if (entry?.firmKeyUnreadable)
-              yield* withSettingsWrite(providerWrites, reconcileLanes(entry.instanceId));
+            yield* withSettingsWrite(
+              providerWrites,
+              reconcileLanes(entry?.firmKeyUnreadable ? entry.instanceId : undefined),
+            );
             return yield* refreshEngine(name);
           });
         if (

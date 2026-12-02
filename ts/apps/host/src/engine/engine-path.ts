@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { access, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { delimiter, dirname, extname, join, normalize, resolve } from "node:path";
+import { delimiter, dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Schema } from "effect";
 import { ChildProcess } from "effect/process";
@@ -159,6 +158,9 @@ const claudePackageEntry = async (launcher: string) => {
   return launcher;
 };
 
+export const programFile = (name: "claude" | "codex", path: string) =>
+  name === "claude" ? claudePackageEntry(path) : Promise.resolve(path);
+
 /** The pinned sidecar does not export its resolver. Bind its default before saving the setup. */
 export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
   function* (name: "claude" | "codex", env: NodeJS.ProcessEnv) {
@@ -205,16 +207,13 @@ export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
   configured: string | undefined,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
+  options: Pick<ChildProcess.CommandOptions, "forceKillAfter" | "stderr"> = {},
 ) {
-  if (!configured || !/[/\\]/.test(configured)) return yield* new AuthProgramMissing();
-  const command = /^~[/\\]/.test(configured)
-    ? join(homedir(), configured.slice(2))
-    : resolve(configured);
-  const resolved =
-    name === "claude" ? yield* Effect.promise(() => claudePackageEntry(command)) : command;
+  if (!configured || !isAbsolute(configured)) return yield* new AuthProgramMissing();
+  const resolved = yield* Effect.promise(() => programFile(name, configured));
   if (!(yield* Effect.promise(() => isFile(resolved)))) return yield* new AuthProgramMissing();
-  const options = { stdin: "ignore" as const, env };
-  if (process.platform !== "win32") return ChildProcess.make(resolved, args, options);
+  const launch = { stdin: "ignore" as const, env, ...options };
+  if (process.platform !== "win32") return ChildProcess.make(resolved, args, launch);
   const extension = extname(resolved).toLowerCase();
   if (extension === ".cmd" || extension === ".bat") {
     // T3 escapes batch commands for cmd and the target's argv parser.
@@ -224,9 +223,9 @@ export const programCommand = Effect.fn("EnginePath.authCommand")(function* (
         "^$1",
       );
     return ChildProcess.make([resolved, ...args].map(escape).join(" "), [], {
-      ...options,
+      ...launch,
       shell: true,
     });
   }
-  return ChildProcess.make(resolved, args, options);
+  return ChildProcess.make(resolved, args, launch);
 }, Effect.timeout("10 seconds"));

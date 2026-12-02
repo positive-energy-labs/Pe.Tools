@@ -78,6 +78,7 @@ export interface EngineOptions {
   readonly readDefault?: () => import("@pe/host-contracts/kinds").StateRead<LaneChoice>;
   readonly saveDefault?: (choice: LaneChoice) => Effect.Effect<void, unknown>;
   readonly lanes: AppliedLanes;
+  readonly programInstallation?: (name: LaneIdentity["engine"]) => EngineInstallation;
   readonly gatewayReading?: (address: string) => GatewayReading | undefined;
   readonly retiredLanes?: readonly LaneIdentity[];
   readonly diagnosticSecrets?: () => Iterable<string>;
@@ -880,11 +881,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return row?.enabled && row.installed !== undefined ? row : undefined;
   };
   const recordInstallationReports = (rows: typeof Wire.Providers.Type | undefined) => {
+    if (options.programInstallation) return;
     for (const { instanceId, setupInstanceId, lane } of routes) {
       const row = installationRow(rows, instanceId);
       if (!row) continue;
-      const life = memberships.get(instanceId)!;
-      const order = life.programReports.get(programReportKey(row)) ?? reportOrder;
+      const order =
+        memberships.get(instanceId)?.programReports.get(programReportKey(row)) ?? reportOrder;
       const direct = instanceId === setupInstanceId;
       const previous = installationReports.get(lane.engine);
       if (
@@ -903,6 +905,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     rows: typeof Wire.Providers.Type | undefined,
     name: LaneIdentity["engine"],
   ): EngineInstallation => {
+    if (options.programInstallation) return options.programInstallation(name);
     const eligible = routes.filter(({ lane }) => lane.engine === name);
     const report = installationReports.get(name);
     // Retiring the setup that reported the version does not remove the executable.
@@ -954,9 +957,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     const lanes = routes.map((entry) => {
       const provider = rows.get(entry.instanceId);
-      const life = memberships.get(entry.instanceId)!;
+      const life = memberships.get(entry.instanceId);
       const source = subscriptionSource(entry, routes);
-      const result = life.result?.result;
+      const result = life?.result?.result;
       const state = laneState(
         options.gatewayReading && entry.gatewayRoute
           ? { ...entry, reading: options.gatewayReading(entry.route.gateway) }
@@ -970,7 +973,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           : result,
         source ? settledRow(providers, source) : undefined,
         installationFrom(providers, entry.lane.engine),
-        pending(entry.instanceId) ? "pending" : life.probe === "failed" ? "failed" : "settled",
+        pending(entry.instanceId) ? "pending" : life?.probe === "failed" ? "failed" : "settled",
         source !== undefined && pending(source),
       );
       if (state.is === "ready" && !includeHiddenOptions) {
@@ -1161,7 +1164,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           recordInstallationReports(next);
           laneReadFailed = false;
           for (const entry of routes) {
-            const life = memberships.get(entry.instanceId)!;
+            const life = memberships.get(entry.instanceId);
+            if (!life) continue;
             const previous = settledRow(previousEvidence, entry.instanceId);
             const current = settledRow(next, entry.instanceId);
             if (providerReport(previousEvidence, entry) !== providerReport(next, entry))
@@ -1177,8 +1181,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             }
           }
           for (const entry of routes) {
-            const life = memberships.get(entry.instanceId)!;
-            if (!settledRow(next, entry.instanceId)) queueMissingProbe(entry, life);
+            const life = memberships.get(entry.instanceId);
+            if (life && !settledRow(next, entry.instanceId)) queueMissingProbe(entry, life);
           }
           Deferred.doneUnsafe(firstEvidence, Effect.void);
           lanesChanged();
@@ -2007,15 +2011,18 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       routes = next;
       for (const { instanceId } of routes) {
         const row = settledRow(evidence, instanceId);
-        const life = memberships.get(instanceId)!;
-        if (row && !life.lastReport) rememberReport(life, row);
+        const life = memberships.get(instanceId);
+        if (row && life && !life.lastReport) rememberReport(life, row);
       }
       recordInstallationReports(evidence);
       for (const entry of routes) {
         if (refresh.includes(entry.instanceId))
           observe(refreshProvider(entry.instanceId).pipe(Effect.ignore));
-        else if (evidence && !settledRow(evidence, entry.instanceId))
-          queueMissingProbe(entry, memberships.get(entry.instanceId)!);
+        else {
+          const life = memberships.get(entry.instanceId);
+          if (life && evidence && !settledRow(evidence, entry.instanceId))
+            queueMissingProbe(entry, life);
+        }
       }
       lanesChanged();
       if (changed.size) for (const emit of membershipObservers) emit(changed);

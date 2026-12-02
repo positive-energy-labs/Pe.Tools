@@ -5,7 +5,8 @@ import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
-import { engineDiagnostics, versionEvidence } from "./diagnostic.ts";
+import { engineDiagnostics } from "./diagnostic.ts";
+import { makeProgramProbe, type ProgramProbe } from "./program-probe.ts";
 
 const version = /^\d+\.\d+\.\d+$/;
 const supportsInstall = process.platform === "win32" && process.arch === "x64";
@@ -44,12 +45,15 @@ class CodexSetupFailed extends Schema.TaggedError<CodexSetupFailed>()("CodexSetu
 
 const packageBinary = (directory: string) => join(directory, "bin", "codex.exe");
 
-export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function* (root: string) {
+export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function* (
+  root: string,
+  sharedProbe?: ProgramProbe,
+) {
   const fs = yield* FileSystem.FileSystem;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const probe = sharedProbe ?? (yield* makeProgramProbe());
   const destination = join(root, "current");
   const binary = packageBinary(destination);
-  let verifiedCurrent: string | undefined;
+
   // The service claim is per service name. Dev and dev-no-revit can share this home.
   // SQLite's exclusive writer lock is released by the OS even if a host exits mid-publication.
   const lock = Effect.try(() => {
@@ -86,7 +90,6 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         const backup = join(root, name);
         if (!(yield* fs.exists(packageBinary(backup)))) continue;
         yield* fs.rename(backup, destination);
-        verifiedCurrent = undefined;
         break;
       }
     }
@@ -99,8 +102,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     yield* withPublication(
       Effect.gen(function* () {
         yield* recover();
-        if (!replace && (yield* validCurrent())) return;
-        verifiedCurrent = undefined;
+        if (!replace && (yield* probe("codex", binary))) return;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
         if (exists) yield* fs.rename(destination, backup);
@@ -115,53 +117,12 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       }).pipe(Effect.uninterruptible),
     );
   });
-  const verify = Effect.fn("CodexSetup.verifyRelease")(
-    function* (file: string, release?: string) {
-      if (!(yield* fs.exists(file))) return false;
-      // The installer checks the archive digest when supplied, so old packages have no per-file hash.
-      const child = yield* spawner.spawn(
-        ChildProcess.make(file, ["--version"], {
-          stdin: "ignore",
-          stderr: "ignore",
-          forceKillAfter: "500 millis",
-        }),
-      );
-      const [stdout, exit] = yield* Effect.all(
-        [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
-        { concurrency: 2 },
-      );
-      const observed = versionEvidence(stdout.trim());
-      return (
-        exit === 0 && observed !== undefined && (release === undefined || observed === release)
-      );
-    },
-    Effect.scoped,
-    Effect.timeout("5 seconds"),
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.succeed(false),
-    ),
-  );
-  const validCurrent = Effect.fn("CodexSetup.checkCurrent")(function* () {
-    const info = Option.getOrUndefined(yield* fs.stat(binary).pipe(Effect.option));
-    if (!info || info.type !== "File") {
-      verifiedCurrent = undefined;
-      return false;
-    }
-    const modified = Option.getOrUndefined(info.mtime);
-    const identity = modified
-      ? `${info.size}:${modified.getTime()}:${Option.getOrUndefined(info.ino) ?? ""}`
-      : undefined;
-    if (identity && identity === verifiedCurrent) return true;
-    const valid = yield* verify(binary);
-    verifiedCurrent = valid ? identity : undefined;
-    return valid;
-  });
   const ensureActive = Effect.fn("CodexSetup.ensureActive")(
     function* (promote: boolean) {
       if (!(yield* fs.exists(root))) return false;
       if (
         yield* withPublication(
-          recover().pipe(Effect.uninterruptible, Effect.andThen(validCurrent())),
+          recover().pipe(Effect.uninterruptible, Effect.andThen(probe("codex", binary))),
         )
       )
         return true;
@@ -173,7 +134,10 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
       const valid = yield* Effect.forEach(
         candidates,
-        (release) => verify(packageBinary(join(releases, release)), release),
+        (release) =>
+          probe("codex", packageBinary(join(releases, release))).pipe(
+            Effect.map((observed) => observed === release),
+          ),
         { concurrency: "unbounded" },
       );
       const release = candidates[valid.indexOf(true)];
@@ -204,8 +168,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   runtime: ProviderRuntime,
   instanceId: string,
   managed: Effect.Success<ReturnType<typeof makeManagedCodex>>,
-  useManagedProgram: Effect.Effect<void, unknown>,
-  verifyInstalled: () => Effect.Effect<string | undefined, unknown>,
+  verifyInstalled: (
+    version: string,
+    discover: boolean,
+  ) => Effect.Effect<string | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
@@ -213,7 +179,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   let installation: ProviderInstallation | undefined;
   let installFiber: Fiber.Fiber<void> | undefined;
-  const install = Effect.fn("CodexSetup.install")(function* (state: ProviderInstallation) {
+  const install = Effect.fn("CodexSetup.install")(function* (
+    state: ProviderInstallation,
+    discover: boolean,
+  ) {
     yield* fs.makeDirectory(managed.root, { recursive: true });
     const stage = yield* fs.makeTempDirectoryScoped({
       directory: managed.root,
@@ -264,7 +233,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
     yield* managed.activate(join(stage, "package"), true);
-    const verified = yield* verifyInstalled();
+    const verified = yield* verifyInstalled(installedVersion, discover);
     if (verified !== installedVersion) return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
       ...state,
@@ -300,8 +269,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
           message: "Downloading Codex from OpenAI.",
         };
         installation = state;
-        installFiber = yield* (act.kind === "install" ? useManagedProgram : Effect.void).pipe(
-          Effect.andThen(install(state)),
+        installFiber = yield* install(state, act.kind === "install").pipe(
           Effect.scoped,
           Effect.timeout("8 minutes"),
           Effect.onExit((exit) =>

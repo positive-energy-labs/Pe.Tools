@@ -190,6 +190,33 @@ effectTest("unchanged current uses one probe across background checks", () =>
   ),
 );
 
+effectTest("an in-place current rewrite invalidates the probe with the old mtime and size", () =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const bin = join(root, "current", "bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
+      const mtime = new Date(Math.floor(Date.now() / 1000) * 1000);
+      yield* fs.utimes(binaryPath, mtime, mtime);
+      const active = yield* makeManagedCodex(root);
+      expect(yield* active.ensureActive(true)).toBe(true);
+      const before = yield* fs.stat(binaryPath);
+      yield* fs.writeFile(binaryPath, Buffer.alloc(Number(before.size)));
+      yield* fs.utimes(binaryPath, mtime, mtime);
+      const after = yield* fs.stat(binaryPath);
+      expect({ size: after.size, ino: after.ino, mtime: after.mtime }).toEqual({
+        size: before.size,
+        ino: before.ino,
+        mtime: before.mtime,
+      });
+      expect(yield* active.ensureActive(true)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
 effectTest("auth never takes an executable from PATH without a configured path", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
