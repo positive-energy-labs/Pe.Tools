@@ -1,4 +1,4 @@
-﻿import {
+import {
   agentSettingsSpecSchema,
   type AgentSettingsAct,
   type AgentSettingsField,
@@ -14,34 +14,13 @@ import { engineDiagnostics } from "./diagnostic.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { accountNeedsSignIn } from "./lanes.ts";
 import { AuthProgramMissing } from "./engine-path.ts";
-
-const instance = Schema.StructWithRest(
-  Schema.Struct({
-    driver: Schema.String,
-    displayName: Schema.optionalKey(Schema.String),
-    config: Schema.optionalKey(Schema.Json),
-    enabled: Schema.optionalKey(Schema.Boolean),
-    environment: Schema.optionalKey(
-      Schema.Array(
-        Schema.StructWithRest(
-          Schema.Struct({
-            name: Schema.String,
-            value: Schema.optionalKey(Schema.String),
-            sensitive: Schema.optionalKey(Schema.Boolean),
-            valueRedacted: Schema.optionalKey(Schema.Boolean),
-          }),
-          [Schema.JsonObject],
-        ),
-      ),
-    ),
-  }),
-  [Schema.JsonObject],
-);
-const serverSettings = Schema.StructWithRest(
-  Schema.Struct({ providerInstances: Schema.Record(Schema.String, instance) }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-);
-type Instance = typeof instance.Type;
+import {
+  admits,
+  gatewayField,
+  projectValues,
+  serverSettings,
+  type Instance,
+} from "./settings-schema.ts";
 
 type ProviderInstanceMutation =
   | { operation: "upsert"; instanceId: string; instance: Instance }
@@ -82,38 +61,6 @@ const updateFailure = (cause: unknown) =>
     ? cause
     : settingsFailure("update")(cause);
 
-const objectValue = (value: unknown, key: string): unknown =>
-  typeof value === "object" && value !== null && Object.hasOwn(value, key)
-    ? Reflect.get(value, key)
-    : undefined;
-
-function admits(field: AgentSettingsField, value: AgentSettingsValue) {
-  if (value === null && field.nullable) return true;
-  if (field.type === "number")
-    return (
-      typeof value === "number" &&
-      value >= (field.minimum ?? -Infinity) &&
-      value <= (field.maximum ?? Infinity)
-    );
-  if (field.type === "choice") return field.choices.some((choice) => choice.value === value);
-  if (field.type === "json") return true;
-  return typeof value === field.type;
-}
-
-const decodeValue = Schema.decodeUnknownOption(Schema.Json);
-function projectValues(fields: readonly AgentSettingsField[], values: unknown) {
-  return Object.fromEntries(
-    fields.flatMap((field) => {
-      if (field.hidden) return [];
-      const value = field.path.reduce(objectValue, values);
-      const key = field.path.join(".");
-      if (field.secret) return [[key, value !== undefined && value !== null && value !== ""]];
-      const parsed = decodeValue(value);
-      return Option.isSome(parsed) && admits(field, parsed.value) ? [[key, parsed.value]] : [];
-    }),
-  );
-}
-
 function checkedField(
   fields: readonly AgentSettingsField[],
   act: Extract<AgentSettingsAct, { kind: "field" }>,
@@ -128,20 +75,6 @@ function checkedField(
     ? Effect.succeed(field)
     : new AgentSettingsRefusal({ problem: "invalid-field" });
 }
-
-const gatewayField: AgentSettingsField = {
-  path: ["inferenceGateway"],
-  type: "string",
-  title: "Inference gateway URL",
-  description:
-    "Adds gateway choices for new chats. Leave blank to use the firm gateway, or enter direct to prefer a direct connection.",
-  choices: [],
-  default: "",
-  secret: false,
-  driver: null,
-  hidden: false,
-  placeholder: "https://aperture.example.ts.net",
-};
 
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
@@ -319,7 +252,11 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                       ...installation,
                       message:
                         installation.phase === "failed"
-                          ? "Pea could not install the engine."
+                          ? installation.message?.startsWith(
+                              "No working executable found. Searched:",
+                            )
+                            ? redact(installation.message)
+                            : "Pea could not install the engine."
                           : null,
                     },
                   }

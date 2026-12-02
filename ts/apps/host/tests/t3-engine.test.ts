@@ -5,7 +5,6 @@ import * as ProductPaths from "@pe/host-contracts/product-paths";
 import { stateRoot, stateTree } from "@pe/host-contracts/service-identity";
 import * as Ownership from "../src/host-ownership.ts";
 import * as EnginePath from "../src/engine/engine-path.ts";
-import * as ClaudeSetup from "../src/engine/claude-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { startHostEngine } from "../src/engine/background.ts";
 import * as BrowserLaunch from "../src/chat-browser-launch.ts";
@@ -1316,13 +1315,13 @@ effectTest(
         }
         const system = process.env.SystemRoot ?? "C:/Windows";
         const path = vi
-          .spyOn(EnginePath, "freshWindowsPath")
+          .spyOn(EnginePath, "engineDiscovery")
           .mockReturnValue(
             EnginePath.registryPath(
               { Path: [join(system, "System32"), system].join(delimiter) },
               { Path: "%FRESH_NPM%", FRESH_NPM: root },
               {},
-            ),
+            ).pipe(Effect.map((value) => value ?? root)),
           );
         const directoryRead = yield* Deferred.make<void>();
         let stallDirectoryRead = false;
@@ -1805,12 +1804,16 @@ effectTest(
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-claude-refresh-" });
         const installHome = join(root, "installed");
         yield* fs.makeDirectory(installHome);
-        const system = process.env.SystemRoot ?? "C:/Windows";
+        const earlier = join(root, "earlier");
+        const outside = join(root, "outside");
+        const link = join(root, "junction");
+        yield* fs.makeDirectory(earlier);
+        yield* fs.makeDirectory(outside);
+        yield* fs.writeFileString(join(earlier, "claude.exe"), "MZ");
+        let searchPath = [link, earlier].join(delimiter);
         const path = vi
-          .spyOn(EnginePath, "freshWindowsPath")
-          .mockReturnValue(
-            Effect.succeed([installHome, join(system, "System32"), system].join(delimiter)),
-          );
+          .spyOn(EnginePath, "engineDiscovery")
+          .mockImplementation(() => Effect.succeed(searchPath));
         const machine = stateTree(stateRoot("dev", root, root));
         const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         yield* seedFixtureT3(join(machine.state, "t3"));
@@ -1831,13 +1834,31 @@ effectTest(
         );
         let installs = 0;
         let installExit = 2;
+        let installerLocation = outside;
+        let junctionProbeStarted = false;
+        let junctionStats = 0;
+        const originalStat = filesystem.stat;
+        const stat = vi.spyOn(filesystem, "stat").mockImplementation(async (...args) => {
+          if (junctionProbeStarted && args[0] === join(link, "claude.exe") && ++junctionStats === 2)
+            await filesystem.rmdir(link);
+          return originalStat(...args);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => stat.mockRestore()));
+        const probes: Effect.Effect<unknown, unknown>[] = [];
         const fakeInstaller = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
-            if (command._tag === "StandardCommand" && command.args[0] === "--version")
-              return yield* actual.spawn(command);
+            if (command._tag === "StandardCommand" && command.args[0] === "--version") {
+              const child = yield* actual.spawn(command);
+              if (command.command === join(link, "claude.exe")) junctionProbeStarted = true;
+              probes.push(child.exitCode);
+              return child;
+            }
             installs++;
-            if (installExit === 0)
-              yield* Effect.promise(() => fixtureProvider(installHome, "claude"));
+            if (installExit === 0 && installerLocation !== link) {
+              yield* Effect.promise(() => fixtureProvider(installerLocation, "claude"));
+              if (installerLocation === installHome)
+                searchPath = [earlier, installHome].join(delimiter);
+            }
             return yield* actual.spawn(
               ChildProcess.make(process.execPath, ["-e", `process.exit(${installExit})`]),
             );
@@ -1900,6 +1921,31 @@ effectTest(
         );
         installExit = 0;
         yield* door.act({ kind: "install", instanceId: direct });
+        expect.soft(yield* installation()).toMatchObject({
+          phase: "failed",
+          message: expect.stringContaining(earlier),
+        });
+        const setup = engine.settings.getSettings().pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({
+                providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
+              }),
+            ),
+          ),
+          Effect.map(({ providerInstances }) => providerInstances[direct]),
+        );
+        const before = yield* setup;
+        installerLocation = link;
+        searchPath = link;
+        yield* Effect.tryPromise(() => filesystem.symlink(outside, link, "junction"));
+        yield* door.act({ kind: "install", instanceId: direct });
+        expect((yield* installation())?.phase).toBe("failed");
+        expect.soft(yield* setup).toEqual(before);
+
+        installerLocation = installHome;
+        searchPath = earlier;
+        yield* door.act({ kind: "install", instanceId: direct });
         expect((yield* installation())?.phase).toBe("succeeded");
         expect((yield* door.read()).providers).toContainEqual(
           expect.objectContaining({
@@ -1921,12 +1967,36 @@ effectTest(
                 id === direct && state.is === "needs" && state.why === "not-signed-in",
             ),
         );
-        expect(installs).toBe(2);
+        expect(installs).toBe(4);
         const settingsRows = (yield* door.read()).providers?.filter(({ id }) =>
           rows.some((row) => row.id === id),
         );
         expect(settingsRows).toHaveLength(4);
         expect(settingsRows?.every((row) => row.installed && !row.canInstall)).toBe(true);
+        yield* Effect.all(probes);
+        // T3 launches its own Claude SDK probes outside the host's spawner.
+        yield* Effect.tryPromise(() =>
+          exec(
+            join(
+              process.env.SystemRoot ?? "C:/Windows",
+              "System32",
+              "WindowsPowerShell",
+              "v1.0",
+              "powershell.exe",
+            ),
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "Get-Process claude -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PE_TEST_EXECUTABLE | ForEach-Object { if (-not $_.WaitForExit(15000)) { throw 'Fixture probe did not exit' } }",
+            ],
+            {
+              env: { ...process.env, PE_TEST_EXECUTABLE: join(installHome, "claude.exe") },
+              windowsHide: true,
+              timeout: 20_000,
+            },
+          ),
+        );
         yield* fs.rename(installHome, join(root, "removed"));
         yield* engine.reconcile();
         yield* snapshot(missing);
@@ -1975,13 +2045,13 @@ effectTest(
           join(process.env.SystemRoot ?? "C:/Windows", "System32"),
         ].join(delimiter);
         const path = vi
-          .spyOn(EnginePath, "freshWindowsPath")
+          .spyOn(EnginePath, "engineDiscovery")
           .mockReturnValue(
             EnginePath.registryPath(
               { Path: "%BAD_DIR%", BAD_DIR: "simulated\0machine" },
               { Path: root },
               { Path: fallback },
-            ),
+            ).pipe(Effect.map((value) => value ?? root)),
           );
         expect(
           yield* EnginePath.registryPath({ Path: root }, { Path: root.toUpperCase() + "\\" }, {}),
@@ -2732,13 +2802,10 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     return dirname(stdout.trim().split(/\r?\n/)[0]!);
   });
   const path = vi
-    .spyOn(EnginePath, "freshWindowsPath")
+    .spyOn(EnginePath, "engineDiscovery")
     .mockReturnValue(
       Effect.succeed(EnginePath.mergePath(root, git, system, join(system, "System32"))),
     );
-  const nativeClaude = vi
-    .spyOn(ClaudeSetup, "nativeClaudeBin")
-    .mockReturnValue(join(root, "claude-bin"));
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
@@ -2782,7 +2849,6 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     Effect.sync(() => {
       restore.mockRestore();
       path.mockRestore();
-      nativeClaude.mockRestore();
     }),
   );
   const host = yield* Effect.acquireRelease(
@@ -3855,7 +3921,7 @@ effectTest(
         yield* seedFixtureT3(join(state.state, "t3"));
         const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
         let discoveryAt = 0;
-        const discovery = vi.spyOn(EnginePath, "freshWindowsPath").mockImplementation(() =>
+        const discovery = vi.spyOn(EnginePath, "engineDiscovery").mockImplementation(() =>
           Clock.currentTimeMillis.pipe(
             Effect.tap((now) =>
               Effect.sync(() => {
@@ -3955,15 +4021,11 @@ effectTest(
               .spyOn(ProductPaths, "firmHome")
               .mockReturnValue({ root: null, looked: [] });
             const binary = vi
-              .spyOn(EnginePath, "freshWindowsPath")
+              .spyOn(EnginePath, "engineDiscovery")
               .mockReturnValue(Effect.succeed(dirname(binaryPath)));
-            const nativeClaude = vi
-              .spyOn(ClaudeSetup, "nativeClaudeBin")
-              .mockReturnValue(join(root, "claude-bin"));
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => {
                 binary.mockRestore();
-                nativeClaude.mockRestore();
                 firmHome.mockRestore();
                 machine.mockRestore();
                 open.mockRestore();

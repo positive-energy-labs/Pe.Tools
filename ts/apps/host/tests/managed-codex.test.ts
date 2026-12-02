@@ -4,11 +4,18 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
+import * as files from "node:fs/promises";
+import { makeProgramProbe } from "../src/engine/program-probe.ts";
 import { makeManagedCodex } from "../src/engine/codex-setup.ts";
 import { programCommand } from "../src/engine/engine-path.ts";
 import { effectTest } from "./effect-test.ts";
 import { fixtureProvider } from "./fixtures/t3-engine/provider.ts";
+
+const fixtureManager = Effect.fn("CodexFixture.managedPackage")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* makeManagedCodex(root, (path) => fs.remove(path, { recursive: true, force: true }));
+});
 
 effectTest("publication and recovery use one lock for a managed home", () =>
   TestClock.withLive(
@@ -26,7 +33,7 @@ effectTest("publication and recovery use one lock for a managed home", () =>
         });
       yield* write(backup, "previous");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const manager = makeManagedCodex(root).pipe(
+      const manager = fixtureManager(root).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() =>
@@ -83,7 +90,7 @@ const releaseRecovery = (hanging: boolean) =>
       yield* fs.makeDirectory(valid, { recursive: true });
       const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(valid, "codex"));
       yield* fs.writeFileString(binaryPath + ".fixture-version", "0.172.0");
-      const managed = yield* makeManagedCodex(root);
+      const managed = yield* fixtureManager(root);
       const pidFiles: string[] = [];
       if (hanging) {
         for (const number of [180, 181, 182, 183, 184]) {
@@ -132,7 +139,7 @@ effectTest(
         const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
         const version = binaryPath + ".fixture-version";
         yield* fs.writeFileString(version, "hang");
-        const active = yield* makeManagedCodex(root);
+        const active = yield* fixtureManager(root);
 
         expect(yield* active.ensureActive(true)).toBe(false);
         const pid = Number(yield* fs.readFileString(version + ".pid"));
@@ -158,7 +165,7 @@ effectTest("unchanged current uses one probe across background checks", () =>
       yield* fs.makeDirectory(bin, { recursive: true });
       const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
       let probes = 0;
-      const manager = makeManagedCodex(root).pipe(
+      const manager = fixtureManager(root).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
@@ -201,7 +208,7 @@ effectTest("an in-place current rewrite invalidates the probe with the old mtime
       const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(bin, "codex"));
       const mtime = new Date(Math.floor(Date.now() / 1000) * 1000);
       yield* fs.utimes(binaryPath, mtime, mtime);
-      const active = yield* makeManagedCodex(root);
+      const active = yield* fixtureManager(root);
       expect(yield* active.ensureActive(true)).toBe(true);
       const before = yield* fs.stat(binaryPath);
       yield* fs.writeFile(binaryPath, Buffer.alloc(Number(before.size)));
@@ -213,6 +220,38 @@ effectTest("an in-place current rewrite invalidates the probe with the old mtime
         mtime: before.mtime,
       });
       expect(yield* active.ensureActive(true)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ),
+);
+
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof files>()),
+}));
+
+effectTest("zero file identity cannot reuse a successful probe", () =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      if (process.platform !== "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
+      const bad = join(root, "broken.exe");
+      const original = files.stat;
+      const before = yield* Effect.tryPromise(() => original(binaryPath));
+      const mtime = new Date(Math.floor(before.mtimeMs / 1000) * 1000);
+      yield* fs.writeFile(bad, Buffer.alloc(before.size));
+      yield* fs.utimes(binaryPath, mtime, mtime);
+      yield* fs.utimes(bad, mtime, mtime);
+      const lowMetadata = vi.spyOn(files, "stat").mockImplementation(async (...args) => {
+        const observed = await original(...args);
+        return observed && (args[0] === bad || args[0] === binaryPath)
+          ? Object.assign(observed, { ino: 0, ctimeMs: 0 })
+          : observed;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => lowMetadata.mockRestore()));
+      const probe = yield* makeProgramProbe();
+      expect(yield* probe("codex", binaryPath)).toBe("0.159.0");
+      expect(yield* probe("codex", bad)).toBeUndefined();
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
 );

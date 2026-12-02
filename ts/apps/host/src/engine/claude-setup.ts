@@ -1,14 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { Cause, Effect, Fiber, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
 import type { ProviderRuntime } from "./provider-wire.ts";
-import { programCommand } from "./engine-path.ts";
+import { ProgramNotFound, programCommand } from "./engine-path.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
-
-export const nativeClaudeBin = () => join(homedir(), ".local", "bin");
 
 const installScript = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -119,6 +116,10 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
             Effect.timeout("8 minutes"),
             Effect.onExit((exit) =>
               Effect.sync(() => {
+                const failure =
+                  exit._tag === "Failure"
+                    ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+                    : undefined;
                 installFiber = undefined;
                 installation =
                   exit._tag === "Success"
@@ -126,7 +127,10 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
                     : {
                         ...state,
                         phase: "failed",
-                        message: "Claude Code installation did not finish.",
+                        message:
+                          failure instanceof ProgramNotFound
+                            ? failure.message
+                            : "Claude Code installation did not finish.",
                       };
               }),
             ),

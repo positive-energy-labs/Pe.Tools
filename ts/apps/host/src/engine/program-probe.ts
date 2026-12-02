@@ -9,7 +9,10 @@ const identity = (path: string) =>
   stat(path).then(
     (file) =>
       file.isFile()
-        ? `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`
+        ? {
+            stamp: `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`,
+            cacheable: file.ino > 0 && file.ctimeMs > 0,
+          }
         : undefined,
     () => undefined,
   );
@@ -22,7 +25,7 @@ export const makeProgramProbe = Effect.fn("ProgramProbe.make")(function* () {
       const file = yield* Effect.promise(() => programFile(engine, path));
       const before = yield* Effect.promise(() => identity(file));
       if (!before) return;
-      const prior = verified.get(before);
+      const prior = before.cacheable ? verified.get(before.stamp) : undefined;
       if (prior) return prior;
       const command = yield* programCommand(engine, file, ["--version"], env, {
         stderr: "ignore",
@@ -34,12 +37,13 @@ export const makeProgramProbe = Effect.fn("ProgramProbe.make")(function* () {
         { concurrency: 2 },
       );
       const version = exit === 0 ? versionEvidence(stdout.trim()) : undefined;
-      if (!version || before !== (yield* Effect.promise(() => identity(file)))) return;
+      if (!version || before.stamp !== (yield* Effect.promise(() => identity(file)))?.stamp) return;
+      if (!before.cacheable) return version;
       if (verified.size >= 64) {
         const oldest = verified.keys().next().value;
         if (oldest !== undefined) verified.delete(oldest);
       }
-      verified.set(before, version);
+      verified.set(before.stamp, version);
       return version;
     },
     Effect.scoped,

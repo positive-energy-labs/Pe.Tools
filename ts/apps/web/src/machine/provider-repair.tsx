@@ -41,6 +41,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
       setBusy(false);
     }
   };
+  const operationId = installing?.operationId;
   const repair = () => {
     if (act === "add-key" || act === "fix-gateway") {
       onNavigate?.();
@@ -60,7 +61,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
     >
       {signingIn ? (
         <ProviderSignInFlow instanceId={lane.id} state={signingIn} save={save} locked={busy} />
-      ) : installing?.operationId ? (
+      ) : operationId ? (
         <Button
           label="Cancel installation"
           refusal={busy ? "Working" : undefined}
@@ -68,7 +69,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
             void save({
               kind: "cancel-install",
               instanceId: lane.id,
-              operationId: installing.operationId!,
+              operationId,
             })
           }
         >

@@ -5,6 +5,7 @@ import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, FileSystem, Option, Schedule, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderRuntime } from "./provider-wire.ts";
+import { ProgramNotFound } from "./engine-path.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { makeProgramProbe, type ProgramProbe } from "./program-probe.ts";
 
@@ -47,6 +48,7 @@ const packageBinary = (directory: string) => join(directory, "bin", "codex.exe")
 
 export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function* (
   root: string,
+  removeRetired: (directory: string) => Effect.Effect<void, unknown>,
   sharedProbe?: ProgramProbe,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -74,6 +76,10 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
     }),
     Effect.timeout("5 seconds"),
   );
+  const place = (from: string, to: string) => fs.rename(from, to);
+  const reap = (path: string) => removeRetired(path).pipe(Effect.ignore);
+  const stagePackage = (prefix: string) => fs.makeTempDirectoryScoped({ directory: root, prefix });
+  const prepareInstall = stagePackage(".install-");
   const withPublication = <A, E, R>(work: Effect.Effect<A, E, R>) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -89,14 +95,13 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       for (const name of leftovers) {
         const backup = join(root, name);
         if (!(yield* fs.exists(packageBinary(backup)))) continue;
-        yield* fs.rename(backup, destination);
+        yield* place(backup, destination);
         break;
       }
     }
     // Windows can keep the previous executable open while its engine check is exiting.
     // A later pass retries cleanup without hiding the newly published current.
-    for (const name of leftovers)
-      yield* fs.remove(join(root, name), { recursive: true, force: true }).pipe(Effect.ignore);
+    for (const name of leftovers) yield* reap(join(root, name));
   });
   const activate = Effect.fn("CodexSetup.activate")(function* (staged: string, replace: boolean) {
     yield* withPublication(
@@ -105,15 +110,13 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         if (!replace && (yield* probe("codex", binary))) return;
         const backup = join(root, `.previous-${randomUUID()}`);
         const exists = yield* fs.exists(destination);
-        if (exists) yield* fs.rename(destination, backup);
-        yield* fs
-          .rename(staged, destination)
-          .pipe(
-            Effect.onError(() =>
-              exists ? fs.rename(backup, destination).pipe(Effect.ignore) : Effect.void,
-            ),
-          );
-        if (exists) yield* fs.remove(backup, { recursive: true }).pipe(Effect.ignore);
+        if (exists) yield* place(destination, backup);
+        yield* place(staged, destination).pipe(
+          Effect.onError(() =>
+            exists ? place(backup, destination).pipe(Effect.ignore) : Effect.void,
+          ),
+        );
+        if (exists) yield* reap(backup);
       }).pipe(Effect.uninterruptible),
     );
   });
@@ -143,7 +146,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
       const release = candidates[valid.indexOf(true)];
       if (!release) return false;
       // Stage the full package. Existing sessions can keep using the old release.
-      const stage = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".promote-" });
+      const stage = yield* stagePackage(".promote-");
       const staged = join(stage, "package");
       yield* fs.copy(join(releases, release), staged);
       yield* activate(staged, false);
@@ -161,7 +164,7 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         .pipe(Effect.as(undefined)),
     ),
   );
-  return { root, binary, ensureActive, activate };
+  return { root, binary, ensureActive, activate, prepareInstall };
 });
 
 export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(function* (
@@ -171,10 +174,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
   verifyInstalled: (
     version: string,
     discover: boolean,
+    staged: string,
   ) => Effect.Effect<string | undefined, unknown>,
 ) {
   const scope = yield* Effect.scope;
-  const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const diagnostics = runtime.diagnostics ?? engineDiagnostics;
   let installation: ProviderInstallation | undefined;
@@ -183,11 +186,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     state: ProviderInstallation,
     discover: boolean,
   ) {
-    yield* fs.makeDirectory(managed.root, { recursive: true });
-    const stage = yield* fs.makeTempDirectoryScoped({
-      directory: managed.root,
-      prefix: ".install-",
-    });
+    const stage = yield* managed.prepareInstall;
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_)/i.test(key),
@@ -232,8 +231,7 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     if (status !== 0 || !release)
       return yield* new CodexSetupFailed({ problem: status === 2 ? "checksum" : "installer" });
     const installedVersion = release;
-    yield* managed.activate(join(stage, "package"), true);
-    const verified = yield* verifyInstalled(installedVersion, discover);
+    const verified = yield* verifyInstalled(installedVersion, discover, join(stage, "package"));
     if (verified !== installedVersion) return yield* new CodexSetupFailed({ problem: "installer" });
     installation = {
       ...state,
@@ -287,7 +285,9 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
                       error.value instanceof CodexSetupFailed &&
                       error.value.problem === "checksum"
                     ? "The Codex download failed checksum verification."
-                    : `${installation?.message ?? "Installing Codex."} Installation did not finish.`,
+                    : Option.isSome(error) && error.value instanceof ProgramNotFound
+                      ? error.value.message
+                      : `${installation?.message ?? "Installing Codex."} Installation did not finish.`,
               };
             }),
           ),

@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { access, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Effect, Schema } from "effect";
 import { ChildProcess } from "effect/process";
+import { isolatedEngineDiscovery, nativeClaudeDirectory } from "@pe/host-contracts/product-paths";
 import { engineDiagnostics } from "./diagnostic.ts";
 
 const readEnvironment = String.raw`
@@ -95,10 +96,11 @@ export const registryPath = Effect.fn("EnginePath.expandRegistry")(function* (
       outcome: "registry-rejected",
       value: rejected,
     });
-  return rejected || !path ? defaults.get("PATH") : path;
+  return rejected || !path ? defaults.get("PATH") : mergePath(defaults.get("PATH"), path);
 });
 
-export const freshWindowsPath = Effect.fn("EnginePath.read")(function* () {
+export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?: string) {
+  if (scratch) return join(scratch, "engine-fixtures");
   if (process.platform !== "win32") return process.env.PATH;
   return yield* Effect.tryPromise((signal) =>
     promisify(execFile)(
@@ -129,6 +131,22 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* () {
     ),
   );
 });
+
+export const engineDiscovery = Effect.fn("EnginePath.roots")(function* (scratch: string) {
+  const isolated = isolatedEngineDiscovery();
+  const native = isolated ? join(scratch, "claude-bin") : nativeClaudeDirectory();
+  const path = mergePath(yield* freshWindowsPath(isolated ? scratch : undefined), native);
+  if (isolated) yield* engineDiagnostics.event("engine-discovery", { path, source: "fixture" });
+  return validPath(path) ? path : "";
+});
+
+export class ProgramNotFound extends Schema.TaggedError<ProgramNotFound>()("ProgramNotFound", {
+  searched: Schema.String,
+}) {
+  override get message() {
+    return `No working executable found. Searched: ${this.searched}`;
+  }
+}
 
 export class AuthProgramMissing extends Schema.TaggedError<AuthProgramMissing>()(
   "AuthProgramMissing",
@@ -163,42 +181,36 @@ export const programFile = (name: "claude" | "codex", path: string) =>
 
 /** The pinned sidecar does not export its resolver. Bind its default before saving the setup. */
 export const resolveEngineProgram = Effect.fn("EnginePath.resolve")(
-  function* (name: "claude" | "codex", env: NodeJS.ProcessEnv) {
-    return yield* Effect.promise(async () => {
-      const extensions =
-        process.platform === "win32"
-          ? (
-              Object.entries(env).find(([key]) => key.toUpperCase() === "PATHEXT")?.[1] ||
-              ".COM;.EXE;.BAT;.CMD"
-            )
-              .split(";")
-              .map((ext) => ext.trim())
-              .filter(Boolean)
-              .flatMap((ext) => {
-                const suffix = ext.startsWith(".") ? ext : "." + ext;
-                return [...new Set([suffix.toLowerCase(), suffix.toUpperCase()])];
-              })
-          : [""];
-      for (const directory of env.PATH?.split(delimiter) ?? []) {
-        if (!directory.trim()) continue;
-        for (const extension of extensions) {
-          const candidate = resolve(directory.trim().replaceAll('"', ""), name + extension);
-          if (!(await isFile(candidate))) continue;
-          if (
-            process.platform !== "win32" &&
-            !(await access(candidate, 1).then(
-              () => true,
-              () => false,
-            ))
+  function* (
+    name: "claude" | "codex",
+    env: NodeJS.ProcessEnv,
+    probe: (path: string) => Effect.Effect<string | undefined, unknown>,
+  ) {
+    const extensions =
+      process.platform === "win32"
+        ? (
+            Object.entries(env).find(([key]) => key.toUpperCase() === "PATHEXT")?.[1] ||
+            ".COM;.EXE;.BAT;.CMD"
           )
-            continue;
-          return name === "claude" ? claudePackageEntry(candidate) : candidate;
-        }
+            .split(";")
+            .map((ext) => ext.trim())
+            .filter(Boolean)
+            .flatMap((ext) => {
+              const suffix = ext.startsWith(".") ? ext : "." + ext;
+              return [...new Set([suffix.toLowerCase(), suffix.toUpperCase()])];
+            })
+        : [""];
+    for (const directory of env.PATH?.split(delimiter) ?? []) {
+      if (!directory.trim()) continue;
+      for (const extension of extensions) {
+        const candidate = resolve(directory.trim().replaceAll('"', ""), name + extension);
+        const path = yield* Effect.promise(() => programFile(name, candidate));
+        const version = yield* probe(path).pipe(Effect.orElseSucceed(() => undefined));
+        if (version) return { path, version };
       }
-      return undefined;
-    });
+    }
   },
-  Effect.timeout("5 seconds"),
+  Effect.timeout("15 seconds"),
   Effect.orElseSucceed(() => undefined),
 );
 
