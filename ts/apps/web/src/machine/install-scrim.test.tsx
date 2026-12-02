@@ -36,7 +36,13 @@ test("two surfaces block as soon as the host admits an update, before an install
       update: {
         ...machine.update,
         receipt: null,
-        lifecycle: { ...lifecycle, state: "preparing" as const },
+        lifecycle: {
+          ...lifecycle,
+          state: "preparing" as const,
+          dialog: "blocking" as const,
+          deadlineAtUtc: "",
+          evidence: null,
+        },
       },
     },
   };
@@ -121,7 +127,16 @@ test("a late handoff warns a surface after the shared dialog was dismissed", () 
           ...machine,
           update: {
             ...machine.update,
-            lifecycle: { ...lifecycle, state, dismissed, overdue: true },
+            lifecycle:
+              state === "preparing" || state === "host-starting"
+                ? {
+                    ...lifecycle,
+                    state,
+                    dialog: dismissed ? "dismissed" : "dismissible",
+                    deadlineAtUtc: "",
+                    evidence: null,
+                  }
+                : { ...lifecycle, state },
           },
         },
       }}
@@ -157,11 +172,12 @@ test.each(["succeeded", "failed"] as const)(
             state: "result" as const,
             finishedAtUtc: new Date().toISOString(),
             evidence: {
+              kind: "attempted" as const,
               installation,
-              reopening: "not-attempted" as const,
+              revitStart: "not-attempted" as const,
+              reopening: { verdict: "not-attempted" as const },
               restart: "not-attempted" as const,
               reason: null,
-              documents: [],
               closure: [],
             },
           },

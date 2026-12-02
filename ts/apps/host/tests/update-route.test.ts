@@ -170,11 +170,11 @@ test.each(["child-exit", "successor-no-receipt", "successor-no-installer-id"])(
       );
       clock++;
       expect(reader.current()).toMatchObject({
-        lifecycle: { overdue: true, dismissed: false },
+        lifecycle: { dialog: "dismissible" },
         showUpdateResult: false,
       });
       await reader.respond(first.current().requestId!, "dismiss");
-      expect(reader.current().lifecycle).toMatchObject({ overdue: true, dismissed: true });
+      expect(reader.current().lifecycle).toMatchObject({ dialog: "dismissed" });
       f.confirm(receipt(first.current().requestId!, "ok"));
       expect((await reader.refresh(false)).lifecycle).toMatchObject({
         state: "result",
@@ -217,31 +217,33 @@ test.each(["handoff", "abandon"])(
       clock += UPDATE_EVIDENCE_MS;
       await expect(reader.apply(crypto.randomUUID())).rejects.toThrow("still being checked");
       await reader.respond(requestId, "dismiss");
-      expect(reader.current().lifecycle).toMatchObject({ dismissed: true });
+      expect(reader.handoffPending()).toBe(false);
+      expect(reader.current().lifecycle).toMatchObject({ dialog: "dismissed" });
       if (action === "handoff") {
         f.confirm(receipt(requestId));
         const recovered = await reader.refresh(false);
         expect(recovered.lifecycle).toMatchObject({
           state: "handing-off",
-          overdue: true,
-          dismissed: false,
         });
         expect(firstWindow).toHaveBeenLastCalledWith(recovered);
         expect(secondWindow).toHaveBeenLastCalledWith(recovered);
         expect(handoff).toHaveBeenCalledWith(requestId, LATE_HANDOFF_WARNING_MS);
+        expect(reader.handoffPending()).toBe(true);
       } else {
         await reader.respond(requestId, "abandon");
         expect(reader.current().lifecycle.state).toBe("idle");
         expect(f.make().resumeHandoff()).toBeNull();
-        expect((await f.make().refresh(false)).automaticPaused).toBe(true);
-        await expect(reader.apply(crypto.randomUUID(), "automatic")).rejects.toThrow(
-          "choose when to start again",
-        );
+        expect((await f.make().refresh(false)).pausedVersion).toBe("0.8.0");
         nextPlan = crypto.randomUUID();
         await reader.refresh();
+        await expect(reader.apply(nextPlan, "automatic")).rejects.toThrow(
+          "paused for this version",
+        );
         const next = await reader.apply(nextPlan, "web");
         expect(next.requestId).not.toBe(requestId);
-        expect(next.automaticPaused).toBe(false);
+        expect(next.pausedVersion).toBe("0.8.0");
+        await reader.resumeAutomatic("0.8.0");
+        expect(reader.current().pausedVersion).toBeNull();
         await expect(reader.respond(requestId, "abandon")).rejects.toThrow("The update changed");
         expect(handoff).not.toHaveBeenCalled();
       }
@@ -278,18 +280,168 @@ test("a failed MSI does not stop recovery of later restoration evidence", async 
       ],
     });
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
-      state: "host-starting",
+      state: "result",
       evidence: {
         installation: "failed",
-        reopening: "failed",
+        reopening: { verdict: "failed", documents: ["saved.rvt"] },
         restart: "failed",
-        documents: ["saved.rvt"],
       },
     });
   } finally {
     await f.close();
   }
 });
+
+test("a journal handoff is read while the apply reply is still outstanding", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  const handoff = vi.fn();
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "apply") {
+        started.resolve(args[args.indexOf("--request-id") + 1]!);
+        return reply.promise;
+      }
+      return f.run(args);
+    },
+    { handoff },
+  );
+  try {
+    const waiting = reader.apply(plan.planId);
+    const id = await started.promise;
+    f.confirm(receipt(id));
+    expect((await reader.refresh(false)).lifecycle.state).toBe("handing-off");
+    expect(handoff).toHaveBeenCalledOnce();
+    reply.resolve(envelope(receipt(id), 4));
+    expect((await waiting).requestId).toBe(id);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an outstanding HTTP apply answers with its own abandoned id and its late result is shown once", async () => {
+  const f = await fixture();
+  const started = Promise.withResolvers<string>();
+  const reply = Promise.withResolvers<Envelope<unknown>>();
+  let clock = Date.now();
+  let checked = plan;
+  let late: UpdateReceipt | null = null;
+  const reader = f.make(
+    async (args) => {
+      if (args[1] === "check")
+        return envelope({ ...checked, observedAtUtc: new Date(++clock).toISOString() });
+      if (args[0] === "op") {
+        if (late && args[2] === late.requestId) return recovered(late);
+        throw Error("No evidence yet");
+      }
+      const id = args[args.indexOf("--request-id") + 1]!;
+      if (args[2] === plan.planId) {
+        started.resolve(id);
+        return reply.promise;
+      }
+      return envelope({ ...receipt(id, "ok"), planId: checked.planId });
+    },
+    { now: () => new Date(clock).toISOString() },
+  );
+  const web = HttpRouter.toWebHandler(
+    updateRoutes.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  const post = (body: object) =>
+    web.handler(
+      new Request("http://host/host/update", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      Context.empty() as never,
+    );
+  try {
+    await reader.refresh();
+    const original = post({ planId: plan.planId, surface: "web" });
+    const id = await started.promise;
+    clock += 15 * 60_000;
+    expect((await post({ requestId: id, action: "abandon" })).ok).toBe(true);
+    checked = { ...plan, planId: crypto.randomUUID(), latest: "0.9.0" };
+    await reader.refresh();
+    const replacement = await reader.apply(checked.planId, "automatic");
+    expect(replacement.requestId).not.toBe(id);
+    expect(await (await original).json()).toMatchObject({
+      accepted: false,
+      status: "abandoned",
+      requestId: id,
+      planId: plan.planId,
+    });
+    reply.resolve(envelope(receipt(id), 4));
+    late = receipt(id, "ok");
+    const result = (await reader.refresh(false)).previousResults?.[0];
+    expect(result).toMatchObject({ result: { requestId: id }, abandoned: true });
+    await reader.respond(id, "shown");
+    clock += 120_000;
+    expect(reader.current().previousResults).toEqual([]);
+    expect((await f.make().refresh(false)).previousResults).toEqual([]);
+  } finally {
+    await web.dispose();
+    await f.close();
+  }
+});
+
+test.each(["failed", "running"])(
+  "a late banner waits for a window after a %s SDK reply with a successor step",
+  async (state) => {
+    const f = await fixture();
+    const journalAt = Date.parse("2026-10-09T00:00:01Z");
+    let clock = journalAt + 121_000;
+    try {
+      const first = await f.reader.apply(plan.planId);
+      const running = first.receipt!;
+      const leg = running.legs[0]!;
+      f.confirm({
+        ...running,
+        state,
+        legs: [
+          ...running.legs,
+          { ...leg, name: "install", status: state === "failed" ? "failed" : "ok" },
+          { ...leg, name: "relaunch", status: "failed" },
+          { ...leg, name: "relaunch", status: "ok" },
+          { ...leg, name: "reopen:C:/saved.rvt", status: "ok" },
+          { ...leg, name: "successor", status: "ok" },
+        ],
+      });
+      const successor = f.make(f.run, { now: () => new Date(clock).toISOString() });
+      const result = await successor.refresh(false);
+      expect(result).toMatchObject({
+        showUpdateResult: true,
+        lifecycle: {
+          state: "result",
+          evidence: {
+            installation: state === "failed" ? "failed" : "succeeded",
+            revitStart: "failed",
+            reopening: { verdict: "succeeded" },
+            restart: "succeeded",
+          },
+        },
+      });
+      clock += 120_000;
+      expect(successor.current().showUpdateResult).toBe(true);
+      await successor.respond(first.requestId!, "shown");
+      clock += 119_999;
+      expect(successor.current().showUpdateResult).toBe(true);
+      clock++;
+      expect(successor.current().showUpdateResult).toBe(false);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("installer success retains both document reopen and app restart failures", async () => {
   const f = await fixture();
@@ -346,9 +498,8 @@ test("installer success retains both document reopen and app restart failures", 
       state: "result",
       evidence: {
         installation: "succeeded",
-        reopening: "failed",
+        reopening: { verdict: "failed", documents: ["Tower.rvt", "Cloud Tower"] },
         restart: "failed",
-        documents: ["Tower.rvt", "Cloud Tower"],
       },
     });
   } finally {
@@ -406,8 +557,8 @@ test("a partial Revit closure identifies the sessions in the admitted plan", asy
       state: "result",
       evidence: {
         closure: [
-          { session: "Revit 2025 (process 11)", verdict: "succeeded" },
-          { session: "Revit 2026 (process 12)", verdict: "not-confirmed" },
+          { session: "Revit 2025", verdict: "succeeded" },
+          { session: "Revit 2026", verdict: "not-confirmed" },
         ],
       },
     });
@@ -583,7 +734,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     const confirmed = await successor.refresh();
     expect(confirmed.lifecycle).toMatchObject({
       state: "result",
-      evidence: { installation: "not-attempted" },
+      evidence: { kind: "up-to-date" },
       requestId: admitted.requestId,
       version: "0.8.0",
     });

@@ -12,6 +12,7 @@ import {
   isUpdatePlanId,
   UpdateReader,
   UpdateLaunchFailure,
+  UpdateAbandoned,
   type UpdateFact,
   type UpdateRunner,
 } from "./update-reader.ts";
@@ -127,10 +128,20 @@ export const updateRoutes = Layer.mergeAll(
         surface?: unknown;
         requestId?: unknown;
         action?: unknown;
+        version?: unknown;
       } | null;
       const reader = yield* UpdateReader;
+      if (body?.action === "resume" && typeof body.version === "string") {
+        const version = body.version;
+        return yield* Effect.tryPromise(() => reader.resumeAutomatic(version)).pipe(
+          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
+          Effect.catch((error) =>
+            Effect.succeed(Response.jsonUnsafe({ error: error.message }, { status: 409 })),
+          ),
+        );
+      }
       if (
-        (body?.action === "dismiss" || body?.action === "abandon") &&
+        (body?.action === "dismiss" || body?.action === "abandon" || body?.action === "shown") &&
         isUpdatePlanId(body.requestId)
       ) {
         const { requestId, action } = body;
@@ -154,13 +165,30 @@ export const updateRoutes = Layer.mergeAll(
       const outcome = yield* Effect.tryPromise({
         try: () => reader.apply(planId, surface.data ?? "command"),
         catch: (error) => error,
-      }).pipe(Effect.catch((error) => Effect.succeed(reader.refuseApply(error))));
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            error instanceof UpdateAbandoned
+              ? {
+                  accepted: false,
+                  status: "abandoned",
+                  requestId: error.requestId,
+                  planId,
+                  error: error.message,
+                }
+              : reader.refuseApply(error),
+          ),
+        ),
+      );
+
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
       const result = outcome.lifecycle.state === "result" ? outcome.lifecycle.evidence : null;
       const error =
         result?.reason ??
-        (result?.installation === "failed" ? "The installer could not install the update." : null);
+        (result?.kind === "attempted" && result.installation === "failed"
+          ? "The installer could not install the update."
+          : null);
       return Response.jsonUnsafe(
         {
           accepted: !error,

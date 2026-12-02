@@ -39,7 +39,7 @@ export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
 export function updateProgressWords(state: UpdateProgress) {
-  if (state.overdue && (state.state === "preparing" || state.state === "host-starting"))
+  if ("dialog" in state && state.dialog !== "blocking")
     return "The update has not reported yet. Pe.Tools is still checking.";
   switch (state.state) {
     case "preparing":

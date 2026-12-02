@@ -34,6 +34,7 @@ vi.mock("#/host/machine", async (original) => ({
 
 vi.mock("#/host/install", () => ({
   acknowledgeUpdate: vi.fn(async () => {}),
+  resumeAutomaticUpdate: vi.fn(async () => {}),
   recheckUpdate: vi.fn(async () => {}),
 }));
 vi.mock("#/components/feedback-picker", () => ({
@@ -138,8 +139,7 @@ describe("consent", () => {
               receipt: null,
               lifecycle: {
                 state: "host-starting",
-                overdue: true,
-                dismissed: false,
+                dialog: "dismissible",
                 evidence: null,
                 deadlineAtUtc: "2026-10-10T00:00:30Z",
                 requestId: "exact-request",
@@ -180,10 +180,11 @@ describe("consent", () => {
               lifecycle: {
                 state: "result",
                 evidence: {
+                  kind: "attempted",
                   installation: "succeeded",
-                  reopening: "failed",
+                  reopening: { verdict: "failed", documents: ["cloud"] },
+                  revitStart: "not-attempted",
                   restart: "failed",
-                  documents: ["cloud"],
                   closure: [],
                   reason: null,
                 },
@@ -219,10 +220,10 @@ describe("consent", () => {
       "Pe.Tools did not restart automatically.",
     );
   });
-  test("is refused while a blocker stands, with the blocking Revit's pid", () => {
+  test("is refused while a blocker stands, naming the Revit document", () => {
     body(MACHINE_SEEDS["blocked-plan"]);
     const blocker = screen.getByLabelText("blocker");
-    expect(blocker.textContent).toContain("pid 2501");
+    expect(blocker.textContent).not.toContain("2501");
     expect(blocker.textContent).toContain("project-a Tower.rvt");
     expect(
       screen.getByText(
@@ -340,11 +341,15 @@ test("the folded Pea providers header surfaces the host's current lane state", a
 test.each([
   {
     name: "failed MSI and failed recovery",
-    installation: "failed",
-    reopening: "failed",
-    restart: "failed",
-    documents: ["Tower.rvt"],
-    closure: [],
+    evidence: {
+      kind: "attempted",
+      installation: "failed",
+      revitStart: "failed",
+      reopening: { verdict: "failed", documents: ["Tower.rvt"] },
+      restart: "failed",
+      closure: [],
+      reason: null,
+    },
     sentences: [
       "The installer could not install the update.",
       "Could not reopen Tower.rvt.",
@@ -352,55 +357,43 @@ test.each([
     ],
   },
   {
-    name: "documents reopened but app restart failed",
-    installation: "succeeded",
-    reopening: "succeeded",
-    restart: "failed",
-    documents: [],
-    closure: [],
+    name: "Revit start failed but documents reopened and app became unready",
+    evidence: {
+      kind: "attempted",
+      installation: "succeeded",
+      revitStart: "failed",
+      reopening: { verdict: "succeeded" },
+      restart: "not-ready",
+      closure: [],
+      reason: null,
+    },
     sentences: [
       "Updated to 0.7.38.",
+      "One or more Revit sessions did not start.",
       "Revit documents reopened.",
-      "Pe.Tools did not restart automatically.",
+      "Pe.Tools restarted but did not become ready.",
     ],
   },
   {
-    name: "already current without an install leg",
-    installation: "not-attempted",
-    reopening: "not-attempted",
-    restart: "not-attempted",
-    documents: [],
-    closure: [],
-    sentences: [
-      "No installation was attempted.",
-      "The update did not attempt to reopen any Revit documents.",
-      "No Pe.Tools restart was attempted.",
-    ],
+    name: "already current",
+    evidence: { kind: "up-to-date", closure: [], reason: null },
+    sentences: ["Pe.Tools is up to date."],
   },
   {
     name: "Revit closure unconfirmed",
-    installation: "not-attempted",
-    reopening: "not-attempted",
-    restart: "not-attempted",
-    documents: [],
-    closure: [{ session: "Revit 2026 (process 12)", verdict: "not-confirmed" }],
-    sentences: [
-      "No installation was attempted.",
-      "The update did not attempt to reopen any Revit documents.",
-      "No Pe.Tools restart was attempted.",
-      "Could not confirm closure of Revit 2026 (process 12).",
-    ],
+    evidence: {
+      kind: "not-attempted",
+      closure: [{ session: "Revit 2026", verdict: "not-confirmed" }],
+      reason: null,
+    },
+    sentences: ["No installation was attempted.", "Could not confirm closure of Revit 2026."],
   },
-] as const)(
-  "update copy says only the evidence for $name",
-  ({ name, sentences, documents, closure, ...evidence }) => {
-    render(
-      <UpdateResultLine
-        version="0.7.38"
-        evidence={{ ...evidence, reason: null, documents: [...documents], closure: [...closure] }}
-      />,
-    );
-    for (const line of sentences) expect(screen.getByText(line)).toBeTruthy();
-    expect(screen.queryByText(/stayed open/i)).toBeNull();
-  },
-);
+] satisfies {
+  name: string;
+  evidence: import("@pe/agent-contracts").UpdateEvidence;
+  sentences: string[];
+}[])("update copy says only the evidence for $name", ({ evidence, sentences }) => {
+  render(<UpdateResultLine version="0.7.38" evidence={evidence} />);
+  for (const line of sentences) expect(screen.getByText(line)).toBeTruthy();
+  expect(screen.queryByText(/stayed open/i)).toBeNull();
+});

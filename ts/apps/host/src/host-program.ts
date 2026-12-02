@@ -589,11 +589,13 @@ export const peRoutesLayer = (
           handle: {
             ...engine.handle,
             send: (input) =>
-              update.automaticPending()
+              update.handoffPending() || update.automaticPending()
                 ? Effect.succeed({
                     ok: false,
                     refusal: "unavailable",
-                    detail: "An automatic update is starting",
+                    detail: update.handoffPending()
+                      ? "Pe.Tools is about to close for the update. Wait until it restarts to send a message."
+                      : "An automatic update is starting.",
                   } as const)
                 : send(engine, input),
           },

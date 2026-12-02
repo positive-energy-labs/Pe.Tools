@@ -16,18 +16,27 @@ export async function acknowledgeUpdate(planId: string, surface: AppSurface): Pr
     error?: string;
   };
   if (!response.ok || body.accepted !== true || !body.requestId || body.error)
-    throw new Error(
-      `${body.error ?? `update admission failed (${response.status})`}${body.requestId ? ` (request ${body.requestId})` : ""}`,
-    );
+    throw Error(body.error ?? "Tools could not start the update.");
 }
 
-export async function respondToUpdate(requestId: string, action: "dismiss" | "abandon") {
+async function updateAction(body: object) {
   const response = await hostFetch("/host/update", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ requestId, action }),
+    body: JSON.stringify(body),
   });
-  if (!response.ok) throw Error("The update changed. Check its current status in Settings.");
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw Error(error?.error ?? "The update changed. Check its current status in Settings.");
+  }
+}
+
+export function respondToUpdate(requestId: string, action: "dismiss" | "abandon" | "shown") {
+  return updateAction({ requestId, action });
+}
+
+export function resumeAutomaticUpdate(version: string) {
+  return updateAction({ version, action: "resume" });
 }
 
 export async function recheckUpdate(): Promise<void> {

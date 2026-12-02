@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { updateInProgress, type Machine, type Reading } from "@pe/agent-contracts";
+import {
+  updateInProgress,
+  type Machine,
+  type Reading,
+  type UpdateResult,
+} from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
@@ -35,8 +40,9 @@ export function InstallGate({
   const [expired, setExpired] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const dismiss = useAction<string, void>((id) => respondToUpdate(id, "dismiss"));
-  const mayDismiss =
-    state?.overdue && (state.state === "preparing" || state.state === "host-starting");
+  const dialog = state && "dialog" in state ? state.dialog : null;
+  const mayDismiss = dialog === "dismissible";
+  const blocked = state !== null && (gone ? !dismissed : dialog !== "dismissed");
   useEffect(() => {
     setExpired(false);
     setDismissed(false);
@@ -75,20 +81,14 @@ export function InstallGate({
         </p>
       </aside>
     );
-  if (lifecycle && "finishedAtUtc" in lifecycle && machine?.update.showUpdateResult)
-    return (
-      <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
-        <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
-          <UpdateResultLine evidence={lifecycle.evidence} version={lifecycle.version} />
-        </div>
-      </aside>
-    );
+  const results = machine?.update.previousResults ?? [];
+  const currentResult =
+    lifecycle?.state === "result" && machine?.update.showUpdateResult ? lifecycle : null;
+  const notice = currentResult ? { result: currentResult, abandoned: false } : results[0];
+  if (!blocked && notice && reading.state === "ready")
+    return <ResultBanner key={notice.result.requestId} {...notice} />;
   return (
-    <Dialog
-      open={state !== null && (gone ? !dismissed : !state.dismissed)}
-      onOpenChange={() => {}}
-      disablePointerDismissal
-    >
+    <Dialog open={blocked} onOpenChange={() => {}} disablePointerDismissal>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{state?.version ? `Updating to ${state.version}` : "Updating"}</DialogTitle>
@@ -104,6 +104,9 @@ export function InstallGate({
             </>
           ) : state ? (
             <OutcomeLine kind="busy" label={updateProgressWords(state)} />
+          ) : null}
+          {dismiss.error && !gone ? (
+            <OutcomeLine kind="error" label={dismiss.error.message} />
           ) : null}
           {gone || mayDismiss ? (
             <Button
@@ -121,6 +124,38 @@ export function InstallGate({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: boolean }) {
+  useEffect(() => {
+    let frame: number | undefined;
+    const confirm = () => {
+      if (document.visibilityState !== "visible" || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (document.visibilityState === "visible")
+            void respondToUpdate(result.requestId, "shown").catch(() => {});
+        });
+      });
+    };
+    confirm();
+    document.addEventListener("visibilitychange", confirm);
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", confirm);
+    };
+  }, [result.requestId]);
+  return (
+    <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
+      <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+        {abandoned ? (
+          <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
+        ) : null}
+        <UpdateResultLine evidence={result.evidence} version={result.version} />
+      </div>
+    </aside>
   );
 }
 

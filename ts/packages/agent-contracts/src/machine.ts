@@ -120,13 +120,13 @@ const updateAttempt = z.object({
   startedAtUtc: z.string(),
   source: updateSourceSchema,
 });
-const updateProgress = updateAttempt.extend({
-  state: z.enum(["preparing", "handing-off", "host-stopping", "host-starting"]),
+const progress = updateAttempt.extend({ revitWindows: z.number().int().nonnegative() });
+const wait = progress.extend({
+  state: z.enum(["preparing", "host-starting"]),
+  dialog: z.enum(["blocking", "dismissible", "dismissed"]),
   deadlineAtUtc: z.string(),
-  overdue: z.boolean(),
-  dismissed: z.boolean(),
-  revitWindows: z.number().int().nonnegative(),
 });
+const handoff = progress.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
 export const updateVerdictSchema = z.enum([
   "succeeded",
   "failed",
@@ -134,30 +134,45 @@ export const updateVerdictSchema = z.enum([
   "not-attempted",
 ]);
 export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
-const updateEvidence = z.object({
-  installation: updateVerdictSchema,
-  reopening: updateVerdictSchema,
-  restart: updateVerdictSchema,
-  documents: z.array(z.string()),
+const resultContext = z.strictObject({
   closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
   reason: z.string().nullable(),
+});
+const updateEvidence = z.discriminatedUnion("kind", [
+  resultContext.extend({ kind: z.literal("up-to-date") }),
+  resultContext.extend({ kind: z.literal("not-attempted") }),
+  resultContext.extend({
+    kind: z.literal("attempted"),
+    installation: updateVerdictSchema.exclude(["not-attempted"]),
+    revitStart: updateVerdictSchema,
+    reopening: z.discriminatedUnion("verdict", [
+      z.strictObject({ verdict: z.literal("failed"), documents: z.array(z.string()).min(1) }),
+      z.strictObject({ verdict: updateVerdictSchema.exclude(["failed"]) }),
+    ]),
+    restart: z.union([updateVerdictSchema, z.literal("not-ready")]),
+  }),
+]);
+const updateResult = updateAttempt.extend({
+  state: z.literal("result"),
+  finishedAtUtc: z.string(),
+  evidence: updateEvidence,
 });
 const updateLifecycleSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("idle") }),
   z.object({ state: z.literal("unavailable"), reason: z.string() }),
-  updateProgress.extend({ evidence: updateEvidence.nullable() }),
-  updateAttempt.extend({
-    state: z.literal("result"),
-    finishedAtUtc: z.string(),
-    evidence: updateEvidence,
-  }),
+  wait.extend({ evidence: updateEvidence.nullable() }),
+  handoff,
+  updateResult,
 ]);
 export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
-export type UpdateProgress = Extract<UpdateLifecycle, { overdue: boolean }>;
-export type UpdateResult = Extract<UpdateLifecycle, { state: "result" }>;
+export type UpdateProgress = Extract<UpdateLifecycle, { revitWindows: number }>;
+export type UpdateResult = z.infer<typeof updateResult>;
 export type UpdateEvidence = UpdateResult["evidence"];
 export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
-  "overdue" in state;
+  state.state === "preparing" ||
+  state.state === "host-starting" ||
+  state.state === "handing-off" ||
+  state.state === "host-stopping";
 
 export const machineUpdateSchema = z
   .object({
@@ -171,7 +186,8 @@ export const machineUpdateSchema = z
     lifecycle: updateLifecycleSchema,
     showUpdateResult: z.boolean(),
     applyRefusal: z.string().nullable().optional(),
-    automaticPaused: z.boolean().optional(),
+    pausedVersion: z.string().nullable().optional(),
+    previousResults: z.array(z.object({ result: updateResult, abandoned: z.boolean() })).optional(),
   })
   .readonly();
 /** Desired sharing intent never proves an active mapping. */
@@ -313,7 +329,9 @@ export function attention(machine: Machine): string[] {
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
   else if (
     machine.update.lifecycle.state === "result" &&
-    machine.update.lifecycle.evidence.installation === "failed"
+    (machine.update.lifecycle.evidence.reason !== null ||
+      (machine.update.lifecycle.evidence.kind === "attempted" &&
+        machine.update.lifecycle.evidence.installation === "failed"))
   )
     out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])

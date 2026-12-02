@@ -48,7 +48,6 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
     plan: waiting,
     refusal,
     pending: apply.isPending,
-    error: apply.error,
     consent: () => waiting && refusal === null && apply.mutate(waiting.planId),
   };
 }
