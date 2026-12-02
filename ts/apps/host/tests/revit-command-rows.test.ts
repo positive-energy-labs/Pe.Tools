@@ -175,7 +175,7 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
     await vi.advanceTimersByTimeAsync(0);
     expect((await warm()).capabilities[0]?.title).toBe("Wall");
     expect(changed).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(5001);
+    await vi.advanceTimersByTimeAsync(15_001);
     expect((await warm()).capabilities[0]?.title).toBe("Wall");
     expect(read).toHaveBeenCalledTimes(2);
     gate.reject(Error("Command source unreachable"));
@@ -185,14 +185,47 @@ test("a warm ribbon refresh serves its sample, reports failure and recovers thro
       sources: { "Revit commands": { state: "unknown", reason: "Command source unreachable" } },
     });
     expect(changed).toHaveBeenCalledTimes(2);
-    // The interval may tick before the failed sample is five seconds old.
-    await vi.advanceTimersByTimeAsync(10_000);
+    // The interval may tick before the failed sample is fifteen seconds old.
+    await vi.advanceTimersByTimeAsync(20_000);
     expect((await warm()).capabilities[0]?.title).toBe("Updated wall");
     expect(read).toHaveBeenCalledTimes(3);
     expect(changed).toHaveBeenCalledTimes(3);
   } finally {
     gate.resolve(list());
     release();
+    vi.useRealTimers();
+  }
+});
+
+test("model edits keep the ribbon rows on screen and cost one read at the next poll", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [], bridgeSessionId: "a" }));
+  const read = vi
+    .fn<(_: string) => Promise<ListData>>()
+    .mockResolvedValueOnce(list(wall))
+    .mockResolvedValue(list({ ...wall, canPost: false }));
+  const catalog = owner(read);
+  const selected = scope("a");
+  const release = catalog.observe(vi.fn(), selected);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const hash = iconHash((await catalog.search(selected, "revit")).capabilities[0]!);
+    for (let i = 0; i < 20; i++) void catalog.changed({ kind: "edits", sessionId: "a" });
+    await vi.advanceTimersByTimeAsync(0);
+    // No read on Revit's UI thread per edit, and the row and its icon stay while the list is due.
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await catalog.search(selected, "revit")).capabilities[0]).toMatchObject({
+      availability: { state: "available" },
+    });
+    expect(catalog.revitCommandIcon(hash)).toEqual(png);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await catalog.search(selected, "revit")).capabilities[0]?.availability?.state).not.toBe(
+      "available",
+    );
+  } finally {
+    release();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
 });

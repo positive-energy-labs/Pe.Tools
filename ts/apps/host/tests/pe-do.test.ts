@@ -119,6 +119,58 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 describe("<pe-do>", () => {
+  // 2026-12-01 field run: a press between a catalog change and its re-read did nothing, and every
+  // change read the Page's opening from Revit (`revit.context.summary`) once per button.
+  it("holds a press made while its row re-reads and runs it once on the new answer, reading no opening from Revit", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const target = {
+      key: "C:/model.rvt",
+      fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
+    };
+    let reread: PromiseWithResolvers<void> | undefined;
+    const { document, sent, catalog } = page(
+      async (url) => {
+        if (url.pathname === "/pages/todo/find") {
+          await reread?.promise;
+          const reply = openingReply(target);
+          return Response.json(
+            { capabilities: [row(key, { needs: "document" })] },
+            { headers: reply.headers },
+          );
+        }
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({
+            kind: "executed",
+            result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+          });
+        if (url.pathname === "/pages/todo/actions")
+          return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
+      },
+      { document: target.key },
+    );
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+    const element = document.querySelector<HTMLElement>("pe-do")!;
+    const button = element.querySelector("button")!;
+    await until(() => element.dataset.state === "ready");
+    reread = Promise.withResolvers<void>();
+    catalog();
+    await settle();
+    const settled = new Promise<CustomEvent>((ok) =>
+      element.addEventListener("pe-do", (event) => ok(event as CustomEvent)),
+    );
+    button.click();
+    expect(element.dataset.state).toBe("running");
+    expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(0);
+    reread.resolve();
+    const { detail } = await settled;
+    expect(detail.error ?? null).toBeNull();
+    expect(detail).toMatchObject({ key, state: "succeeded" });
+    expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(1);
+    expect(sent.find(({ url }) => url === "/pages/todo/act")!.body).toMatchObject({
+      expectedDocument: target,
+    });
+    expect(sent.filter(({ url }) => url === "/pages/todo/call")).toHaveLength(0);
+  });
   it("draws the catalog's Lucide glyph and falls back when the key is unknown", async () => {
     const { document } = page((url) =>
       url.pathname === "/pages/todo/find"

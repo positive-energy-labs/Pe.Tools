@@ -81,6 +81,8 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
       if ("refusal" in identity) throw Error(identity.refusal.detail);
       const { caller } = identity;
       if (path === "/call") return Response.json({ caller });
+      if (path.startsWith(`${httpRoutes["capabilities.find"].path}?`))
+        return Response.json({ capabilities: [] });
       // The act door crosses to the one Do resolver (capabilities.act); this models the action it admits: the bare
       // operation, its input, and the exact opening (the resolver routes by session, which the action never names).
       const sent = capabilityActRequestSchema.parse(body);
@@ -386,4 +388,19 @@ test("a Page declares what it needs; a misspelt need asks for a document", async
     none: "none",
     typo: "document",
   });
+});
+
+test("a Page's catalogue answer names the exact opening it was read for, from the host's inventory", async () => {
+  const f = await fixture();
+  const find = (doc: Open | null) =>
+    asCaller(loadedOn(doc), f.handle)(new Request("http://host/pages/probe/find?key=x"));
+  const answer = await find(first);
+  expect(answer.status, await answer.clone().text()).toBe(200);
+  expect(decodeURIComponent(answer.headers.get("x-pe-resolved-document-key")!)).toBe(first.key);
+  expect(JSON.parse(decodeURIComponent(answer.headers.get("x-pe-resolved-fence")!))).toEqual(
+    fenceOf(first),
+  );
+  expect(await answer.json()).toEqual({ capabilities: [] });
+  // On no document there is no opening to name.
+  expect((await find(null)).headers.get("x-pe-resolved-fence")).toBeNull();
 });

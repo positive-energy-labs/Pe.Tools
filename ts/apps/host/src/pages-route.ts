@@ -951,7 +951,23 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      return cross(page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
+      // The answer names the exact opening it was read for, from the host's own inventory, as
+      // `/call` does: a Page's buttons then need no Revit read (`revit.context.summary`) per change.
+      const opening =
+        document && lifetimeOf(resolvePageTarget(document, await sessionsFor(caller)));
+      const response = await cross(
+        page,
+        at,
+        `${host}?${query}`,
+        {},
+        undefined,
+        caller.load.view?.session,
+      );
+      if (!opening || !response.ok) return response;
+      const headers = new Headers(response.headers);
+      headers.set("x-pe-resolved-document-key", encodeURIComponent(opening.key));
+      headers.set("x-pe-resolved-fence", encodeURIComponent(JSON.stringify(opening.fence)));
+      return new Response(response.body, { status: response.status, headers });
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.

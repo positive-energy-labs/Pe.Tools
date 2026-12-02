@@ -405,10 +405,12 @@
   // Through this Page's own `find` door, which answers for the load's document (ADR 0062 rule 3).
   const readCatalog = async (query) => {
     const answers = answeredFor; // a change while this read is out leaves its rows in the replaced map
-    const [answer, opened] = await Promise.all([
-      whenDiscovered(() => client.response("page.find", { ...pageInput(), query })).then(json),
-      currentOpening(),
-    ]);
+    const response = await whenDiscovered(() =>
+      client.response("page.find", { ...pageInput(), query }),
+    );
+    const answer = await json(response);
+    // The find door names the opening it answered for; only a Page whose document is not open asks Revit.
+    const opened = openingOf(response) ?? (await currentOpening());
     for (const row of answer.capabilities) answers.set(row, opened);
     return answer;
   };
@@ -957,6 +959,7 @@
         #seed = null;
         #seen = 0;
         #problem; // a refused read of this row: its source is not answering
+        #queued = false; // pressed between a catalog change and its re-read: runs on the re-read row
         #unfollow;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
@@ -1016,6 +1019,7 @@
             this.#unfollow = undefined;
             this.#seed = null;
             this.#row = null;
+            this.#queued = false;
             ++this.#seen;
           });
         }
@@ -1063,21 +1067,27 @@
             this.icon.hidden = true;
             this.#show("resolving", "");
           }
-          let catalog, target;
+          let catalog;
           try {
-            target = await currentOpening();
-            if (seen !== this.#seen) return;
-            // A seed read for this opening is the answer; any other opening reads the catalog.
-            catalog =
-              seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
-                ? { capabilities: [seed] }
-                : await readCatalog({ key, actions: "true" });
+            // A seed from the current answer is the answer; otherwise the catalog is read. Either way the opening
+            // is the one that answer was read for (`answeredFor`): no separate read of it from Revit.
+            if (!seed) {
+              // A page that mounts the element and then hands it a `pe.find` row in the same task reads nothing.
+              await null;
+              if (seen !== this.#seen) return;
+            }
+            catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
           } catch (error) {
-            if (seen === this.#seen) this.#refuse(error.message);
+            if (seen !== this.#seen) return;
+            this.#queued = false;
+            this.#refuse(error.message);
             return;
           }
           if (seen !== this.#seen) return;
           const row = catalog.capabilities.find((r) => r.key === key);
+          const target = row && answeredFor.get(row);
+          const queued = this.#queued;
+          this.#queued = false;
           const sourceName = {
             revit: "Revit commands",
             script: "packages",
@@ -1094,6 +1104,8 @@
                   : `Nothing in the catalog is named ${key}`,
             );
           this.#render(row, target);
+          // The held press runs now, on the current row, unless that row cannot run.
+          if (queued) this.press();
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
@@ -1143,13 +1155,14 @@
         press() {
           if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
-          // Only a row from the catalog's current answer: one read before the last change waits for its re-read.
-          if (
-            this.#blocked(opening) ||
-            !answeredFor.has(opening.row) ||
-            pendingPresses.has(opening.id)
-          )
+          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
+          // Only a row from the catalog's current answer runs. A press on a row read before the last change is held
+          // (shown busy at once) and runs when the re-read lands, instead of being dropped.
+          if (!answeredFor.has(opening.row)) {
+            this.#queued = true;
+            this.#show("running", "Running…", true);
             return undefined;
+          }
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
