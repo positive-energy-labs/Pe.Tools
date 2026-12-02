@@ -24,6 +24,10 @@ export function commitAddress(
     ignoreBlocker,
   } as never);
 }
+/** Commit an address `addressHref` wrote, byte for byte: a prose link opens what it shows. */
+export function commitHref(router: AnyRouter, href: string) {
+  return router.commitLocation({ href, publicHref: href, state: {} } as never);
+}
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {
   const text = serializeRouteQuery(query);

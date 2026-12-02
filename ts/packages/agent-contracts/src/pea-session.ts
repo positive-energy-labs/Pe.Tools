@@ -283,6 +283,9 @@ export const SessionItemsPage = Schema.Struct({
 export const SessionView = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
+  /** The engine environment this chat lives in, null when the host could not read it. A thread
+   *  link naming an environment resolves only to this one, so none resolves while it is null. */
+  environment: Schema.NullOr(Schema.NonEmptyString),
   lineage: Schema.Struct({
     root: SessionRef,
     parent: optional(SessionRef),
