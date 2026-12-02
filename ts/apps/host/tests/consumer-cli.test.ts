@@ -67,6 +67,9 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://host",
       registrations: [],
+      heldMachine: () => {
+        throw Error("No held census in this fixture");
+      },
       machine: async () => machineFixture(),
     });
     const catalog = await source.read();

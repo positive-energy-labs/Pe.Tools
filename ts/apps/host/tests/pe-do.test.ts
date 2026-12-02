@@ -666,6 +666,9 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     hostBaseUrl: "http://catalog.test",
     registrations: [],
     machine,
+    heldMachine: () => {
+      throw Error("No held census in this fixture");
+    },
     revitCommands: async () => projectRevitCommandRows(await read(), target.session),
   });
   await source.search({ documentKey: key, bridgeSessionId: target.session }, "revit", true);

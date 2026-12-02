@@ -49,6 +49,9 @@ const owner = (options: Partial<Parameters<typeof createCapabilityCatalogSource>
   createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
+    heldMachine: () => {
+      throw Error("No held census in this fixture");
+    },
     machine: async () => machineFixture(),
     ...options,
   });

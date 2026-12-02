@@ -200,7 +200,11 @@ function inSession(entry: Entry, sessionId: string): boolean {
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
+  /** A current census; it may refresh, and it may fail. */
   machine: () => Promise<Machine>;
+  /** The census as last held, which never waits: the catalog falls back to it, so a census that
+   *  cannot refresh never fails the tool list. */
+  heldMachine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
@@ -633,9 +637,15 @@ export function createCapabilityCatalogSource(options: {
     },
     read: (scope = {}, revalidateRevit = false) =>
       use(scope, async (entry) => {
-        const [recent, machine] = await Promise.all([
+        const [recent, census] = await Promise.all([
           recents(),
-          options.machine(),
+          options.machine().then(
+            (machine) => ({ machine, status: ready }),
+            (error) => ({
+              machine: options.heldMachine(),
+              status: unknown(`The open-document census is out of date: ${message(error)}`),
+            }),
+          ),
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
@@ -643,9 +653,9 @@ export function createCapabilityCatalogSource(options: {
         return {
           ...scoped,
           at: new Date().toISOString(),
-          machine: discoveryMachine(machine),
+          machine: discoveryMachine(census.machine),
           recents: recent.recents,
-          sources: { ...scoped.sources, recents: recent.status },
+          sources: { ...scoped.sources, recents: recent.status, census: census.status },
         };
       }),
   };

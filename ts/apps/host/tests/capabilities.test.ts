@@ -343,6 +343,9 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
+      heldMachine: () => {
+        throw Error("No held census in this fixture");
+      },
       machine: async () => machine,
     });
     const routes = createPeRoutes({
@@ -403,6 +406,9 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://catalog.test",
     registrations: [],
+    heldMachine: () => {
+      throw Error("No held census in this fixture");
+    },
     machine: async () => machineFixture(),
     content: content.read,
   });
@@ -605,6 +611,9 @@ test("a pending global Page rebuild publishes cached rows as unknown until admis
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
+    heldMachine: () => {
+      throw Error("No held census in this fixture");
+    },
     machine: async () => machineFixture(),
     content: content.read,
   });

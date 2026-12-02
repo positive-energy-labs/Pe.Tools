@@ -578,6 +578,7 @@ function* hostPeRoutes(
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
     // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
     machine: () => machineForRead(hostMachineFace.current(), () => hostMachineFace.refresh()),
+    heldMachine: () => hostMachineFace.current(),
     content: async () => {
       return content.read();
     },

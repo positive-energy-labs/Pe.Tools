@@ -169,6 +169,8 @@ export function useMentions(
   area: HTMLTextAreaElement | null,
   /** Another menu owns the composer (the slash menu): this one stays shut. */
   blocked: boolean,
+  /** The list may be missing open models: the menu stays open with no matches, to say so. */
+  explaining = false,
 ) {
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -179,7 +181,7 @@ export function useMentions(
     () => (catalog && query !== undefined ? mentionRows(catalog, query) : []),
     [catalog, query],
   );
-  const open = !dismissed && !blocked && rows.length > 0;
+  const open = !dismissed && !blocked && query !== undefined && (rows.length > 0 || explaining);
 
   return {
     open,

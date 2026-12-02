@@ -39,7 +39,7 @@ export function useComposerMentions(
     () => read && machine && liveCatalog(read, machine, fresh),
     [read, machine, fresh],
   );
-  const mentions = useMentions(draft, setDraft, catalog, area, blocked);
+  const mentions = useMentions(draft, setDraft, catalog, area, blocked, !fresh);
   return {
     ...mentions,
     menu: (
