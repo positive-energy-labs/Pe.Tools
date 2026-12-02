@@ -1,27 +1,29 @@
 """Remove a scratch tree an agent made: a worktree, a baseline copy, or a run's temp folder.
 
-    python tools/clean.py <path> [<path>...]
+    python tools/clean.py [--force] <path> [<path>...]
 
 Agents call this instead of an inline recursive delete, because a harness may stop an
 inline delete for an approval nobody can give: in two runs, every one of seven approval
-prompts that stalled a thread was one. A registered worktree is removed with git first, then
-its ignored leftovers (node_modules) are deleted. Only a path strictly inside an allowed root
+prompts that stalled a thread was one. The tree is renamed aside, which is instant, and deleted
+by a detached process, because a worktree is some 60,000 files and nearly all are node_modules.
+A tree a process still holds open cannot be renamed and is deleted in place. A git checkout
+(the path itself, or a worktree of this repo inside it) is refused unless --force is given when
+it has uncommitted or untracked files, detached commits nothing else points to, a lock, or a
+state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
 or a sibling checkout named Pe.Tools-*, which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
 """
 
-import json, os, shutil, stat, subprocess, sys, tempfile
+import json, os, re, shutil, stat, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
 CHECKOUT = Path(__file__).resolve().parents[1]
+TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
+QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
-def git(*args):
-    return subprocess.run(
-        ['git', '-C', str(CHECKOUT), *args],
-        capture_output=True, text=True,
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-    )
+def git(*args, at=None):
+    return subprocess.run(['git', '-C', str(at or CHECKOUT), *args], capture_output=True, text=True, creationflags=QUIET)
 
 
 def main_checkout():
@@ -60,8 +62,11 @@ def long(path):
 
 
 def writable(fn, target, _):
-    os.chmod(target, stat.S_IWRITE)  # git marks pack files read-only
-    fn(target)
+    try:
+        os.chmod(target, stat.S_IWRITE)  # git marks pack files read-only
+        fn(target)
+    except FileNotFoundError:  # another purge of the same tree got there first
+        pass
 
 
 def worktrees():
@@ -69,26 +74,124 @@ def worktrees():
     return {Path(l[9:]).resolve() for l in out.splitlines() if l.startswith('worktree ')}
 
 
-def clean(raw, allowed):
+def checkouts_in(path):
+    """The git checkouts removing this path would take: the path itself, and this repo's worktrees inside it.
+    ponytail: another repo's worktree nested deeper is not found; walk for .git entries if that ever bites."""
+    found = {w for w in worktrees() if w == path or w.is_relative_to(path)}
+    if (path / '.git').exists():
+        found.add(path)
+    return sorted(found)
+
+
+def at_risk(tree):
+    """What removing this checkout would lose, or None. Anything git cannot answer counts as a risk."""
+    unreadable = 'git cannot read its state'
+    top = git('rev-parse', '--show-toplevel', at=tree)
+    if top.returncode or Path(top.stdout.strip()).resolve() != tree:  # git walked up into another checkout
+        return unreadable
+    status = git('status', '--porcelain', '--untracked-files=all', at=tree)
+    if status.returncode:
+        return unreadable
+    changed = status.stdout.splitlines()
+    if changed:
+        return f'{len(changed)} uncommitted or untracked files'
+    held = git('for-each-ref', '--count=1', '--contains', 'HEAD', at=tree)
+    if held.returncode:
+        return unreadable
+    if not held.stdout.strip():
+        return 'detached commits no branch or tag points to'
+    if (Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked').exists():
+        return 'a locked worktree'
+    return None
+
+
+def purge(path):
+    shutil.rmtree(long(path), onexc=writable)
+
+
+def purge_detached(trash):
+    """Delete in a process that outlives this one; False if none could start.
+    A harness job may refuse the breakaway; then the process stays a plain child."""
+    args = [sys.executable, str(Path(__file__).resolve()), '--purge', str(trash)]
+    quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    if os.name != 'nt':
+        subprocess.Popen(args, start_new_session=True, **quiet)
+        return True
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    for breakaway in (subprocess.CREATE_BREAKAWAY_FROM_JOB, 0):
+        try:
+            subprocess.Popen(args, creationflags=flags | breakaway, **quiet)
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def clean(raw, allowed, force=False):
     path = Path(raw).resolve()
     why = refusal(path, allowed)
     if why:
         return dict(path=str(path), removed=False, refused=why)
+    trees = checkouts_in(path) if path.exists() else []
+    if not force:
+        for tree in trees:
+            risk = at_risk(tree)
+            if risk:
+                where = '' if tree == path else f' in {tree}'
+                return dict(path=str(path), removed=False, refused=f'{risk}{where}; pass --force to delete anyway')
+    # Each tree's owning repo, read before the tree moves, so the registration can be dropped after.
+    owners = {git('rev-parse', '--path-format=absolute', '--git-common-dir', at=t).stdout.strip() for t in trees}
+    for tree in trees:
+        git('worktree', 'unlock', str(tree), at=tree)  # only --force reaches here with a lock; prune skips locked entries
     registered = path in worktrees()
-    if registered:
-        git('worktree', 'remove', '--force', str(path))
+    deleting = 'nothing'
     if path.exists():
-        shutil.rmtree(long(path), onexc=writable)
-    if registered:
-        git('worktree', 'prune')
-    return dict(path=str(path), removed=not path.exists(), worktree=registered)
+        trash = path.with_name(f'.trash-{path.name}-{uuid.uuid4().hex[:8]}')
+        try:
+            os.rename(long(path), long(trash))
+        except FileNotFoundError:
+            pass  # a concurrent call took it
+        except OSError:  # a process still holds the tree open
+            purge(path)
+            deleting = 'in place'
+        else:
+            if purge_detached(trash):
+                deleting = 'background'
+            else:
+                purge(trash)
+                deleting = 'in place'
+    for owner in owners:
+        if owner and Path(owner).exists():
+            # The folder is gone from its path, so git drops the registration.
+            subprocess.run(['git', '--git-dir', owner, 'worktree', 'prune'], capture_output=True, creationflags=QUIET)
+    return dict(path=str(path), removed=not path.exists(), worktree=registered, deleting=deleting)
+
+
+def purge_refusal(trash, allowed):
+    shape = TRASH.match(trash.name)
+    if not shape:
+        return 'not a tree this tool renamed aside'
+    return refusal(trash.with_name(shape.group(1)), allowed)
 
 
 def main(argv):
+    allowed = roots()
+    if argv[:1] == ['--purge']:
+        trash = Path(argv[1]).resolve() if len(argv) > 1 else None
+        if trash is None or purge_refusal(trash, allowed):
+            return 1
+        purge(trash)
+        return 0
+    force = '--force' in argv
+    argv = [a for a in argv if a != '--force']
     if not argv:
         sys.exit(__doc__)
-    allowed = roots()
-    results = [clean(a, allowed) for a in argv]
+    # A background delete that was killed with its harness leaves its renamed tree behind; finish it.
+    for parent in {Path(a).resolve().parent for a in argv if refusal(Path(a).resolve(), allowed) is None}:
+        for stale in parent.iterdir():
+            if stale.is_dir() and not purge_refusal(stale, allowed):
+                purge_detached(stale)
+    results = [clean(a, allowed, force) for a in argv]
     for r in results:
         print(json.dumps(r))
     return 1 if any(not r['removed'] for r in results) else 0

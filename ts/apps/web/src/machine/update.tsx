@@ -139,7 +139,8 @@ export function UpdateResultLine({
         kind={
           outcome.status === "failed" || outcome.status === "refused"
             ? "error"
-            : evidence.kind === "up-to-date" || recovery?.installation === "succeeded"
+            : outcome.status === "ok" &&
+                (evidence.kind === "up-to-date" || recovery?.installation === "succeeded")
               ? "receipt"
               : "advisory"
         }
