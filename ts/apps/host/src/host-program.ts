@@ -14,6 +14,7 @@ import {
   type MachineShareAdapter,
 } from "./machine.ts";
 import { bindControl } from "./control.ts";
+import { addBrowserHandback } from "./chat-browser-route.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
@@ -243,9 +244,30 @@ export const hostProgram = (
       };
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
+      let boundPort: number | null = null;
+      let updateShutdownId: string | null = null;
+      const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
+      const updateReader =
+        inputs.lane.kind === "live"
+          ? makeInstalledUpdateReader(
+              (fact) => recordUpdateFact(telemetry, fact),
+              (requestId, warningMs) =>
+                void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
+              () => boundPort,
+            )
+          : undefined;
+      const recovering = updateReader?.resumeHandoff();
       const binding =
         inputs.lane.kind === "live"
-          ? yield* Effect.promise(() => prepareHostBinding(open, resolveHostVersion()))
+          ? yield* Effect.promise(() =>
+              prepareHostBinding(
+                open,
+                resolveHostVersion(),
+                undefined,
+                undefined,
+                recovering?.port,
+              ),
+            )
           : 0;
       if (typeof binding !== "number") {
         yield* Effect.promise(() => reuse(binding));
@@ -259,19 +281,20 @@ export const hostProgram = (
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and
       // the fiber below sleeps and settles the latch, so the exit is owned by the launch scope.
-      const handoff = yield* Deferred.make<void>();
-      const updateReader =
-        inputs.lane.kind === "live"
-          ? makeInstalledUpdateReader(
-              (fact) => recordUpdateFact(telemetry, fact),
-              () => void Deferred.doneUnsafe(handoff, Effect.void),
-            )
-          : undefined;
       yield* Effect.forkScoped(
         Deferred.await(handoff).pipe(
-          // Let the POST/receipt frame flush before the launch scope tears the server down.
-          Effect.andThen(Effect.sleep("1 second")),
-          Effect.andThen(Deferred.succeed(latch, undefined)),
+          Effect.flatMap(({ requestId, warningMs }) =>
+            Effect.sleep(500 + warningMs).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  updateShutdownId = requestId;
+                  updateReader?.stopping();
+                }),
+              ),
+              Effect.andThen(Effect.sleep(500)),
+              Effect.andThen(Deferred.succeed(latch, undefined)),
+            ),
+          ),
         ),
       );
       const HttpLive = makeHttpLive({
@@ -282,9 +305,18 @@ export const hostProgram = (
         lifecycle: {
           latch,
           handle,
+          onBound: (port) => {
+            boundPort = port;
+          },
           startTray:
             inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? (handle) => startInstalledTray(handle, showTray)
+              ? (handle) =>
+                  startInstalledTray(
+                    handle,
+                    showTray,
+                    recovering?.requestId,
+                    () => updateShutdownId,
+                  )
               : undefined,
         },
         updateReader,
@@ -344,7 +376,11 @@ export const hostProgram = (
 const installedTrayExecutable = () =>
   join(dirname(hostOwnership.executablePath), "tray", "Pe.Host.Tray.exe");
 
-function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
+function installedTrayArguments(
+  file: ServiceFile,
+  show: boolean,
+  recoveryRequestId?: string,
+): string[] {
   return [
     ...trayOwnerArguments(hostOwnership),
     "--parent-pid",
@@ -353,6 +389,7 @@ function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
     file.processStartUtc,
     "--service-file",
     serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+    ...(recoveryRequestId ? ["--recover-update", recoveryRequestId] : []),
     ...(show ? ["--show"] : []),
   ];
 }
@@ -361,6 +398,8 @@ function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
 async function startInstalledTray(
   handle: ServiceHostHandle,
   show = false,
+  recoveryRequestId?: string,
+  shutdownRequestId: () => string | null = () => null,
 ): Promise<() => Promise<void>> {
   let stopping = false;
   let retries = 0;
@@ -387,7 +426,7 @@ async function startInstalledTray(
   const launch = async () => {
     const child = spawn(
       installedTrayExecutable(),
-      installedTrayArguments(handle.serviceFile, show),
+      installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
     child.stdin?.on("error", (error) => console.warn(`pe-host tray pipe: ${String(error)}`));
@@ -416,7 +455,8 @@ async function startInstalledTray(
     stopping = true;
     if (recovery) clearTimeout(recovery);
     const { child, exited } = current;
-    child.stdin?.end();
+    const requestId = shutdownRequestId();
+    child.stdin?.end(requestId ? `update ${requestId}\n` : undefined);
     // A shim that does not dispose on EOF must not hold the host: the installer stub gives a
     // handed-off host 120 s to exit, and a successor's claim waits on this pid. Bounded, then killed.
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -540,25 +580,23 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(
-        router,
-        handlers,
-        inputs,
-        routes.agentSettings,
-        engine && {
-          ...engine,
-          handle: {
-            ...engine.handle,
-            send: (input) =>
-              update.automaticPending()
-                ? Effect.succeed({
-                    ok: false,
-                    refusal: "unavailable",
-                    detail: "An automatic update is starting",
-                  } as const)
-                : send(engine, input),
-          },
+      const readyEngine = engine && {
+        ...engine,
+        handle: {
+          ...engine.handle,
+          send: (input: Parameters<typeof engine.handle.send>[0]) =>
+            update.handoffPending() || update.automaticPending()
+              ? Effect.succeed({
+                  ok: false,
+                  refusal: "unavailable",
+                  detail: update.handoffPending()
+                    ? "Pe.Tools is about to close for the update. Wait until it restarts to send a message."
+                    : "An automatic update is starting.",
+                } as const)
+              : send(engine, input),
         },
-      );
+      };
+      yield* addBrowserHandback(router, readyEngine?.handle.send);
+      yield* addPeHttpRoutes(router, handlers, inputs, routes.agentSettings, readyEngine);
     }),
   ).pipe(Layer.provide(httpProblems));

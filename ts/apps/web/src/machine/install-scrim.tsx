@@ -1,28 +1,25 @@
-/**
- * The install scrim: while an update installs, the whole app is dimmed and inert, with the current
- * leg said over it, so nobody wonders whether the page can be used. It is a modal Dialog nobody can
- * dismiss, driven by the host's receipt (`installing`), never a timer.
- *
- * The successor host is a different build. This page's JS names the old runtime service and the new
- * host refuses it, so re-subscribing can never recover: once the host is gone the page polls
- * (`probeSuccessor`) and does a full reload when a different build answers. The wait is bounded; past
- * the bound the scrim says so and offers Reload and Dismiss instead of trapping the page.
- */
-import { useEffect, useState, useSyncExternalStore } from "react";
-import type { Machine, Reading } from "@pe/agent-contracts";
+import { useEffect, useState } from "react";
+import {
+  updateInProgress,
+  type Machine,
+  type Reading,
+  type UpdateResult,
+} from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { probeSuccessor, type SuccessorProbe } from "#/host/install";
+import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
 
-import { isAccepting, subscribeAccepting } from "./accepting";
-import { installing } from "./model";
+import { disconnected, machineOf, updateProgressWords } from "./model";
+import { useAction } from "#/actions/use-action";
 import { useMachine } from "./use-machine";
+import { UpdateResultLine } from "./update";
 
 export const SUCCESSOR_POLL_MS = 2_000;
-/** MSI, then the relaunch: past this the successor is not coming by itself. */
-export const SUCCESSOR_WAIT_MS = 10 * 60_000;
+export const SUCCESSOR_WAIT_MS = 15 * 60_000;
+const recoveryWords =
+  "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.";
 
 export function InstallGate({
   reading,
@@ -32,31 +29,35 @@ export function InstallGate({
 }: {
   reading: Reading<Machine>;
   fixture: boolean;
-  probe?: (version: string | null) => Promise<SuccessorProbe>;
+  probe?: typeof probeSuccessor;
   reload?: () => void;
 }) {
-  const accepting = useSyncExternalStore(subscribeAccepting, isAccepting, () => false);
-  const state = fixture ? null : installing(reading, accepting);
-  const active = state !== null;
+  const machine = fixture ? null : machineOf(reading);
+  const lifecycle = machine?.update.lifecycle;
+  const state = lifecycle && updateInProgress(lifecycle) ? lifecycle : null;
+  const requestId = state?.requestId;
+  const gone = state !== null && disconnected(reading);
   const [expired, setExpired] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const dismiss = useAction<string, void>((id) => respondToUpdate(id, "dismiss"));
+  const dialog = state && "dialog" in state ? state.dialog : null;
+  const mayDismiss = dialog === "dismissible";
+  const blocked = state !== null && (gone ? !dismissed : dialog !== "dismissed");
   useEffect(() => {
-    if (!active) {
-      setExpired(false);
-      setDismissed(false);
-      return;
-    }
+    setExpired(false);
+    setDismissed(false);
+    if (!gone) return;
     const timer = setTimeout(() => setExpired(true), SUCCESSOR_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [active]);
-  const polling = state?.gone === true && !expired;
-  const version = state?.version ?? null;
+  }, [gone, requestId]);
+  const version = machine?.host?.version ?? null;
+  const processId = machine?.host?.process.pid ?? null;
   useEffect(() => {
-    if (!polling) return;
+    if (!gone) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      const answer = await probe(version).catch((): SuccessorProbe => "down");
+      const answer = await probe(version, processId).catch((): SuccessorProbe => "down");
       if (!live) return;
       if (answer === "successor") reload();
       else timer = setTimeout(() => void tick(), SUCCESSOR_POLL_MS);
@@ -68,44 +69,93 @@ export function InstallGate({
     };
     // probe and reload are call-site constants; a new identity must not restart the wait.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [polling, version]);
+  }, [gone, version, processId]);
+  if (gone && dismissed && expired)
+    return (
+      <aside
+        role="status"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center"
+      >
+        <p data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+          {recoveryWords}
+        </p>
+      </aside>
+    );
+  const results = machine?.update.previousResults ?? [];
+  const currentResult =
+    lifecycle?.state === "result" && machine?.update.showUpdateResult ? lifecycle : null;
+  const notice = currentResult ? { result: currentResult, abandoned: false } : results[0];
+  if (!blocked && notice && reading.state === "ready")
+    return <ResultBanner key={notice.result.requestId} {...notice} />;
   return (
-    <Dialog open={active && !dismissed} onOpenChange={() => {}} disablePointerDismissal>
+    <Dialog open={blocked} onOpenChange={() => {}} disablePointerDismissal>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>{state?.to ? `Updating to ${state.to}` : "Updating"}</DialogTitle>
+          <DialogTitle>{state?.version ? `Updating to ${state.version}` : "Updating"}</DialogTitle>
         </DialogHeader>
         <div role="status" className="flex flex-col gap-2">
-          {expired ? (
-            <OutcomeLine
-              kind="error"
-              label={
-                state?.gone
-                  ? "Tools hasn’t reconnected after 10 minutes."
-                  : "The update has not finished in 10 minutes"
-              }
-            />
-          ) : (
-            <OutcomeLine kind="busy" label={state?.leg ?? ""} />
-          )}
-          <span className="text-ink-2">
-            {expired
-              ? "Reload to look again, or dismiss this and check Settings."
-              : "Nothing on this page can be used until the update finishes. It reloads by itself."}
-          </span>
-          {expired ? (
-            <span className="flex items-center gap-2">
-              <Button label="reload" onClick={reload}>
-                reload
-              </Button>
-              <Button kind="quiet" label="dismiss" onClick={() => setDismissed(true)}>
-                dismiss
-              </Button>
-            </span>
+          {gone ? (
+            <>
+              <p>
+                This window lost its connection. The update may still be running. We will keep
+                checking.
+              </p>
+              {expired ? <p>{recoveryWords}</p> : null}
+            </>
+          ) : state ? (
+            <OutcomeLine kind="busy" label={updateProgressWords(state)} />
+          ) : null}
+          {dismiss.error && !gone ? (
+            <OutcomeLine kind="error" label={dismiss.error.message} />
+          ) : null}
+          {gone || mayDismiss ? (
+            <Button
+              label="Dismiss"
+              kind="quiet"
+              busy={dismiss.isPending}
+              onClick={() => {
+                if (gone) setDismissed(true);
+                else if (requestId) dismiss.mutate(requestId);
+              }}
+            >
+              Dismiss
+            </Button>
           ) : null}
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: boolean }) {
+  useEffect(() => {
+    let frame: number | undefined;
+    const confirm = () => {
+      if (document.visibilityState !== "visible" || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (document.visibilityState === "visible")
+            void respondToUpdate(result.requestId, "shown").catch(() => {});
+        });
+      });
+    };
+    confirm();
+    document.addEventListener("visibilitychange", confirm);
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", confirm);
+    };
+  }, [result.requestId]);
+  return (
+    <aside className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center">
+      <div data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+        {abandoned ? (
+          <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
+        ) : null}
+        <UpdateResultLine outcome={result.outcome} version={result.version} />
+      </div>
+    </aside>
   );
 }
 

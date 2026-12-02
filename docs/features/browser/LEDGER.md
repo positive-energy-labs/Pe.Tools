@@ -2,6 +2,18 @@
 
 ## Decided
 
+- 2026-12-01: Browser custody covers only Pea's owned window. A browser launched by another program is outside that custody.
+- 2026-12-01: Repeated routing-table read failures can repeatedly close all open proxy connections. This is accepted fail-closed behavior.
+- 2026-12-01: The proxy refuses Windows routes more specific than the default even when the destination IP is publicly routable. It reads the active IPv4 and IPv6 tables through Netsh. An interface change waits for the new table. A timed refresh uses the last completed generation until its replacement completes. Each dial uses the latest eligible generation. Publishing a table wakes waiting requests and re-checks live HTTP connections and tunnels. Newly refused connections close, and an unreadable table refuses new destinations and closes all open connections. A full-tunnel VPN using the default route cannot be distinguished by this rule.
+
+- 2026-12-01: Pea's six tools use one owned, visible browser tab per chat run. A person holds the tab during handoff and a new turn reclaims it. Launch requires the authenticated content proxy.
+- 2026-12-01: Decided to retain one dedicated browser profile for the local Windows account. Later local chats can reach sites signed in by earlier chats, including via instructions embedded in page content. Only a turn sent by the local person can use this profile. Settings can erase it with the window closed. Explicit per-chat reuse grants are an open owner decision.
+- 2026-12-01: Decided that host-to-keeper and keeper-to-browser control use inherited pipes. Tool input is refused during human control. Pea's full shell access can still read files the Windows account can read, including the profile. Handoff provides no filesystem isolation.
+- 2026-12-01: Decided to launch with the authenticated host proxy. It prevents page-driven HTTP and WebSocket content from reaching the host, local and office addresses, and the firm gateway. The proxy approves and dials the same resolved address. Chrome 158 sent direct WebRTC STUN probes before mitigation. STUN can reveal whether an endpoint answers, like an everyday browser, and carries no HTTP requests or host identity. Pea's shell already has broader access and remains outside the proxy. Pea removes peer-connection constructors from documents and frames before page scripts as a reduction. Browser bugs or an unclosed content path could evade this launch-level safetynet.
+- 2026-12-01: Decided on a one-hour handoff limit starting at takeover and restarting when handback is accepted. This deadline is a fallback until the owned window has a reliable activity signal.
+- 2026-12-01: Decided to honor an engine browser setting forced on by machine policy. The host checks the effective browser setting and reported locks at startup. Settings calls out the machine policy when it forces the engine browser on.
+- 2026-12-01: Decided that downloads from Pea's browser land in a dedicated host-state folder and survive profile sign-out. The private browser disables file dialogs, intercepts web file choosers, denies clipboard-read permission by profile preference, and suppresses page paste and drop events.
+- 2026-12-01: The native content fixture passed HTTP navigation, redirect, script fetch, and WebSocket refusal. The allowed address reached the local fixture through the test dialer. Windows input signed the fixture in during a released lease, and the same target returned the marker. The owned window closed through Windows. [Content fixture receipt](../../../.artifacts/runs/browser-security-20261201/content-matrix.json).
 - 2026-11-09: Trusted gestures live in `@pe/browser` ([gestures.ts](../../../ts/packages/browser/src/gestures.ts); CLI `SESSION click|type|press|shot`, `launch --unthrottled`). They moved out of `ts/tests/e2e/cdp.ts`, which now delegates to them. Every call re-locates the target, refuses a disabled or covered control as `blocked`, and checks typed text as `mismatch` (the value must be the prior value plus the typed text exactly; "DDuct" ends with "Duct"). Agents had never used the package: `execute` pointed them at the harness preview and chrome-agent, `pe-browser` is not on PATH (`pea browser` is), and the package had no click.
 - 2026-10-27: Page capture is confined (`capturePage` in `ts/apps/host/src/page-publication.ts`): a fresh Edge reaches the network only through a deny proxy with `--proxy-bypass-list=<-loopback>`, page `Fetch` serves authored HTML and allowlisted public libraries only, `Page.windowOpen` is a capture failure, and only self-contained workers may start (`worker-src blob: data:`). Caller auth never reaches the capture browser. Kept from `t3/browser-cutover-surface`; `a7142e50` implements it.
 - 2026-10-27: One URL adapter per contract route (`routeUrlPages` in `ts/apps/web/src/route/url.ts`). Family refreshes its manifest when a capture lands; a new adapter then re-subscribed `useUrlPage` and restored the old address over the pending landing. Regression: `address-page.test.tsx` "a capture landing survives a refreshed Family manifest and still restores Back and Forward".
@@ -30,6 +42,7 @@
 
 ## Tried & rejected
 
+- 2026-12-01: Rejected a dedicated Windows identity with Windows Filtering Platform rules and a separate browser environment. Either leaves Pea's full-shell network reach unchanged, and the administrator-managed confinement or environment setup is outside the per-user installer's authority.
 - 2026-10-25: Escape does not dismiss the focus-expanded table query fold. A demo-lane actor leaves it through the pane title (`[data-slot="pane-title"]`) before the next grid edit (`t3/browser-cutover-surface`, `c19f5a64`).
 - 2026-10-24: Playwright runtime/MCP and Python launchers are excluded from this port; the user requires direct CDP and real browser/process acceptance.
 - 2026-10-24: Closing the Windows Job Object without joining process exits let immediate retained-profile reopen race surviving Chrome children. The joined shutdown barrier replaced that behavior.
@@ -38,6 +51,11 @@
 
 ## Owed
 
+- 2026-12-01: Review the host's implicit local-browser human identity rule separately. The proxy refuses host destinations and the host refuses HTTP requests marked as browser-proxied before it can mint a cookie. [Navigation mint](../../../ts/apps/host/src/request-identity.ts#L371).
+- 2026-12-01: Use activity in the owned window to drive handoff expiry when a reliable signal is available.
+- 2026-12-01: The local host fixture proves that a paired browser can send a chat turn but that turn cannot use Pea's browser. Sign-out refuses the paired person and a held profile lease, then removes the idle fixture profile. [Host fixture](../../../ts/apps/host/tests/t3-engine.test.ts).
+- 2026-12-01: Prove queued-work recovery refusal with both pinned providers. Drive the transcript handback and closed-state card with the production host alongside the separately proved native tab lease and window close.
+- 2026-12-01: The pinned engine still advertises its browser despite refusing its calls for Pea. Pe applies the setting before starting providers because changing it retains old access in a running provider. Upstream needs discovery, provider instructions, and credential revocation to follow the same browser policy.
 - `pea browser launch --help` ignores `--help` and launches a browser. Found by the journey trial on 2026-11-10.
 
 - Under Git Bash a `/regex/` argument to `pea browser` or a journey is rewritten into a Windows path unless `MSYS_NO_PATHCONV=1` is set. Found by the journey trial on 2026-11-10; the CLI could take the pattern from a flag that Git Bash leaves alone.

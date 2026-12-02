@@ -3,6 +3,8 @@ import { LaneId } from "@pe/agent-contracts/pea-session";
 import type { Reading, RegisterRow } from "@pe/agent-contracts";
 import type { SessionView } from "@pe/agent-contracts/pea-session";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
@@ -11,7 +13,11 @@ import { MACHINE_SEEDS } from "./open-examples";
 import { NoticeCard } from "./notice";
 import { noticeRegister } from "./notice-register.test-support";
 
-const { send, cancel } = vi.hoisted(() => ({ send: vi.fn(), cancel: vi.fn() }));
+const { send, cancel, publishReply } = vi.hoisted(() => ({
+  send: vi.fn(),
+  cancel: vi.fn(),
+  publishReply: vi.fn<(registry: AtomRegistry.AtomRegistry, running: boolean) => void>(),
+}));
 vi.mock("#/workbench/session-ports", () => ({ sessionPorts: { agent: { send, cancel } } }));
 vi.mock(import("#/workbench/session-reading"), async (original) => {
   const { make } = await import("effect/reactivity/Atom");
@@ -29,9 +35,21 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
     items: [],
     children: [],
     background: [],
+    queued: [],
     delivery: { busy: false },
   };
   const reading = make<Reading<SessionView>>({ state: "ready", observation });
+  publishReply.mockImplementation((registry, running) => {
+    const run = { thread: ref, turn: "reply-turn" };
+    registry.set(reading, {
+      state: "ready",
+      observation: {
+        ...observation,
+        delivery: running ? { busy: true, run, attempt: "reply-attempt" } : { busy: false },
+        runs: [{ ref: run, phase: running ? "running" : "interrupted" }],
+      },
+    });
+  });
   return { ...(await original()), sessionAtom: () => reading };
 });
 
@@ -147,9 +165,17 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
 
 test("the card sends and stops a reply through its typed thread action", async () => {
   const run = { thread: "t1", turn: "reply-turn" };
+  const registry = AtomRegistry.make();
   send.mockResolvedValue({ ok: true, value: { run } });
-  cancel.mockResolvedValue({ ok: true });
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
+  cancel.mockImplementation(async () => {
+    publishReply(registry, false);
+    return { ok: true };
+  });
+  render(
+    <RegistryContext.Provider value={registry}>
+      <NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />
+    </RegistryContext.Provider>,
+  );
   await show(finished);
   fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
     target: { value: "Please review the remaining pipe." },
@@ -157,13 +183,20 @@ test("the card sends and stops a reply through its typed thread action", async (
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(send).toHaveBeenCalledExactlyOnceWith({
     session: "t1",
+    delivery: { kind: "send" },
     draftRevision: expect.any(String),
     text: "Please review the remaining pipe.",
     attachments: [],
     context: {},
   });
+  act(() => publishReply(registry, true));
   fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith({ session: "t1", run }));
+  await waitFor(() =>
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({
+      session: "t1",
+      target: { run, attempt: "reply-attempt" },
+    }),
+  );
   expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
 });
 
