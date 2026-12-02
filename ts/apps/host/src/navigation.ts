@@ -27,22 +27,22 @@ export interface NavigationSources {
 }
 
 /**
- * Work records that did not decode this host session. A record is set aside by the read that finds
- * it, so the census after that no longer lists it; its chat keeps saying so until the host restarts.
+ * Work records that could not be read this host session. The read that finds one removes it from
+ * the census, so its chat keeps saying so from here until the host restarts.
  */
-const setAside = new Set<string>();
-function rememberSetAside(id: string) {
-  setAside.add(id);
-  // ponytail: a bounded memory; the Desk's set-aside notice is the durable record.
-  if (setAside.size > 500) setAside.delete(setAside.values().next().value!);
+const unreadWork = new Set<string>();
+function rememberUnread(id: string) {
+  unreadWork.add(id);
+  // ponytail: a bounded memory; the Desk's notice is the durable record.
+  if (unreadWork.size > 500) unreadWork.delete(unreadWork.values().next().value!);
 }
 function gapsOf(context: ThreadWorkContext | null, unparsed: ReadonlySet<string>) {
   const lost =
     context?.works.filter(
       ({ key }) =>
-        setAside.has(workKey(key)) || unparsed.has(workFileName(workKey(key), key.route)),
+        unreadWork.has(workKey(key)) || unparsed.has(workFileName(workKey(key), key.route)),
     ).length ?? 0;
-  return context === null || lost ? { gaps: { links: context === null, setAside: lost } } : {};
+  return context === null || lost ? { gaps: { links: context === null, unreadable: lost } } : {};
 }
 
 let loggedGaps = "";
@@ -68,8 +68,7 @@ export async function readThreadWork(
   const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
   // A chat's own gaps are drawn on its row (`gaps`); the rest, which no chat owns and a person
   // cannot act on, goes to the host log once per change.
-  for (const work of census?.works ?? [])
-    if (work.state === "unreadable") rememberSetAside(work.id);
+  for (const work of census?.works ?? []) if (work.state === "unreadable") rememberUnread(work.id);
   // A file that does not parse names no Work; its name is the store's address for a linked one.
   const unparsed = new Set(census?.unreadableFiles ?? []);
   const unreadable = census?.unreadable ?? 0;
@@ -77,7 +76,6 @@ export async function readThreadWork(
     [
       !contexts && "remembered chat connections are unavailable",
       !census?.available && "saved Work could not be listed",
-      census?.unindexed && `${census.unindexed} saved Work files have no identity`,
       unreadable && `${unreadable} saved Work files could not be read and were left unchanged`,
       !documents && "which documents are open is unknown",
       (census?.truncated || (contexts?.length ?? 0) > 200) && "the Work list was cut short",
@@ -192,7 +190,6 @@ export async function readWorkCensus(workspace: RouteWorkspace) {
     works,
     truncated: census.truncated || census.works.length > 200,
     observations: [
-      ...(census.unindexed ? ["Some older Work files have no discoverable identity."] : []),
       ...(census.unreadable ? ["Some Work files could not be read or verified."] : []),
     ],
   };

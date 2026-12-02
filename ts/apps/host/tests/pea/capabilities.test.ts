@@ -494,10 +494,7 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
     return Response.json({ sessions: [{ sessionId: "b1", connected: true, openDocuments: open }] });
   });
   const source = createCapabilityCatalogSource({
-    heldMachine: () => {
-      throw Error("No held census in this fixture");
-    },
-    machine: async () => machineFixture([{ session: "b1", documents: open }]),
+    machine: () => machineFixture([{ session: "b1", documents: open }]),
     hostBaseUrl: "http://127.0.0.1:19",
     registrations: [],
   });

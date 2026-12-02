@@ -209,6 +209,8 @@ export function toolIdentity(
   const claude = /^mcp__([A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*?)__([A-Za-z0-9_-]+)$/.exec(wire);
   const codex = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(wire);
   const sourced = source?.key.startsWith("mcp:") ? source.key.slice("mcp:".length) : null;
+  // A structured source that names no clean server is unknown; it never falls back to the name.
+  if (sourced !== null && !word.test(sourced)) return { server: OTHER_SERVER, name: wire };
   if (sourced) {
     const name = claude?.[1] === sourced ? claude[2]! : codex?.[1] === sourced ? codex[2]! : wire;
     return word.test(name) ? { server: sourced, name } : { server: OTHER_SERVER, name: wire };
@@ -297,17 +299,26 @@ export function toolLabel({ server, name }: { server: string | null; name: strin
 }
 const fold = (name: string) => name.toLowerCase().replaceAll(/[\s_-]/g, "");
 
-/** The engine's caption, bounded, without a leading raw tool name ("WebFetch: …", "pe find"). */
-function toolCaption(title: string | null | undefined, wire: string, name: string) {
-  const text = (title ?? "").trim();
-  const bare = [wire, name].reduce(
-    (rest, raw) =>
-      rest.toLowerCase().startsWith(`${raw.toLowerCase()}:`)
-        ? rest.slice(raw.length + 1).trim()
-        : rest,
-    text,
-  );
-  return fold(bare) === fold(name) ? "" : bounded(bare, CAPTION_MAX);
+/**
+ * The engine's caption, bounded, without a leading raw tool name and its separator ("WebFetch: …",
+ * "acme.sync_sheet_index — starting"). A caption that still carries a raw identifier elsewhere is
+ * not plain words and is dropped; the label stands alone.
+ */
+export function toolCaption(title: string | null | undefined, wire: string, name: string) {
+  const bare = [wire, name].reduce((rest, raw) => {
+    const after = rest.slice(raw.length);
+    return rest.toLowerCase().startsWith(raw.toLowerCase()) && /^(?:[\s:–—-]|$)/.test(after)
+      ? after.replace(/^[\s:–—-]+/, "")
+      : rest;
+  }, (title ?? "").trim());
+  const raw = [wire, name].filter((id) => /[._]/.test(id));
+  if (
+    !bare ||
+    fold(bare) === fold(name) ||
+    raw.some((id) => bare.toLowerCase().includes(id.toLowerCase()))
+  )
+    return "";
+  return bounded(bare, CAPTION_MAX);
 }
 
 const providerDiagnostic = (text: string) =>

@@ -116,7 +116,6 @@ export interface RouteDocumentStore {
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
-    unindexed: number;
     unreadable: number;
     /** The store's own names for the unreadable files, so a caller holding a link can match it. */
     unreadableFiles?: string[];
@@ -542,7 +541,6 @@ export class RouteWorkspace {
       if (this.options.recorded || !this.#store.listState)
         return {
           works: [],
-          unindexed: 0,
           unreadable: 0,
           unreadableFiles: [],
           truncated: false,
@@ -605,7 +603,6 @@ export class RouteWorkspace {
       ).flat();
       return {
         works,
-        unindexed: census.unindexed,
         unreadable: census.unreadable + invalidIdentities,
         unreadableFiles: census.unreadableFiles ?? [],
         truncated: census.truncated,

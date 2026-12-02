@@ -24,11 +24,7 @@ const read = async (sourceDiagnostics?: { packages: string[]; skills: string[] }
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      heldMachine: () => {
-        throw Error("No held census in this fixture");
-      },
-      machine: async () =>
-        ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
+      machine: () => ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
       content: content(sourceDiagnostics),
     });
     return (await source.read({})).sources;
@@ -60,26 +56,19 @@ test("no diagnostics read ok on both", async () => {
 });
 
 // Field fault (0.7.36): a census that could not refresh failed the tool list and raised the chat's
-// "list of tools" banner. The catalog now answers from the held census and says the census is old.
-test("a failing census refresh leaves the tool list readable and says the census is out of date", async () => {
+// "list of tools" banner, and a pending one held the reply. The catalog reads the held census, which
+// never waits (`machine` is synchronous), and says nothing about its freshness: that is the Machine
+// reading's line.
+test("the tool list answers from the held census and carries no census status", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ operations: [] }));
   try {
-    const held = { legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } } as never;
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      machine: async () => {
-        throw Error("Machine census is awaiting the current inventory");
-      },
-      heldMachine: () => held,
+      machine: () => ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
       content: content(),
     });
-    const catalog = await source.read({});
-    expect(catalog.sources.census).toEqual({
-      state: "unknown",
-      reason:
-        "The open-document census is out of date: Machine census is awaiting the current inventory",
-    });
+    expect(Object.keys((await source.read({})).sources)).not.toContain("census");
   } finally {
     vi.unstubAllGlobals();
   }

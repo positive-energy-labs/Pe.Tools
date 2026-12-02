@@ -86,13 +86,16 @@ function mentionQuery(text: string, caret: number): { start: number; query: stri
  * recent ones less whatever the inventory says is open now. */
 export function liveCatalog(
   catalog: CapabilityCatalog,
-  machine: Machine | DiscoveryMachine,
+  machine: Machine | DiscoveryMachine | undefined,
   fresh = true,
 ): CapabilityCatalog {
+  // No census yet (the first one failed or is pending): tools and ops still list; no model is open.
+  if (!machine) fresh = false;
+  const census = machine ?? catalog.machine;
   const live = {
     ...catalog,
-    at: machine.observedAtUtc,
-    machine: discoveryMachine(machine),
+    at: census.observedAtUtc,
+    machine: discoveryMachine(census),
   };
   // A census that is out of date may name models since closed: none is called open, and each
   // stays findable as a recent document until the census is current again.

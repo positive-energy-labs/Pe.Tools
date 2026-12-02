@@ -21,6 +21,7 @@ import { useCurrentThreadView } from "./thread-view";
 import {
   readRecord,
   toolDetail,
+  groupSummary,
   toolOutputForDisplay,
   type ChatMessage,
   type ChatPart,
@@ -458,7 +459,7 @@ function ToolRunFold({
   // One outcome, one voice: the shared run mark carries the state; the count says how many failed, and
   // the label names the first failed call once the run settles (the latest while it works).
   const named = (!working && failures[0]) || latest;
-  const summary = toolDetail(named)?.text ?? named.label;
+  const summary = groupSummary(named);
   return (
     <details
       {...annotation("tool-run")}

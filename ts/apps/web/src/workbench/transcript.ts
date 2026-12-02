@@ -10,6 +10,15 @@ type ToolOutcome = { result?: unknown } & (
   | { status: "cancelled" }
 );
 
+declare const shownText: unique symbol;
+/** Text a person reads on a tool row, already capped: only `shown` makes it, so an uncapped raw
+ *  title, command or path cannot reach a label or caption. */
+export type Shown = string & { readonly [shownText]: true };
+export const TOOL_LABEL_MAX = 60;
+export const TOOL_CAPTION_MAX = 120;
+export const shown = (text: string, max: number) =>
+  (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`) as Shown;
+
 export type ToolCall = {
   id: string;
   /** The server that offered it; absent for the engine's own kinds. */
@@ -17,11 +26,11 @@ export type ToolCall = {
   /** The tool's own name (`pe_do`, `diagram`); `peTool` compares it with the server. */
   name: string;
   /** What a person reads, from the host's one tool mapping. */
-  label: string;
+  label: Shown;
   args: unknown;
   target?: string;
   /** Display caption from the session item. */
-  caption?: string;
+  caption?: Shown;
   parentMessageId?: string;
   /** Images the call produced so far. */
   images: string[];
@@ -93,8 +102,8 @@ function itemParts(item: Item): ChatPart[] {
             id: item.call,
             ...(item.server ? { server: item.server } : {}),
             name: item.name,
-            label: item.label,
-            caption: item.title,
+            label: shown(item.label, TOOL_LABEL_MAX),
+            ...(item.title ? { caption: shown(item.title, TOOL_CAPTION_MAX) } : {}),
             args: item.input,
             target: toolTarget(item.input),
             images: toolImages(result),
@@ -227,6 +236,11 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** A collapsed tool group's line: the host-made caption or label only, never the raw title,
+ *  command or path (those stay in the call's details). */
+export const groupSummary = (call: Pick<ToolCall, "label" | "caption">): Shown =>
+  call.caption ?? call.label;
 
 export function toolDetail(call: ToolCall): { text: string; emitted: boolean } | undefined {
   const caption = call.caption && /\s/.test(call.caption.trim()) ? call.caption : undefined;

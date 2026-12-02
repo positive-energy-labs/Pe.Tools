@@ -200,11 +200,9 @@ function inSession(entry: Entry, sessionId: string): boolean {
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
-  /** A current census; it may refresh, and it may fail. */
-  machine: () => Promise<Machine>;
-  /** The census as last held, which never waits: the catalog falls back to it, so a census that
-   *  cannot refresh never fails the tool list. */
-  heldMachine: () => Machine;
+  /** The census as its owner last held it. The catalog never waits on a census: tools answer from
+   *  registrations, and whether the census is current is the Machine reading's to say. */
+  machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
@@ -637,15 +635,8 @@ export function createCapabilityCatalogSource(options: {
     },
     read: (scope = {}, revalidateRevit = false) =>
       use(scope, async (entry) => {
-        const [recent, census] = await Promise.all([
+        const [recent] = await Promise.all([
           recents(),
-          options.machine().then(
-            (machine) => ({ machine, status: ready }),
-            (error) => ({
-              machine: options.heldMachine(),
-              status: unknown(`The open-document census is out of date: ${message(error)}`),
-            }),
-          ),
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
@@ -653,9 +644,9 @@ export function createCapabilityCatalogSource(options: {
         return {
           ...scoped,
           at: new Date().toISOString(),
-          machine: discoveryMachine(census.machine),
+          machine: discoveryMachine(options.machine()),
           recents: recent.recents,
-          sources: { ...scoped.sources, recents: recent.status, census: census.status },
+          sources: { ...scoped.sources, recents: recent.status },
         };
       }),
   };

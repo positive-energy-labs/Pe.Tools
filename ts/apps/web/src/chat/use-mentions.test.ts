@@ -80,3 +80,15 @@ test("a stale census keeps the menu open on zero matches; stale rows never say o
     mentionRows(liveCatalog(seedCatalog, seedCatalog.machine, false), "ope").map((row) => row.kind),
   ).not.toContain("document");
 });
+
+// Review probe: with the census failing from the start there is no Machine reading at all; a tool
+// the catalog already delivered must still be found.
+test("a census that never answered hides no tool", () => {
+  const delivered = seedCatalog.capabilities.filter(
+    (row) => row.kind !== "document" && row.kind !== "recent",
+  );
+  const first = delivered[0]!;
+  const found = mentionRows(liveCatalog(seedCatalog, undefined, false), first.title.slice(0, 4));
+  expect(found.map((row) => row.key)).toContain(first.key);
+  expect(found.map((row) => row.kind)).not.toContain("document");
+});

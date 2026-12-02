@@ -14,7 +14,7 @@ import {
 } from "@pe/agent-contracts";
 
 import type { SessionView } from "@pe/agent-contracts/pea-session";
-import { peTool, sessionMessages } from "./transcript";
+import { groupSummary, peTool, sessionMessages } from "./transcript";
 import {
   actionCall,
   actionPlace,
@@ -230,4 +230,34 @@ describe("Pe's cards follow the server, not the label", () => {
     expect(card(call("acme-tools", [{ type: "text", text: receipt }]))).toBeNull();
     expect(card(call(undefined, [{ type: "text", text: receipt }]))).toBeNull();
   });
+});
+
+// Review probe (2026-12-01): a 240-character command reached the collapsed group's line. The line
+// takes only the capped label and caption; the command stays in the call's details.
+it("a collapsed tool group never shows the raw command and is capped", () => {
+  const command = `rg ${"x".repeat(237)}`;
+  const line = (title: string) => {
+    const [message] = sessionMessages({
+      runs: [],
+      items: [
+        {
+          kind: "tool",
+          ref: "item",
+          call: "call",
+          run: { thread: "thread", turn: "turn" },
+          name: "command_execution",
+          label: "Run a command",
+          title,
+          phase: "done",
+          input: { command },
+        },
+      ],
+    } as unknown as SessionView);
+    const part = message!.parts[0]!;
+    if (part.type !== "tool-call") throw Error("not a tool call");
+    return groupSummary(part.call);
+  };
+  expect(line("")).toBe("Run a command");
+  expect(line("y ".repeat(200)).length).toBeLessThanOrEqual(120);
+  expect(line("")).not.toContain("rg x");
 });

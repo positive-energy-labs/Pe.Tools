@@ -54,10 +54,6 @@ const removeWorkFile = (path: string) => rmSync(path);
 /** A Work record's file name: the store's address for `route` and its target key (`workKey`). */
 export const workFileName = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
-const filename = (targetKey: string, route: string) =>
-  `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const MISPLACED = "Stored Work identity does not match its address";
 
 /**
@@ -73,7 +69,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     stateKind({
       schema: recordSchema.refine((r) => r.targetKey === targetKey && r.route === route, MISPLACED),
       place: () => `Work for ${route} (${targetKey})`,
-      segments: () => [filename(targetKey, route)],
+      segments: () => [workFileName(targetKey, route)],
     }).in(root);
   const pendingMove = stateKind({
     place: () => "Committed Work move",
@@ -143,7 +139,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           const path = join(dir, file);
           if (statSync(path).size > 16 * 1024 * 1024) continue;
           record = recordSchema.parse(readJson(path));
-          if (!routes.has(record.route) || filename(record.targetKey, record.route) !== file)
+          if (!routes.has(record.route) || workFileName(record.targetKey, record.route) !== file)
             continue;
         } catch {
           continue;
@@ -234,7 +230,6 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       recoverMove();
       const names = files();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
-      let unindexed = 0;
       let unreadable = 0;
       const unreadableFiles: string[] = [];
       let bytesRead = 0;
@@ -255,12 +250,9 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           }
           bytesRead += size;
           const raw = readJson(path);
-          if (!isRecord(raw) || !("format" in raw)) {
-            unindexed++;
-            continue;
-          }
+          // A file in any other shape, an older one included, is unreadable like a torn one.
           const record = recordSchema.safeParse(raw);
-          if (!record.success || filename(record.data.targetKey, record.data.route) !== file) {
+          if (!record.success || workFileName(record.data.targetKey, record.data.route) !== file) {
             unreadable++;
             unreadableFiles.push(file);
             continue;
@@ -271,7 +263,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
           unreadableFiles.push(file);
         }
       }
-      return { records, unindexed, unreadable, unreadableFiles, truncated };
+      return { records, unreadable, unreadableFiles, truncated };
     },
   };
 }

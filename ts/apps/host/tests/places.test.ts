@@ -192,3 +192,50 @@ test("undecodable Places bytes are kept once", () => {
   expect(notices(root)).toHaveLength(1);
   expect(rested(root, notices(root)[0]!.sha256!)).toEqual({ kind: "ok", bytes });
 });
+
+// Review probe (2026-12-01): run A acknowledged, then run B published as the chat's latest with an
+// earlier end time. B must read unread and its acknowledgement must commit; one entry per chat.
+test("a chat's read names its exact run; a later run with an earlier end is still unread", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  const chat = (run: string, revision: number) =>
+    shell.project({
+      directory: [],
+      delivery: { tray: false, looking: [] },
+      rows: [
+        {
+          key: "thread:t",
+          run,
+          revision,
+          group: "unread",
+          verb: "done",
+          what: "Chat",
+          where: "codex",
+          says: null,
+          at: null,
+          url: null,
+          act: null,
+          author: null,
+          basis: null,
+          target: null,
+          threadId: "t",
+          delivery: "terminal",
+        },
+      ],
+    });
+  const see = (run: string, revision: number) =>
+    shell.act({
+      kind: "see",
+      mark: "seen",
+      reads: { Runs: shell.read().Runs.basis },
+      items: [{ id: "thread:t", revision, run }],
+    });
+  chat("run-a", 200);
+  expect(see("run-a", 200).kind).toBe("committed");
+  expect(see("run-a", 200)).toMatchObject({ kind: "refused", reason: "stale-revision" });
+  chat("run-b", 100);
+  expect(see("run-b", 100).kind).toBe("committed");
+  expect(openShellState(root).read().Runs.outcome).toMatchObject({
+    value: { seen: { "thread:t": { run: "run-b", revision: 100 } } },
+  });
+});

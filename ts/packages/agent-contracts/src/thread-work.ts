@@ -9,8 +9,8 @@ export const threadWorkSchema = z.strictObject({
     .strictObject({
       /** Its saved links could not be read (distinct from having none), so nothing is listed. */
       links: z.boolean(),
-      /** Its saved Work records that did not decode and were set aside. */
-      setAside: z.number().int().nonnegative(),
+      /** How many of its linked Work records could not be read. */
+      unreadable: z.number().int().nonnegative(),
     })
     .optional(),
   place: z.string().min(1).optional(),

@@ -1,4 +1,4 @@
-import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
+import { documentLineageEventSchema, placesFileSchema, seenMarkSchema } from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
@@ -10,7 +10,7 @@ const PLACES_FORMAT = 2;
 const storedSchema = placesFileSchema.extend({
   format: z.literal(PLACES_FORMAT),
   delivered: z.record(z.string(), z.int().nonnegative()),
-  seen: z.record(z.string(), z.int().nonnegative()),
+  seen: z.record(z.string(), seenMarkSchema),
   selected: z.string().nullable(),
   lineage: z.record(z.string(), z.int().nonnegative()),
   lineageThrough: z.record(z.string(), z.int().nonnegative()),

@@ -151,7 +151,7 @@ describe("discard: the corrupt bytes are gone, with one notice that does not rep
       }),
     );
     // Discovery is read-only (commit 556652bc): it counts both files and touches neither.
-    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 2, unindexed: 0 });
+    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 2 });
     expect(holds(listed, CORRUPT)).toBe(true);
     expect(existsSync(misplaced)).toBe(true);
     expect([listed, misplaced].map((path) => posted(path).length)).toEqual([0, 0]);
@@ -159,7 +159,7 @@ describe("discard: the corrupt bytes are gone, with one notice that does not rep
     expect(await store.getState({ route: "fans", targetKey: "doc-c" })).toBeNull();
     expect(existsSync(misplaced)).toBe(false);
     expect(posted(misplaced)).toMatchObject([{ class: "discard", place: "Work for fans (doc-c)" }]);
-    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 1, unindexed: 0 });
+    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 1 });
   });
 
   test.each([

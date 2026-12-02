@@ -32,10 +32,7 @@ test.each(["during read", "synchronously on publication", "after publication"] a
     const catalog = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      heldMachine: () => {
-        throw Error("No held census in this fixture");
-      },
-      machine: async () => machineFixture(),
+      machine: () => machineFixture(),
       content,
     });
     await catalog.read();
@@ -98,10 +95,7 @@ test("a cold project catalog withholds global Pages until the exact project admi
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    heldMachine: () => {
-      throw Error("No held census in this fixture");
-    },
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     content: async () => ({ packages: [], skills: [], diagnostics: [], pages: [global] }),
     pageScope: async () => ({ pointer: "project", bridgeSessionId: "project" }),
     pages,
@@ -147,10 +141,7 @@ test("held polls publish only when Page or ribbon answers change", async () => {
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    heldMachine: () => {
-      throw Error("No held census in this fixture");
-    },
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     pageScope: async () => ({ ...scope, pointer: "project" }),
     pages,
     revitCommands,

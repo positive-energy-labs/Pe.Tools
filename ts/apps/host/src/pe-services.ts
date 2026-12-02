@@ -42,7 +42,7 @@ import { hostOwnership, hostState } from "./host-ownership.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
-import { hostMachineFace, machineForRead, type MachineOptions, machineSources } from "./machine.ts";
+import { hostMachineFace, type MachineOptions, machineSources } from "./machine.ts";
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
@@ -577,8 +577,7 @@ function* hostPeRoutes(
     revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
     // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
-    machine: () => machineForRead(hostMachineFace.current(), () => hostMachineFace.refresh()),
-    heldMachine: () => hostMachineFace.current(),
+    machine: () => hostMachineFace.current(),
     content: async () => {
       return content.read();
     },

@@ -14,7 +14,8 @@ import { openThreadWork } from "../src/thread-work-context.ts";
 
 // Review 2026-12-01: a chat's Work gaps reach its row through the production readers: the Work
 // census (a record that does not decode) joined to the saved links file, and that file unreadable.
-async function gapsFor(links: string) {
+const TORN = '{"format":"route-state-record-v2","targetKey":"x","value":{"trunc';
+async function gapsFor(links: string, record = TORN) {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-gaps-"));
   const key = bindWork("thread-work-gaps", null);
   const name =
@@ -39,10 +40,7 @@ async function gapsFor(links: string) {
   await mkdir(saved);
   let release: (() => void) | undefined;
   try {
-    await writeFile(
-      join(work, name),
-      '{"format":"route-state-record-v2","targetKey":"x","value":{"trunc',
-    );
+    await writeFile(join(work, name), record);
     await writeFile(join(saved, "thread-work.json"), links.replace("$KEY", JSON.stringify(key)));
     const threadWork = openThreadWork(stateFixture(saved), () => []);
     const app = createPeRoutes({
@@ -73,11 +71,18 @@ async function gapsFor(links: string) {
 test("a chat whose linked Work did not decode says so; one whose links are unreadable says that", async () => {
   expect(
     await gapsFor('{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}'),
-  ).toEqual({ links: false, setAside: 1 });
+  ).toEqual({ links: false, unreadable: 1 });
   expect(await gapsFor('{"chat-1":{"documents":[], "works": [tor')).toEqual({
     links: true,
-    setAside: 0,
+    unreadable: 0,
   });
+  // Valid JSON in an older shape at the linked name is unreadable, the same as a torn record.
+  expect(
+    await gapsFor(
+      '{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}',
+      '{"targetKey":"x","value":{"note":"old"}}',
+    ),
+  ).toEqual({ links: false, unreadable: 1 });
   // No links is not a gap.
   expect(await gapsFor("{}")).toBeUndefined();
 }, 60_000);

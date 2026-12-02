@@ -35,10 +35,7 @@ export function useComposerMentions(
   const machine = previousOf(census);
   const fresh = census.state === "ready";
   const read = parseCatalog(previousOf(chatReading(handle, "capabilities")));
-  const catalog = useMemo(
-    () => read && machine && liveCatalog(read, machine, fresh),
-    [read, machine, fresh],
-  );
+  const catalog = useMemo(() => read && liveCatalog(read, machine, fresh), [read, machine, fresh]);
   const mentions = useMentions(draft, setDraft, catalog, area, blocked, !fresh);
   return {
     ...mentions,

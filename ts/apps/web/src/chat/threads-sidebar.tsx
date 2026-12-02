@@ -106,8 +106,8 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
     if (!work) return {};
     const gap = work.gaps?.links
       ? "Its saved Work links couldn’t be read"
-      : work.gaps?.setAside
-        ? `${work.gaps.setAside} saved Work ${work.gaps.setAside === 1 ? "record" : "records"} couldn’t be read and ${work.gaps.setAside === 1 ? "was" : "were"} set aside`
+      : work.gaps?.unreadable
+        ? `${work.gaps.unreadable} saved Work ${work.gaps.unreadable === 1 ? "record" : "records"} couldn’t be read`
         : null;
     const lead = leadWork(work);
     const documentLabel = documentsLabel(work);
