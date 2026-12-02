@@ -12,7 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
-import { mergePageRuns, withRunCards } from "./page-cards";
+import { applyPageRun, mergePageRuns } from "./page-cards";
 
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
@@ -100,12 +100,12 @@ const family = Atom.family((session: SessionRef) =>
             return;
           }
           if (decoded.value.kind === "pages") {
-            const { run, pages } = decoded.value;
+            const { kind: _, ...update } = decoded.value;
             publish({
               state: "ready",
               observation: {
                 ...reading.observation,
-                pages: withRunCards(reading.observation.pages, run, pages),
+                pages: applyPageRun(reading.observation.pages, update),
               },
             });
             return;

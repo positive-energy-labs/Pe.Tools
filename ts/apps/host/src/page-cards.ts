@@ -1,9 +1,10 @@
 import type { ActionReceipt } from "@pe/agent-contracts";
 import {
+  PAGE_CARDS_PER_RUN,
   SessionRef,
   type PageCard,
   type PageOutcome,
-  type RunRef,
+  type PageRun,
 } from "@pe/agent-contracts/pea-session";
 import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
@@ -40,10 +41,7 @@ const DETAIL_MAX = 4_000;
 const detail = (error: string) =>
   error.length > DETAIL_MAX ? `${error.slice(0, DETAIL_MAX)}…` : error;
 
-/**
- * Each sentence the card says is one this row proves; anything less sure says so. `latest` is the
- * chat's to decide (`chatCards`): one row cannot know whether a later one republished its Page.
- */
+/** Each sentence the card says is one this row proves; anything less sure says so. */
 function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
   // The file is written only in the run step, after preparation (check, then capture) is ready.
   const unwritten = row.prepared.state === "unprepared";
@@ -53,7 +51,7 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
     case "succeeded": {
       const result = published.safeParse(row.result);
       return result.success
-        ? { state: "published", capture: result.data.capture, latest: false }
+        ? { state: "published", capture: result.data.capture }
         : { state: "uncertain", detail: "The journal's record of this publication is unreadable." };
     }
     case "failed": {
@@ -65,10 +63,15 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
             ? "capture"
             : undefined;
       if (phase) return { state: "refused", phase, detail: detail(row.error) };
-      // `stale`: the Page's file changed between admission and the write; 409 is the write's own
-      // compare-and-swap refusing for the same reason.
-      if (row.refusal?.kind === "stale" || (!unwritten && row.status === 409))
-        return { state: "conflict", detail: detail(row.error) };
+      // `stale`: the Page's file changed between admission and the save; `page.changed` is the
+      // save's own compare-and-swap refusing for that reason; `page.claimed`, a second home's
+      // claim on the name. Any other refusal at the save is one the journal does not name.
+      if (row.refusal?.kind === "stale" || code === pageRefusalCodes.changed)
+        return { state: "conflict", reason: "changed", detail: detail(row.error) };
+      if (code === pageRefusalCodes.claimed)
+        return { state: "conflict", reason: "claimed", detail: detail(row.error) };
+      if (!unwritten && row.status === 409)
+        return { state: "conflict", reason: "other", detail: detail(row.error) };
       if (unwritten || row.notDispatched) return { state: "refused", detail: detail(row.error) };
       return { state: "failed", detail: detail(row.error) };
     }
@@ -85,23 +88,26 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
 export const runKey = (run: { thread: string; turn: string }) =>
   JSON.stringify([run.thread, run.turn]);
 
+/** A card with its row's durable revision. */
+export type JournalCard = { card: PageCard; revision: number };
+
 /**
  * Every Page card the journal holds, in journal (append) order, again on each journal change.
- * Projected from the live rows, so a capture's bytes are never copied. Bounded by the journal's
- * own retention (`RETAIN_RECEIPTS`, 10,000 rows): an older publication has no row and no card.
+ * Projected from the live rows, so a capture's bytes are never copied. Action rows outlive the
+ * journal's compaction, so this reads every Page publication ever recorded.
  */
 export const observePageCards =
   (journal: Pick<ActionJournal, "observeProjected">) =>
-  (listener: (cards: readonly PageCard[]) => void) =>
-    journal.observeProjected(
-      (row) => (row.key === "page.publish" ? pageCardOf(row) : undefined),
-      listener,
-    );
+  (listener: (cards: readonly JournalCard[]) => void) =>
+    journal.observeProjected((row, revision) => {
+      const card = row.key === "page.publish" ? pageCardOf(row) : undefined;
+      return card && { card, revision };
+    }, listener);
 export type PageCardSource = ReturnType<typeof observePageCards>;
 
 /** The journal's cards once, as they stand now. */
 export const pageCardsNow = (source: PageCardSource) =>
-  new Promise<readonly PageCard[]>((resolve) => {
+  new Promise<readonly JournalCard[]>((resolve) => {
     const release = source((cards) => {
       release();
       resolve(cards);
@@ -109,30 +115,33 @@ export const pageCardsNow = (source: PageCardSource) =>
   });
 
 /**
- * One chat's cards, by run: only the runs it shows, in journal order. The latest publication of
- * each Page among them says so, so a client never infers it from the slice it has loaded; one
- * still publishing when its run is no longer active is one the journal never settled.
+ * One chat's cards, by run: only the runs it shows, each its first `PAGE_CARDS_PER_RUN` cards in
+ * journal order and a count of the rest. A card speaks only of its own publication, so a change to
+ * one run never changes another's. One still publishing when its run is no longer active is one
+ * the journal never settled.
  */
 export function chatCards(
-  cards: readonly PageCard[],
+  cards: readonly JournalCard[],
   runs: ReadonlySet<string>,
   active: ReadonlySet<string>,
 ) {
-  const shown = cards.filter((card) => runs.has(runKey(card.run)));
-  const latest = new Map<string, string>();
-  for (const card of shown) if (card.outcome.state === "published") latest.set(card.slug, card.id);
-  const byRun = new Map<string, { run: RunRef; cards: PageCard[] }>();
-  for (const card of shown) {
+  const byRun = new Map<string, PageRun>();
+  for (const { card, revision } of cards) {
     const key = runKey(card.run);
+    if (!runs.has(key)) continue;
+    const group = byRun.get(key) ?? { run: card.run, revision: 0, cards: [], more: 0 };
     const outcome: PageOutcome =
       card.outcome.state === "publishing" && !active.has(key)
         ? { state: "unconfirmed" }
-        : card.outcome.state === "published"
-          ? { ...card.outcome, latest: latest.get(card.slug) === card.id }
-          : card.outcome;
-    const group = byRun.get(key) ?? { run: card.run, cards: [] };
-    group.cards.push({ ...card, outcome });
-    byRun.set(key, group);
+        : card.outcome;
+    byRun.set(key, {
+      ...group,
+      // A run's revision sums its rows' revisions: a new row or a newer row only adds.
+      revision: group.revision + revision,
+      ...(group.cards.length < PAGE_CARDS_PER_RUN
+        ? { cards: [...group.cards, { ...card, outcome }] }
+        : { more: group.more + 1 }),
+    });
   }
   return byRun;
 }

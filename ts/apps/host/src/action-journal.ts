@@ -1052,7 +1052,8 @@ export class ActionJournal implements ReceiptReader {
    * a reader that wants a few fields never pays for a row's results (a Page capture's bytes).
    */
   observeProjected<T>(
-    project: (row: Readonly<ActionReceipt>) => T | undefined,
+    /** `revision` is the row's durable receipt revision: it only grows, across restarts too. */
+    project: (row: Readonly<ActionReceipt>, revision: number) => T | undefined,
     listener: (values: T[]) => void,
   ): () => void {
     let live = true;
@@ -1061,7 +1062,10 @@ export class ActionJournal implements ReceiptReader {
         if (!live) return;
         listener(
           [...this.rows.values()].flatMap((row) => {
-            const value = project(row);
+            const value = project(
+              row,
+              this.receipts.get(this.actionReceipt.get(row.id) ?? "")?.revision ?? 0,
+            );
             return value === undefined ? [] : [value];
           }),
         );

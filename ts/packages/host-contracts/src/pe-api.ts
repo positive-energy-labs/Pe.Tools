@@ -43,8 +43,17 @@ export const pagePublicationResultSchema = z.strictObject({
     height: z.number().int().positive(),
   }),
 });
-/** The journal refusal code of a phase that refuses before anything is written. */
-export const pageRefusalCodes = { check: "page.check", capture: "page.capture" } as const;
+/**
+ * The journal refusal codes of a Page publication refused before anything is written: at a phase
+ * (`check`, `capture`), or at the save because the Page's file changed since it was read
+ * (`changed`) or more than one place claims its name (`claimed`).
+ */
+export const pageRefusalCodes = {
+  check: "page.check",
+  capture: "page.capture",
+  changed: "page.changed",
+  claimed: "page.claimed",
+} as const;
 /** The Page refusal codes a frame may report; any other code is logged as `other`. */
 export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
 /** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */

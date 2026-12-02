@@ -37,7 +37,7 @@ import {
   formatBytes,
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
-import { ActionLine, PageLine, ProposedLine } from "./record-lines";
+import { ActionLine, PageLine, PageMoreLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
@@ -512,7 +512,9 @@ const Part = memo(
       case "file":
         return <Attachment part={part} />;
       case "page":
-        return <PageLine card={part.card} laterId={part.laterId} />;
+        return <PageLine card={part.card} />;
+      case "page-more":
+        return <PageMoreLine count={part.count} />;
     }
   },
   (prev, next) => prev.subjects === next.subjects && deepEqual(prev.part, next.part),

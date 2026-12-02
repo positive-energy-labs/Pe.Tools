@@ -130,6 +130,19 @@ const REFUSED = {
   },
 } as const;
 
+/** Why the save refused a publication, as far as the journal recorded its reason. */
+const CONFLICT = {
+  changed: {
+    why: "the Page changed before it saved. Nothing was overwritten.",
+    next: "Ask Pea to read the Page again and republish it.",
+  },
+  claimed: {
+    why: "more than one place claims this Page's name. Nothing was overwritten.",
+    next: "Rename or remove the other copy the details name, then ask Pea to publish again.",
+  },
+  other: { why: "the save was refused; the details say why.", next: undefined },
+} as const;
+
 /** The host's own words, the raw error and any stack, kept out of the card body until asked. */
 function Detail({ text }: { text: string }) {
   return (
@@ -140,12 +153,22 @@ function Detail({ text }: { text: string }) {
   );
 }
 
+/** A run's Page publications past the ones its reply shows. */
+export function PageMoreLine({ count }: { count: number }) {
+  return (
+    <div className={line} data-page-more={count}>
+      and {count.toLocaleString()} more Page publication{count === 1 ? "" : "s"} in this reply
+    </div>
+  );
+}
+
 /**
  * A Page publication, from the host's action journal alone: `Pea published {title} · open ›` over
- * its capture. `open ›` is the Page opener every Page link uses. Each sentence says only what the
- * journal's row proves; a changed state is announced politely.
+ * its capture. `open ›` is the Page opener every Page link uses, and the Page shows its own current
+ * version. Each sentence says only what the journal's row for this publication proves; a changed
+ * state is announced politely.
  */
-export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }) {
+export function PageLine({ card }: { card: PageCard }) {
   const navigation = useShellNavigation();
   const { slug, outcome } = card;
   const title = visibleText(card.title);
@@ -183,26 +206,6 @@ export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }
         </div>,
       );
     case "published": {
-      if (!outcome.latest)
-        return shell(
-          "superseded",
-          <>
-            <span>Pea published Page {title}, then published it again later in this chat.</span>
-            {laterId ? (
-              <Button
-                kind="quiet"
-                label={`Go to the latest publication of Page ${title}`}
-                onClick={() =>
-                  document
-                    .querySelector(`[data-key="${CSS.escape(laterId)}"]`)
-                    ?.scrollIntoView({ block: "nearest" })
-                }
-              >
-                latest ›
-              </Button>
-            ) : null}
-          </>,
-        );
       const src = captureUrl(outcome.capture.sha256);
       return shell(
         "published",
@@ -231,17 +234,17 @@ export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }
         </>,
       );
     }
-    case "conflict":
+    case "conflict": {
+      const conflict = CONFLICT[outcome.reason];
       return shell(
         "conflict",
         <>
-          {caution(
-            `Page ${title} was not published: the Page changed before it saved. Nothing was overwritten.`,
-          )}
-          <span>Ask Pea to read the Page again and republish it.</span>
+          {caution(`Page ${title} was not published: ${conflict.why}`)}
+          {conflict.next ? <span>{conflict.next}</span> : null}
           <Detail text={outcome.detail} />
         </>,
       );
+    }
     case "failed":
       return shell(
         "failed",

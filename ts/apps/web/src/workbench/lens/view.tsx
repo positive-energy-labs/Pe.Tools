@@ -39,7 +39,7 @@ export function Lens({
   const displayed = useMemo(() => {
     if (!session || !older) return messages;
     const live = new Set(messages.map(({ id }) => id));
-    // The live reading's cards are newer for every run it carries, older ones included.
+    // Each run keeps its newer copy: the live reading's, unless the older page's is newer.
     const pages = mergePageRuns(older.pages, session.pages);
     const earlier = sessionMessages({ ...session, items: older.items, pages }).filter(
       ({ id }) => !live.has(id),

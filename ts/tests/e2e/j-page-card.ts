@@ -253,10 +253,8 @@ try {
     publish("<!doctype html><title>Field card</title><h1>Field card, second version</h1>"),
   );
   await p.until(
-    async () =>
-      (await p.count(card("field-card", "published"))) === 1 &&
-      (await p.count(card("field-card", "superseded"))) === 1,
-    "one current card and one superseded line",
+    async () => (await p.count(card("field-card", "published"))) === 2,
+    "each publication its own card",
   );
   await reveal();
   await step("republished");

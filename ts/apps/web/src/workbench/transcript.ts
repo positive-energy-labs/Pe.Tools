@@ -30,8 +30,9 @@ export type ChatPart =
   | { type: "image"; image: string; name?: string }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
   | { type: "tool-call"; call: ToolCall }
-  /** A Page publication from the host's journal; `laterId` names a later card that republished it. */
-  | { type: "page"; card: PageCard; laterId?: string };
+  /** A Page publication from the host's journal, and how many more a run held back. */
+  | { type: "page"; card: PageCard }
+  | { type: "page-more"; count: number };
 
 /** One row of the chat transcript. `system` is a quiet line the host wrote, never a speaker. */
 export interface ChatMessage {

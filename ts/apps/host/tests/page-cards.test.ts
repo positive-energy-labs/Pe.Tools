@@ -15,6 +15,7 @@ import {
   CallRef,
   ItemRef,
   LaneId,
+  PAGE_CARDS_PER_RUN,
   SessionRef,
   type PageCard,
   type SessionView,
@@ -22,7 +23,7 @@ import {
 import { resourceResponse } from "@pe/runtime/resource-stream";
 import { observeEngine, readSessionItems, sessionCards } from "../src/engine/host.ts";
 import type { SessionEnginePort } from "../src/engine/background.ts";
-import { observePageCards, pageCardOf } from "../src/page-cards.ts";
+import { observePageCards, pageCardOf, type JournalCard } from "../src/page-cards.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
 
@@ -71,7 +72,7 @@ test.each([
         capture: { sha256: sha, width: 1000, height: 700, data: "x" },
       },
     },
-    { state: "published", capture: { sha256: sha, width: 1000, height: 700 }, latest: false },
+    { state: "published", capture: { sha256: sha, width: 1000, height: 700 } },
   ],
   [
     "a check refusal",
@@ -103,12 +104,34 @@ test.each([
       notDispatched: true,
       refusal: { kind: "stale", consumed: [] },
     },
-    { state: "conflict", detail: "changed" },
+    { state: "conflict", reason: "changed", detail: "changed" },
   ],
   [
-    "the write's compare-and-swap",
-    { ...ready, state: "failed", error: "Page changed after submission", status: 409 },
-    { state: "conflict", detail: "Page changed after submission" },
+    "the save's compare-and-swap",
+    {
+      ...ready,
+      state: "failed",
+      error: "Page changed after submission",
+      status: 409,
+      refusal: { kind: "domain", code: "page.changed", message: "m" },
+    },
+    { state: "conflict", reason: "changed", detail: "Page changed after submission" },
+  ],
+  [
+    "a second home claiming the name at the save",
+    {
+      ...ready,
+      state: "failed",
+      error: "Page 'field-card' is claimed by A and B",
+      status: 409,
+      refusal: { kind: "domain", code: "page.claimed", message: "m" },
+    },
+    { state: "conflict", reason: "claimed", detail: "Page 'field-card' is claimed by A and B" },
+  ],
+  [
+    "a save refused for a reason the journal does not name",
+    { ...ready, state: "failed", error: "no unique folder", status: 409 },
+    { state: "conflict", reason: "other", detail: "no unique folder" },
   ],
   [
     "a save the journal saw fail",
@@ -167,6 +190,7 @@ const view = (
     // The engine withheld this call's output: the card does not need it.
     tool("publish", "run-1", "pea.pe_do"),
     tool("other", "run-1", "mcp__unrelated__pe_do"),
+    tool("again", "run-2", "pea.pe_do"),
   ],
 ): SessionView => ({
   ref: session,
@@ -184,12 +208,12 @@ const card = (
   turn: string,
   outcome: PageCard["outcome"],
   thread = session,
-  slug = "field-card",
-): PageCard => ({ id, run: run(turn, thread), slug, title: "Field card", outcome });
+  title = "Field card",
+): PageCard => ({ id, run: run(turn, thread), slug: "field-card", title, outcome });
+const at = (revision: number, value: PageCard): JournalCard => ({ card: value, revision });
 const published = {
   state: "published",
   capture: { sha256: sha, width: 1, height: 1 },
-  latest: false,
 } as const;
 
 /** The host's session reading, driven by a fake engine and a fake journal. */
@@ -199,7 +223,7 @@ function reader() {
   url.searchParams.set("keys", JSON.stringify([request]));
   const emit: {
     view?: (view: SessionView) => void;
-    cards?: (cards: readonly PageCard[]) => void;
+    cards?: (cards: readonly JournalCard[]) => void;
   } = {};
   const observeSession: SessionEnginePort["observeSession"] = (_ref, listener) => {
     emit.view = (snapshot) => listener({ snapshot });
@@ -231,39 +255,37 @@ function reader() {
   return { emit, read, quiet, stream };
 }
 
-test("the transcript carries its runs' cards, then only the run that changed", async () => {
+test("the transcript carries its runs' cards, and a republish changes only its own run", async () => {
   const { emit, read, quiet, stream } = reader();
   try {
     // A fork's inherited publish, two in one turn, and one from a run this chat never shows.
-    const forked = card("forked", "source-run", published, source);
-    const first = card("first", "run-1", { state: "publishing" });
-    const second = card("second", "run-1", published);
-    emit.cards?.([forked, first, second, card("elsewhere", "run-9", published)]);
+    const shown = [
+      at(2, card("forked", "source-run", published, source)),
+      at(1, card("first", "run-1", { state: "publishing" })),
+      at(2, card("second", "run-1", published)),
+      at(2, card("elsewhere", "run-9", published)),
+    ];
+    emit.cards?.(shown);
     emit.view?.(view("running"));
     expect((await read()).frame).toMatchObject({
       kind: "snapshot",
       value: {
         pages: [
-          { id: "forked", outcome: { state: "published", latest: false } },
-          { id: "first", outcome: { state: "publishing" } },
-          // The chat's latest publication of the Page, wherever it sits.
-          { id: "second", outcome: { state: "published", latest: true } },
+          { run: { turn: "source-run" }, revision: 2, cards: [{ id: "forked" }], more: 0 },
+          {
+            run: { turn: "run-1" },
+            revision: 3,
+            cards: [{ id: "first", outcome: { state: "publishing" } }, { id: "second" }],
+            more: 0,
+          },
         ],
       },
     });
-    // A third publish in the same turn: one change, for that run alone.
-    emit.cards?.([forked, first, second, card("third", "run-1", published)]);
+    // The same Page published again in a later turn: that turn's cards, and nothing else.
+    emit.cards?.([...shown, at(1, card("again", "run-2", published))]);
     expect((await read()).frame).toMatchObject({
       kind: "event",
-      value: {
-        kind: "pages",
-        run: { thread: "t-codex", turn: "run-1" },
-        pages: [
-          { id: "first" },
-          { id: "second", outcome: { latest: false } },
-          { id: "third", outcome: { latest: true } },
-        ],
-      },
+      value: { kind: "pages", run: { turn: "run-2" }, revision: 1, cards: [{ id: "again" }] },
     });
     expect(await quiet()).toBe(true);
   } finally {
@@ -274,14 +296,14 @@ test("the transcript carries its runs' cards, then only the run that changed", a
 test("a publish still open when its turn ends reads unconfirmed", async () => {
   const { emit, read, stream } = reader();
   try {
-    emit.cards?.([card("first", "run-1", { state: "publishing" })]);
+    emit.cards?.([at(1, card("first", "run-1", { state: "publishing" }))]);
     emit.view?.(view("running"));
     expect((await read()).frame).toMatchObject({
-      value: { pages: [{ outcome: { state: "publishing" } }] },
+      value: { pages: [{ cards: [{ outcome: { state: "publishing" } }] }] },
     });
     emit.view?.(view("completed"));
     expect((await read()).frame).toMatchObject({
-      value: { pages: [{ outcome: { state: "unconfirmed" } }] },
+      value: { pages: [{ cards: [{ outcome: { state: "unconfirmed" } }] }] },
     });
   } finally {
     await stream.cancel();
@@ -291,7 +313,7 @@ test("a publish still open when its turn ends reads unconfirmed", async () => {
 test("a 10,000-card chat reopens within one frame and sends one card's change alone", async () => {
   const runs = Array.from({ length: 10_000 }, (_, n) => `run-${n}`);
   const items = runs.map((turn) => tool(`t-${turn}`, turn, "pea.pe_do"));
-  const cards = runs.map((turn) => card(turn, turn, published, session, `page-${turn}`));
+  const cards = runs.map((turn) => at(1, card(turn, turn, published)));
   const { emit, read, stream } = reader();
   try {
     emit.cards?.(cards);
@@ -300,8 +322,8 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
     expect(opened.frame).toMatchObject({ kind: "snapshot" });
     expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
     const changed = cards.map((each) =>
-      each.id === "run-4321"
-        ? { ...each, outcome: { state: "failed", detail: "EACCES" } as const }
+      each.card.id === "run-4321"
+        ? at(2, { ...each.card, outcome: { state: "failed", detail: "EACCES" } })
         : each,
     );
     const started = performance.now();
@@ -312,14 +334,60 @@ test("a 10,000-card chat reopens within one frame and sends one card's change al
     );
     expect(update.frame).toMatchObject({
       kind: "event",
-      value: { kind: "pages", run: { turn: "run-4321" }, pages: [{ id: "run-4321" }] },
+      value: { kind: "pages", run: { turn: "run-4321" }, revision: 2, cards: [{ id: "run-4321" }] },
     });
     expect(update.bytes).toBeLessThan(1_024);
     // Older messages bring their own runs' cards, and only those.
     const all = view("completed", items);
     const older = readSessionItems(all, "t-run-5000", sessionCards(all, cards));
     expect(older.items.at(-1)?.ref).toBe("t-run-4999");
-    expect(older.pages.map(({ id }) => id)).toEqual(older.items.map(({ run }) => run?.turn));
+    expect(older.pages.map(({ run }) => run.turn)).toEqual(older.items.map(({ run }) => run?.turn));
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("one reply with 10,000 long-title publications opens, pages and changes within one frame", async () => {
+  const title = "A long Page title ".repeat(20);
+  const cards = Array.from({ length: 10_000 }, (_, n) =>
+    at(1, card(`p-${n}`, "run-1", published, session, `${title}${n}`)),
+  );
+  const items = [tool("asked", "run-1", "pea.pe_do"), tool("after", "run-2", "pea.pe_do")];
+  const { emit, read, stream } = reader();
+  try {
+    emit.cards?.(cards);
+    emit.view?.(view("completed", items));
+    const opened = await read();
+    expect(opened.bytes).toBeLessThanOrEqual(READING_MAX_FRAME_BYTES);
+    expect(opened.frame).toMatchObject({
+      kind: "snapshot",
+      value: {
+        olderItems: 0,
+        items: [{ ref: "asked" }, { ref: "after" }],
+        pages: [{ run: { turn: "run-1" }, more: 10_000 - PAGE_CARDS_PER_RUN }],
+      },
+    });
+    // The page that admits one item whatever its size still bounds that item's run.
+    const older = readSessionItems(
+      view("completed", items),
+      "after",
+      sessionCards(view("completed", items), cards),
+    );
+    expect(older.pages).toMatchObject([{ more: 10_000 - PAGE_CARDS_PER_RUN }]);
+    expect(older.pages[0]?.cards).toHaveLength(PAGE_CARDS_PER_RUN);
+    expect(JSON.stringify(older).length).toBeLessThan(READING_MAX_FRAME_BYTES);
+    // A change to one of the shown cards is one event, not a gap.
+    emit.cards?.(
+      cards.map((each, n) =>
+        n === 5 ? at(2, { ...each.card, outcome: { state: "failed", detail: "EACCES" } }) : each,
+      ),
+    );
+    const update = await read();
+    expect(update.frame).toMatchObject({
+      kind: "event",
+      value: { kind: "pages", revision: 10_001 },
+    });
+    expect(update.bytes).toBeLessThan(READING_MAX_FRAME_BYTES);
   } finally {
     await stream.cancel();
   }
@@ -369,7 +437,7 @@ async function journalOf(rows: object[]) {
   return { journal, close: () => settle(Scope.close(scope, Exit.void)) };
 }
 const cardsOnce = (journal: Parameters<typeof observePageCards>[0], count: number) =>
-  new Promise<readonly PageCard[]>((resolve) => {
+  new Promise<readonly JournalCard[]>((resolve) => {
     const release = observePageCards(journal)((next) => {
       if (next.length === count) {
         release();
@@ -391,7 +459,7 @@ test("after a restart the journal on disk gives each open publish its true readi
     },
   ]);
   const cards = await cardsOnce(journal, 2);
-  expect(cards.map(({ id, outcome }) => [id, outcome.state])).toEqual([
+  expect(cards.map(({ card }) => [card.id, card.outcome.state])).toEqual([
     ["capturing", "refused"],
     ["saving", "uncertain"],
   ]);
@@ -419,7 +487,7 @@ test("cards keep journal order, not clock order, and read past capture bytes", a
   const cards = await cardsOnce(journal, 32);
   const took = performance.now() - started;
   process.stderr.write(`32 publications with 24 MiB of captures: cards in ${took.toFixed(1)} ms\n`);
-  expect(cards.map(({ id }) => id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
+  expect(cards.map(({ card }) => card.id)).toEqual(Array.from({ length: 32 }, (_, n) => `p-${n}`));
   expect(JSON.stringify(cards)).not.toContain(data.slice(0, 64));
   await close();
 });

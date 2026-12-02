@@ -8,11 +8,12 @@ import {
   SessionRef,
   type Item,
   type PageCard,
+  type PageRun,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages } from "./transcript";
-import { mergePageRuns, withRunCards } from "./page-cards";
-import { PageLine, visibleText } from "./record-lines";
+import { applyPageRun, mergePageRuns } from "./page-cards";
+import { PageLine, PageMoreLine, visibleText } from "./record-lines";
 
 afterEach(cleanup);
 
@@ -34,12 +35,10 @@ const reply = (ref: string, turn: string): Item => ({
   text: "Done.",
   streaming: false,
 });
-const published = (latest: boolean) =>
-  ({
-    state: "published",
-    capture: { sha256: "a".repeat(64), width: 1, height: 1 },
-    latest,
-  }) as const;
+const published = {
+  state: "published",
+  capture: { sha256: "a".repeat(64), width: 1, height: 1 },
+} as const;
 const card = (id: string, turn: string, outcome: PageCard["outcome"]): PageCard => ({
   id,
   run: run(turn),
@@ -47,7 +46,13 @@ const card = (id: string, turn: string, outcome: PageCard["outcome"]): PageCard 
   title: "Field card",
   outcome,
 });
-const view = (items: Item[], pages: PageCard[]): SessionView => ({
+const group = (turn: string, cards: PageCard[], revision = 1, more = 0): PageRun => ({
+  run: run(turn),
+  revision,
+  cards,
+  more,
+});
+const view = (items: Item[], pages: PageRun[]): SessionView => ({
   ref: session,
   title: "Pages",
   lineage: { root: session },
@@ -59,18 +64,18 @@ const view = (items: Item[], pages: PageCard[]): SessionView => ({
   background: [],
   pages,
 });
-const pageParts = (messages: ReturnType<typeof sessionMessages>) =>
-  messages.flatMap(({ parts }) => parts.flatMap((part) => (part.type === "page" ? [part] : [])));
 
-test("cards sit after their turn's last tool row in journal order, and an earlier one points on", () => {
+test("cards sit after their turn's last tool row in journal order, then a count of the rest", () => {
   const messages = sessionMessages(
     view(
       [tool("a", "r1"), tool("b", "r1"), reply("c", "r1"), tool("d", "r2")],
       [
-        card("first", "r1", published(false)),
-        card("refused", "r1", { state: "refused", phase: "check", detail: "bad" }),
-        card("again", "r2", published(true)),
-        card("nowhere", "r9", published(false)),
+        group("r1", [
+          card("first", "r1", published),
+          card("refused", "r1", { state: "refused", phase: "check", detail: "bad" }),
+        ]),
+        group("r2", [card("again", "r2", published)], 1, 9_980),
+        group("r9", [card("nowhere", "r9", published)]),
       ],
     ),
   );
@@ -82,63 +87,50 @@ test("cards sit after their turn's last tool row in journal order, and an earlie
     "c",
     "d",
     "page:again",
+    `page-more:${JSON.stringify(["t", "r2"])}`,
   ]);
-  expect(messages[2]?.parts).toMatchObject([{ type: "page", laterId: "page:again" }]);
-  expect(messages[3]?.parts[0]).not.toHaveProperty("laterId");
-  expect(messages[6]?.parts[0]).not.toHaveProperty("laterId");
+  expect(messages.at(-1)?.parts).toEqual([{ type: "page-more", count: 9_980 }]);
+  const { container } = render(<PageMoreLine count={9_980} />);
+  expect(container.textContent).toBe("and 9,980 more Page publications in this reply");
 });
 
-test("after older messages load, every earlier publication points at the chat's latest", () => {
-  // The live reading holds the latest publication; two earlier ones arrive with older messages.
-  const live = view([tool("e", "r3")], [card("third", "r3", published(true))]);
-  const olderPages = [
-    card("first", "r1", published(false)),
-    card("second", "r2", published(false)),
-  ];
-  const parts = pageParts(
-    sessionMessages({
-      ...live,
-      items: [tool("a", "r1"), tool("b", "r2")],
-      pages: mergePageRuns(olderPages, live.pages),
-    }),
-  );
-  expect(parts.map(({ card, laterId }) => [card.id, laterId])).toEqual([
-    ["first", "page:third"],
-    ["second", "page:third"],
-  ]);
-});
-
-test("an earlier publication whose latest is not loaded says so without a jump", () => {
-  const parts = pageParts(
-    sessionMessages(view([tool("a", "r1")], [card("first", "r1", published(false))])),
-  );
-  expect(parts[0]).not.toHaveProperty("laterId");
-  const { container } = render(<PageLine card={parts[0]!.card} />);
+test("an earlier publication of a republished Page still reads as its own publication", () => {
+  const { container } = render(<PageLine card={card("first", "r1", published)} />);
   expect(container.querySelector("[data-page-state]")?.getAttribute("data-page-state")).toBe(
-    "superseded",
+    "published",
   );
-  expect(container.querySelector("button")).toBeNull();
+  expect(container.textContent).toContain("Pea published Page Field card");
+  expect(container.textContent).not.toContain("again");
 });
 
-test("a run's change replaces that run's cards and no other's", () => {
-  const pages = [card("first", "r1", published(false)), card("again", "r2", published(true))];
-  const updated = withRunCards(pages, run("r1"), [card("first", "r1", { state: "stopped" })]);
-  expect(updated.map(({ id, outcome }) => [id, outcome.state])).toEqual([
-    ["again", "published"],
-    ["first", "stopped"],
-  ]);
-  expect(withRunCards(pages, run("r2"), []).map(({ id }) => id)).toEqual(["first"]);
+test("an update older than the run's held copy is ignored, in whatever order they arrive", () => {
+  const older = group("r1", [card("first", "r1", { state: "publishing" })], 1);
+  const newer = group("r1", [card("first", "r1", published)], 2);
+  for (const pages of [
+    applyPageRun(applyPageRun(undefined, older), newer),
+    applyPageRun(applyPageRun(undefined, newer), older),
+    mergePageRuns([newer], [older]),
+  ])
+    expect(pages).toEqual([newer]);
+  // Another run's update leaves this run alone.
+  expect(applyPageRun([newer], group("r2", [])).map(({ run }) => run.turn)).toEqual(["r1", "r2"]);
 });
 
-test("a conflict says only what the journal proves", () => {
-  const { container } = render(
-    <PageLine
-      card={card("c", "r1", { state: "conflict", detail: "Page changed after submission" })}
-    />,
-  );
-  expect(container.textContent).toContain(
+test.each([
+  [
+    "changed",
     "Page Field card was not published: the Page changed before it saved. Nothing was overwritten.",
+  ],
+  [
+    "claimed",
+    "Page Field card was not published: more than one place claims this Page's name. Nothing was overwritten.",
+  ],
+  ["other", "Page Field card was not published: the save was refused; the details say why."],
+] as const)("a %s conflict says only what the journal recorded", (reason, sentence) => {
+  const { container } = render(
+    <PageLine card={card("c", "r1", { state: "conflict", reason, detail: "409" })} />,
   );
+  expect(container.textContent).toContain(sentence);
   expect(container.textContent).not.toContain("another publish");
 });
 

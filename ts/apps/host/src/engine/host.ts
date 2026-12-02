@@ -24,17 +24,16 @@ import {
   isActiveRun,
   SessionItemUpdate,
   SessionPagesUpdate,
-  SessionRef,
   SessionRow,
   SessionView,
-  PageCard,
+  PageRun,
   type RunRef,
   SetModelInput,
   SetModelOutcome,
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEnginePort } from "./background.ts";
-import { chatCards, runKey, type PageCardSource } from "../page-cards.ts";
+import { chatCards, runKey, type JournalCard, type PageCardSource } from "../page-cards.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
@@ -42,15 +41,16 @@ const encodeItem = Schema.encodeSync(SessionItemUpdate);
 const encodePages = Schema.encodeSync(SessionPagesUpdate);
 const encodeTranscriptItem = Schema.encodeSync(Item);
 const encodeItemsPage = Schema.encodeSync(SessionItemsPage);
-const encodeCards = Schema.encodeSync(Schema.Array(PageCard));
+const encodeRun = Schema.encodeSync(PageRun);
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
-type CardsOf = (run: RunRef) => readonly PageCard[];
-const noCards: CardsOf = () => [];
+type CardsOf = (run: RunRef) => PageRun | undefined;
+const noCards: CardsOf = () => undefined;
 
 /**
  * The newest items that fit the budget, with the Page cards of the runs they belong to. A run's
- * cards count against the budget where its newest item does, so a page never outgrows its frame.
+ * cards count against the budget where its newest item does, and a run carries at most
+ * `PAGE_CARDS_PER_RUN` of them, so even the one item a page always admits stays bounded.
  */
 function recentItems(
   items: SessionView["items"],
@@ -60,21 +60,19 @@ function recentItems(
   cardsOf = noCards,
 ) {
   let start = end;
-  const runs: PageCard[][] = [];
+  const pages: PageRun[] = [];
   const seen = new Set<string>();
   while (start > 0) {
     const item = items[start - 1]!;
-    const fresh = item.run && !seen.has(runKey(item.run)) ? cardsOf(item.run) : [];
+    const fresh = item.run && !seen.has(runKey(item.run)) ? cardsOf(item.run) : undefined;
     budget -=
-      jsonBytes(encodeTranscriptItem(item)) +
-      1 +
-      (fresh.length ? jsonBytes(encodeCards(fresh)) : 0);
+      jsonBytes(encodeTranscriptItem(item)) + 1 + (fresh ? jsonBytes(encodeRun(fresh)) + 1 : 0);
     if (budget < 0 && (start !== end || !allowLarge)) break;
     if (item.run) seen.add(runKey(item.run));
-    if (fresh.length) runs.unshift([...fresh]);
+    if (fresh) pages.unshift(fresh);
     start--;
   }
-  return { items: items.slice(start, end), olderItems: start, pages: runs.flat() };
+  return { items: items.slice(start, end), olderItems: start, pages };
 }
 
 /** Which runs a view shows, and which of them still run. */
@@ -92,11 +90,11 @@ function viewRuns(view: SessionView) {
   };
 }
 
-/** A view's cards by run, counted over the whole chat. */
-export function sessionCards(view: SessionView, cards: readonly PageCard[]): CardsOf {
+/** A view's cards by run. */
+export function sessionCards(view: SessionView, cards: readonly JournalCard[]): CardsOf {
   const { runs, active } = viewRuns(view);
   const byRun = chatCards(cards, runs, active);
-  return (run) => byRun.get(runKey(run))?.cards ?? [];
+  return (run) => byRun.get(runKey(run));
 }
 
 export function readSessionItems(view: SessionView, before: string | null, cardsOf = noCards) {
@@ -117,7 +115,7 @@ function sessionSnapshot(key: string, snapshot: SessionView, cardsOf = noCards) 
   const value = encodeView({ ...snapshot, items: [], pages: [] });
   const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
   const recent = recentItems(snapshot.items, snapshot.items.length, budget, false, cardsOf);
-  return { ...value, ...recent, pages: encodeCards(recent.pages) };
+  return { ...value, ...recent, pages: recent.pages.map((run) => encodeRun(run)) };
 }
 const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
@@ -173,26 +171,23 @@ export function observeEngine(
   // A run's cards join the transcript once the transcript shows that run (an inherited fork row
   // keeps its source run, so a fork shows the source's cards). The snapshot carries the cards of
   // the runs it sends; after it, a change goes out as that one run's cards, never the whole set.
-  let cards: readonly PageCard[] = [];
+  let cards: readonly JournalCard[] = [];
   let runs = new Set<string>();
   let active = new Set<string>();
-  /** Each run's cards as this reader last computed them, sent or not. */
+  /** What each run shows as this reader last computed it, sent or not. */
   let known: Map<string, string> | undefined;
+  const shown = (group: PageRun) => JSON.stringify(encodeRun({ ...group, revision: 0 }));
   const sendChanges = () => {
     if (!known) return;
-    const now = chatCards(cards, runs, active);
-    for (const run of new Set([...known.keys(), ...now.keys()])) {
-      const group = now.get(run);
-      const text = JSON.stringify(group ? encodeCards(group.cards) : []);
-      if ((known.get(run) ?? "[]") === text) continue;
+    for (const [run, group] of chatCards(cards, runs, active)) {
+      const text = shown(group);
+      if (known.get(run) === text) continue;
       known.set(run, text);
-      const [thread, turn] = JSON.parse(run) as [string, string];
-      const value = encodePages({
-        kind: "pages",
-        run: group?.run ?? { thread: SessionRef.make(thread), turn },
-        pages: group?.cards ?? [],
-      });
-      const frame = { key, kind: "event", value } as const;
+      const frame = {
+        key,
+        kind: "event",
+        value: encodePages({ kind: "pages", ...group }),
+      } as const;
       publish(
         jsonBytes(frame) + 16 <= READING_MAX_FRAME_BYTES ? frame : { key, kind: "gap", dropped: 1 },
       );
@@ -208,13 +203,11 @@ export function observeEngine(
     if ("snapshot" in result) {
       ({ runs, active } = viewRuns(result.snapshot));
       const byRun = chatCards(cards, runs, active);
-      known = new Map(
-        [...byRun].map(([run, group]) => [run, JSON.stringify(encodeCards(group.cards))]),
-      );
+      known = new Map([...byRun].map(([run, group]) => [run, shown(group)]));
       return publish({
         key,
         kind: "snapshot",
-        value: sessionSnapshot(key, result.snapshot, (run) => byRun.get(runKey(run))?.cards ?? []),
+        value: sessionSnapshot(key, result.snapshot, (run) => byRun.get(runKey(run))),
       });
     }
     const frame = { key, kind: "event", value: encodeItem(result) } as const;
