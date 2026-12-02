@@ -75,6 +75,8 @@ export async function openBrowserProxy(
   const password = randomBytes(32).toString("base64url");
   const credential = Buffer.from("Basic " + Buffer.from("pea:" + password).toString("base64"));
   const sockets = new Set<Socket>();
+  const outbound = new Map<Socket, Address>();
+  let unwatch: (() => void) | undefined;
   let lastRefusal: string | undefined;
   let authenticated = false;
   let closing = false;
@@ -130,6 +132,20 @@ export async function openBrowserProxy(
         };
         const socket = dial(address);
         capture(socket);
+        outbound.set(socket, address);
+        unwatch ??= decideRoute.subscribe(({ routes }) => {
+          for (const [open, target] of outbound) {
+            if (!routes || routes.check(target.host, target.family === 6 ? "ipv6" : "ipv4"))
+              open.destroy();
+          }
+        });
+        socket.once("close", () => {
+          outbound.delete(socket);
+          if (!outbound.size) {
+            unwatch?.();
+            unwatch = undefined;
+          }
+        });
         return { address, socket };
       });
     } catch (cause) {
@@ -182,6 +198,7 @@ export async function openBrowserProxy(
         },
         (response) => {
           reply.writeHead(response.statusCode ?? 502, forwarded(response.headers));
+          response.on("error", () => reply.destroy());
           response.pipe(reply);
         },
       );
@@ -254,6 +271,8 @@ export async function openBrowserProxy(
     },
     close: () => {
       closing = true;
+      unwatch?.();
+      unwatch = undefined;
       server.close();
       for (const socket of sockets) socket.destroy();
     },

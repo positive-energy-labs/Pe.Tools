@@ -49,8 +49,23 @@ export const chatBrowserRoutes = HttpRouter.use((router) =>
       }),
     );
     const handoff = HttpEffect.fromWebHandler(async (request) => {
-      if (!localPerson())
+      if (!localPerson()) {
+        const context = invocationContext();
+        if (
+          request.method === "GET" &&
+          context?.principal?.kind === "local" &&
+          !context.device &&
+          context.caller?.kind === "anonymous"
+        )
+          return Response.json(
+            { error: { code: "context.missing" } },
+            {
+              status: 403,
+              headers: { "cache-control": "no-store" },
+            },
+          );
         return failed(403, "Use this control from chat on the computer with the browser window.");
+      }
       try {
         if (request.method === "GET") {
           const parsed = browserHandoffLookup.safeParse(

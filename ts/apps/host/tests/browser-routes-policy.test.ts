@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import { createServer, request } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createTcpServer, type AddressInfo } from "node:net";
 import { once } from "node:events";
 import { parseWindowsRoutes, specificBrowserRoutes } from "../src/browser-routes-policy.ts";
 import { openBrowserProxy } from "../src/chat-browser-proxy.ts";
@@ -99,8 +99,8 @@ test("a new interface generation blocks and supersedes an older pending decision
   expect(dial).not.toHaveBeenCalled();
   newer.resolve(["0.0.0.0/0", "8.8.8.8/32"]);
   expect(await second).toBe(2);
-  old.resolve(["0.0.0.0/0"]);
   expect(await first).toBe(2);
+  old.resolve(["0.0.0.0/0"]);
   expect(dial).not.toHaveBeenCalled();
   time = 10;
   expect(await routes(decide)).toBe(2);
@@ -131,13 +131,90 @@ test("a timed refresh keeps using the last completed generation until the new on
 test("parses both families without relying on localized headings or labels", () => {
   const header =
     "Publicar Tipo Métrica Prefijo Índice Puerta\n------- -------- --- ------------------------ --- ------------------------\n";
-  expect(parseWindowsRoutes(header + "No Manual 0 8.8.8.0/24 14 En vínculo", 4)).toEqual([
+  expect(parseWindowsRoutes(header + "No  Manual  0  8.8.8.0/24  14  En vínculo", 4)).toEqual([
     "8.8.8.0/24",
   ]);
   expect(
-    parseWindowsRoutes(header + "No Manual 10 2606:4700:1234:1:2:3:abcd:1/128 42 En vínculo", 6),
+    parseWindowsRoutes(
+      header + "No  Manual  10  2606:4700:1234:1:2:3:abcd:1/128  42  En vínculo",
+      6,
+    ),
   ).toEqual(["2606:4700:1234:1:2:3:abcd:1/128"]);
-  expect(() => parseWindowsRoutes(header + "No Manual 0 invalid 14 En vínculo", 4)).toThrow();
+  expect(() => parseWindowsRoutes(header + "No  Manual  0  invalid  14  En vínculo", 4)).toThrow();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(() =>
+      parseWindowsRoutes(header + "No  Manual  0  8.8.8.0/24  14  On-link  extra", 4),
+    ).toThrow("Invalid Windows route column count");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("7 columns"));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a changed snapshot cuts an established CONNECT tunnel and HTTP response without another request", async () => {
+  let interfaceKey = "office";
+  const echoFixture = createTcpServer((socket) => socket.pipe(socket));
+  const httpFixture = createServer((_req, response) => response.write("response started"));
+  echoFixture.listen(0, "127.0.0.1");
+  httpFixture.listen(0, "127.0.0.1");
+  await Promise.all([once(echoFixture, "listening"), once(httpFixture, "listening")]);
+  const routes = specificBrowserRoutes(
+    async () => (interfaceKey === "office" ? ["0.0.0.0/0"] : ["0.0.0.0/0", "8.8.8.8/32"]),
+    () => interfaceKey,
+  );
+  const proxy = await openBrowserProxy(
+    () => [],
+    async () => [{ address: "8.8.8.8", family: 4 }],
+    ({ port }) =>
+      connect(
+        ((port === 443 ? echoFixture : httpFixture).address() as AddressInfo).port,
+        "127.0.0.1",
+      ),
+    routes,
+  );
+  const tunnel = connect(Number(new URL(proxy.origin).port), "127.0.0.1");
+  const credential = "Basic " + Buffer.from("pea:" + proxy.password).toString("base64");
+  try {
+    const tunnelClosed = once(tunnel, "close");
+    tunnel.write(
+      "CONNECT allowed.fixture:443 HTTP/1.1\r\nHost: allowed.fixture:443\r\n" +
+        "Proxy-Authorization: " +
+        credential +
+        "\r\n\r\n",
+    );
+    const [response] = await once(tunnel, "data");
+    expect(String(response)).toContain("200 Connection Established");
+    tunnel.write("still connected");
+    const [echo] = await once(tunnel, "data");
+    expect(String(echo)).toBe("still connected");
+    const responseStream = await new Promise<import("node:http").IncomingMessage>(
+      (resolve, reject) => {
+        request(
+          proxy.origin,
+          {
+            path: "http://allowed.fixture/",
+            headers: { "proxy-authorization": credential },
+          },
+          resolve,
+        )
+          .on("error", reject)
+          .end();
+      },
+    );
+    const responseClosed = new Promise<void>((resolve) => responseStream.once("close", resolve));
+    responseStream.on("error", () => {});
+    const [firstChunk] = await once(responseStream, "data");
+    expect(String(firstChunk)).toBe("response started");
+    interfaceKey = "vpn";
+    await Promise.all([tunnelClosed, responseClosed]);
+    expect(responseStream.complete).toBe(false);
+  } finally {
+    tunnel.destroy();
+    proxy.close();
+    echoFixture.close();
+    httpFixture.close();
+  }
 });
 
 test("forwarding uses the socket opened by the generation-tagged final route decision", async () => {
