@@ -13,8 +13,8 @@ export async function get(ref: BlobRef): Promise<Buffer> {
   const found = rested(hostState(), ref.digest);
   if (found.kind !== "ok")
     throw refused(
-      `Stored bytes are ${found.kind === "kept" ? `unreadable: ${found.reason}` : found.kind} for ${ref.fileName} (${ref.digest})`,
-      `blob.${found.kind === "kept" ? "unreadable" : found.kind}`,
+      `Stored bytes are ${found.kind} for ${ref.fileName} (${ref.digest})`,
+      `blob.${found.kind}`,
     );
   const bytes = found.bytes;
   if (bytes.length !== ref.size)

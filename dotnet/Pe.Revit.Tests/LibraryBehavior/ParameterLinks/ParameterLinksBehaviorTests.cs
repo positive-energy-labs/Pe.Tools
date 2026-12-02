@@ -394,7 +394,6 @@ public sealed class ParameterLinksBehaviorTests {
 
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-parameter-links",
                 plan.Replacement!.RawUtf8Sha256 + ".txt");
-            var notices = Path.Combine(isolated.Root, ProductPathNames.StoredNoticesFileName);
             Assert.That(File.Exists(backup), Is.False);
 
             var sealedRequest = request with { Replacement = plan.Replacement };
@@ -405,11 +404,9 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).AsDouble(), Is.Zero);
                 Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).AsString(), Is.EqualTo(raw));
                 Assert.That(File.ReadAllText(backup), Is.EqualTo(raw));
-                // ADR 0057 rule 3: the notice is durable before the replacement can commit, so this rollback leaves it.
-                Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
+                // ADR 0057 rule 3: the backup is durable before the replacement can commit.
             });
             Assert.That(service.Apply(document, sealedRequest with { Reconcile = false }, preview: false).ProfileChanged, Is.True);
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
         } finally {
             if (updater != null && UpdaterRegistry.IsUpdaterRegistered(updater.GetUpdaterId()))
                 UpdaterRegistry.UnregisterUpdater(updater.GetUpdaterId());
@@ -565,11 +562,8 @@ public sealed class ParameterLinksBehaviorTests {
             var state = isolated.Root;
             var fingerprint = plan.Replacement!.RawUtf8Sha256;
             var backup = Path.Combine(state, "model-recovery", "owner-parameter-links", fingerprint + ".txt");
-            var notices = Path.Combine(state, ProductPathNames.StoredNoticesFileName);
-            int NoticeCount() => File.Exists(notices) ? File.ReadLines(notices).Count(line =>
-                line.Contains(fingerprint, StringComparison.Ordinal)) : 0;
+
             Assert.That(File.Exists(backup), Is.False);
-            Assert.That(NoticeCount(), Is.Zero);
             Assert.That(() => service.Apply(document, request, preview: false),
                 Throws.InvalidOperationException.With.Message.Contains("Preview before"));
             var sealedRequest = request with { Replacement = plan.Replacement };
@@ -582,7 +576,6 @@ public sealed class ParameterLinksBehaviorTests {
             Plant(raw);
             Assert.That(service.Apply(document, sealedRequest, preview: false).ProfileChanged, Is.True);
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(System.Text.Encoding.UTF8.GetBytes(raw)));
-            Assert.That(NoticeCount(), Is.EqualTo(1));
             Assert.That(storage.Read(document).Profile?.Definitions.Single().Id, Is.EqualTo("project-info-number"));
         } finally {
             if (updater != null && UpdaterRegistry.IsUpdaterRegistered(updater.GetUpdaterId()))

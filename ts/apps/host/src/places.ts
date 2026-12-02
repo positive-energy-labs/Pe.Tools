@@ -4,14 +4,22 @@ import {
   placesFileSchema,
   placePolicy,
   routeOf,
+  type AdmittedRoutes,
+  type Place,
 } from "@pe/agent-contracts";
-import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
+import { isDeepStrictEqual } from "node:util";
+import {
+  read,
+  stateValue,
+  StateUnavailable,
+  stateKind,
+  updateState,
+  type StateRoot,
+} from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import type { AdmittedRoutes } from "@pe/agent-contracts";
 
-/** The stored shape. `format` 2 holds field values (ADR 0063 rule 1); a file of any other format
- *  is set aside whole and Places start empty: no migration. */
+/** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2;
 const storedSchema = placesFileSchema.extend({
   format: z.literal(PLACES_FORMAT),
@@ -22,10 +30,21 @@ const storedSchema = placesFileSchema.extend({
   lineageThrough: z.record(z.string(), z.int().nonnegative()),
   saveAs: z.array(documentLineageEventSchema),
 });
+const emptyPlaces = (): z.infer<typeof storedSchema> => ({
+  format: PLACES_FORMAT,
+  places: [],
+  delivered: {},
+  seen: {},
+  selected: null,
+  lineage: {},
+  lineageThrough: {},
+  saveAs: [],
+});
 export const placesKind = stateKind({
   place: () => "Places",
   schema: storedSchema,
   segments: () => ["places.json"],
+  empty: emptyPlaces,
 });
 const incarnationKind = stateKind({
   place: () => "Shell reading order",
@@ -34,7 +53,7 @@ const incarnationKind = stateKind({
 });
 
 function prunePlaces(
-  places: readonly import("@pe/agent-contracts").Place[],
+  places: readonly Place[],
   admittedRoutes: AdmittedRoutes | undefined,
   complete: boolean,
 ) {
@@ -58,67 +77,52 @@ export function openShellState(
   complete = admittedRoutes === undefined,
 ) {
   const file = placesKind.in(root);
-  const saved = read(file);
   const stamp = incarnationKind.in(root);
-  const previous = read(stamp);
-  const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
-  // The ordered reading basis survives host starts. The open identity is a separate in-memory UUID.
-  if (previous.kind !== "kept") {
-    try {
-      writeState(stamp, JSON.stringify(incarnation));
-    } catch {
-      console.warn("Could not save the shell reading order.");
-    }
+  let incarnation = Date.now();
+  try {
+    updateState(stamp, (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)));
+  } catch {
+    // The reading order is separate from the random in-memory open identity.
   }
-  // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
-  const {
-    places,
-    format: _format,
-    ...state
-  } = saved.kind === "ok"
-    ? saved.value
-    : {
-        format: PLACES_FORMAT,
-        places: [],
-        delivered: {},
-        seen: {},
-        selected: null,
-        lineage: {},
-        lineageThrough: {},
-        saveAs: [],
-      };
-  const current = prunePlaces(places, admittedRoutes, complete);
-  const persist = (
-    state: Parameters<NonNullable<Parameters<typeof createShellState>[0]["persist"]>>[0],
-  ) =>
-    writeState(
-      file,
-      JSON.stringify({
-        format: PLACES_FORMAT,
-        ...state.places,
-        delivered: state.delivered,
-        seen: state.seen,
-        selected: state.selected,
-        lineage: state.lineage,
-        lineageThrough: state.lineageThrough,
-        saveAs: state.saveAs,
-      }),
-    );
-  if (current.length !== places.length) {
-    try {
-      persist({ ...state, places: { places: current } });
-    } catch (error) {
-      // Startup uses the filtered rows. Ordinary acts still need a successful, atomic save.
-      console.warn(
-        "Could not clean up saved Places",
-        error instanceof Error ? error.name : "write failed",
-      );
-    }
+
+  const normalized = (stored: z.infer<typeof storedSchema>) => {
+    const places = prunePlaces(stored.places, admittedRoutes, complete);
+    return places.length === stored.places.length ? stored : { ...stored, places };
+  };
+
+  try {
+    updateState(file, (stored) => {
+      if (!stored?.places.length) return undefined;
+      return normalized(stored);
+    });
+  } catch {
+    // Reads still project the valid rows when the file cannot be rewritten.
   }
+
+  const unpack = (stored = emptyPlaces()) => {
+    const { places, format: _format, ...state } = normalized(stored);
+    return { ...state, places: { places } };
+  };
   return createShellState({
     incarnation,
     admittedRoutes,
-    initial: { ...state, places: { places: current } },
-    persist,
+    initial: unpack(),
+    load: () => unpack(stateValue(read(file))),
+    persist: (state, previous) => {
+      updateState(file, (stored) => {
+        if (!isDeepStrictEqual(unpack(stored), previous))
+          throw new StateUnavailable(file.path, Error("Saved tabs changed since the last reading"));
+        return {
+          format: PLACES_FORMAT as typeof PLACES_FORMAT,
+          ...state.places,
+          delivered: state.delivered,
+          seen: state.seen,
+          selected: state.selected,
+          lineage: state.lineage,
+          lineageThrough: state.lineageThrough ?? {},
+          saveAs: [...(state.saveAs ?? [])],
+        };
+      });
+    },
   });
 }

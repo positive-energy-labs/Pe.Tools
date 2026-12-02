@@ -4,6 +4,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Decided
 
+- 2026-12-01, saved-state resets appear only in the host log. The Register draws live work, receipts and sent-file events.
 - 2026-11-21, kaitpw: the shell is rebuilt from scratch through protoui ("burn the app shell to the ground, it is atrocious is basically every way"). Each variant must be "at least vaguely mergable", so variants read real hooks on a live Chadds Revit 2025 lane and mock only what has no reader. "visual feedback is the most important piece of this."
 - 2026-11-21, kaitpw, round 1 scope: five variants ("I like 5 variants ... the more the merrier"); desktop first. The tray is not designed this round ("tray is not even close to settled yet ... i only have it there to save the idea").
 - 2026-11-21, kaitpw, direction: the shell becomes one deep module like the route kernel ("i forgot that wanted to centralize the shell too. deep modules!"). Scoping is open; see Open.
@@ -41,10 +42,6 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 - 2026-11-22, kaitpw, the lawful-loss boundary for the admission slice: a field that arrives with no document of its own (a deep link that names, for example, Level 9, opened against a model with no Level 9) and that the roster rejects is dropped. "i would say drop it, and honestly im not even sure we need a message saying so."
   - This is the only lawful loss. Every field that has a document is parked in the Place under that `DocumentKey`.
   - No notice is required: "pwa has no search and lay users cant/wont read urls for the most part. we need urls to be maximally portable but corruptions like this, or whatever u wanna call them, shouldn't block action or even become a user concern i think".
-- 2026-11-22, kaitpw, the general rule for set-aside state (dropped fields, invalid Work set aside): "everything should be built to make that possible. but often times these sorts of things are really just implementation details and should not be a part of core UX ... basically no user will be capable enough to understand what that means or how to recover the old bytes."
-  - Plainly: the kernel keeps the bytes and records the set-aside once, so recovery is possible in principle. Showing it to a person is a per-surface choice, and the default is to show nothing.
-  - Main agent's reading, which the owner can reopen: the realistic reader of that record is Pea (for "where did my edits go?") and diagnostics, not a person.
-  - The owner agreed: "lots of stuff like this is much better handled on a lower machine-ey level".
 - 2026-11-22, kaitpw accepted a state budget to go with Ruling 2 ("yes pls"). The context: the round-2 two-entry admission check passed 103M distinct states at about 40 minutes and was stopped unfinished.
   - Each slice model finishes its default scope in a few minutes.
   - Going over that budget is read as a design smell first: redundant stored state, or too many independent writers. Only after that is it a reason to tune the model.

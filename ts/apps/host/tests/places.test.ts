@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { notices, read, rested } from "@pe/host-contracts/kinds";
+import { read, StateUnavailable } from "@pe/host-contracts/kinds";
 import { openShellState, placesKind } from "../src/places.ts";
 
 const roots: string[] = [];
@@ -66,7 +66,7 @@ test.each([
   ["a Places file with extra keys", JSON.stringify({ ...current, disposition })],
   ["a Places file missing its journal", JSON.stringify(withoutSaveAs)],
   ["a Places file with links and parks", JSON.stringify(retired)],
-  // Fields as link text (`"\"pod\""`), before Places held values: set aside whole, never re-read.
+  // Fields as link text (`"\"pod\""`), before Places held values: reset the whole file.
   [
     "a Places file of field text",
     JSON.stringify({
@@ -87,8 +87,8 @@ test.each([
   });
   expect(shell.read().Runs.outcome).toMatchObject({ value: { delivered: {}, seen: {} } });
 
-  writeFileSync(file.path, bytes);
-  expect(read(file).kind).toBe("set-aside");
+  expect(read(file)).toMatchObject({ kind: "missing" });
+  expect(readFileSync(file.path, "utf8")).toBe(bytes);
   expect(shell.act({ ...open, ...shell.issuePlaceTicket() }).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
     ...current,
@@ -124,13 +124,20 @@ test("a current Places file round-trips unchanged", () => {
 test("startup prunes only the Places that no longer fit their declarations", () => {
   const root = machine();
   const file = placesKind.in(root);
+  const surviving = { ...places[0]!, fields: { contextRadiusFt: 15, stage: "calc" } };
+  const stored = {
+    ...current,
+    places: [surviving],
+    delivered: { existing: 1 },
+    seen: { existing: 1 },
+  };
   mkdirSync(root.state);
   writeFileSync(
     file.path,
     JSON.stringify({
-      ...current,
+      ...stored,
       places: [
-        ...places,
+        surviving,
         { ...places[0], id: "00000000-0000-4000-8000-000000000002", route: "withdrawn" },
         {
           ...places[0],
@@ -138,15 +145,43 @@ test("startup prunes only the Places that no longer fit their declarations", () 
           fields: { withdrawnField: true },
         },
       ],
-      delivered: { existing: 1 },
     }),
   );
   const shell = openShellState(root);
-  expect(shell.read().Places.outcome).toEqual({ kind: "success", value: { places } });
-  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
-    ...current,
-    delivered: { existing: 1 },
+  expect(shell.read().Places.outcome).toEqual({
+    kind: "success",
+    value: { places: [surviving] },
   });
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(stored);
+});
+
+test("ticket replay refreshes the saved Places before returning a cached open", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  const request = { ...open, ...shell.issuePlaceTicket() };
+  const receipt = shell.act(request);
+  expect(receipt).toMatchObject({ kind: "place-saved", place: { id: open.requestId } });
+  expect(shell.act(request)).toEqual(receipt);
+
+  const file = placesKind.in(root);
+  const external = { ...current, places: [], seen: { elsewhere: 1 } };
+  const bytes = JSON.stringify(external);
+  writeFileSync(file.path, bytes);
+  // The ticket replay itself must refresh. A preceding read would hide an ordering bug.
+  expect(shell.act(request)).toEqual({ kind: "refused", reason: "missing" });
+  expect(readFileSync(file.path, "utf8")).toBe(bytes);
+});
+
+test("ticket replay surfaces an unavailable Places read ahead of its cached open", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  const request = { ...open, ...shell.issuePlaceTicket() };
+  expect(shell.act(request)).toMatchObject({ kind: "place-saved" });
+  const { path } = placesKind.in(root);
+  rmSync(path);
+  mkdirSync(path);
+  expect(() => shell.act(request)).toThrow(StateUnavailable);
+  expect(shell.read().Places.outcome).toMatchObject({ kind: "failure" });
 });
 
 test("unreadable Places and incarnation files do not prevent startup", () => {
@@ -154,9 +189,12 @@ test("unreadable Places and incarnation files do not prevent startup", () => {
   const file = placesKind.in(root);
   mkdirSync(file.path, { recursive: true });
   mkdirSync(join(root.state, "shell-incarnation.json"));
-  expect(read(file).kind).toBe("kept");
+  expect(read(file)).toMatchObject({ kind: "unavailable" });
   const shell = openShellState(root);
-  expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
+  expect(shell.read().Places.outcome).toMatchObject({
+    kind: "failure",
+    error: expect.stringContaining("saved tabs"),
+  });
   expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
 });
 
@@ -282,7 +320,7 @@ test("the Register persists delivery and opening separately across host restarts
   });
 });
 
-test("undecodable Places bytes are kept once", () => {
+test("undecodable Places read as empty without changing the file", () => {
   const root = machine();
   const shell = openShellState(root);
   shell.act({ ...open, ...shell.issuePlaceTicket() });
@@ -293,7 +331,6 @@ test("undecodable Places bytes are kept once", () => {
     kind: "success",
     value: { places: [] },
   });
-  expect(existsSync(file)).toBe(false);
-  expect(notices(root)).toHaveLength(1);
-  expect(rested(root, notices(root)[0]!.sha256!)).toEqual({ kind: "ok", bytes });
+  expect(readFileSync(file)).toEqual(bytes);
+  expect(existsSync(root.blobs)).toBe(false);
 });

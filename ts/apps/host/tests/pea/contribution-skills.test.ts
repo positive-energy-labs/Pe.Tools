@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { stateDirectory, stateTree } from "@pe/host-contracts/service-identity";
 import path from "node:path";
 import { captureDirectory } from "../../src/packages.ts";
@@ -139,9 +138,6 @@ test("a corrupt projection receipt cannot turn skill retirement into a path esca
     await publishPeaSkills(options);
     const prior = JSON.stringify({ "../../outside": "a".repeat(64) });
     const sha = createHash("sha256").update(prior).digest("hex");
-    expect(storedNotices(options.agent.machine)).toMatchObject([
-      { class: "discard", path: join(root, ".pe-projection.json"), sha256: sha },
-    ]);
     expect(await readFile(join(options.agent.machine.blobs, "sha256", sha), "utf8")).toBe(prior);
     expect(await readFile(join(agent, "outside"), "utf8")).toBe("keep");
   } finally {

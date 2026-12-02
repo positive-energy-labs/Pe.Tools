@@ -162,14 +162,11 @@ public sealed class DuctLossStoreTests {
             var recovery = Path.Combine(root, "model-recovery", "owner-duct-losses");
             var backup = Path.Combine(recovery, sha + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(bytes));
-            var notices = Path.Combine(root, ProductPathNames.StoredNoticesFileName);
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
 
             modelText = raw; // Simulate retry after the model transaction rolled back.
             Apply();
             Assert.That(modelText, Is.EqualTo(next.ToJson()));
             Assert.That(Directory.GetFiles(recovery), Is.EqualTo(new[] { backup }));
-            Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
         } finally {
             Directory.Delete(root, recursive: true);
         }

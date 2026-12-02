@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createContext, useContext, type ReactNode } from "react";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -10,16 +11,24 @@ type Setter<A> = A | ((previous: A) => A);
 type StoredIntent = { intent: LensScrollIntent; fromUrl: number | null };
 const intentKey = (thread: string) => `pe.lens-intent.${thread}`;
 
+const storedIntentSchema = z.object({
+  fromUrl: z.int().nullable(),
+  intent: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("tail") }),
+    z.object({ kind: z.literal("turn"), turn: z.int().positive() }),
+  ]),
+});
+
 function storedIntent(thread: string, urlTurn: number | null): LensScrollIntent | undefined {
   try {
-    const stored = JSON.parse(
-      sessionStorage.getItem(intentKey(thread)) ?? "null",
-    ) as StoredIntent | null;
-    return stored?.fromUrl === urlTurn ? stored.intent : undefined;
-  } catch (error) {
-    console.warn("ts/apps/web/src/workbench/thread-view.tsx: fallback after failure", error);
-    return undefined;
+    const stored = storedIntentSchema.safeParse(
+      JSON.parse(sessionStorage.getItem(intentKey(thread)) ?? "null"),
+    );
+    if (stored.success && stored.data.fromUrl === urlTurn) return stored.data.intent;
+  } catch {
+    // Storage access can fail. Keep the URL or initial scroll position.
   }
+  return undefined;
 }
 
 function createCurrentThreadView(deps: {
@@ -59,7 +68,13 @@ function createCurrentThreadView(deps: {
     if (turnTimer) clearTimeout(turnTimer);
     turnTimer = setTimeout(() => {
       const stored: StoredIntent = { intent: next, fromUrl: urlTurn };
-      sessionStorage.setItem(intentKey(deps.thread), JSON.stringify(stored));
+      try {
+        const key = intentKey(deps.thread);
+        sessionStorage.getItem(key);
+        sessionStorage.setItem(key, JSON.stringify(stored));
+      } catch {
+        // The scroll remains local to this view while storage is unavailable.
+      }
     }, 250);
   };
   return {

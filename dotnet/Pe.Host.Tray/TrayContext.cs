@@ -743,7 +743,7 @@ internal static class TrayPin {
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }
     internal static void Save(string path, bool pinned) {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(pinned));
+        try { TrayState.Save(path, pinned); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

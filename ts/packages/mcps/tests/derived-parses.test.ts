@@ -21,8 +21,6 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateTree } from "@pe/host-contracts/service-identity";
 import { withInvocationContext } from "@pe/runtime/context";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { runReadDocument } from "../src/shared/read-document.ts";
@@ -176,10 +174,6 @@ test("a derived file whose name does not match its bytes is refused and skipped 
   expect(parses.count).toBe(2);
   await read({ path: file, pages: "1", documentKey });
   expect(parses.count).toBe(2);
-  const notices = storedNotices(stateTree(runtimeRoot()));
-  expect(notices.map((n) => [n.class, n.path, n.sha256])).toEqual([
-    ["keep", join(derived, name!), sha(Buffer.from(forged))],
-  ]);
   // The reader removed nothing (K-A1). B's own parse then wrote the true bytes under that name
   // through the write door, which rested the forged bytes in B's blob store first.
   expect(mismatched(derived)).toEqual([]);

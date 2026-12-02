@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // Linearity is counted in bytes the journal writes, not milliseconds: wall time here swung 10x with
 // whatever else the machine was running, bytes do not.
+// The 10,000 sequential Windows appends verify their handles in full. The contended batch
+// exceeded two minutes even though this fixture passed in 28.8 seconds on its own.
 const io = vi.hoisted(() => ({ bytes: 0 }));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
@@ -16,7 +18,27 @@ vi.mock("node:fs/promises", async (original) => {
       io.bytes += Buffer.byteLength(String(data));
       return write(path, data, ...rest);
     };
-  return { ...fs, appendFile: counted(fs.appendFile), writeFile: counted(fs.writeFile) };
+  return {
+    ...fs,
+    writeFile: counted(fs.writeFile),
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      const write = handle.write.bind(handle);
+      if (args[1] === "r+") {
+        handle.write = (async (
+          buffer: Buffer,
+          offset: number,
+          length: number,
+          position: number,
+        ) => {
+          const result = await write(buffer, offset, length, position);
+          io.bytes += result.bytesWritten;
+          return result;
+        }) as typeof handle.write;
+      }
+      return handle;
+    },
+  };
 });
 
 const dirs: string[] = [];
@@ -44,4 +66,4 @@ test("the journal stays linear at 10k receipts: the last thousand write what the
   // One line per revision: the file grows with what was written, never with its square.
   expect((await stat(path)).size).toBeLessThan(10_000 * 1024);
   expect((await journalAt(path, Date.now).read({})).length).toBe(10_000);
-}, 120_000);
+}, 240_000);

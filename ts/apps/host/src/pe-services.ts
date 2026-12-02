@@ -4,7 +4,6 @@ import {
   acquireContentRoots,
   contentHomes,
   contentHomesFound,
-  contentRootsUnavailable,
   observeContentRoots,
 } from "./content-roots.ts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
@@ -31,8 +30,8 @@ import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcp
 import { Effect, FiberSet } from "effect";
 import { readBridge } from "./bridge.ts";
 import { projectRevitCommandRows } from "./revit-command-rows.ts";
-import { existsSync, unwatchFile, watchFile } from "node:fs";
-import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
+import { unwatchFile, watchFile } from "node:fs";
+import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
@@ -140,19 +139,6 @@ function* hostPeRoutes(
   let rows: readonly SessionRow[] = [];
   const pointers = openThreadPointers(hostState(), (id) => rows.some(({ ref }) => ref === id));
   const threadWork = openThreadWork(hostState(), admittedRoutes);
-  if (engine) {
-    const previousArchive = hostState().retiredConversations;
-    if (existsSync(previousArchive)) {
-      const reason = "Earlier Pea conversations are unavailable in T3. Start a new session in Pea.";
-      note(hostState(), {
-        class: "keep",
-        place: "Earlier Pea conversations",
-        path: previousArchive,
-        sha256: sha256Hex(reason),
-        reason,
-      });
-    }
-  }
   hostWork?.pointers?.bind(pointers);
   let rosterReady = false;
   const roster = () => rows;
@@ -280,8 +266,7 @@ function* hostPeRoutes(
           shell.read().Machine.outcome.kind === "success"
             ? committedMachine.value
             : null),
-        stored: storedNotices(hostState()),
-        firmHomeUnavailable: contentRootsUnavailable(),
+        outwardSends: readOutwardSends(hostState()),
       },
       now,
     );
@@ -424,10 +409,9 @@ function* hostPeRoutes(
         shell.subscribe(({ frames }) => {
           if (frames.some(({ domain }) => domain === "Inventory")) readWorks();
         }),
-        // A refusal is posted by whichever store met the bad file, so the file is the event.
-        () => unwatchFile(hostState().notices, changed),
+        () => unwatchFile(outwardSendsKind.in(hostState()).path, changed),
       ];
-      watchFile(hostState().notices, { interval: 2_000 }, changed);
+      watchFile(outwardSendsKind.in(hostState()).path, { interval: 2_000 }, changed);
       void journal
         .read({ kinds: ["action"] })
         .then((rows) => rows.forEach(receipt))

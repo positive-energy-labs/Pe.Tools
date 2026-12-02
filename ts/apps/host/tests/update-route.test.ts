@@ -1,9 +1,6 @@
 import { updateFixture } from "./storage.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Layer } from "effect";
@@ -1120,7 +1117,7 @@ test("a disconnected admission stays pending across restart and blocks a second 
   }
 });
 
-test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admission is discarded, and a re-sent apply of its plan is refused", async () => {
+test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admission is closed to replay, and a re-sent apply of its plan is refused", async () => {
   const f = await fixture();
   try {
     const admitted = await f.reader.apply(plan.planId);
@@ -1136,22 +1133,16 @@ test("wrong request or plan cannot overwrite a confirmed receipt; a corrupt admi
       args[0] === "op" ? recovered(receipt("different-request")) : envelope(plan),
     );
     expect((await wrongRequest.refresh()).receiptLeg.error).toContain("different update request");
-    // The replay guard: rejected bytes cannot establish whether the plan was applied, so a
-    // re-sent apply of it is refused with the reason and never reaches the installer. The record
-    // of the discard rides the file itself, so the next start refuses too.
+    // Rejected bytes establish the replay cutoff until a real save. A re-sent apply never reaches the installer.
     const oldSchema = JSON.parse(await readFile(f.path, "utf8"));
     delete oldSchema.bannerShownAtUtc;
-    await writeFile(f.path, JSON.stringify(oldSchema));
-    for (const start of ["the start that discards", "the next start"])
+    const bytes = JSON.stringify(oldSchema);
+    await writeFile(f.path, bytes);
+    for (const start of ["first reader", "next reader"])
       await expect(f.make().apply(plan.planId), start).rejects.toThrow(
-        /was discarded, so whether this plan was already applied is unknown\. It is not applied again/,
+        "Check for updates again before applying this plan.",
       );
-    expect(JSON.parse(await readFile(f.path, "utf8"))).toMatchObject({
-      discardedAtUtc: expect.any(String),
-    });
-    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
-      [],
-    );
+    expect(await readFile(f.path, "utf8")).toBe(bytes);
     expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(1);
     // A plan this host checks after the discard is a new decision: it is admitted, and its record
     // carries the discard forward.
@@ -1297,46 +1288,108 @@ test("U-02/U-04: a lost acknowledgement is unknown, and late recovery of a runni
 
 // ADR 0039 per-request witness: a corrupt admission used to reject every apply and mark every
 // read with an error, for as long as the file stayed.
-test("an admission that does not decode is discarded on the request that meets it: the read answers and a re-sent apply is a 409, not a 500", async () => {
+test.each(["{}", "{ this is not JSON"])(
+  "a rejected admission %s stays on disk and re-sent apply returns 409",
+  async (corrupt) => {
+    const f = await fixture();
+    await writeFile(f.path, corrupt);
+    const lifecycle = await hostLifecycle();
+    const web = HttpRouter.toWebHandler(
+      updateRoutes.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(UpdateReader, f.make()),
+            Layer.succeed(HostLifecycle, lifecycle),
+          ),
+        ),
+      ),
+      { disableLogger: true },
+    );
+    try {
+      const read = await web.handler(
+        new Request("http://host/host/update"),
+        Context.empty() as never,
+      );
+      expect(read.status, await read.clone().text()).toBe(200);
+      expect(await read.json()).toMatchObject({ receipt: null, receiptLeg: { error: null } });
+      const admitted = await web.handler(
+        new Request("http://host/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: plan.planId }),
+        }),
+        Context.empty() as never,
+      );
+      // The replay guard at the door: a plan checked before the discard is a typed 409 with the
+      // reason, and no apply is dispatched.
+      const said = await admitted.text();
+      expect(admitted.status, said).toBe(409);
+      expect(said).toContain("Check for updates again before applying this plan.");
+      expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
+      expect(await readFile(f.path, "utf8")).toBe(corrupt);
+    } finally {
+      await web.dispose();
+      await f.close();
+    }
+  },
+);
+
+test("the same update handler refuses a same-size rewrite and accepts a newly checked plan", async () => {
   const f = await fixture();
-  const corrupt = "{ this is not JSON";
-  await writeFile(f.path, corrupt);
-  const lifecycle = await hostLifecycle();
+  let offered = plan;
+  let applied = 0;
+  const reader = f.make(async (args) => {
+    if (args[1] === "check") return envelope(offered);
+    expect(args[1]).toBe("apply");
+    const saved = JSON.parse(await readFile(f.path, "utf8"));
+    applied++;
+    return envelope({ ...receipt(saved.requestId), planId: saved.planId });
+  });
   const web = HttpRouter.toWebHandler(
     updateRoutes.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          Layer.succeed(UpdateReader, f.make()),
-          Layer.succeed(HostLifecycle, lifecycle),
+          Layer.succeed(UpdateReader, reader),
+          Layer.succeed(HostLifecycle, await hostLifecycle()),
         ),
       ),
     ),
     { disableLogger: true },
   );
-  try {
-    const read = await web.handler(
-      new Request("http://host/host/update"),
-      Context.empty() as never,
-    );
-    expect(read.status, await read.clone().text()).toBe(200);
-    expect(await read.json()).toMatchObject({ receipt: null, receiptLeg: { error: null } });
-    const admitted = await web.handler(
+  const send = (id: string) =>
+    web.handler(
       new Request("http://host/host/update", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ planId: plan.planId }),
+        body: JSON.stringify({ planId: id }),
       }),
       Context.empty() as never,
     );
-    // The replay guard at the door: a plan checked before the discard is a typed 409 with the
-    // reason, and no apply is dispatched.
-    const said = await admitted.text();
-    expect(admitted.status, said).toBe(409);
-    expect(said).toContain("was discarded, so whether this plan was already applied is unknown");
-    expect(f.calls.filter(({ args }) => args[1] === "apply")).toHaveLength(0);
-    expect(storedNotices(stateMachine(f.path)).filter((notice) => notice.path === f.path)).toEqual(
-      [],
-    );
+  try {
+    expect((await send(plan.planId)).status).toBe(202);
+    const before = await stat(f.path);
+    const damaged = "{".repeat(before.size);
+    await writeFile(f.path, damaged);
+    await utimes(f.path, before.atime, before.mtime);
+    const after = await stat(f.path);
+    expect([after.ino, after.size, after.mtime.getTime()]).toEqual([
+      before.ino,
+      before.size,
+      before.mtime.getTime(),
+    ]);
+    expect((await send(plan.planId)).status).toBe(409);
+    expect(applied).toBe(1);
+    expect(await readFile(f.path, "utf8")).toBe(damaged);
+    offered = {
+      ...plan,
+      planId: crypto.randomUUID(),
+      observedAtUtc: new Date(Date.now() + 1000).toISOString(),
+    };
+    expect(
+      (await web.handler(new Request("http://host/host/update"), Context.empty() as never)).status,
+    ).toBe(200);
+    expect((await send(offered.planId)).status).toBe(202);
+    expect(applied).toBe(2);
   } finally {
     await web.dispose();
     await f.close();

@@ -1,6 +1,6 @@
 import {
   read as readStoredFile,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
   type StoredFile,
@@ -133,8 +133,8 @@ const progressManifestSchema = z.object({
   records: z.array(familiesObservationSchema.shape.id),
 });
 /**
- * Captures are derived files (ADR 0039 rule 1): one that does not decode is discarded with one
- * notice, and from then on reads as missing, like a capture this host never held.
+ * A capture rejected by the current decoder reads as missing after reset. An I/O failure preserves
+ * the capture and refuses the read (ADR 0065).
  */
 const captureKind = <T>(schema: z.ZodType<T>) =>
   stateKind({
@@ -150,6 +150,7 @@ const pointerKind = stateKind({
 });
 function storedCapture<T>(file: StoredFile<T, "state">): T | null {
   const read = readStoredFile(file);
+  if (read.kind === "unavailable") throw read.error;
   return read.kind === "ok" ? read.value : null;
 }
 const missingCapture = (path: string) =>
@@ -450,7 +451,11 @@ export class ObservationFiles {
         captureKind(familiesObservationSchema).in(this.storage, ["families", `${id}.json`]),
         JSON.stringify(observation),
       );
-      writeState(pointerKind.in(this.storage, ["families", `${key}.latest`]), id);
+      updateState(
+        pointerKind.in(this.storage, ["families", `${key}.latest`]),
+        () => id,
+        (bytes) => bytes,
+      );
       await this.displayPointer(value.work, id);
     };
     const pending = (this.familiesSaves.get(key) ?? Promise.resolve())
@@ -560,7 +565,11 @@ export class ObservationFiles {
 
   private async displayPointer(work: WorkKey, id: string) {
     const key = createHash("sha256").update(workKey(work)).digest("hex");
-    writeState(pointerKind.in(this.storage, ["families", `${key}.display`]), id);
+    updateState(
+      pointerKind.in(this.storage, ["families", `${key}.display`]),
+      () => id,
+      (bytes) => bytes,
+    );
     this.notify(`families-reading:${workKey(work)}`);
   }
 
@@ -650,13 +659,14 @@ export class ObservationFiles {
       captureKind(progressManifestSchema).in(this.storage, ["families", "progress", `${id}.json`]),
       JSON.stringify({ observation, records }),
     );
-    writeState(
+    updateState(
       pointerKind.in(this.storage, [
         "families",
         "progress",
         `${this.progressKey(value.document, value.filter)}.latest`,
       ]),
-      id,
+      () => id,
+      (bytes) => bytes,
     );
     await this.displayPointer(value.work, id);
     this.notify(`families-matrix:${keyOf(value.document)}`);

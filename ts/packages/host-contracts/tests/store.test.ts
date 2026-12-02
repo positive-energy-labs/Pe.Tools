@@ -3,8 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   writeSync,
@@ -16,21 +16,19 @@ import { z } from "zod";
 import { stateTree } from "../src/service-identity.ts";
 import {
   appendLine,
-  derivedIn,
+  createStateCache,
+  fenceKind,
+  StateRejected,
   homeKind,
-  notices,
   read,
-  readDerivedIn,
+  readState,
   readLines,
-  setAside,
   sha256Hex,
   stateKind,
   stateLog,
-  writeDerivedIn,
   writeHome,
-  writeState,
+  updateState,
 } from "../src/kinds.ts";
-import { derivedName } from "../src/store.ts";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -80,57 +78,83 @@ const seed = (file: { path: string }, bytes: string) => {
   mkdirSync(join(file.path, ".."), { recursive: true });
   writeFileSync(file.path, bytes);
 };
-const held = (path: string, from = 0) => {
-  const real = vi.mocked(readFileSync).getMockImplementation()!;
-  let reads = 0;
-  vi.mocked(readFileSync).mockImplementation(((target: never, ...args: never[]) => {
-    if (target === path && reads++ >= from)
-      throw Object.assign(Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
-    return (real as (...args: never[]) => unknown)(target, ...args);
-  }) as typeof readFileSync);
-  return () => vi.mocked(readFileSync).mockImplementation(real);
-};
 
 test("atomic state writes replace complete bytes and leave no staging file", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "one");
-  writeState(file, new TextEncoder().encode("two"));
+  updateState(
+    file,
+    () => "one",
+    (bytes) => bytes,
+  );
+  updateState(
+    file,
+    () => new TextEncoder().encode("two"),
+    (bytes) => bytes,
+  );
   expect(readFileSync(file.path, "utf8")).toBe("two");
   expect(readdirSync(machine.state)).toEqual(["state.json"]);
 });
 test.each(["EPERM", "EBUSY", "EACCES"])("a transient %s is retried", (code) => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "one");
+  updateState(
+    file,
+    () => "one",
+    (bytes) => bytes,
+  );
   vi.mocked(renameSync).mockClear();
   vi.mocked(renameSync).mockImplementationOnce(() => {
     throw Object.assign(Error("held"), { code });
   });
-  writeState(file, "two");
+  updateState(
+    file,
+    () => "two",
+    (bytes) => bytes,
+  );
   expect(renameSync).toHaveBeenCalledTimes(2);
   expect(readFileSync(file.path, "utf8")).toBe("two");
 });
 test("a partial write removes its staging file and keeps the original", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "original");
+  updateState(
+    file,
+    () => "original",
+    (bytes) => bytes,
+  );
   vi.mocked(writeFileSync).mockImplementationOnce((target, bytes) => {
     if (typeof target !== "number") throw Error("Expected the kernel's open staging descriptor");
     writeSync(target, String(bytes).slice(0, 2));
     throw Error("partial");
   });
-  expect(() => writeState(file, "candidate")).toThrow("partial");
+  expect(() =>
+    updateState(
+      file,
+      () => "candidate",
+      (bytes) => bytes,
+    ),
+  ).toThrow("partial");
   expect(readFileSync(file.path, "utf8")).toBe("original");
   expect(readdirSync(machine.state)).toEqual(["state.json"]);
 });
 test("a persistent hold is bounded and keeps the original", () => {
   const file = textKind.in(machine, "state.json");
-  writeState(file, "original");
+  updateState(
+    file,
+    () => "original",
+    (bytes) => bytes,
+  );
   vi.mocked(renameSync).mockClear();
   const real = vi.mocked(renameSync).getMockImplementation()!;
   vi.mocked(renameSync).mockImplementation(() => {
     throw Object.assign(Error("held"), { code: "EPERM" });
   });
   try {
-    expect(() => writeState(file, "candidate")).toThrow("held");
+    expect(() =>
+      updateState(
+        file,
+        () => "candidate",
+        (bytes) => bytes,
+      ),
+    ).toThrow("held");
     expect(renameSync).toHaveBeenCalledTimes(6);
   } finally {
     vi.mocked(renameSync).mockImplementation(real);
@@ -186,7 +210,6 @@ test("a missing file is missing, and a BOM file decodes with its own hash", () =
     value: { name: "a" },
     sha256: sha256Hex(readFileSync(file.path)),
   });
-  expect(notices(machine)).toEqual([]);
 });
 test.each(["{ not json", '{"name":1}'])("authored bytes %s are refused and kept", (bytes) => {
   const file = home();
@@ -194,27 +217,7 @@ test.each(["{ not json", '{"name":1}'])("authored bytes %s are refused and kept"
   expect(read(file)).toMatchObject({ kind: "kept" });
   expect(read(file)).toMatchObject({ kind: "kept" });
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
-  expect(notices(machine)).toMatchObject([
-    { class: "keep", path: file.path, sha256: sha256Hex(bytes) },
-  ]);
 });
-test.each(["{ not json", '{"name":1}'])(
-  "state bytes %s are kept before set-aside, with one notice per hash",
-  (bytes) => {
-    const file = value();
-    seed(file, bytes);
-    expect(read(file)).toMatchObject({ kind: "set-aside", blob: blob(bytes) });
-    expect(readFileSync(blob(bytes), "utf8")).toBe(bytes);
-    expect(existsSync(file.path)).toBe(false);
-    expect(read(file)).toEqual({ kind: "missing" });
-    seed(file, bytes);
-    read(file);
-    expect(notices(machine)).toHaveLength(1);
-    seed(file, "other garbage");
-    read(file);
-    expect(notices(machine)).toHaveLength(2);
-  },
-);
 test("a kind can decode a format other than one JSON value", () => {
   const kind = stateKind({
     schema: z.array(schema),
@@ -230,125 +233,57 @@ test("a kind can decode a format other than one JSON value", () => {
   seed(file, '{"name":"a"}\n{"name":"b"}\n');
   expect(read(file)).toMatchObject({ kind: "ok", value: [{ name: "a" }, { name: "b" }] });
 });
-test("unreadable state stays, including an owner's own refusal", () => {
-  const file = value();
-  seed(file, '{"name":"mine"}');
-  const release = held(file.path);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(setAside(file, "stale")).toMatchObject({ kind: "kept" });
-  release();
-  expect(readFileSync(file.path, "utf8")).toBe('{"name":"mine"}');
-  expect(notices(machine)).toMatchObject([{ class: "keep", path: file.path, sha256: null }]);
-});
-test("a failed copy keeps the file and blocks replacement until its bytes can rest", () => {
-  const file = value();
-  seed(file, "{ torn");
-  writeFileSync(machine.blobs, "blocked");
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(setAside(file, "stale")).toMatchObject({ kind: "kept" });
-  expect(() => writeState(file, "fresh")).toThrow();
-  expect(readFileSync(file.path, "utf8")).toBe("{ torn");
-  rmSync(machine.blobs);
-  writeState(file, "fresh");
-  expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-  expect(readFileSync(file.path, "utf8")).toBe("fresh");
-});
-test("a locked file also blocks replacement until its original bytes can rest", () => {
-  const file = value();
-  seed(file, '{"name":"mine"}');
-  const release = held(file.path);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(() => writeState(file, "fresh")).toThrow(/EBUSY/);
-  release();
-  writeState(file, "fresh");
-  expect(readFileSync(blob('{"name":"mine"}'), "utf8")).toBe('{"name":"mine"}');
-});
+test.each(["", "{ torn", '{"name":1}'])(
+  "state %j reads as absent and keeps rejected bytes until a save",
+  (bytes) => {
+    const file = stateKind({
+      schema,
+      place: () => "Value",
+      segments: () => ["value.json"],
+      empty: () => ({ name: "" }),
+    }).in(machine);
+    seed(file, bytes);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(read(file)).toMatchObject({ kind: "missing" });
+      expect(readFileSync(file.path, "utf8")).toBe(bytes);
+      expect(read(file)).toMatchObject({ kind: "missing" });
+      updateState(file, (current) => ({ name: current!.name + "saved" }));
+      expect(read(file)).toMatchObject({ kind: "ok", value: { name: "saved" } });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(file.path));
+      expect(existsSync(machine.blobs)).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
 
-test("a short copy is detected by independent readback and keeps its original", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const real = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementationOnce((target) => real(target, "{ to"));
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(readFileSync(file.path, "utf8")).toBe("{ torn");
-  expect(read(file)).toMatchObject({ kind: "set-aside" });
-  expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-});
-
-test("a file changed or locked during its copy stays", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const real = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementationOnce((target, bytes) => {
-    real(file.path, '{"name":"new"}');
-    return real(target, bytes);
-  });
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  expect(readFileSync(file.path, "utf8")).toBe('{"name":"new"}');
-  seed(file, "{ other");
-  const release = held(file.path, 1);
-  expect(read(file)).toMatchObject({ kind: "kept" });
-  release();
-  expect(readFileSync(file.path, "utf8")).toBe("{ other");
-});
-
-test("derived readers skip forged names without removing bytes, and a write repairs the name", () => {
-  const dir = derivedIn(machine);
-  const path = dir.file(derivedName("key", "whole"));
-  seed({ path }, "forged");
-  expect(readDerivedIn(dir, "key")).toBeNull();
-  expect(readFileSync(path, "utf8")).toBe("forged");
-  expect(notices(machine)).toMatchObject([{ class: "keep", path, sha256: sha256Hex("forged") }]);
-  expect(writeDerivedIn(dir, "key", "whole").path).toBe(path);
-  expect(readDerivedIn(dir, "key")?.bytes.toString()).toBe("whole");
-  expect(readFileSync(blob("forged"), "utf8")).toBe("forged");
-  vi.mocked(writeFileSync).mockClear();
-  writeDerivedIn(dir, "key", "whole");
-  expect(
-    vi
-      .mocked(writeFileSync)
-      .mock.calls.every(([, , options]) => typeof options === "object" && options?.flag === "wx"),
-  ).toBe(true);
-});
-test("an unavailable notice writer never stops a verified set-aside", () => {
-  const file = value();
-  seed(file, "{ torn");
-  const actual = vi.mocked(writeFileSync).getMockImplementation()!;
-  vi.mocked(writeFileSync).mockImplementation((...args) => {
-    if (typeof args[1] === "string" && args[1].includes('"place":'))
-      throw Error("notice unavailable");
-    return actual(...args);
-  });
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    expect(read(file)).toMatchObject({ kind: "set-aside" });
-    expect(existsSync(file.path)).toBe(false);
-    expect(readFileSync(blob("{ torn"), "utf8")).toBe("{ torn");
-    expect(warn).toHaveBeenCalledOnce();
-  } finally {
-    vi.mocked(writeFileSync).mockImplementation(actual);
-    warn.mockRestore();
-  }
-});
-test("an owner sets aside exactly one file with one notice, and siblings stay identical", () => {
-  const file = value();
-  seed(file, '{"name":"stale"}');
-  const sibling = textKind.in(machine, "sibling.json");
-  seed(sibling, "keep");
-  expect(setAside(file, "identity does not match")).toMatchObject({ kind: "set-aside" });
-  expect(setAside(file, "identity does not match")).toEqual({ kind: "missing" });
-  expect(readFileSync(sibling.path, "utf8")).toBe("keep");
-  expect(notices(machine)).toMatchObject([
-    { reason: expect.stringContaining("identity does not match") },
-  ]);
-});
-test("a directory cannot be set aside, and all children stay", () => {
+test("an I/O failure leaves a directory and its children in place", () => {
   const folder = valueKind.in(machine, "folder");
   const child = join(folder.path, "child.json");
   seed({ path: child }, "keep");
-  expect(read(folder)).toMatchObject({ kind: "kept" });
-  expect(setAside(folder, "stale")).toMatchObject({ kind: "kept" });
+  expect(read(folder)).toMatchObject({ kind: "unavailable" });
   expect(readFileSync(child, "utf8")).toBe("keep");
+});
+
+test("a denied read neither decodes nor replaces valid state, including through the write door", () => {
+  const file = value();
+  seed(file, '{"name":"unchanged"}');
+  const decode = vi.fn(() => ({ name: "unexpected" }));
+  const real = vi.mocked(readFileSync).getMockImplementation()!;
+  vi.mocked(readFileSync).mockImplementation(() => {
+    throw Object.assign(Error("unreadable"), { code: "EACCES" });
+  });
+  try {
+    expect(readState(file.path, decode)).toMatchObject({ kind: "unavailable" });
+    expect(decode).not.toHaveBeenCalled();
+    expect(() => updateState(file, () => ({ name: "must not write" }))).toThrow("unavailable");
+  } finally {
+    vi.mocked(readFileSync).mockImplementation(real);
+  }
+  expect(readFileSync(file.path, "utf8")).toBe('{"name":"unchanged"}');
+  updateState(file, (current) => ({ name: current!.name + " then saved" }));
+  expect(read(file)).toMatchObject({ kind: "ok", value: { name: "unchanged then saved" } });
 });
 
 test("a missing log is missing, and whole lines list in order", () => {
@@ -356,28 +291,49 @@ test("a missing log is missing, and whole lines list in order", () => {
   expect(readLines(log)).toEqual({ kind: "missing" });
   appendLine(log, { id: 1 });
   appendLine(log, { id: 2 });
-  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }], skipped: 0 });
-  expect(notices(machine)).toEqual([]);
+  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 2 }] });
 });
-test("a torn tail stays and posts once, while later appends start their own line", () => {
+test("a log with no valid rows remains unchanged and accepts the next append", () => {
   const log = eventsKind.in(machine);
-  appendLine(log, { id: 1 });
-  writeFileSync(log.path, '{"id":2', { flag: "a" });
-  const prior = readFileSync(log.path);
-  expect(readLines(log)).toMatchObject({ skipped: 1 });
-  expect(readLines(log)).toMatchObject({ skipped: 1 });
-  expect(readFileSync(log.path)).toEqual(prior);
-  appendLine(log, { id: 3 });
-  expect(readFileSync(log.path, "utf8")).toBe('{"id":1}\n{"id":2\n{"id":3}\n');
-  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 3 }], skipped: 1 });
-  expect(notices(machine)).toHaveLength(1);
+  seed(log, '{"id":"wrong"}\n{"torn":');
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(readLines(log)).toEqual({ kind: "missing" });
+    expect(readFileSync(log.path, "utf8")).toBe('{"id":"wrong"}\n{"torn":');
+    expect(readLines(log)).toEqual({ kind: "missing" });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(log.path));
+    appendLine(log, { id: 3 });
+    expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 3 }] });
+  } finally {
+    warn.mockRestore();
+  }
 });
-test("bad middle lines and wrong shapes each post their own hash without hiding good lines", () => {
+
+test("a torn middle and final row keep good IDs and allow a later append", () => {
   const log = eventsKind.in(machine);
-  seed(log, '{"id":1}\nnot json\n{"id":"two"}\n{"id":4}\n');
-  expect(readLines(log)).toMatchObject({ values: [{ id: 1 }, { id: 4 }], skipped: 2 });
-  expect(notices(machine).map((notice) => notice.sha256)).toEqual([
-    sha256Hex("not json"),
-    sha256Hex('{"id":"two"}'),
-  ]);
+  seed(log, '{"id":1}\n{"torn":\n{"id":5}\n{"id":');
+  expect(readLines(log)).toEqual({ kind: "ok", values: [{ id: 1 }, { id: 5 }] });
+  appendLine(log, { id: 6 });
+  expect(readLines(log)).toEqual({
+    kind: "ok",
+    values: [{ id: 1 }, { id: 5 }, { id: 6 }],
+  });
+});
+
+test("a cache reuses only a decoded projection of identical content", async () => {
+  const file = fenceKind({ schema, place: () => "witness", segments: () => ["fence.json"] }).in(
+    machine,
+  );
+  const project = vi.fn((value) => value.name);
+  const cache = createStateCache(file, project);
+  expect(cache.read()).toEqual({ kind: "missing" });
+  seed(file, '{"name":"old"}');
+  expect(cache.read()).toEqual({ kind: "ok", value: "old" });
+  expect(await cache.readAsync()).toEqual({ kind: "ok", value: "old" });
+  expect(project).toHaveBeenCalledTimes(1);
+  seed(file, "{torn");
+  expect(cache.read()).toMatchObject({ kind: "unavailable", error: expect.any(StateRejected) });
+  seed(file, '{"name":"new"}');
+  expect(await cache.readAsync()).toEqual({ kind: "ok", value: "new" });
+  expect(project).toHaveBeenCalledTimes(2);
 });

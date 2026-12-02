@@ -1,6 +1,4 @@
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -20,7 +18,6 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
     targetKey = workKey(key);
   const name = createHash("sha256").update(`${key.route}:${targetKey}`).digest("hex") + ".json";
   const path = join(dir, name);
-  const posted = () => storedNotices(stateMachine(path)).filter((notice) => notice.path === path);
   const spec = {
     route: key.route,
     title: "Work",
@@ -96,16 +93,6 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
       expect((await app.fetch(request("POST", "/start-fresh", {}))).status).toBe(404);
       expect((await app.fetch(request("GET", "/salvage"))).status).toBe(404);
     }
-    // One notice per discarded file in the feed's durable source, naming the Place (ADR 0039 rule 1).
-    expect(posted()).toHaveLength(3);
-    for (const notice of posted()) {
-      expect(notice).toMatchObject({
-        class: "discard",
-        place: `Work for ${key.route} (${targetKey})`,
-      });
-      expect(notice.reason).toMatch(/.+/);
-      expect(notice.reason).not.toMatch(/[\r\n]/);
-    }
     // A failed disk access has a different boundary: it must not become empty Work.
     const io = createPeRoutes({
       registrations: [{ spec }],
@@ -120,7 +107,6 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
     expect(failed.status).toBe(403);
     expect(await failed.json()).toMatchObject({ error: "disk access denied" });
     expect(await readdir(dir)).toEqual([name]);
-    expect(posted()).toHaveLength(3);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
