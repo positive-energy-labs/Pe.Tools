@@ -5,7 +5,16 @@ import { CLOSE_BUDGET_MS, readClosingState, readSessionReceipt } from "./receipt
 import { BrowserError } from "./errors.ts";
 import { evaluator } from "./evaluate.ts";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
-import type { BrowserPage, BrowserSession, SessionInfo, SessionReceipt } from "./browser.ts";
+import type {
+  BrowserObservation,
+  BrowserPage,
+  BrowserSession,
+  ObservationEnd,
+  ObservationRecord,
+  ObserveOptions,
+  SessionInfo,
+  SessionReceipt,
+} from "./browser.ts";
 import type { CdpEvent, CdpTarget, CommandOptions } from "./cdp.ts";
 
 interface Pending {
@@ -18,6 +27,14 @@ export class SessionClient implements BrowserSession {
   onDisconnected?: () => void;
   private pending = new Map<string, Pending>();
   private listeners = new Map<string, Set<(event: CdpEvent) => void>>();
+  private observations = new Map<
+    string,
+    {
+      record: (record: ObservationRecord) => void;
+      disconnect: () => void;
+    }
+  >();
+  private stopping = false;
   private closed = false;
   private closePromise?: Promise<void>;
   private socket: Duplex;
@@ -46,6 +63,8 @@ export class SessionClient implements BrowserSession {
           error?: Record<string, unknown>;
           targetId?: string;
           event?: CdpEvent;
+          observationId?: string;
+          record?: ObservationRecord;
         };
         try {
           message = JSON.parse(line);
@@ -53,6 +72,8 @@ export class SessionClient implements BrowserSession {
           socket.destroy(new Error("Invalid keeper response"));
           return;
         }
+        if (message.observationId && message.record)
+          this.observations.get(message.observationId)?.record(message.record);
         if (message.event && message.targetId)
           for (const listener of this.listeners.get(message.targetId) ?? []) {
             try {
@@ -94,6 +115,8 @@ export class SessionClient implements BrowserSession {
       }
       this.pending.clear();
       this.listeners.clear();
+      for (const observation of this.observations.values()) observation.disconnect();
+      this.observations.clear();
       this.onDisconnected?.();
     };
     socket.on("error", disconnected);
@@ -202,6 +225,61 @@ export class SessionClient implements BrowserSession {
   }
   protocol(): Promise<Record<string, unknown>> {
     return this.call("protocol") as Promise<Record<string, unknown>>;
+  }
+  async observe(
+    options: ObserveOptions,
+    listener: (record: ObservationRecord) => void,
+  ): Promise<BrowserObservation> {
+    const { targetId, timeoutMs } = options;
+    const observationId = randomUUID();
+    let finish!: (end: ObservationEnd) => void;
+    const ended = new Promise<ObservationEnd>((resolve) => {
+      finish = resolve;
+    });
+    let ready = false;
+    const record = (value: ObservationRecord) => {
+      if (value.kind === "ready") ready = true;
+      if (value.kind === "end") {
+        this.observations.delete(observationId);
+        finish(value);
+      }
+      try {
+        Promise.resolve(listener(value)).catch((error) => {
+          console.error("browser observation listener failed", error);
+        });
+      } catch (error) {
+        console.error("browser observation listener failed", error);
+      }
+    };
+    this.observations.set(observationId, {
+      record,
+      disconnect: () => {
+        if (!ready) return;
+        const end = { kind: "end", targetId } as const;
+        record(
+          this.stopping
+            ? { ...end, reason: "stopped" }
+            : { ...end, reason: "connection-lost", outcome: "unknown" },
+        );
+      },
+    });
+    try {
+      await this.call("observe.start", { ...options, observationId }, { timeoutMs });
+    } catch (error) {
+      if (!ready) {
+        this.observations.delete(observationId);
+        throw error;
+      }
+    }
+    return {
+      ended,
+      close: async () => {
+        if (this.observations.has(observationId))
+          await this.call("observe.stop", { observationId }).catch((error) => {
+            if (this.observations.has(observationId)) throw error;
+          });
+      },
+    };
   }
   sendRaw(
     method: string,
@@ -317,6 +395,7 @@ export class SessionClient implements BrowserSession {
   }
   async disconnect(): Promise<void> {
     if (this.closed) return;
+    this.stopping = true;
     const finished = new Promise<void>((resolve) => this.socket.once("close", resolve));
     this.socket.end();
     await finished;

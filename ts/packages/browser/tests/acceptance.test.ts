@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, readFile, writeFile, access, readdir, rm } from "node:f
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { createInterface } from "node:readline";
 import {
   openBrowser,
   attachBrowser,
@@ -22,7 +23,9 @@ import {
   type BrowserPage,
   type SessionInfo,
   type CdpEvent,
+  type ObservationRecord,
 } from "../src/index.ts";
+import { revitSessionEndpoint } from "../src/revit-session.ts";
 import { fixtureServer } from "./fixtures/server.ts";
 import { actionTrace } from "./fixtures/action-trace.ts";
 import { readSessionReceipt } from "../src/receipts.ts";
@@ -52,16 +55,21 @@ const receiptPath =
 const sessions = new Set<BrowserSession>();
 const exec = promisify(execFile);
 const cliPath = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-async function cli(...args: string[]) {
-  const result = await exec(process.execPath, [cliPath, "--home", home, ...args], {
+function startCli(...args: string[]) {
+  return exec(process.execPath, [cliPath, "--home", home, ...args], {
     timeout: 30_000,
     windowsHide: true,
   });
-  return result.stdout
+}
+function cliRecords(stdout: string) {
+  return stdout
     .trim()
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+async function cli(...args: string[]) {
+  return cliRecords((await startCli(...args)).stdout);
 }
 const children = new Set<ChildProcess>();
 const processIds = new Set<number>();
@@ -472,9 +480,6 @@ test("A1 typed/raw forwarding, concurrent replies, isolated events and live sche
   expect(help[0].help).toContain("url: string");
   const cliPage = await browser.page();
   const cliTarget = cliPage.targetId;
-  await cliPage.send("Runtime.evaluate", {
-    expression: "setTimeout(()=>console.log('cli-event-witness'),1500)",
-  });
   await cliPage.release();
   const paramsFile = join(home, "cli-params.json");
   await writeFile(paramsFile, JSON.stringify({ expression: "6*7", returnByValue: true }));
@@ -487,19 +492,192 @@ test("A1 typed/raw forwarding, concurrent replies, isolated events and live sche
     paramsFile,
   );
   expect(forwarded[0].result.value).toBe(42);
-  const stream = await cli(
+  const observeCli = startCli(
     "events",
     browser.info.id,
     "--target",
     cliTarget,
     "--method",
     "Runtime.consoleAPICalled",
+    "--method",
+    "Network",
     "--duration-ms",
     "2200",
   );
-  expect(stream.some((event) => JSON.stringify(event).includes("cli-event-witness"))).toBe(true);
+  const lines = createInterface({ input: observeCli.child.stdout! });
+  const firstLine = new Promise<string>((resolve) => lines.once("line", resolve));
+  try {
+    const first = await Promise.race([firstLine, observeCli.then((result) => result.stdout)]);
+    expect(JSON.parse(first)).toEqual({ kind: "ready", targetId: cliTarget });
+    const actor = await browser.page({ targetId: cliTarget });
+    await actor.send("Runtime.evaluate", { expression: "console.log('cli-event-witness')" });
+    await actor.release();
+  } finally {
+    lines.close();
+  }
+  const stream = cliRecords((await observeCli).stdout);
+  expect(stream).toContainEqual(
+    expect.objectContaining({
+      kind: "event",
+      method: "Runtime.consoleAPICalled",
+      params: expect.objectContaining({
+        args: expect.arrayContaining([expect.objectContaining({ value: "cli-event-witness" })]),
+      }),
+    }),
+  );
+  expect(stream.at(-1)).toEqual({ kind: "end", targetId: cliTarget, reason: "timeout" });
   receipts.cli = { help, forwarded, stream };
   await browser.close();
+});
+
+test("CLI observes a target while a different client holds its actor lease", async () => {
+  const browser = await launch({ mode: "headless" });
+  try {
+    const actor = await browser.page();
+    const stream = await cli(
+      "events",
+      browser.info.id,
+      "--target",
+      actor.targetId,
+      "--method",
+      "Runtime",
+      "--duration-ms",
+      "100",
+    );
+    expect(stream[0]).toMatchObject({ kind: "ready", targetId: actor.targetId });
+    expect(stream.at(-1)).toEqual({ kind: "end", targetId: actor.targetId, reason: "timeout" });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("independent observation filters, failed setup, reconnect and terminal records", async () => {
+  const browser = await launch({ mode: "headless" });
+  const watchClient = await connectBrowser(browser.info.id, { home });
+  try {
+    const actor = await browser.page({ url: server.url });
+    const { targetId } = actor;
+    const firstRecords: ObservationRecord[] = [];
+    const secondRecords: ObservationRecord[] = [];
+    const failedRecords: ObservationRecord[] = [];
+    const first = await browser.observe(
+      { targetId, methods: ["Network", "Runtime.consoleAPICalled"] },
+      (record) => firstRecords.push(record),
+    );
+    const second = await watchClient.observe({ targetId, methods: ["Runtime"] }, (record) =>
+      secondRecords.push(record),
+    );
+    expect(firstRecords[0]).toEqual({ kind: "ready", targetId });
+    expect(secondRecords[0]).toEqual({ kind: "ready", targetId });
+    await expect(watchClient.page({ targetId })).rejects.toMatchObject({ code: "PageBusy" });
+    // Exercise the keeper's command check directly with the observer's control socket.
+    await expect(
+      Reflect.get(watchClient, "call").call(watchClient, "page.send", {
+        targetId,
+        method: "Runtime.evaluate",
+        params: { expression: "1" },
+      }),
+    ).rejects.toMatchObject({ code: "PageBusy", outcome: "not-sent" });
+    await expect(
+      watchClient.observe({ targetId, methods: ["Runtime", "UnknownDomain"] }, (record) =>
+        failedRecords.push(record),
+      ),
+    ).rejects.toMatchObject({ code: "ProtocolError", method: "UnknownDomain.enable" });
+    await expect(
+      watchClient.observe({ targetId: "bad-target" }, (record) => failedRecords.push(record)),
+    ).rejects.toMatchObject({ code: "ProtocolError" });
+    expect(failedRecords).toEqual([]);
+    await expect(
+      startCli("events", browser.info.id, "--target", targetId, "--method", "UnknownDomain"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: "",
+      stderr: expect.stringContaining('"method":"UnknownDomain.enable"'),
+    });
+    await actor.send("Runtime.evaluate", {
+      expression: "console.log('observation-witness'); fetch(location.href).then(() => 1)",
+      awaitPromise: true,
+    });
+    const saw = (records: ObservationRecord[], method: string) =>
+      records.some((record) => record.kind === "event" && record.method === method);
+    await until(
+      () =>
+        saw(firstRecords, "Network.requestWillBeSent") &&
+        saw(firstRecords, "Runtime.consoleAPICalled") &&
+        saw(secondRecords, "Runtime.consoleAPICalled"),
+      "both observer filters received their matching events",
+    );
+    expect(
+      secondRecords
+        .filter((record) => record.kind === "event")
+        .every((record) => record.method.startsWith("Runtime.")),
+    ).toBe(true);
+    await watchClient.disconnect();
+    expect(await second.ended).toEqual({ kind: "end", targetId, reason: "stopped" });
+    const reconnected = await connectBrowser(browser.info.id, { home });
+    try {
+      const replacement = await reconnected.observe({ targetId }, () => {});
+      await replacement.close();
+      expect(await replacement.ended).toEqual({ kind: "end", targetId, reason: "stopped" });
+      expect(await evaluate(actor, "6 * 7")).toBe(42);
+      await actor.close();
+      expect(await first.ended).toEqual({ kind: "end", targetId, reason: "target-closed" });
+    } finally {
+      await reconnected.disconnect();
+    }
+    const nextActor = await browser.page();
+    const remote = await connectBrowser(browser.info.id, { home });
+    const remaining = await remote.observe({ targetId: nextActor.targetId }, () => {});
+    await browser.close();
+    expect(await remaining.ended).toEqual({
+      kind: "end",
+      targetId: nextActor.targetId,
+      reason: "connection-lost",
+      outcome: "unknown",
+    });
+  } finally {
+    await watchClient.disconnect();
+    await browser.close();
+  }
+});
+
+test("verified Revit-session endpoint uses the existing attach flow against local CDP", async () => {
+  const foreign = await launch({ mode: "headless" });
+  try {
+    const port = Number(new URL(foreign.info.endpoint).port);
+    const endpoint = await revitSessionEndpoint(
+      "fixture",
+      async () => [
+        { id: "fixture", case: "controlled-active", devtoolsPort: port, process: { pid: 42 } },
+      ],
+      async () => ({
+        listeners: [85],
+        processes: [
+          { ProcessId: 85, ParentProcessId: 42, Name: "msedgewebview2.exe" },
+          { ProcessId: 42, ParentProcessId: 1, Name: "Revit.exe" },
+        ],
+      }),
+    );
+    const attached = await attachBrowser({ endpoint, home });
+    sessions.add(attached);
+    try {
+      expect(attached.info.custody).toBe("attached");
+      expect(attached.info.endpoint).toBe(foreign.info.endpoint);
+      const page = await attached.page({ url: server.url });
+      expect(await evaluate(page, "location.origin")).toBe(new URL(server.url).origin);
+      const observation = await attached.observe(
+        { targetId: page.targetId, methods: ["Runtime"] },
+        () => {},
+      );
+      await page.close();
+      expect((await observation.ended).reason).toBe("target-closed");
+    } finally {
+      await attached.close();
+    }
+    expect(await foreign.targets()).not.toHaveLength(0);
+  } finally {
+    await foreign.close();
+  }
 });
 
 test("A2 real headless and visible owned launch with target provenance", async () => {

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { runBrowserCli } from "../src/cli-runner.ts";
 
-const { connect, launch, send, release, disconnect, page } = vi.hoisted(() => ({
+const { attach, connect, launch, send, release, disconnect, page } = vi.hoisted(() => ({
+  attach: vi.fn(),
   connect: vi.fn(),
   launch: vi.fn(),
   send: vi.fn(async () => ({ result: { value: "actual result" } })),
@@ -15,7 +16,7 @@ const { connect, launch, send, release, disconnect, page } = vi.hoisted(() => ({
 vi.mock("../src/browser.ts", () => ({
   connectBrowser: connect,
   openBrowser: launch,
-  attachBrowser: vi.fn(),
+  attachBrowser: attach,
   listBrowsers: vi.fn(async () => []),
 }));
 
@@ -107,4 +108,53 @@ test("guide is plain Markdown from the shared source and never connects to a bro
   expect(stdout).toContain("pea browser");
   expect(connect).not.toHaveBeenCalled();
   expect(launch).not.toHaveBeenCalled();
+});
+
+test("attach delegates the Revit session ID to the browser library", async () => {
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  attach.mockResolvedValue({ info: { id: "browser-session" }, disconnect });
+  await runBrowserCli(["attach", "--revit-session", "revit-session"]);
+  expect(attach).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      revitSession: "revit-session",
+      endpoint: undefined,
+    }),
+  );
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+test("events stops its observation on SIGINT and emits the final stopped record", async () => {
+  const records: unknown[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((data) => {
+    records.push(JSON.parse(String(data)));
+    return true;
+  });
+  const observe = vi.fn(async (_options, record) => {
+    record({ kind: "ready", targetId: "target" });
+    process.emit("SIGINT", "SIGINT");
+    return {
+      ended: new Promise(() => {}),
+      close: async () => record({ kind: "end", targetId: "target", reason: "stopped" }),
+    };
+  });
+  connect.mockResolvedValue({ observe, disconnect });
+  await runBrowserCli([
+    "events",
+    "session",
+    "--target",
+    "target",
+    "--method",
+    "Runtime",
+    "--method",
+    "Network",
+  ]);
+  expect(observe).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ methods: ["Runtime", "Network"] }),
+    expect.any(Function),
+  );
+  expect(records).toEqual([
+    { kind: "ready", targetId: "target" },
+    { kind: "end", targetId: "target", reason: "stopped" },
+  ]);
+  expect(disconnect).toHaveBeenCalledOnce();
 });

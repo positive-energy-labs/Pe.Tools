@@ -11,6 +11,7 @@ import { CLOSE_BUDGET_MS, readSessionReceipt } from "./receipts.ts";
 import { BrowserError } from "./errors.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { browserWorkerCommand } from "./worker.ts";
+import { getBrowserEndpoint } from "./protocol.ts";
 
 export interface Viewport {
   width: number;
@@ -35,6 +36,7 @@ export interface OpenBrowserOptions {
 }
 export interface AttachBrowserOptions {
   endpoint?: string | number;
+  revitSession?: string;
   autoConnect?: boolean;
   profile?: string;
   home?: string;
@@ -79,6 +81,10 @@ export interface BrowserSession {
   info: SessionInfo;
   targets(): Promise<CdpTarget[]>;
   page(options?: { targetId?: string; url?: string; clientId?: string }): Promise<BrowserPage>;
+  observe(
+    options: ObserveOptions,
+    listener: (record: ObservationRecord) => void,
+  ): Promise<BrowserObservation>;
   protocol(): Promise<Record<string, unknown>>;
   close(): Promise<void>;
   disconnect(): Promise<void>;
@@ -88,6 +94,25 @@ export interface BrowserSession {
     params?: Record<string, unknown>,
     options?: CommandOptions,
   ): Promise<unknown>;
+}
+export interface ObserveOptions {
+  targetId: string;
+  /** Match an exact name or a dot-delimited prefix, and enable each named domain. */
+  methods?: readonly string[];
+  durationMs?: number;
+  timeoutMs?: number;
+}
+export type ObservationEnd = { kind: "end"; targetId: string } & (
+  | { reason: "timeout" | "target-closed" | "stopped" }
+  | { reason: "connection-lost"; outcome: "unknown" }
+);
+export type ObservationRecord =
+  | { kind: "ready"; targetId: string }
+  | ({ kind: "event"; targetId: string } & Pick<CdpEvent, "method" | "params">)
+  | ObservationEnd;
+export interface BrowserObservation {
+  ended: Promise<ObservationEnd>;
+  close(): Promise<void>;
 }
 export interface SessionReceipt {
   info: SessionInfo;
@@ -240,8 +265,35 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
   return start({ open: options, home: options.home, lifetime: options.lifetime ?? "caller" });
 }
 export async function attachBrowser(options: AttachBrowserOptions): Promise<BrowserSession> {
+  if (options.revitSession !== undefined) {
+    if (
+      !options.revitSession.trim() ||
+      options.endpoint !== undefined ||
+      options.autoConnect ||
+      options.profile !== undefined
+    )
+      throw new BrowserError("InvalidOptions", "Choose a Revit session on its own", {
+        outcome: "not-sent",
+      });
+    const { revitSessionEndpoint } = await import("./revit-session.ts");
+    const { revitSession, ...attach } = options;
+    // Every WebView2 in the Revit process sees the same port argument. The caller must still
+    // select the intended page using its URL and target ID.
+    const origin = await revitSessionEndpoint(revitSession);
+    const endpoint = await getBrowserEndpoint(origin);
+    const websocket = new URL(endpoint);
+    if (websocket.protocol !== "ws:" || websocket.host !== new URL(origin).host)
+      throw new BrowserError(
+        "RevitSessionUnavailable",
+        "CDP discovery changed the verified Revit endpoint",
+        {
+          outcome: "not-sent",
+        },
+      );
+    options = { ...attach, endpoint };
+  }
   if (!options.endpoint && !options.autoConnect)
-    throw new BrowserError("InvalidOptions", "Specify endpoint or autoConnect", {
+    throw new BrowserError("InvalidOptions", "Specify endpoint, revitSession or autoConnect", {
       outcome: "not-sent",
     });
   if (!options.endpoint) {

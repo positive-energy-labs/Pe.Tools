@@ -17,6 +17,10 @@ export type {
   AttachBrowserOptions,
   BrowserSession,
   BrowserPage,
+  BrowserObservation,
+  ObserveOptions,
+  ObservationRecord,
+  ObservationEnd,
   SessionInfo,
   Viewport,
 } from "./browser.ts";
