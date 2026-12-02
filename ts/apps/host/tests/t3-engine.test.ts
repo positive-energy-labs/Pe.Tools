@@ -8,6 +8,7 @@ import * as CodexSetup from "../src/engine/codex-setup.ts";
 import { openHostEngine } from "../src/engine/production.ts";
 import { execFile } from "node:child_process";
 import { access, mkdtemp, readdir, readFile, unlink, writeFile } from "node:fs/promises";
+import * as filesystem from "node:fs/promises";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -81,6 +82,10 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+}));
 
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
@@ -702,6 +707,103 @@ const activeAttempt = (engine: SessionEngine, run: RunRef) =>
       return { run: delivery.run, attempt: delivery.attempt };
     }),
   );
+
+effectTest(
+  "pinned send rechecks after receipt rename and watches even when finalization fails",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          const root = yield* sendFixture(engine, "Receipt ordering");
+          yield* settledFixture(engine, root);
+          const session = root.thread;
+          const rpc = yield* connectT3(sidecar);
+          const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
+          const rename = filesystem.rename;
+          let retire = true;
+          let writeDenied = false;
+          const fault = vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
+            if (String(to).includes("delivery-receipts")) {
+              const entries: unknown = JSON.parse(await readFile(from, "utf8"));
+              const pending =
+                Schema.decodeUnknownSync(
+                  Schema.Array(
+                    Schema.Struct({
+                      accepted: Schema.Boolean,
+                    }),
+                  ),
+                )(entries).at(-1)?.accepted === false;
+              if (retire && pending) {
+                retire = false;
+                engine.replaceLanes([]);
+              } else if (!retire && !pending && !writeDenied && armed) {
+                writeDenied = true;
+                throw Object.assign(Error("Fixture denied receipt finalization"), {
+                  code: "EACCES",
+                });
+              }
+            }
+            return rename(from, to);
+          });
+          let armed = false;
+          yield* Effect.addFinalizer(() => Effect.sync(() => fault.mockRestore()));
+          const draft = {
+            session,
+            delivery: { kind: "send" as const },
+            draftRevision: "retiring-setup",
+            text: "Keep this draft",
+            attachments: [],
+            context: {},
+          };
+          const before = (yield* state()).runs.at(-1)?.ordinal;
+          expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false, refusal: "refused" });
+          expect(retire).toBe(false);
+          expect((yield* state()).runs.at(-1)?.ordinal).toBe(before);
+          engine.replaceLanes(fixtureLanes);
+          yield* waitForFixtureLane(engine, fixtureChoice.lane);
+          const retry = yield* engine.handle.send(draft);
+          if (!retry.ok || !retry.value.run) return yield* Effect.fail(retry);
+          yield* settledFixture(engine, retry.value.run);
+
+          armed = true;
+          const quota = { ...draft, draftRevision: "receipt-eacces", text: "fixture-quota" };
+          expect(yield* engine.handle.send(quota)).toMatchObject({
+            ok: false,
+            refusal: "unavailable",
+          });
+          expect(writeDenied).toBe(true);
+          const accepted = (yield* state()).runs.at(-1);
+          if (!accepted) return yield* Effect.fail("The fixture never accepted the quota turn");
+          const blocked = yield* Deferred.make<void>();
+          const release = engine.observeLanes((catalog) => {
+            if (
+              !("error" in catalog) &&
+              catalog.lanes.some(
+                ({ id, state }) =>
+                  id === fixtureChoice.lane &&
+                  state.is === "needs" &&
+                  state.why === "quota-exhausted",
+              )
+            )
+              Deferred.doneUnsafe(blocked, Effect.void);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(release));
+          yield* Effect.tryPromise(() =>
+            writeFile(join(dirname(binaryPath), "quota-fixture-release"), ""),
+          );
+          // Prove that acceptance started the watcher even before the client retries.
+          yield* Deferred.await(blocked).pipe(Effect.timeout("20 seconds"));
+          expect(yield* engine.handle.send(quota)).toEqual({
+            ok: true,
+            value: { session, run: { thread: session, turn: accepted.id } },
+          });
+          expect((yield* state()).runs.at(-1)?.ordinal).toBe(accepted.ordinal);
+        }),
+      ),
+    ),
+  100_000,
+);
 
 effectTest(
   "pinned delivery replays outside the transcript window and protects held messages and uploads",
