@@ -9,7 +9,7 @@ import {
 } from "react";
 import { deepEqual, useRouter } from "@tanstack/react-router";
 import { routeAddress, type Carry, type RouteKey, type UrlPage } from "@pe/agent-contracts";
-import { browserAddress } from "../shell/browser-address";
+import { browserAddress, browserHasDocument } from "../shell/browser-address";
 
 type Disposable = { dispose(): void };
 
@@ -64,7 +64,7 @@ function searchOf(search: Record<string, unknown>, route?: RouteKey) {
 export function useRouteSearchSlice<S>(select: (search: Record<string, unknown> & Carry) => S): S {
   const scope = useRouteActivity();
   const router = useRouter({ warn: false });
-  const raw = typeof document === "undefined" ? "" : browserAddress().search;
+  const raw = !browserHasDocument() ? "" : browserAddress().search;
   const fallback = useMemo(() => Object.fromEntries(new URLSearchParams(raw)), [raw]);
   const selector = useRef(select);
   selector.current = select;

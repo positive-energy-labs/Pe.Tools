@@ -14,14 +14,14 @@ const decode = (value: string | null): ThemeMode =>
 // always "auto" and no saved or chosen theme applies. Inferred from the host: the tray marks its WebView with ?shell=,
 // and the Revit pane is the only other WebView that hosts this app. The boot script in __root.tsx repeats this check.
 export const followsRevit = () =>
-  typeof document !== "undefined" &&
+  typeof Element !== "undefined" &&
   !!window.chrome &&
   "webview" in window.chrome &&
   !!window.chrome.webview &&
   !new URL(document.URL).searchParams.has("shell");
 function storedMode(): ThemeMode {
   try {
-    return typeof document === "undefined" || followsRevit()
+    return typeof Element === "undefined" || followsRevit()
       ? "auto"
       : decode(window.localStorage.getItem("theme"));
   } catch {
@@ -33,7 +33,7 @@ const listeners = new Set<() => void>();
 let stopListening: (() => void) | undefined;
 export const readTheme = () => mode ?? (mode = storedMode());
 function applyTheme() {
-  if (typeof document === "undefined") return;
+  if (typeof Element === "undefined") return;
   const next = readTheme();
   const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   const resolved = next === "auto" ? (dark ? "dark" : "light") : next;

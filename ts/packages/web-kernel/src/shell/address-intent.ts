@@ -2,11 +2,17 @@ import type { HistoryLocation, RouterHistory } from "@tanstack/react-router";
 
 export type AddressHistory = Pick<RouterHistory, "location" | "subscribe" | "block">;
 type VisitSource = { readonly location: unknown };
-type Generation = { value: number; managed: boolean; requested?: number };
+type Generation = {
+  value: number;
+  landed: number;
+  managed: boolean;
+  destroyed?: boolean;
+  requested?: number;
+};
 const generations = new WeakMap<VisitSource, Generation>();
 export const generation = (source: VisitSource) => {
   let state = generations.get(source);
-  if (!state) generations.set(source, (state = { value: 0, managed: false }));
+  if (!state) generations.set(source, (state = { value: 0, landed: 0, managed: false }));
   return state;
 };
 const visitNumber = Symbol("visit generation");
@@ -21,7 +27,8 @@ export function currentVisit(source: VisitSource): Visit {
   const state = generation(source);
   const value = state.value;
   const location = source.location;
-  const current = () => state.value === value && (state.managed || location === source.location);
+  const current = () =>
+    !state.destroyed && state.value === value && (state.managed || location === source.location);
   return Object.assign(
     <T>(action: () => T) => {
       if (!current()) throw new VisitEnded();
@@ -55,8 +62,9 @@ export type AddressJob = () => void | Promise<void>;
 export function addressQueue() {
   const waiting: AddressJob[] = [];
   let running = false;
+  let cancelled = false;
   function drain() {
-    if (running) return;
+    if (running || cancelled) return;
     const job = waiting.shift();
     if (!job) return;
     running = true;
@@ -64,19 +72,30 @@ export function addressQueue() {
       running = false;
       drain();
     };
+    const failed = (error: unknown) => {
+      console.error("Queued browser address change failed", error);
+      finish();
+    };
     let result: void | Promise<void>;
     try {
       result = job();
     } catch (error) {
-      finish();
-      throw error;
+      failed(error);
+      return;
     }
-    if (result) void result.finally(finish);
+    if (result) void result.then(finish, failed);
     else finish();
   }
-  return (job: AddressJob) => {
-    waiting.push(job);
-    drain();
+  return {
+    enqueue(job: AddressJob) {
+      if (cancelled) return;
+      waiting.push(job);
+      drain();
+    },
+    cancel() {
+      cancelled = true;
+      waiting.length = 0;
+    },
   };
 }
 

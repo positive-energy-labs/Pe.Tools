@@ -1,3 +1,4 @@
+import { browserHasWindow } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/address-transport";
 export interface WorkbenchEndpointConfig {
   origin: string;
@@ -9,6 +10,6 @@ export interface WorkbenchEndpointConfig {
  * token query params, no injected globals: the browser talks to one origin for everything.
  */
 export function resolveWorkbenchConfig(): WorkbenchEndpointConfig {
-  if (typeof document === "undefined") return { origin: "" };
+  if (!browserHasWindow()) return { origin: "" };
   return { origin: browserAddress().origin };
 }

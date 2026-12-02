@@ -2,11 +2,87 @@
 import { expect, test, vi } from "vite-plus/test";
 import {
   createRouterEntryHistory,
+  repairAddress,
   repairClosedPlace,
   requestAddress,
 } from "@pe/web-kernel/shell/browser-address";
 import { captureVisit, commitAddress } from "#/route/address-transport";
-import { createRootRoute, createRouter } from "@tanstack/react-router";
+import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act, render } from "@testing-library/react";
+import { createElement } from "react";
+
+test("a router canonicalization queued during a push cannot bring back the previous address", async () => {
+  window.history.replaceState({}, "", "/?q=raw");
+  const history = createRouterEntryHistory();
+  const held = Promise.withResolvers<boolean>();
+  const unblock = history.block({
+    blockerFn: ({ action }) => (action === "PUSH" ? held.promise : false),
+  });
+  const router = createRouter({
+    history,
+    routeTree: createRootRoute({
+      validateSearch: (search) => ("q" in search ? { q: "canonical" } : {}),
+    }),
+  });
+  history.push("/?thread=person");
+  const replace = vi.spyOn(history, "replace");
+  const view = render(createElement(RouterProvider, { router }));
+  try {
+    await vi.waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/?q=canonical", expect.anything(), expect.anything()),
+    );
+    await act(async () => held.resolve(false));
+    expect(window.location.search).toBe("?thread=person");
+  } finally {
+    held.resolve(false);
+    view.unmount();
+    replace.mockRestore();
+    unblock();
+    history.destroy();
+  }
+});
+
+test("destroy cancels held and waiting writes before a new adapter takes over", async () => {
+  const history = createRouterEntryHistory();
+  const held = Promise.withResolvers<boolean>();
+  history.block({ blockerFn: () => held.promise });
+  history.push("/?thread=held");
+  history.replace("/?thread=waiting");
+  history.destroy();
+  const next = createRouterEntryHistory();
+  try {
+    next.push("/?thread=new");
+    held.resolve(false);
+    await held.promise;
+    await Promise.resolve();
+    expect(window.location.search).toBe("?thread=new");
+  } finally {
+    next.destroy();
+  }
+});
+
+test("a throwing queued repair is logged once and the next write lands", async () => {
+  const history = createRouterEntryHistory();
+  const held = Promise.withResolvers<boolean>();
+  const unblock = history.block({ blockerFn: () => held.promise });
+  const failure = Error("repair failed");
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    history.push("/?thread=refused");
+    repairAddress(history, () => {
+      throw failure;
+    });
+    history.push("/?thread=next", {}, { ignoreBlocker: true });
+    held.resolve(true);
+    await vi.waitFor(() => expect(window.location.search).toBe("?thread=next"));
+    expect(logged).toHaveBeenCalledExactlyOnceWith("Queued browser address change failed", failure);
+  } finally {
+    held.resolve(true);
+    unblock();
+    logged.mockRestore();
+    history.destroy();
+  }
+});
 
 test.each(["same entry", "earlier entry"])(
   "native Back to the %s wins while a repair Back is queued",

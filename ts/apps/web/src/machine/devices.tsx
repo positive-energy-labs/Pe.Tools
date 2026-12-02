@@ -297,7 +297,7 @@ function DevicePairing({
   connected,
 }: {
   environmentId: string;
-  connected: () => void;
+  connected: (visit: Visit) => void;
 }) {
   const router = useRouter({ warn: false });
   const history = router && historyOf(router);
@@ -325,7 +325,7 @@ function DevicePairing({
         });
         setCode("");
         if (result.token) setToken(result.token);
-        else if (visit.current()) visit(connected);
+        else if (visit.current()) connected(visit);
       } catch (error) {
         setError(message(error));
       }

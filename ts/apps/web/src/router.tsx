@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { Link } from "#/route/address-link";
 import {
   createRouter as createTanStackRouter,
@@ -40,11 +41,10 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 }
 
 export function getRouter() {
-  if (import.meta.env.DEV && typeof document !== "undefined") restoreKnobsFromUrl();
+  if (import.meta.env.DEV && browserHasDocument()) restoreKnobsFromUrl();
   const router = createTanStackRouter({
     routeTree: appRouteTree,
-    history:
-      typeof document === "undefined" ? createMemoryEntryHistory() : createRouterEntryHistory(),
+    history: !browserHasDocument() ? createMemoryEntryHistory() : createRouterEntryHistory(),
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

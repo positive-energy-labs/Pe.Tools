@@ -47,7 +47,7 @@ export function correctAddress(
   });
 }
 
-export const reloadAddress = (visit: Visit) => visit(reloadSystemAddress);
+export const reloadAddress = (visit: Visit) => reloadSystemAddress(visit);
 
 export type AddressOptions = Omit<NavigateOptions, "reloadDocument">;
 

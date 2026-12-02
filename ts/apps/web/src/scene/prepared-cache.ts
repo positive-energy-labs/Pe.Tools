@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/address-transport";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { PreparedGeometry } from "./prepare-geometry";
@@ -36,7 +37,7 @@ export class PreparedCache {
   get(key: string) {
     const held = this.#entries.get(key);
     held?.retention.touch();
-    if (typeof document !== "undefined" && browserAddress().searchParams.has("scenePerf")) {
+    if (browserHasDocument() && browserAddress().searchParams.has("scenePerf")) {
       const retention = this.memory.snapshot().retention;
       performance.mark("scene:derived-cache", {
         detail: {

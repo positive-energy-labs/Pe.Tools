@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 /**
  * `revit.context.view-image`: the picture itself, from the host's captures store. The response
  * names the registered sha; an unregistered taking (a sheet, an uncropped view) is still kept, in the picture store.
@@ -50,9 +51,7 @@ export function ViewImageView({ data }: OpViewProps) {
         : null;
   if (!png && typeof rec.filePath !== "string") return <UnrecognizedShape />;
   const imageUrl =
-    png && typeof document !== "undefined" && currentFixture() === null
-      ? runtimeStreamUrl(png)
-      : png;
+    png && browserHasDocument() && currentFixture() === null ? runtimeStreamUrl(png) : png;
   return (
     <Section
       label={res.view.label ?? "view"}

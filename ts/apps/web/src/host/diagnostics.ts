@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 /**
  * The web's one caught-fault owner. A boundary, a reading deadline or a lost stream reports here
  * and nowhere else: no `console.error` beside it, no second sender. A fact is the receipt
@@ -107,7 +108,7 @@ export class Diagnostics {
   };
 
   private schedule(delay: number) {
-    if (this.sending || typeof document === "undefined") return;
+    if (this.sending || !browserHasDocument()) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), delay);
   }

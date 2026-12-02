@@ -1,3 +1,4 @@
+import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/browser-address";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
@@ -194,7 +195,7 @@ export class PeReadings {
   }
 
   private watchWake() {
-    if (this.unwatchWake || typeof document === "undefined") return;
+    if (this.unwatchWake || !browserHasDocument()) return;
     let offline = false;
     const lostNetwork = () => {
       offline = true;
@@ -450,7 +451,7 @@ export class PeReadings {
 
   private open() {
     // Prerender and SSR have no window and no EventSource; the client subscribes again on hydration.
-    if (typeof document === "undefined" || this.closed) return;
+    if (!browserHasWindow() || this.closed) return;
     if (this.entries.size === 0) {
       this.source?.close();
       this.source = undefined;

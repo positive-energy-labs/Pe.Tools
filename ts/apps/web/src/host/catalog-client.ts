@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/address-transport";
 import { generatedJsonSchema } from "@pe/host-contracts/decoders";
 import { z } from "zod";
@@ -95,7 +96,7 @@ export async function callOp<K extends OpKey>(
     context.target?.kind === "document" && context.target.key
       ? {
           [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(context.target.key),
-          [HOST_RPC_ORIGIN_HEADER]: `web:${typeof document === "undefined" ? "/" : browserAddress().pathname}`,
+          [HOST_RPC_ORIGIN_HEADER]: `web:${!browserHasDocument() ? "/" : browserAddress().pathname}`,
         }
       : context.target?.kind === "session"
         ? { [HOST_RPC_BRIDGE_SESSION_HEADER]: context.target.session }

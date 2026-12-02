@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/address-transport";
 import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
@@ -51,7 +52,7 @@ declare global {
     __PE_INSPECT__?: ReturnType<typeof inspectAtomRegistry>;
   }
 }
-if (import.meta.env.DEV && typeof document !== "undefined")
+if (import.meta.env.DEV && browserHasDocument())
   window.__PE_INSPECT__ = inspectAtomRegistry(appAtomRegistry);
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;

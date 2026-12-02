@@ -44,11 +44,12 @@ type RepairDirection = "back" | "recover" | "replace";
 const addressQueues = new WeakMap<
   AddressHistory,
   {
-    enqueue: ReturnType<typeof addressQueue>;
+    enqueue: ReturnType<typeof addressQueue>["enqueue"];
     replace(repair: Repair, current: () => boolean): void | Promise<void>;
     stillDrawn(): boolean;
   }
 >();
+const browserOwners = new WeakMap<Window, AddressHistory>();
 
 function guardWrites(
   history: RouterHistory,
@@ -59,7 +60,22 @@ function guardWrites(
 ) {
   const owner = generation(history);
   owner.managed = true;
-  const enqueue = addressQueue();
+  const { enqueue, cancel } = addressQueue();
+  // Observe landings before router subscribers can enqueue writes based on the new address.
+  let reached = history.location;
+  const unsubscribe = history.subscribe(({ location }) => {
+    if (location === reached) return;
+    reached = location;
+    owner.landed++;
+  });
+  const destroy = history.destroy;
+  history.destroy = () => {
+    owner.destroyed = true;
+    cancel();
+    unsubscribe();
+    addressQueues.delete(history);
+    destroy();
+  };
   const rawReplace = history.replace;
   function apply(
     action: "PUSH" | "REPLACE",
@@ -105,6 +121,7 @@ function guardWrites(
     const write = history[method];
     history[method] = (href, state, options) => {
       const expected = owner.requested ?? owner.value;
+      const landed = owner.landed;
       owner.requested = undefined;
       enqueue(() =>
         apply(
@@ -112,7 +129,7 @@ function guardWrites(
           href,
           state,
           options?.ignoreBlocker,
-          () => owner.value === expected,
+          () => !owner.destroyed && owner.value === expected && owner.landed === landed,
           () => write(href, state, { ...options, ignoreBlocker: true }),
         ),
       );
@@ -160,7 +177,13 @@ function enqueueRepair(
   const queue = addressQueues.get(history);
   if (!queue) return;
   const subject = history.location;
-  const stillHere = () => history.location === subject && queue.stillDrawn();
+  const owner = generation(history);
+  const landed = owner.landed;
+  const stillHere = () =>
+    !owner.destroyed &&
+    owner.landed === landed &&
+    history.location === subject &&
+    queue.stillDrawn();
   queue.enqueue(() => {
     if (!stillHere()) return;
     const replacement = draft(history.location);
@@ -369,6 +392,7 @@ export function createRouterEntryHistory(
     },
     onBlocked: () => emit("reject"),
     destroy() {
+      if (browserOwners.get(win) === history) browserOwners.delete(win);
       win.removeEventListener("popstate", beginPop);
       win.removeEventListener("beforeunload", beforeUnload);
     },
@@ -380,6 +404,7 @@ export function createRouterEntryHistory(
     () => emit("reject"),
     atNativeAddress,
   );
+  browserOwners.set(win, history);
   const previousInThread = () => {
     const thread = threadIn(current.href);
     const target = nextLive(index() - 1, -1, entries(index()), thread);
@@ -578,16 +603,39 @@ export function createMemoryEntryHistory(
 
 /** Snapshot the address without exposing the browser's writable Location object. */
 export const browserAddress = () => new URL(window.location.href);
+export const browserHasDocument = () => typeof document !== "undefined";
+export const browserHasWindow = () => typeof window !== "undefined";
+
+function leaveDocument(write: () => void, visit?: Visit) {
+  const history = browserOwners.get(window);
+  const queue = history && addressQueues.get(history);
+  if (!queue || !history) {
+    if (!visit || visit.current()) write();
+    return;
+  }
+  const owner = generation(history);
+  const landed = owner.landed;
+  queue.enqueue(() => {
+    if (owner.landed === landed && queue.stillDrawn() && (!visit || visit.current())) write();
+  });
+}
 
 /** Host recovery and other system reloads preserve the current URL. */
-export const reloadSystemAddress = () => window.location.reload();
+export const reloadSystemAddress = (visit?: Visit) =>
+  leaveDocument(() => window.location.reload(), visit);
 
-/** Replace startup-only query markers before the router exists. */
-export const replaceBrowserStartupAddress = (href: string | URL) =>
-  window.history.replaceState(window.history.state, "", href);
+/** Startup cleanup is synchronous until a mounted adapter owns the address. */
+export function replaceBrowserStartupAddress(href: string | URL) {
+  const history = browserOwners.get(window);
+  if (history) {
+    repairAddress(history, (at) => ({ href: String(href), state: at.state, ignoreBlocker: true }));
+  } else {
+    window.history.replaceState(window.history.state, "", href);
+  }
+}
 
 export const followExternalAddress = (visit: Visit, href: string) =>
-  visit(() => window.location.assign(href));
+  leaveDocument(() => window.location.assign(href), visit);
 
 export function openSeparateWindow(href: string, ...features: [features?: string]) {
   const popup = window.open(href, "_blank", ...features);

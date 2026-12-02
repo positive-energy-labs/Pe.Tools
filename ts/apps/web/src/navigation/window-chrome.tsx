@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
   browserAddress,
   historyOf,
@@ -52,7 +53,7 @@ export function TrayChrome() {
               ignoreInputs: false,
               preventDefault: false,
               stopPropagation: false,
-              target: typeof document === "undefined" ? undefined : document,
+              target: browserHasDocument() ? document.documentElement : undefined,
             },
           },
         ]

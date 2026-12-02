@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 /**
  * Dev only (`?strands=fixture`): strands made from a picture's own centrelines, so the strand
  * drawing can be seen on any fixture route without a surface supplying them. Joins elements whose
@@ -15,7 +16,7 @@ const TOUCH_FT = 1.5;
 
 export const strandFixtureOn = () =>
   import.meta.env.DEV &&
-  typeof document !== "undefined" &&
+  browserHasDocument() &&
   browserAddress().searchParams.get("strands") === "fixture";
 
 /** A focus mesh's box as a centreline along its longest axis: the fixture's stand-in line. */

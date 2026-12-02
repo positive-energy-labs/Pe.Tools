@@ -4,7 +4,7 @@ import {
 } from "@pe/host-contracts/contracts";
 import { z } from "zod";
 import { webBuildStamp } from "./build-stamp.ts";
-import { browserAddress, reloadSystemAddress } from "../shell/browser-address.ts";
+import { browserAddress, browserHasWindow, reloadSystemAddress } from "../shell/browser-address.ts";
 import { currentFixture } from "../shell/fixture-name.ts";
 import { createReadFetch } from "./read-fetch.ts";
 
@@ -62,7 +62,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   if (currentFixture() !== null) throw Error("Requests are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
-  if (typeof document !== "undefined") {
+  if (browserHasWindow()) {
     const search = browserAddress().searchParams;
     const point = search.get("at");
     if (point) {

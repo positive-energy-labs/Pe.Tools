@@ -53,8 +53,12 @@ const html = `<!doctype html><title>Router entry history</title>
     document.getElementById("router-noop").dataset.done = "";
   });
   bind("double", () => {
+    const reached = port.subscribe(({ action, location }) => {
+      if (action.type !== "PUSH") return;
+      reached();
+      port.push("/other", location.state);
+    });
     port.push("/");
-    port.push("/other", port.location.state);
   });
   bind("replace", () => port.replace(port.location.pathname === "/" ? "/other" : "/"));
   bind("back", () => port.back());

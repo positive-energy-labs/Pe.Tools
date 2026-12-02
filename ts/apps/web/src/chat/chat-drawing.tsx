@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
@@ -37,7 +38,7 @@ const newDraft: DraftKey = { local: "new" };
 
 function sessionStorageForTab() {
   try {
-    return typeof document === "undefined" ? undefined : window.sessionStorage;
+    return !browserHasDocument() ? undefined : window.sessionStorage;
   } catch {
     return undefined;
   }

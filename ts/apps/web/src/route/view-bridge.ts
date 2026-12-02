@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   routeAt,
@@ -59,7 +60,7 @@ export function useRouteViewBridge({
   const publishing = useRef<Promise<void>>(Promise.resolve());
   const lifetime = useRef<{ mountEpoch: string | null } | null>(null);
   const [pageVisible, setPageVisible] = useState(
-    () => typeof document === "undefined" || document.visibilityState !== "hidden",
+    () => !browserHasDocument() || document.visibilityState !== "hidden",
   );
   useEffect(() => {
     const changed = () => setPageVisible(document.visibilityState !== "hidden");

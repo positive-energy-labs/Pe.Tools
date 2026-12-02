@@ -95,14 +95,6 @@ const config = {
             "open",
           ],
           "browser-address/window-member": "error",
-          "no-restricted-properties": [
-            "error",
-            ...["location", "defaultView"].map((property) => ({
-              object: "document",
-              property,
-              message: "Use the web address adapter.",
-            })),
-          ],
         },
       },
       {
@@ -114,7 +106,6 @@ const config = {
         ],
         rules: {
           "no-restricted-globals": "off",
-          "no-restricted-properties": "off",
           "browser-address/window-member": "off",
         },
       },
