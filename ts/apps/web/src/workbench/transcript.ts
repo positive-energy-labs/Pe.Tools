@@ -20,8 +20,13 @@ declare const shownText: unique symbol;
 /** Text a person reads on a tool row, already capped. Only the two constructors below make it, each
  *  at its one fixed cap, so an uncapped raw title, command or path cannot reach a label or caption. */
 export type Shown = string & { readonly [shownText]: true };
-const cap = (text: string, max: number) =>
-  (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`) as Shown;
+/** The one check that makes text Shown: it is within the longest cap. */
+const within = (text: string): text is Shown => text.length <= 120;
+const cap = (text: string, max: number): Shown => {
+  const shown = text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+  if (!within(shown)) throw Error(`Tool text over its ${max}-character cap`);
+  return shown;
+};
 export const toolLabel = (text: string) => cap(text, 60);
 export const toolCaption = (text: string) => cap(text, 120);
 

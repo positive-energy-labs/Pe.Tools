@@ -20,6 +20,15 @@ import { Switcher, switcherRecipe } from "@pe/kit/lang/switcher";
 
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
+const RUN_STATES: readonly RunState[] = [
+  "working",
+  "waiting",
+  "failed",
+  "stopped",
+  "unread",
+  "done",
+];
+
 const noop = () => {};
 
 export function LangStatusSpecimens() {
@@ -112,14 +121,12 @@ export function LangStatusSpecimens() {
       />
       <SpecimenFrame name="RunMark" importPath="@pe/kit/lang/outcome">
         <div className="flex flex-wrap gap-4 t-small">
-          {(["working", "waiting", "failed", "stopped", "unread", "done"] as RunState[]).map(
-            (state) => (
-              <span key={state} className="inline-flex items-center gap-1 text-ink-2">
-                <RunMark state={state} />
-                {runSays(state)}
-              </span>
-            ),
-          )}
+          {RUN_STATES.map((state) => (
+            <span key={state} className="inline-flex items-center gap-1 text-ink-2">
+              <RunMark state={state} />
+              {runSays(state)}
+            </span>
+          ))}
         </div>
       </SpecimenFrame>
       <RecipeGrid

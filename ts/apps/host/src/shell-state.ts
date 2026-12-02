@@ -379,8 +379,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
             (row) => row.key === id && row.revision === revision && (row.run?.id ?? null) === run,
           );
           if (!row) return refuse("missing");
-          // A chat run's mark is the furthest run reached (`markCovers`): this run or a later one
-          // already marked is stale, so an older run republished never notifies or reads again.
+          // A chat's mark is its furthest run (`markCovers`): a run at or before it is stale.
           if (markCovers(records.get(id), row)) return refuse("stale-revision");
           records.set(id, row.run ? { run: row.run.id, ordinal: row.run.ordinal } : revision);
         }

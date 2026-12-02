@@ -5,7 +5,7 @@ export function environmentExample(name: string, slot: string): Reading<unknown>
   if (slot === "machine") {
     const seed = Object.entries(MACHINE_SEEDS).find(([key]) => key === name)?.[1];
     // A chat fixture's composer reads the Machine its own seed was built on.
-    const chat = CHAT_SEEDS[name as keyof typeof CHAT_SEEDS]?.readings.machine;
+    const chat = Object.entries(CHAT_SEEDS).find(([key]) => key === name)?.[1].readings.machine;
     return (
       seed ??
       (chat

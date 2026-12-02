@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { peaProductTools, peaToolLabels } from "@pe/mcps";
-import { OTHER_SERVER, toolCaption, toolIdentity, toolLabel } from "../src/engine/view.ts";
+import { OTHER_SERVER, toolCaption, toolIdentity, toolLabel } from "../src/engine/tool-label.ts";
 
 // Names as the 0.7.36 field engine store recorded them (Codex, with `toolSource` for MCP tools) and
 // as the engine's Claude adapter names MCP tools. The server stays part of the identity; the label
@@ -29,11 +29,10 @@ test("one parse gives server and tool, and a name that does not parse is another
 });
 
 test("every registered Pe tool has a plain label, and nothing else reads as a raw name", () => {
+  const labels = new Map(Object.entries(peaToolLabels));
   for (const [key, tool] of Object.entries(peaProductTools)) {
     expect(tool.id, "each key is its tool's id").toBe(key);
-    expect(toolLabel({ server: "pea", name: key })).toBe(
-      peaToolLabels[key as keyof typeof peaToolLabels],
-    );
+    expect(toolLabel({ server: "pea", name: key })).toBe(labels.get(key));
   }
   // The reviewer's probes (2026-12-01).
   expect(toolLabel(toolIdentity("pea.pe_page_append"))).toBe("Add to a page");

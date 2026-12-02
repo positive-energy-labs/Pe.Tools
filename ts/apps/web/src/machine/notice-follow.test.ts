@@ -99,7 +99,7 @@ test("each finished run in a chat delivers once, whatever order it is published 
     initial: { places: { places: [] }, delivered: {}, seen: {}, selected: null, lineage: {} },
     persist() {},
   });
-  const shown = vi.fn();
+  const shown = vi.fn<(row: RegisterRow) => void>();
   const stop = followNotices("tray", shown);
   const finished = (id: string, ordinal: number): RegisterRow => ({
     ...row,
@@ -107,7 +107,7 @@ test("each finished run in a chat delivers once, whatever order it is published 
     threadId: "chat",
     run: { id, ordinal },
     revision: 500,
-    what: "Size the ducts",
+    what: "Size the risers",
     act: { kind: "reply", threadId: "chat" },
   });
   const older = finished("u1", 1);
@@ -124,10 +124,7 @@ test("each finished run in a chat delivers once, whatever order it is published 
     await settle();
     publish([newer]);
     await settle();
-    expect(shown.mock.calls.map(([delivered]) => (delivered as RegisterRow).run?.id)).toEqual([
-      "u1",
-      "u2",
-    ]);
+    expect(shown.mock.calls.map(([delivered]) => delivered.run?.id)).toEqual(["u1", "u2"]);
     expect(shell.read().Runs.outcome).toMatchObject({
       value: { delivered: { "thread:chat": { run: "u2", ordinal: 2 } } },
     });

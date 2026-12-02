@@ -54,13 +54,17 @@ export function useThreadRegister() {
     return {
       unread: new Set(
         rows.flatMap((row) =>
-          row.group === "unread" && register && isUnseen(register, row) ? [row.threadId!] : [],
+          row.threadId !== null && row.group === "unread" && register && isUnseen(register, row)
+            ? [row.threadId]
+            : [],
         ),
       ),
       reasons: new Map(
         rows.flatMap((row) =>
-          (row.group === "failed" || row.group === "interrupted") && row.says
-            ? [[row.threadId!, row.says] as const]
+          row.threadId !== null &&
+          (row.group === "failed" || row.group === "interrupted") &&
+          row.says
+            ? [[row.threadId, row.says] as const]
             : [],
         ),
       ),

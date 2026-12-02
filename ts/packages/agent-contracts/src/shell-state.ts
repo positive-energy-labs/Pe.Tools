@@ -20,7 +20,7 @@ const reads = z.partialRecord(domain, shellBasisSchema);
 
 /**
  * One row's delivered or read mark. A chat's names the furthest run it reached, by the engine's run
- * number in that chat, so a mark only moves forward: republishing an older run notifies nothing,
+ * number in that chat, so a mark only moves forward: republishing an earlier run notifies nothing,
  * and two runs that end at the same moment are still two runs. Every other row keeps the revision
  * it reached.
  */

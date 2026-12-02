@@ -34,7 +34,8 @@ const unreadWork = new Set<string>();
 function rememberUnread(id: string) {
   unreadWork.add(id);
   // ponytail: a bounded memory; the Desk's notice is the durable record.
-  if (unreadWork.size > 500) unreadWork.delete(unreadWork.values().next().value!);
+  const [oldest] = unreadWork;
+  if (unreadWork.size > 500 && oldest !== undefined) unreadWork.delete(oldest);
 }
 function gapsOf(context: ThreadWorkContext | null, unparsed: ReadonlySet<string>) {
   const lost =

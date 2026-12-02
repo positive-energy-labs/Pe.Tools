@@ -24,7 +24,7 @@ const ROW_STATES: SessionRow[] = (
     ["Approve the duct resize", "waiting", false, "claude", 3],
     ["Size the level 2 duct runs", "completed", true, "codex", 12],
     ["Check the fan schedule", "completed", false, "claude", 95],
-    ["Price the takeoff", "failed", false, "codex", 60 * 26],
+    ["Price the fittings", "failed", false, "codex", 60 * 26],
   ] as const
 )
   // Unread is the Register's fact, not the row's; the specimen hands it in as Threads does.

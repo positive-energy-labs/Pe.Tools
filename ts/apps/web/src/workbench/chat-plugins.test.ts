@@ -13,7 +13,9 @@ import {
   catalogWorkSpecs,
 } from "@pe/agent-contracts";
 
-import type { SessionView } from "@pe/agent-contracts/pea-session";
+import { CallRef, ItemRef, SessionRef } from "@pe/agent-contracts/pea-session";
+import type { Schema } from "effect";
+import { CHAT_SEEDS } from "#/design-system/chat-examples";
 import {
   groupSummary,
   peTool,
@@ -21,7 +23,31 @@ import {
   toolCaption,
   toolLabel,
   type Shown,
+  type ToolCall,
 } from "./transcript";
+
+/** One finished tool item in a session, typed as the host sends it. */
+const toolSession = (tool: {
+  server?: string;
+  name: string;
+  label: string;
+  title: string;
+  input: Record<string, unknown>;
+  output?: typeof Schema.Json.Type;
+}) => ({
+  ...CHAT_SEEDS.new.work,
+  runs: [],
+  items: [
+    {
+      kind: "tool" as const,
+      ref: ItemRef.make("item"),
+      call: CallRef.make("call"),
+      run: { thread: SessionRef.make("thread"), turn: "turn" },
+      phase: "done" as const,
+      ...tool,
+    },
+  ],
+});
 import { browserHandoffOf } from "./browser-handoff";
 import {
   actionCall,
@@ -200,25 +226,17 @@ describe("Pe's cards follow the server, not the label", () => {
     target: { session: null },
     result: { state: "accepted", id: "action-1", key: "op:instances.open", acceptance: "queued" },
   });
-  const call = (server: string | undefined, output: unknown) => {
-    const [message] = sessionMessages({
-      runs: [],
-      items: [
-        {
-          kind: "tool",
-          ref: "item",
-          call: "call",
-          run: { thread: "thread", turn: "turn" },
-          ...(server ? { server } : {}),
-          name: "pe_do",
-          label: "Do",
-          title: "",
-          phase: "done",
-          input: { key: "op:instances.open", input: {} },
-          output,
-        },
-      ],
-    } as unknown as SessionView);
+  const call = (server: string | undefined, output: typeof Schema.Json.Type) => {
+    const [message] = sessionMessages(
+      toolSession({
+        ...(server ? { server } : {}),
+        name: "pe_do",
+        label: "Do",
+        title: "",
+        input: { key: "op:instances.open", input: {} },
+        output,
+      }),
+    );
     const part = message!.parts[0]!;
     if (part.type !== "tool-call") throw Error("not a tool call");
     return part.call;
@@ -245,22 +263,9 @@ describe("Pe's cards follow the server, not the label", () => {
 it("a collapsed tool group never shows the raw command and is capped", () => {
   const command = `rg ${"x".repeat(237)}`;
   const line = (title: string) => {
-    const [message] = sessionMessages({
-      runs: [],
-      items: [
-        {
-          kind: "tool",
-          ref: "item",
-          call: "call",
-          run: { thread: "thread", turn: "turn" },
-          name: "command_execution",
-          label: "Run a command",
-          title,
-          phase: "done",
-          input: { command },
-        },
-      ],
-    } as unknown as SessionView);
+    const [message] = sessionMessages(
+      toolSession({ name: "command_execution", label: "Run a command", title, input: { command } }),
+    );
     const part = message!.parts[0]!;
     if (part.type !== "tool-call") throw Error("not a tool call");
     return groupSummary(part.call);
@@ -283,20 +288,20 @@ it("tool text is built only at its fixed caps", () => {
 // After the merge with main: the browser handoff is Pe's own browser_takeover, found by server and
 // name, never by a raw tool title another server could also use.
 it("only Pe's own browser_takeover offers the handoff", () => {
-  const call = (server: string | undefined, status: "completed" | "in_progress") => ({
+  const call = (server: string | undefined, done: boolean): ToolCall => ({
     id: "c",
     ...(server ? { server } : {}),
     name: "browser_takeover",
     label: toolLabel("Hand the browser to you"),
     args: {},
     images: [],
-    run: { thread: "t", turn: "u" },
-    status,
+    run: { thread: SessionRef.make("t"), turn: "u" },
+    ...(done ? { status: "completed" } : { status: "in_progress" }),
   });
-  expect(browserHandoffOf(call("pea", "completed") as never)).toEqual({ thread: "t", turn: "u" });
-  expect(browserHandoffOf(call("pea", "in_progress") as never)).toBeUndefined();
-  expect(browserHandoffOf(call("acme", "completed") as never)).toBeUndefined();
-  expect(browserHandoffOf(call(undefined, "completed") as never)).toBeUndefined();
+  expect(browserHandoffOf(call("pea", true))).toEqual({ thread: "t", turn: "u" });
+  expect(browserHandoffOf(call("pea", false))).toBeUndefined();
+  expect(browserHandoffOf(call("acme", true))).toBeUndefined();
+  expect(browserHandoffOf(call(undefined, true))).toBeUndefined();
 });
 
 // Verifier repro (34deb923): a completed call with a 192-character path showed the full input path
