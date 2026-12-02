@@ -45,7 +45,6 @@ import {
   discoverPackages,
   discoverPackageHomes,
   type PackageCensus,
-  requirePackageAvailable,
   requireKnownPackageIdentity,
   capturePodDirectory,
   incompletePackageRead,
@@ -80,8 +79,9 @@ export type PackageContribution = {
   icon?: string;
 };
 export type AdmittedPackage = {
-  /** Last known admission for discovery only; byte-serving boundaries refuse until recovery. */
-  discoveryFailure?: string;
+  /** Why the latest re-read of this admitted Pod failed (timeout, abort, transient IO). The Pod
+   * stays its last good admission and remains usable; the marker only makes the next scan retry. */
+  rereadFailure?: string;
   for?: PodModel;
   id: string;
   name: string;
@@ -148,12 +148,7 @@ export function scriptCapabilityIcon(
 export function podIconResponse(pathname: string, packages: readonly AdmittedPackage[]): Response {
   const id = /^\/pe\/pod-icons\/([^/]+)\//.exec(pathname)?.[1];
   const [pod, ...duplicates] = packages.filter((one) => one.id === id);
-  if (
-    pod &&
-    !duplicates.length &&
-    !pod.discoveryFailure &&
-    !pod.diagnostics.some((d) => d.severity === "error")
-  ) {
+  if (pod && !duplicates.length && !pod.diagnostics.some((d) => d.severity === "error")) {
     const member = pod.members.find(
       (one) =>
         podIconUrl(pod.id, one) === pathname &&
@@ -301,7 +296,7 @@ async function scanPackages(
     previous?.listing.packages
       .filter(
         (pod) =>
-          !pod.discoveryFailure &&
+          !pod.rereadFailure &&
           after &&
           before?.has(resolve(pod.directory)) &&
           samePackageDiskSignature(
@@ -325,7 +320,7 @@ async function scanPackages(
           logPodRefusal("scanPackages", "root-metadata-unavailable", root);
           throw new PackageDiscoveryExceeded(root, failure);
         }
-        return { packages: known.map((pod) => unavailablePackage(pod, failure)), unreadable: [] };
+        return { packages: known.map((pod) => keptAdmission(pod, failure)), unreadable: [] };
       }
       const started = performance.now();
       scanLog(`Pod folder scan start folder=${JSON.stringify(root)}`);
@@ -345,7 +340,7 @@ async function scanPackages(
         listing = await listPodsFolder(root, signal, reusable, admitted, after || new Map());
         signal.throwIfAborted();
         unavailableCount =
-          listing.unreadable.length + listing.packages.filter((pod) => pod.discoveryFailure).length;
+          listing.unreadable.length + listing.packages.filter((pod) => pod.rereadFailure).length;
         outcome = unavailableCount ? "incomplete" : "completed";
       } finally {
         end();
@@ -384,13 +379,13 @@ async function listPodsFolder(
       (pod) => resolve(dirname(pod.directory)) === resolve(podsRoot),
     );
     if (previous.length)
-      return { packages: previous.map((pod) => unavailablePackage(pod, error)), unreadable: [] };
+      return { packages: previous.map((pod) => keptAdmission(pod, error)), unreadable: [] };
     throw error;
   }
   const nameKey = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
   const present = new Set(entries.map((entry) => nameKey(entry.name)));
   // An omitted entry can be a partial Drive listing. Require an actual absence before
-  // withdrawing an admission; a readable or stalled manifest keeps only this Pod unavailable.
+  // withdrawing an admission; a readable or stalled manifest keeps the last good admission.
   const missing = [...admitted.values()]
     .filter(
       (pod) =>
@@ -413,7 +408,7 @@ async function listPodsFolder(
         if (error instanceof Error && "code" in error && error.code === "ENOENT")
           return { packages: [], unreadable: [] };
         failures.failure(pod.folder, podOperation(childSignal), error, started);
-        return { packages: [unavailablePackage(pod, error)], unreadable: [] };
+        return { packages: [keptAdmission(pod, error)], unreadable: [] };
       }
       return { packages: [], unreadable: [] };
     });
@@ -471,7 +466,7 @@ async function listPodsFolder(
           if (childSignal) failures.failure(entry.name, podOperation(childSignal), error, started);
           const previous = admitted.get(resolve(directory));
           if (previous && incompletePackageRead(error)) {
-            result.packages.push(unavailablePackage(previous, error));
+            result.packages.push(keptAdmission(previous, error));
             return result;
           }
           result.unreadable.push({ folder: entry.name, message: message(error) });
@@ -488,9 +483,10 @@ async function listPodsFolder(
   return result;
 }
 
-const unavailablePackage = (pod: AdmittedPackage, error: unknown): AdmittedPackage => ({
+/** A known-good Pod whose re-read failed transiently keeps serving its last admitted bytes. */
+const keptAdmission = (pod: AdmittedPackage, error: unknown): AdmittedPackage => ({
   ...pod,
-  discoveryFailure: message(error),
+  rereadFailure: message(error),
 });
 
 /** The one admitted package with this id (manifest identity, never a folder alias); a twice-claimed or missing id refuses with its reason. */
@@ -500,11 +496,7 @@ export function onePackage(
   refuse = (reason: string, _status: 404 | 409): Error => Error(reason),
 ): AdmittedPackage {
   const found = listing.packages.filter((pod) => pod.id === id);
-  if (found.length === 1) {
-    const selected = found[0]!;
-    requirePackageAvailable(selected);
-    return selected;
-  }
+  if (found.length === 1) return found[0]!;
   if (!found.length) requireKnownPackageIdentity(listing);
   throw found.length
     ? refuse(claimedTwice(id, found), 409)
@@ -527,7 +519,6 @@ export async function capturePackage(
           listPackages({ podsRoots: roots, packageId: packageOrId }),
         )
       : packageOrId;
-  requirePackageAvailable(pod);
   const errors = pod.diagnostics.filter((issue) =>
     ["PackageMemberInvalid", "DuplicatePodId"].includes(issue.code),
   );

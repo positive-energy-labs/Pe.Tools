@@ -60,8 +60,8 @@ test.each([false, true])(
       await vi.advanceTimersByTimeAsync(
         packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs - 1_000,
       );
-      if (recovered) expect(() => requireIndexedPackageAvailable("b", homes)).not.toThrow();
-      else expect(() => requireIndexedPackageAvailable("b", homes)).toThrow(/Home work exceeded/);
+      // A hung home marks its Pods for retry but never refuses their last good admission.
+      expect(() => requireIndexedPackageAvailable("b", homes)).not.toThrow();
     } finally {
       stopPackageDiscovery();
       release.resolve();

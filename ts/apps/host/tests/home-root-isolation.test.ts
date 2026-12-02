@@ -115,29 +115,31 @@ test.each(["Page", "capture"])(
   },
 );
 
-test("rule 2: a named census marks its own hung home unavailable within the budget, including background readers", async () => {
+test("rule 2: a named census marks its own hung home for retry within the budget, keeping its last good Pod", async () => {
   const { homes, entered, release } = await fixture();
   const work = listPackages({ podsRoots: homes, packageId: "blocked", wait: "background" }).then(
     (listing) => onePackage(listing, "blocked"),
   );
   const probe = await withinBudget(work, entered.promise, () => release.resolve());
   try {
-    expect(probe.result).toMatchObject({ error: { code: "pod.discovery.exceeded" } });
+    expect(probe.result).toMatchObject({
+      value: { id: "blocked", rereadFailure: expect.stringMatching(/Home work exceeded/) },
+    });
   } finally {
     await probe.close();
   }
 });
 
-test("rule 2 control: the existing outer Page deadline already returns the typed refusal", async () => {
+test("rule 2 control: a hung home's known-good Page answers inside the outer Page deadline", async () => {
   const { pages, entered, release } = await fixture();
   const work = pages(new Request("http://host/pages/blocked--hello/")).then(async (response) => ({
     status: response.status,
-    body: await response.json(),
+    body: await response.text(),
   }));
   const probe = await withinBudget(work, entered.promise, () => release.resolve());
   try {
     expect(probe.result).toMatchObject({
-      value: { status: 503, body: { code: "pod.discovery.exceeded" } },
+      value: { status: 200, body: expect.stringContaining("<title>blocked</title>") },
     });
   } finally {
     await probe.close();
@@ -158,7 +160,7 @@ test.each(["metadata", "lstat", "capture"] as const)(
         value: {
           packages: expect.arrayContaining([
             expect.objectContaining({ id: "healthy" }),
-            expect.objectContaining({ id: "blocked", discoveryFailure: expect.any(String) }),
+            expect.objectContaining({ id: "blocked", rereadFailure: expect.any(String) }),
           ]),
         },
       });
@@ -181,7 +183,7 @@ test("overlapping views recover B against current A, without recapturing or roll
     ]);
     for (const listing of [ab, abc]) {
       expect(onePackage(listing, "healthy").id).toBe("healthy");
-      expect(() => onePackage(listing, "blocked")).toThrow(/Home work exceeded/);
+      expect(onePackage(listing, "blocked").rereadFailure).toMatch(/Home work exceeded/);
     }
     const entry = join(homes[0], "healthy", "pages", "hello", "index.html");
     await fs.writeFile(entry, "<title>new A while B is hung</title>");
