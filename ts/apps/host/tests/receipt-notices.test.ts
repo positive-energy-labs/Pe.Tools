@@ -54,6 +54,7 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
     delivery: { busy: false },
     children: [],
     background: [],
+    queued: [],
     items: reply ? [{ kind: "assistant", ref: "reply", run, text: reply, streaming: false }] : [],
   });
 };

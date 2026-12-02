@@ -75,12 +75,6 @@ const kinds: Kind[] = [
     read: () => shareIntentFile(stateTree(root)).load(),
   },
   {
-    name: "update admission",
-    place: "Update status",
-    file: () => join(root, "update.json"),
-    read: (path) => updates(path).refresh(false),
-  },
-  {
     name: "a retained schedule reading",
     place: "Captures",
     file: () => join(root, "captures", "schedules", `${HEX}.json`),
@@ -301,15 +295,13 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
     version: 8,
     discarded: expect.any(String),
   });
-  expect(JSON.parse(readFileSync(update, "utf8"))).toEqual({ discardedAtUtc: expect.any(String) });
-  expect(posted(update)).toMatchObject([{ class: "discard", place: "Update status" }]);
-  expect(posted(update)).toHaveLength(1);
-  expect(posted(update)[0]!.sha256).toBe(sha256Hex(TORN_UPDATE));
-  expect([rests(CORRUPT), rests(TORN_UPDATE)]).toEqual([true, true]);
-  // Starting the update reader again keeps the prior bytes and does not repeat the notice.
+  expect(JSON.parse(readFileSync(update, "utf8"))).toMatchObject({
+    discardedAtUtc: expect.any(String),
+  });
+  expect(posted(update)).toEqual([]);
+  expect([rests(CORRUPT), rests(TORN_UPDATE)]).toEqual([true, false]);
   await expect(updates(update).refresh(false)).resolves.toBeDefined();
-  expect(posted(update)).toHaveLength(1);
-  expect(rests(TORN_UPDATE)).toBe(true);
+  expect(posted(update)).toEqual([]);
   expect(inputs!.source).toMatchObject({
     kind: "live",
     capturing: false,

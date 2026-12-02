@@ -1,6 +1,6 @@
 export const browserSkillName = "use-browser";
 
-/** One guide for the standalone CLI and the bundled Pea skill. No browser connection required. */
+/** The operator guide for both CLI entry points. No browser connection required. */
 export function renderBrowserGuide(command: "pe-browser" | "pea browser" = "pe-browser"): string {
   return `---
 name: ${browserSkillName}

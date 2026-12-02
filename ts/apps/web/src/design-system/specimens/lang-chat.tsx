@@ -102,7 +102,7 @@ export function LangChatSpecimens() {
               aria-label="Specimen message"
               placeholder="Ask Pea; @ to point at a thing"
               tools={<span>Ready</span>}
-              fork={<Button kind="framed" icon={GitFork} label="Fork this thread" />}
+              actions={<Button kind="framed" icon={GitFork} label="Fork this thread" />}
               attach={<Button kind="framed" icon={Paperclip} label="Attach files" />}
               send={<Button kind="commit" icon={ArrowUp} label="send" />}
               onSend={() => undefined}

@@ -1,5 +1,10 @@
 import type { Mention } from "@pe/agent-contracts";
-import { PE_TOOL_SERVER, type Item, type SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  PE_TOOL_SERVER,
+  type Item,
+  type RunRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -28,6 +33,7 @@ export type ToolCall = {
   /** What a person reads, from the host's one tool mapping. */
   label: Shown;
   args: unknown;
+  run?: RunRef;
   target?: string;
   /** Display caption from the session item. */
   caption?: Shown;
@@ -105,6 +111,7 @@ function itemParts(item: Item): ChatPart[] {
             label: shown(item.label, TOOL_LABEL_MAX),
             ...(item.title ? { caption: shown(item.title, TOOL_CAPTION_MAX) } : {}),
             args: item.input,
+            run: item.run,
             target: toolTarget(item.input),
             images: toolImages(result),
             ...outcome,

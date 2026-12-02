@@ -129,6 +129,7 @@ function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent
         const { text, attachments, context } = prompt;
         const outcome = await sessionPorts.agent.send({
           session,
+          delivery: { kind: "send" },
           draftRevision: crypto.randomUUID(),
           text,
           attachments,

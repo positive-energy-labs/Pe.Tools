@@ -104,7 +104,6 @@ test("the context menu uses the feed, dispatches snooze and rename, and restores
     "Settle",
     "Snooze",
     "Rename",
-    "Regenerate title",
     "Turn off auto-settle",
     "Export",
     "Archive",

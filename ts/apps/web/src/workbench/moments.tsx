@@ -18,6 +18,7 @@ import {
 } from "@pe/agent-contracts";
 import { Check, ChevronRight, Copy, MessageSquarePlus } from "lucide-react";
 import { useCurrentThreadView } from "./thread-view";
+import { BrowserHandoffControl, browserHandoffOf } from "./browser-handoff";
 import {
   readRecord,
   toolDetail,
@@ -369,6 +370,10 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
     const { proposed, action, diagram } = callRecords(part.call);
     return proposed || action || diagram;
   });
+  const handoffs = parts.flatMap(({ call }) => {
+    const run = browserHandoffOf(call);
+    return run ? [{ id: call.id, run }] : [];
+  });
   // The images sit at the group's foot, below every later call's records, visible without opening
   // a call and while one still runs.
   const images = parts.flatMap(({ call }) =>
@@ -379,11 +384,14 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
         : `${call.label} image ${index + 1}`,
     })),
   );
-  if (shown.length === 0 && images.length === 0) return null;
+  if (shown.length === 0 && images.length === 0 && handoffs.length === 0) return null;
   return (
     <div className="flex min-w-0 flex-col" data-tool-records="">
       {shown.map((part) => (
         <ToolCallPart key={part.call.id} call={part.call} recordsOnly />
+      ))}
+      {handoffs.map(({ id, run }) => (
+        <BrowserHandoffControl key={id} run={run} />
       ))}
       {images.length > 0 ? (
         <div className="flex flex-wrap gap-1.5" data-tool-images="">
