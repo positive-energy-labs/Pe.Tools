@@ -19,13 +19,14 @@ import {
   type BridgeFrame,
 } from "@pe/host-contracts/contracts";
 import { ownedSession } from "./callers.ts";
+import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
 import { hostOwnership, hostState } from "../src/host-ownership.ts";
 import { homeWritesKind } from "../src/tiered-settings.ts";
 import { bindWork, workTimelineSchema } from "@pe/agent-contracts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
-  peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
+  peRevitLauncher: (await import("./bridge-census-fixture.ts")).bridgeCensusLauncher,
 }));
 
 // Mutants: remove the effect adapter, or drop its project pointer. The HTTP receipt fails before writing.
@@ -74,8 +75,7 @@ test.each(["firm", "project"] as const)(
             registration: {
               contractVersion: BRIDGE_CONTRACT_VERSION,
               hostContractVersion: HOST_CONTRACT_VERSION,
-              processId: 42,
-              processStartUtcUnixMs: 1000,
+              ...bridgeCensusIdentity,
               ...ownedSession,
               state: {
                 activeDocumentIsFamilyDocument: false,
@@ -307,7 +307,7 @@ test.each(["firm", "project"] as const)(
       });
       expect(readFileSync(path)).toEqual(external);
     } finally {
-      if (socket) {
+      if (socket && socket.readyState !== WebSocket.CLOSED) {
         const closed = new Promise<void>((resolve) =>
           socket!.addEventListener("close", () => resolve(), { once: true }),
         );
