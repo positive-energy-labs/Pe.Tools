@@ -71,6 +71,7 @@ const tool = (
 const view = (items: Item[], running = false): SessionView => ({
   ref,
   title: "Level 2 coordination review",
+  environment: "fixture-env",
   model: {
     lane: {
       kind: "live",

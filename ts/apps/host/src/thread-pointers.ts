@@ -112,7 +112,8 @@ export function openThreadPointers(
       );
     },
     observe(id: string, listener: (value: DemandValue<Pointers>) => void) {
-      const initial = current(id);
+      // A chat the engine doesn't know yet has no pointers to show; only reads and writes refuse it.
+      const initial = knownSession(id) ? current(id) : { threadId: id, pointers: [] };
       const watching = listeners.get(id) ?? new Set();
       watching.add(listener);
       listeners.set(id, watching);

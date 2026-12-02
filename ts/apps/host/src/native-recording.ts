@@ -28,7 +28,6 @@ import {
   readState,
   stateValue,
   appendStateLine,
-  serializeState,
   scanStateDirectory,
   type StatePath,
   updateState,
@@ -46,7 +45,7 @@ const recordingFile = stateKind<unknown, readonly string[]>({
   place: () => "Recording file",
   segments: (...parts: string[]) => parts,
 });
-import { Clock, Effect, Exit, Schema } from "effect";
+import { Clock, Effect, Schema, Semaphore } from "effect";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import { truncationSchema } from "@pe/agent-contracts";
@@ -402,6 +401,13 @@ export const openRecordingReader = (
 ): Effect.Effect<RecordingReader, InvalidRead> =>
   loadBundle(dir, identity, bounds).pipe(Effect.map((bundle) => bundle.reader));
 
+// ponytail: one lock per takings file for the process lifetime; a host records few bundles.
+const takingsLocks = new Map<string, Semaphore.Semaphore>();
+const takingsLock = (path: string) => {
+  let lock = takingsLocks.get(path);
+  if (!lock) takingsLocks.set(path, (lock = Semaphore.makeUnsafe(1)));
+  return lock;
+};
 /** Opens or creates the bundle capture appends to, under the same identity and bounds checks. */
 export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
   storage: StateDirectory,
@@ -421,16 +427,8 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
   const clock = yield* Clock.Clock;
   type Bundle = Effect.Success<ReturnType<typeof loadBundle>>;
   const transaction = <A>(save: (fresh: Bundle) => Effect.Effect<A, InvalidRead>) =>
-    Effect.promise(() =>
-      serializeState(takingsFile.path, () =>
-        Effect.runPromiseExit(
-          loadBundle(dir, identity, bounds, storage).pipe(Effect.flatMap(save)),
-        ),
-      ),
-    ).pipe(
-      Effect.flatMap((result) =>
-        Exit.isSuccess(result) ? Effect.succeed(result.value) : Effect.failCause(result.cause),
-      ),
+    takingsLock(takingsFile.path).withPermit(
+      loadBundle(dir, identity, bounds, storage).pipe(Effect.flatMap(save)),
     );
   const keepReadSet = Effect.fn("Recording.keepReadSet")(function* (record: InputReadSetRecord) {
     const bytes = yield* Schema.encodeUnknownEffect(Schema.fromJsonString(readSetRecordSchema))(

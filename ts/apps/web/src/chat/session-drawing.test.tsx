@@ -230,6 +230,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
   const snapshotOf = (ref: SessionRef, extra?: Partial<SessionView>): SessionView => ({
     ref,
     title: "Project conversation",
+    environment: "fixture-env",
     lineage: { root: parent },
     model: { ...original, lane: { kind: "live", ...identity } },
     runs: [],
@@ -591,6 +592,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
   const session: SessionView = {
     ref: runningThread,
     title: "Running thread",
+    environment: "fixture-env",
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
     delivery: { busy: true, run, attempt: "attempt" },

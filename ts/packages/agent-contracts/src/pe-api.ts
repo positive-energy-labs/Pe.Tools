@@ -468,7 +468,8 @@ function hostRouteAxes(
     "page.native-view.register": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.native-view.read": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "page.native-view.retire": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
-    "page.export": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
+    // It writes the export file into the Page's machine state, so it is not a read.
+    "page.export": axes("Document", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "page.call": axes(
       "Session",

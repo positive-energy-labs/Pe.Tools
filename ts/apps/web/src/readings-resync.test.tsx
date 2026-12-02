@@ -632,6 +632,7 @@ test("a tab releases its stream while hidden and refreshes the addressed session
       value: Schema.encodeSync(SessionView)({
         ref,
         title,
+        environment: "fixture-env",
         lineage: { root: ref },
         model: {
           lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },

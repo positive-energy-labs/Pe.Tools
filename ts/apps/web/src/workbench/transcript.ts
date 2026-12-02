@@ -1,4 +1,5 @@
-import type { Mention } from "@pe/agent-contracts";
+import { captureUrl, type Mention } from "@pe/agent-contracts";
+import { pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
 import {
   PE_TOOL_SERVER,
   type Item,
@@ -39,18 +40,27 @@ export type ToolCall = {
   caption?: Shown;
   parentMessageId?: string;
   /** Images the call produced so far. */
-  images: string[];
+  images: ToolImage[];
 } & ToolOutcome;
 
 /** Pe's own tool name for a call Pe's server answered; null for any other server's call. */
 export const peTool = (call: Pick<ToolCall, "server" | "name">) =>
   call.server === PE_TOOL_SERVER ? call.name : null;
+/**
+ * An image a tool result may show, by where it came from, never by how its address looks: bytes the
+ * result carried inline, or a capture the host issued for a published Page (its store serves it
+ * by hash). Any other address a result names is text or a link, through `linkTarget`.
+ */
+export type ToolImage =
+  | { kind: "bytes"; mime: string; base64: string }
+  | { kind: "capture"; sha256: string };
+export const toolImageSrc = (image: ToolImage) =>
+  image.kind === "bytes" ? `data:${image.mime};base64,${image.base64}` : captureUrl(image.sha256);
 
 export type ChatPart =
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
   | { type: "plan"; steps: Extract<Item, { kind: "plan" }>["steps"] }
-  | { type: "image"; image: string; name?: string }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
   | { type: "tool-call"; call: ToolCall };
 
@@ -157,36 +167,42 @@ function toolValue(result: unknown): unknown {
  * The one rule for "is this tool output entry an image", fitted to what the image tools really
  * return (`capture_view`, `read_image` in packages/mcps: `{ text, mediaType, byteSize, data }`,
  * and MCP image blocks `{ type: "image", mimeType, data }`):
- * - a record needs an `image/*` media type AND either base64 `data` (or a `data:image/` URL in it)
- *   or an `image`/`url` field holding a `data:image/` or http(s) URL;
+ * - a record needs an `image/*` media type AND base64 bytes: in `data` (bare or as a `data:image/`
+ *   URL), or a `data:image/` URL in its `image`/`url` field;
  * - a bare string must be a `data:image/…;base64,` URL.
  * `field` names where the bytes sit, for the display projection below.
  */
-function toolImage(part: unknown): { url: string; mime: string; field?: string } | undefined {
-  if (typeof part === "string") {
-    const mime = DATA_IMAGE.exec(part)?.[1];
-    return mime && looksBase64(part.slice(part.indexOf(",") + 1)) ? { url: part, mime } : undefined;
-  }
+function toolImage(
+  part: unknown,
+): { image: Extract<ToolImage, { kind: "bytes" }>; field?: string } | undefined {
+  if (typeof part === "string") return inline(part, undefined);
   const record = readRecord(part);
   const source = readRecord(record?.source);
   const mime =
     readString(record?.mediaType) ?? readString(record?.mimeType) ?? readString(source?.media_type);
   if (!record || !mime?.startsWith("image/")) return undefined;
   const data = readString(record.data) ?? readString(source?.data);
-  if (data !== undefined) {
-    if (DATA_IMAGE.test(data))
-      return looksBase64(data.slice(data.indexOf(",") + 1))
-        ? { url: data, mime, field: source ? "source" : "data" }
+  const field = source ? "source" : "data";
+  if (data !== undefined)
+    return DATA_IMAGE.test(data)
+      ? inline(data, field)
+      : looksBase64(data)
+        ? { image: { kind: "bytes", mime, base64: data }, field }
         : undefined;
-    return looksBase64(data)
-      ? { url: `data:${mime};base64,${data}`, mime, field: source ? "source" : "data" }
-      : undefined;
-  }
   for (const field of ["image", "url"]) {
     const url = readString(record[field]);
-    if (url && (DATA_IMAGE.test(url) || /^https?:\/\//i.test(url))) return { url, mime, field };
+    if (url && DATA_IMAGE.test(url)) return inline(url, field);
   }
   return undefined;
+}
+
+/** A `data:image/…;base64,` URL, as bytes. */
+function inline(url: string, field: string | undefined) {
+  const mime = DATA_IMAGE.exec(url)?.[1];
+  const base64 = url.slice(url.indexOf(",") + 1);
+  return mime && looksBase64(base64)
+    ? { image: { kind: "bytes" as const, mime, base64 }, field }
+    : undefined;
 }
 
 const DATA_IMAGE = /^data:(image\/[\w.+-]+);base64,/;
@@ -198,7 +214,7 @@ const looksBase64 = (value: string) =>
 const outputEntries = (output: unknown): unknown[] => (Array.isArray(output) ? output : [output]);
 
 /** Which images a tool call produced. The transcript strip reads this. */
-function toolImages(output: unknown): string[] {
+function toolImages(output: unknown): ToolImage[] {
   const entries = outputEntries(output);
   const published = entries.flatMap((part) => {
     const block = readRecord(part);
@@ -209,15 +225,18 @@ function toolImages(output: unknown): string[] {
           ? toolValue(block.text)
           : part,
     );
-    if (metadata?.kind !== "page" || metadata.ok !== true) return [];
-    return toolImage(metadata.capture)?.url ?? [];
+    const page = pagePublicationResultSchema.safeParse(metadata).data;
+    return page ? [{ kind: "capture" as const, sha256: page.capture.sha256 }] : [];
   });
-  // Prefer a retained Page capture when both copies are present.
-  return [
-    ...new Set(
-      published.length ? published : entries.flatMap((part) => toolImage(part)?.url ?? []),
-    ),
-  ];
+  // Prefer the host's retained Page capture when the result also carries its bytes.
+  const images = published.length
+    ? published
+    : entries.flatMap((part) => toolImage(part)?.image ?? []);
+  const seen = new Set<string>();
+  return images.filter((image) => {
+    const key = toolImageSrc(image);
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
 }
 
 /**
@@ -227,13 +246,14 @@ function toolImages(output: unknown): string[] {
 export function toolOutputForDisplay(output: unknown): unknown {
   let count = 0;
   const swap = (part: unknown): unknown => {
-    const image = toolImage(part);
-    if (!image?.url.startsWith("data:")) return part;
+    const found = toolImage(part);
+    if (!found) return part;
+    const { image, field } = found;
     count += 1;
-    const base64 = image.url.slice(image.url.indexOf(",") + 1);
+    const { base64 } = image;
     const bytes = Math.floor((base64.length * 3) / 4) - (base64.match(/=+$/)?.[0].length ?? 0);
     const label = `<image ${count}: ${image.mime}, ${formatBytes(bytes)}>`;
-    return image.field ? { ...readRecord(part), [image.field]: label } : label;
+    return field ? { ...readRecord(part), [field]: label } : label;
   };
   return Array.isArray(output) ? output.map(swap) : swap(output);
 }

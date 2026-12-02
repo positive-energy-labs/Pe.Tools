@@ -458,8 +458,9 @@ test("a changed signature leaves the old request running but cannot publish its 
   ).toEqual(newer);
 });
 
-// `GET /pages/<slug>/target` was deleted with Page bindings (ADR 0062); export is the slow GET left.
-test("a slow export GET keeps its own rules after discovery answers", async () => {
+// `GET /pages/<slug>/target` was deleted with Page bindings (ADR 0062); export, now POST only, is
+// the slow Page request left.
+test("a slow export keeps its own rules after discovery answers", async () => {
   const { pods } = await reviewedPod();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -475,11 +476,17 @@ test("a slow export GET keeps its own rules after discovery answers", async () =
       () => pods,
     ).pipe(Layer.provide(ActionJournalService.live(null))),
     detachedBridge({ list: Effect.succeed([]) }),
+    undefined,
+    human,
   );
   let response: Promise<Response> | undefined;
   try {
     let answered = false;
-    response = fetch(`${server.base}/pages/review--tour/export`).then((r) => {
+    response = fetch(`${server.base}/pages/review--tour/export`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }).then((r) => {
       answered = true;
       return r;
     });
