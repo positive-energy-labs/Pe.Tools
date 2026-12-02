@@ -195,7 +195,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "see" as const,
       mark: "delivered" as const,
       reads: { Runs: shell.read().Runs.basis },
-      items: [{ id: "receipt", revision: 4 }],
+      items: [{ id: "receipt", revision: 4, run: null }],
     };
     expect(shell.act(see).kind).toBe("committed");
     expect(shell.act({ ...see, reads: { Runs: shell.read().Runs.basis } })).toEqual({
@@ -497,7 +497,7 @@ test("Register seen cursor and selected conversation are host-owned", () => {
   const ack = {
     kind: "see" as const,
     mark: "seen" as const,
-    items: [{ id: "notice", revision: 1 }],
+    items: [{ id: "notice", revision: 1, run: null }],
     reads: { Runs: attention },
   };
   expect(
@@ -524,7 +524,7 @@ test("the shell contract retires the independent notices Reading and notice snoo
       kind: "dispose-notice",
       disposition: "snooze",
       reads: {},
-      items: [{ id: "receipt", revision: 1 }],
+      items: [{ id: "receipt", revision: 1, run: null }],
     }).success,
   ).toBe(false);
 });

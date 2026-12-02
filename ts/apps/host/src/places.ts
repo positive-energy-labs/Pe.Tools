@@ -1,4 +1,4 @@
-import { documentLineageEventSchema, placesFileSchema, seenMarkSchema } from "@pe/agent-contracts";
+import { documentLineageEventSchema, placesFileSchema, rowMarkSchema } from "@pe/agent-contracts";
 import { isDeepStrictEqual } from "node:util";
 import {
   read,
@@ -16,8 +16,8 @@ import type { AdmittedRoutes } from "@pe/agent-contracts";
 const PLACES_FORMAT = 2;
 const storedSchema = placesFileSchema.extend({
   format: z.literal(PLACES_FORMAT),
-  delivered: z.record(z.string(), z.int().nonnegative()),
-  seen: z.record(z.string(), seenMarkSchema),
+  delivered: z.record(z.string(), rowMarkSchema),
+  seen: z.record(z.string(), rowMarkSchema),
   selected: z.string().nullable(),
   lineage: z.record(z.string(), z.int().nonnegative()),
   lineageThrough: z.record(z.string(), z.int().nonnegative()),

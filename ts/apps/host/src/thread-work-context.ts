@@ -1,6 +1,5 @@
 import {
   stateKind,
-  read,
   updateState,
   type StateRoot,
   type StateDirectory,
@@ -9,6 +8,7 @@ import type { AdmittedRoutes } from "@pe/agent-contracts";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { readBounded } from "./route-document-store.ts";
 import {
   addressSchema,
   bindWork,
@@ -99,10 +99,10 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
   const file = threadWork.in(root);
   const listeners = new Set<() => void>();
   return {
-    /** A chat's links; null when the links file could not be read (unavailable), distinct from
-     *  having none. A file that does not decode is absent, as every store reads it. */
+    /** A chat's links; null when the links file could not be read (unavailable, including over
+     *  16 MiB), distinct from having none. A file that does not decode is absent, as every store reads it. */
     context: (threadId: string): ThreadWorkContext | null => {
-      const saved = read(file);
+      const saved = readBounded(file);
       return saved.kind === "unavailable"
         ? null
         : ((saved.kind === "ok" ? saved.value[threadId] : undefined) ?? emptyWorkContext());

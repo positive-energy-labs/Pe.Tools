@@ -19,19 +19,19 @@ export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
 /**
- * One row's read mark. A chat's entry names the exact run it acknowledged, so read means "this run
- * was shown", and its end time only orders runs; every other row keeps the revision it was read at.
+ * One row's delivered or read mark. A chat run's names the exact run, so each run is delivered once
+ * and read once and its end time only orders runs; every other row keeps the revision it reached.
  */
-export const seenMarkSchema = z.union([
+export const rowMarkSchema = z.union([
   counter,
   z.strictObject({ run: z.string().min(1), revision: counter }),
 ]);
-export type SeenMark = z.infer<typeof seenMarkSchema>;
+export type RowMark = z.infer<typeof rowMarkSchema>;
 
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
-  delivered: z.record(z.string(), counter),
-  seen: z.record(z.string(), seenMarkSchema),
+  delivered: z.record(z.string(), rowMarkSchema),
+  seen: z.record(z.string(), rowMarkSchema),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
@@ -112,8 +112,9 @@ export const shellActSchema = z.discriminatedUnion("kind", [
         z.strictObject({
           id: z.string().min(1),
           revision: counter,
-          /** A chat row's run (`RegisterRow.run`): marking it read names that run. */
-          run: z.string().min(1).optional(),
+          /** The row's run (`RegisterRow.run`), null for a row that is not a chat run: required,
+           *  so a sender cannot mark a run delivered or read without naming it. */
+          run: z.string().min(1).nullable(),
         }),
       )
       .min(1)

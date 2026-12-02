@@ -87,3 +87,44 @@ test("two tray followers observe each id and revision once, including after reco
     stopSecond();
   }
 });
+
+// Verifier repro (f59108a1): the sender left `run` out, so the host refused finished-run deliveries
+// as missing; and two runs ending at the same moment shared one delivery mark. Two completed runs in
+// one chat, published one at a time with identical end times: both notices render, each once.
+test("two finished runs in one chat with the same end time each deliver once", async () => {
+  shell = createShellState({
+    incarnation: 1,
+    initial: { places: { places: [] }, delivered: {}, seen: {}, selected: null, lineage: {} },
+    persist() {},
+  });
+  const shown = vi.fn();
+  const stop = followNotices("tray", shown);
+  const finished = (run: string): RegisterRow => ({
+    ...row,
+    key: "thread:chat",
+    threadId: "chat",
+    run,
+    revision: 500,
+    what: "Size the ducts",
+    act: { kind: "reply", threadId: "chat" },
+  });
+  const publish = (rows: RegisterRow[]) =>
+    shell.project({ rows, directory: [], delivery: { tray: true, looking: [] } });
+  try {
+    publish([finished("u1")]);
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+    publish([finished("u2")]);
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(2));
+    publish([finished("u2")]);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(shown.mock.calls.map(([delivered]) => (delivered as RegisterRow).run)).toEqual([
+      "u1",
+      "u2",
+    ]);
+    expect(shell.read().Runs.outcome).toMatchObject({
+      value: { delivered: { "thread:chat": { run: "u2", revision: 500 } } },
+    });
+  } finally {
+    stop();
+  }
+});

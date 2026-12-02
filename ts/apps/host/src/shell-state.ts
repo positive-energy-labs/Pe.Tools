@@ -14,7 +14,7 @@ import {
   type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
-  type SeenMark,
+  type RowMark,
   type ShellRuns,
   shellWorkSchema,
   type ShellDispatchFence,
@@ -372,16 +372,18 @@ export function createShellState({ incarnation, initial, load, persist, admitted
       }
       case "see": {
         const runs = value(cut.Runs.outcome);
-        const records = new Map<string, SeenMark>(Object.entries(shared[act.mark]));
+        const records = new Map<string, RowMark>(Object.entries(shared[act.mark]));
         for (const { id, revision, run } of act.items) {
           if (
-            !runs.rows.some((row) => row.key === id && row.revision === revision && row.run === run)
+            !runs.rows.some(
+              (row) => row.key === id && row.revision === revision && (row.run ?? null) === run,
+            )
           )
             return refuse("missing");
           const held = records.get(id);
-          if (act.mark === "seen" && run !== undefined) {
-            // A chat's read names its run: that run again is stale, the latest one is new whatever
-            // its end time says (times only order runs).
+          if (run !== null) {
+            // A chat run's mark names the run: that run again is stale, the latest one is new
+            // whatever its end time says (times only order runs). Delivery and read alike.
             if (typeof held === "object" && held.run === run) return refuse("stale-revision");
             records.set(id, { run, revision });
             continue;

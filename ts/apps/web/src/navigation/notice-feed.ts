@@ -16,25 +16,29 @@ export function currentRegister(cut: ShellCut | null) {
   return parsed.success ? { ...parsed.data, basis: frame.basis } : undefined;
 }
 
-const revisionOf = (map: ShellRuns["seen"], key: string) => {
-  const mark = Object.hasOwn(map, key) ? map[key] : undefined;
-  return mark === undefined ? -1 : typeof mark === "number" ? mark : mark.revision;
+type Row = Pick<RegisterRow, "key" | "revision" | "run">;
+
+/** Whether a delivered or read mark covers this row: a chat run's must name that exact run, so two
+ *  runs that end at the same moment are two runs; every other row compares revisions. */
+const covers = (map: ShellRuns["seen"], row: Row) => {
+  const mark = Object.hasOwn(map, row.key) ? map[row.key] : undefined;
+  if (row.run !== undefined) return typeof mark === "object" && mark.run === row.run;
+  return (
+    (mark === undefined ? -1 : typeof mark === "number" ? mark : mark.revision) >= row.revision
+  );
 };
 
-/** A chat row is read only when its read mark names that exact run; other rows compare revisions. */
-export const isUnseen = (
-  runs: Pick<ShellRuns, "seen">,
-  row: Pick<RegisterRow, "key" | "revision" | "run">,
-) => {
-  if (row.run === undefined) return revisionOf(runs.seen, row.key) < row.revision;
-  const mark = Object.hasOwn(runs.seen, row.key) ? runs.seen[row.key] : undefined;
-  return typeof mark !== "object" || mark.run !== row.run;
-};
+export const isUnseen = (runs: Pick<ShellRuns, "seen">, row: Row) => !covers(runs.seen, row);
 
 export const cardDue = (runs: ShellRuns, row: RegisterRow) =>
-  row.delivery !== "quiet" &&
-  isUnseen(runs, row) &&
-  revisionOf(runs.delivered, row.key) < row.revision;
+  row.delivery !== "quiet" && isUnseen(runs, row) && !covers(runs.delivered, row);
+
+/** A mark request's item: the run is always named, null for a row that is not a chat run. */
+export const markItem = (row: Row) => ({
+  id: row.key,
+  revision: row.revision,
+  run: row.run ?? null,
+});
 
 /** A chat run is read only when its transcript has shown it (`useAcknowledgeShown`), never on a press. */
 const shownInTranscript = (key: string) => key.startsWith("thread:");
@@ -52,7 +56,7 @@ const putSeen = (register: Register, row: Pick<RegisterRow, "key" | "revision" |
       kind: "see",
       mark: "seen",
       reads: { Runs: register.basis },
-      items: [{ id: row.key, revision: row.revision, ...(row.run ? { run: row.run } : {}) }],
+      items: [markItem(row)],
     },
   });
 

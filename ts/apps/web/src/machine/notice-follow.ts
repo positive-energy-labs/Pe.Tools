@@ -1,7 +1,7 @@
 import type { MachineNotice, RegisterRow } from "@pe/agent-contracts";
 import { peClient } from "#/host/pe-client";
 import { shellReadings } from "#/host/resource-stream";
-import { cardDue, currentRegister } from "#/navigation/notice-feed";
+import { cardDue, currentRegister, markItem } from "#/navigation/notice-feed";
 
 export function followNotices(surface: "tray" | "browser", onRow: (row: RegisterRow) => void) {
   const readings = shellReadings();
@@ -33,7 +33,7 @@ export function followNotices(surface: "tray" | "browser", onRow: (row: Register
             kind: "see",
             mark: "delivered",
             reads: { Runs: current.basis },
-            items: rows.map(({ key, revision }) => ({ id: key, revision })),
+            items: rows.map(markItem),
           },
         });
         if (active && result.kind === "committed") rows.forEach((row) => onRow(row));

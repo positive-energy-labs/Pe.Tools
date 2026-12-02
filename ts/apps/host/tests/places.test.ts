@@ -168,7 +168,7 @@ test("the Register persists delivery and opening separately across host restarts
       kind: "see",
       mark,
       reads: { Runs: shell.read().Runs.basis },
-      items: [{ id: "notice", revision: 1 }],
+      items: [{ id: "notice", revision: 1, run: null }],
     }).kind;
   expect(mark("delivered")).toBe("committed");
   expect(openShellState(root).read().Runs.outcome).toEqual({

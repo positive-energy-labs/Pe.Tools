@@ -609,21 +609,27 @@ export function closedCallFace(call: ToolCall): ClosedFace {
 }
 
 function ClosedCall({ face }: { face: ClosedFace }) {
+  // Every piece shrinks and ellipses at the row's edge; the caps bound the text, this bounds the row.
+  const fit = "min-w-0 truncate";
   return (
     <>
-      <span>⌗ {face.label}</span>
+      <span className={fit}>⌗ {face.label}</span>
       {face.detail?.mono ? (
-        <code>{face.detail.text}</code>
+        <code className={fit}>{face.detail.text}</code>
       ) : face.detail ? (
-        <span>{face.detail.text}</span>
+        <span className={fit}>{face.detail.text}</span>
       ) : null}
-      {face.note ? <span>{face.note}</span> : null}
+      {face.note ? <span className={fit}>{face.note}</span> : null}
       {face.revision !== undefined ? (
-        <span className="face-mono" data-testid="tool-revision">
+        <span className={`face-mono ${fit}`} data-testid="tool-revision">
           r{face.revision}
         </span>
       ) : null}
-      {face.target ? <span data-testid="tool-target">{face.target}</span> : null}
+      {face.target ? (
+        <span className={fit} data-testid="tool-target">
+          {face.target}
+        </span>
+      ) : null}
     </>
   );
 }
