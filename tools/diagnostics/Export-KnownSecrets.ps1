@@ -166,20 +166,65 @@ function Read-DiagnosticHomes([string]$state, [string]$fixture) {
   $path = Resolve-DiagnosticPath (Join-Path $state 'diagnostics-homes.json') @($state)
   if (!$path) { throw 'The host has not recorded diagnostics homes. Start the updated host before exporting.' }
   $manifest = Read-DiagnosticJson $path 'diagnostics homes'
-  if ($manifest.schemaVersion -ne 1) { throw 'The diagnostics homes manifest version is unsupported.' }
-  # Fixture mode never grants access outside the synthetic root.
+  if ($manifest.schemaVersion -ne 2) { throw 'The diagnostics homes manifest version is unsupported.' }
   foreach ($property in 'firm','codex','claude','claudeConfigFiles') {
-    foreach ($value in @($manifest.$property)) {
-      if (!$value) { continue }
-      if ($value -isnot [string] -or $value -notmatch '^(?:[A-Za-z]:[/\\]|\\\\[^\\])') {
-        throw 'The diagnostics homes manifest contains a non-absolute path.'
+    $entries = $manifest.$property
+    if (($property -eq 'firm' -and $entries -isnot [pscustomobject]) -or
+        ($property -ne 'firm' -and $entries -isnot [array])) { throw 'Invalid diagnostics homes manifest.' }
+    foreach ($entry in @($entries)) {
+      if ($entry.status -cnotin 'present','absent' -or !$entry.PSObject.Properties['path']) {
+        throw 'Invalid diagnostics home status.'
       }
-      if ($fixture -and ![IO.Path]::GetFullPath($value).StartsWith($fixture.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+      $value = $entry.path
+      if ($null -eq $value -and $entry.status -ceq 'absent' -and $property -eq 'firm') { continue }
+      if ($value -isnot [string] -or $value -notmatch '^[A-Za-z]:[/\\]' -or $value.Substring(2).Contains(':')) {
+        throw 'Diagnostics homes must be local drive paths below the drive root.'
+      }
+      try { $full = [IO.Path]::GetFullPath($value) }
+      catch { throw 'Invalid diagnostics home path.' }
+      if ($full.TrimEnd('\') -ieq [IO.Path]::GetPathRoot($full).TrimEnd('\')) {
+        throw 'Diagnostics homes must be local drive paths below the drive root.'
+      }
+      if ($fixture -and !$full.StartsWith($fixture.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The diagnostics homes manifest points outside the fixture.'
       }
     }
   }
   $manifest
+}
+
+# Verify the manifest path before opening inventory files. A missing optional file inside a
+# readable home is ordinary. A recorded present home or standalone config that disappeared is not.
+function Get-InventoryPath($entry, [switch]$File) {
+  if (!$entry.path) { return }
+  try {
+    $item = Get-Item -LiteralPath $entry.path -Force -ErrorAction Stop
+  } catch [Management.Automation.ItemNotFoundException] {
+    if ($entry.status -ceq 'present') { $credentialInventory.verified = $false }
+    return
+  } catch {
+    $credentialInventory.verified = $false
+    return
+  }
+  $root = if ($File) { [IO.Path]::GetDirectoryName($item.FullName) } else { $item.FullName }
+  try {
+    $safe = Resolve-DiagnosticPath $item.FullName @($root)
+    if (!$safe -or $item.PSIsContainer -eq [bool]$File) { $credentialInventory.verified = $false; return }
+    if (!$File) { Get-ChildItem -LiteralPath $safe -Force -ErrorAction Stop | Out-Null }
+    $safe
+  } catch { $credentialInventory.verified = $false }
+}
+
+function Get-OptionalInventoryFile([string]$homePath, [string]$name) {
+  try {
+    $source = Join-Path $homePath $name
+    $item = Get-Item -LiteralPath $source -Force -ErrorAction Stop
+    $path = Resolve-DiagnosticPath $source @($homePath)
+    if (!$path -or $item.PSIsContainer) { $credentialInventory.verified = $false; return }
+    $path
+  } catch [Management.Automation.ItemNotFoundException] {
+    return
+  } catch { $credentialInventory.verified = $false }
 }
 
 function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [string]$fixture) {
@@ -230,11 +275,18 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     @($state, 'service\host.json', 'host service'),
     @($state, 'aps-auth\credentials.json', 'APS credentials')
   )
-  if ($manifest.firm) {
-    $roots += $manifest.firm
-    $jsonSources += ,@($manifest.firm, 'keys.json', 'firm keys')
-    $jsonSources += ,@($manifest.firm, 'Settings\agent-inference.json', 'firm gateway settings')
-    $jsonSources += ,@($manifest.firm, 'Settings\providers.json', 'firm providers')
+  $firmPath = Get-InventoryPath $manifest.firm
+  if ($firmPath) {
+    $roots += $firmPath
+    foreach ($name in 'keys.json','Settings\agent-inference.json','Settings\providers.json') {
+      $firmFile = Get-OptionalInventoryFile $firmPath $name
+      if (!$firmFile) { continue }
+      try { $raw = [IO.File]::ReadAllText($firmFile) }
+      catch { $credentialInventory.verified = $false; continue }
+      try { $document = ConvertFrom-Json -InputObject $raw -ErrorAction Stop }
+      catch { throw 'Could not read a firm credential source as JSON.' }
+      Read-SecretFields $document 'firm credential source' ($name -eq 'keys.json')
+    }
   }
 
   function Read-McpConfig($node, [string[]]$path) {
@@ -314,24 +366,24 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
   # The host records its actual provider homes. Pea starts Codex in existing mode, so no
   # T3-managed shadow home is inferred here.
   $paths = @(
-    foreach ($engineHome in @($manifest.codex) + @($manifest.claude)) {
+    foreach ($entry in @($manifest.codex) + @($manifest.claude)) {
+      $engineHome = Get-InventoryPath $entry
       if (!$engineHome) { continue }
-      foreach ($name in $engineFiles) {
-        Resolve-DiagnosticPath ([IO.Path]::Combine($engineHome, $name)) @($engineHome)
-      }
+      foreach ($name in $engineFiles) { Get-OptionalInventoryFile $engineHome $name }
     }
-    foreach ($path in @($manifest.claudeConfigFiles)) {
-      if ($path) { Resolve-DiagnosticPath $path @([IO.Path]::GetDirectoryName($path)) }
-    }
+    foreach ($entry in @($manifest.claudeConfigFiles)) { Get-InventoryPath $entry -File }
   )
   foreach ($path in $paths | Select-Object -Unique) {
+    try { $raw = [IO.File]::ReadAllText($path) }
+    catch { $credentialInventory.verified = $false; continue }
     if ([IO.Path]::GetFileName($path) -notin 'auth.json','.credentials.json') { $null = $engineConfigs.Add($path) }
     if ([IO.Path]::GetExtension($path) -eq '.toml') {
-      foreach ($row in Get-CodexConfig ([IO.File]::ReadAllText($path))) {
+      foreach ($row in Get-CodexConfig $raw) {
         if ($row.path[0] -ceq 'mcp_servers') { Read-McpConfig $row.node $row.path }
       }
     } else {
-      $document = Read-DiagnosticJson $path 'engine settings or auth'
+      try { $document = ConvertFrom-Json -InputObject $raw -ErrorAction Stop }
+      catch { throw 'Could not read the engine settings or auth credential source as JSON.' }
       Read-SecretFields $document 'engine settings or auth'
       Read-McpConfig $document.mcpServers @('mcpServers')
       Read-McpConfig $document.mcp_servers @('mcp_servers')

@@ -156,8 +156,10 @@ $protected = [Security.Cryptography.ProtectedData]::Protect(
   $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
 Put (Join-Path $state 'aps-auth\tokens.json') (@{ entries = @(@{ key = 'fixture'; protectedPayload = [Convert]::ToBase64String($protected) }) } | ConvertTo-Json -Depth 4)
 Put (Join-Path $Root 'user\.claude\settings.json') (@{
-  env = @{ CUSTOM_VALUE = $probes['claude-settings'] }; clientSecret = $fieldValue; detail = 'safe config detail'
-  defaultMode = 'plan'; enabled = $true; maxAttempts = 3; note = 719284653112
+  clientSecret = $fieldValue; detail = 'safe config detail'
+  permissions = @{ defaultMode = 'plan'; allow = @(@{ privateArrayKey = 'private'; defaultMode = 'on-request' }) }
+  env = @{ CUSTOM_VALUE = $probes['claude-settings']; defaultMode = 'on-request' }
+  privateObjectKey = @{ defaultMode = 'on-request' }; enabled = $true; maxAttempts = 3; note = 719284653112
   mcpServers = @{ remote = @{ headers = @{ 'X-Tenant' = $probes['claude-headers'] }; env = @{ CUSTOM = $probes['claude-mcp-env'] } } }
 } | ConvertTo-Json -Depth 8)
 Put (Join-Path $Root 'user\configured-claude\.credentials.json') (@{ accessToken = $probes['claude-home'] } | ConvertTo-Json)
@@ -216,14 +218,29 @@ Put (Join-Path $peaClaude 'pea-mcp.json') (@{ mcpServers = @{ pea = @{
   headers = @{ 'X-Tenant' = $probes['pea-headers'] }; env = @{ CUSTOM = $probes['pea-env'] }; args = @($peaArgument)
 } } } | ConvertTo-Json -Depth 8)
 Put (Join-Path $state 'homes.json') (@{ firm = $firm } | ConvertTo-Json)
-Put (Join-Path $state 'diagnostics-homes.json') (@{
+$manifestPath = Join-Path $state 'diagnostics-homes.json'
+$baselineManifest = @{
   schemaVersion = 1; firm = $firm
   codex = @($explicit, (Join-Path $Root 'user\.codex'), (Join-Path $Root 'user\configured-codex'),
     (Join-Path $Root 'user\shadow-codex'), (Join-Path $Root 'user\environment-codex'),
-    (Join-Path $state 'relative-codex'), (Join-Path $Root 'user\external-codex'), (Join-Path $state 't3-provider-homes\codex'))
+    (Join-Path $state 'relative-codex'))
   claude = @($peaClaude, (Join-Path $Root 'user\.claude'), (Join-Path $Root 'user\configured-claude'), $claudeEnvironmentHome)
   claudeConfigFiles = @($managed)
-} | ConvertTo-Json -Depth 8)
+}
+function New-Location([string]$locationPath, [string]$status = 'present') { @{ path = $locationPath; status = $status } }
+$manifest = @{
+  schemaVersion = 2; firm = New-Location $firm
+  codex = @($baselineManifest.codex | ForEach-Object { New-Location $_ }) + @(New-Location (Join-Path $Root 'not-installed') 'absent')
+  claude = @($baselineManifest.claude | ForEach-Object { New-Location $_ })
+  claudeConfigFiles = @(New-Location $managed)
+}
+Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
+$engineLogs = Join-Path $state 't3\userdata\logs'
+Put (Join-Path $engineLogs 'event-loop-stalls.ndjson') '{"stallMs":5315}'
+Put (Join-Path $engineLogs 'relay-client.ndjson.1') '{"message":"synthetic transport warning"}'
+Put (Join-Path $engineLogs 'review-transcript.jsonl') ('unexpected synthetic transcript ' + $probes['explicit-engine'])
+Put (Join-Path $engineLogs 'server.trace.ndjson') 'unexpected synthetic trace'
+Put (Join-Path $engineLogs 'boot-service.log') 'unexpected synthetic server stdout'
 $outside = $Root + '-outside'
 Put (Join-Path $outside 'auth.json') 'Deliberately malformed. A credential read would abort the export.'
 $junction = Join-Path $Root 'user\external-codex'
@@ -293,7 +310,7 @@ $previousUserName = $env:USERNAME
 try {
   $env:USERNAME = $probes.username
   $export = @(& $exporter -FixtureRoot $Root -Destination $destination -MaxFullTextBytes 8192 *>&1)
-} finally { $env:USERNAME = $previousUserName; [IO.Directory]::Delete($junction) }
+} finally { $env:USERNAME = $previousUserName }
 if (!($export -match '^DONE:')) { throw 'Fixture export did not publish.' }
 $archive = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
 $expanded = Join-Path $Root 'expanded'
@@ -327,6 +344,8 @@ foreach ($test in @(
   @{ path = "update-receipts\dir\$request.1-1.started.json.timings.json"; text = $request },
   @{ path = "installer\update\$request.1-1.started.json.msi.log.tail"; text = 'safe final log line' },
   @{ path = 'state\browser\fixture-session\worker-error.txt'; text = 'safe worker detail' },
+  @{ path = 'state\t3\logs\event-loop-stalls.ndjson'; text = '5315' },
+  @{ path = 'state\t3\logs\relay-client.ndjson.1'; text = 'synthetic transport warning' },
   @{ path = 'state\browser\fixture-session\lifecycle-timeline.jsonl'; text = 'ready' }
 )) {
   if (!([IO.File]::ReadAllText((Join-Path $expanded $test.path)).Contains($test.text))) {
@@ -341,6 +360,7 @@ if ($nested.password -ne '<redacted>' -or $nested.phase -ne 'host-start') {
 . (Join-Path $PSScriptRoot 'Export-Privacy.ps1')
 . (Join-Path $PSScriptRoot 'Export-KnownSecrets.ps1')
 $MaxBinaryBytes = 250MB
+$credentialInventory = @{ verified = $true }
 Import-DiagnosticSecrets $state (Join-Path $Root 'user') (Read-DiagnosticHomes $state $Root) $Root
 $published = Get-ChildItem -LiteralPath $destination -Filter '*.zip'
 function Assert-NoCredentialWindow([string]$text, [string[]]$values, [string]$context = 'output') {
@@ -378,6 +398,7 @@ try {
     '^product/logs/host(?:[-.][\w.-]+)?\.log(?:\.\d+)?(?:\.tail)?$',
     '^state/(?:install\.json|browser/fixture-session/(?:session\.json|worker-error\.txt|lifecycle-timeline\.jsonl|screen\.png)|captures/blobs/[a-f0-9]{64}\.png)$',
     '^(?:update-receipts/dir/[a-f0-9.-]+\.started\.json\.(?:legs\.jsonl|timings\.json)|installer/update/[a-f0-9.-]+\.started\.json\.msi\.log\.tail)$',
+    '^state/t3/logs/(?:event-loop-stalls\.ndjson|relay-client\.ndjson\.1)$',
     '^config/\d{3}-(?:settings\.json|managed-settings\.json|config\.toml|pea-mcp\.json)\.summary\.json$'
   ) -join '|'
   foreach ($entry in $publishedZip.Entries) {
@@ -392,26 +413,25 @@ if ($safeLog -notmatch [regex]::Escape("ordinary detail $short and $shortEncoded
     $safeLog -notmatch '\| folded complete\.' -or $safeLog -match $lowEntropy) {
   throw 'The short-value or numeric field fixture failed.'
 }
-if (!($export -match 'Refused a credential source outside the exported home') -or
-    !($export -match 'Skipped a short or low-entropy value from Pea keys')) { throw 'The fixture did not see both credential inventory notices.' }
-
+if (!($export -match 'Skipped a short or low-entropy value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
 $configFiles = Get-ChildItem -LiteralPath (Join-Path $expanded 'config') -File
-$shapes = @($configFiles | ForEach-Object {
-  $document = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
-  foreach ($row in $document) { $row }
-})
-$claudeShape = $shapes | Where-Object { $_.fields.detail } | Select-Object -First 1
-if ($claudeShape.fields.detail.type -ne 'string' -or $null -ne $claudeShape.fields.detail.value -or
-    $claudeShape.fields.defaultMode.value -ne 'plan' -or $claudeShape.fields.enabled.type -ne 'boolean' -or
-    $claudeShape.fields.maxAttempts.type -ne 'number' -or $claudeShape.fields.note.type -ne 'number' -or
-    $null -ne $claudeShape.fields.note.value -or $null -ne $claudeShape.fields.enabled.value) {
-  throw 'The Claude configuration structure did not preserve types without scalar values.'
+$shapes = @($configFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
+$claudeShape = $shapes | Where-Object { $_.fields.permissions } | Select-Object -First 1
+$permissions = $claudeShape.fields.permissions.fields
+if ($permissions.defaultMode.value -ne 'plan' -or $permissions.allow.type -ne 'array' -or
+    $permissions.allow.length -ne 1 -or $permissions.allow.PSObject.Properties['items'] -or
+    @($claudeShape.fields.env.fields.'<key>'.shapes | Where-Object { $_.type -eq 'string' -and !$_.PSObject.Properties['value'] }).Count -ne 2 -or
+    @($claudeShape.fields.'<key>'.shapes | Where-Object type -eq 'number').Count -lt 2) {
+  throw 'Claude summary exposed array elements, lost scalar types, or misplaced the approved enum.'
 }
-$toml = $shapes | Where-Object { $_.path -and ($_.path -join '.') -eq 'approval_policy' } | Select-Object -First 1
-if ($toml.shape.value -ne 'on-request' -or
-    !($shapes | Where-Object { ($_.path -join '.') -eq 'example_array' -and $_.shape.length -eq 2 -and $_.shape.items[0].type -eq 'number' }) -or
-    !($shapes | Where-Object { ($_.path -join '.') -eq 'mcp_servers.standard.env.customHeader' -and $_.shape.type -eq 'string' })) {
-  throw 'The Codex configuration structure did not preserve safe detail.'
+$toml = $shapes | Where-Object { $_.fields.approval_policy } | Select-Object -First 1
+if ($toml.fields.approval_policy.value -ne 'on-request' -or
+    !($toml.fields.'<key>'.shapes | Where-Object { $_.type -eq 'array' -and $_.length -eq 2 -and !$_.PSObject.Properties['items'] })) {
+  throw 'Codex summary did not preserve the approved enum and unknown-key count.'
+}
+foreach ($config in $configFiles) {
+  if ((Get-Content -LiteralPath $config.FullName -Raw) -match 'privateObjectKey|privateArrayKey|"value"\s*:\s*"on-request"' -and
+      $config.Name -notlike '*-config.toml.summary.json') { throw 'The configuration summary exposed a private key or nested value.' }
 }
 if (!($configFiles.Name -like '*-pea-mcp.json.summary.json') -or
     !(Test-Path -LiteralPath (Join-Path $expanded "state\captures\blobs\$imageName")) -or
@@ -458,41 +478,106 @@ function Copy-Item {
 exit `$LASTEXITCODE
 "@
 Invoke-FailureFixture $caller 'Synthetic publication failure <redacted>' 'copy-error'
+$invalidArgs = Join-Path $Root 'parameter-caller.ps1'
+Put $invalidArgs @"
+`$e = '$exporter'
+`$r = '$Root'
+& `$e -Destination 'copy-$($probes.stderr)' -MaxFileBytes 1 -FixtureRoot `$r
+exit `$LASTEXITCODE
+"@
+Invoke-FailureFixture $invalidArgs 'MaxFileBytes must be an integer' 'parameter-error'
+
+# Exercise the production-mode manifest parser without probing a drive root or a network path.
+foreach ($invalidPath in 'C:\', 'C:\test\..', '\\example.invalid\export') {
+  $invalid = $manifest.Clone()
+  $invalid.codex = @(New-Location $invalidPath)
+  Put $manifestPath ($invalid | ConvertTo-Json -Depth 8)
+  $rejected = $false
+  try { $null = Read-DiagnosticHomes $state '' }
+  catch { $rejected = $_.Exception.Message -match 'local drive paths below the drive root' }
+  if (!$rejected) { throw 'The production manifest parser accepted a drive root or UNC path.' }
+}
+
+$stale = $manifest.Clone()
+$stale.codex = @(New-Location (Join-Path $Root 'missing-codex'))
+$stale.claude = @((New-Location (Join-Path $Root 'missing-claude')), (New-Location (Join-Path $Root 'user\.claude')), (New-Location $junction))
+[IO.File]::Move($managed, ($managed + '.removed'))
+Put $manifestPath ($stale | ConvertTo-Json -Depth 8)
+$staleDestination = Join-Path $Root 'stale'
+$staleStdout = Join-Path $Root 'stale.stdout.txt'
+$staleStderr = Join-Path $Root 'stale.stderr.txt'
+try {
+  $staleArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -FixtureRoot "{1}" -Destination "{2}"' -f $exporter, $Root, $staleDestination
+  $staleProcess = Start-Process powershell.exe -ArgumentList $staleArgs -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $staleStdout -RedirectStandardError $staleStderr
+  $staleOutput = [IO.File]::ReadAllText($staleStdout)
+  Assert-NoCredentialWindow ($staleOutput + [IO.File]::ReadAllText($staleStderr)) $windows 'stale export output'
+  if ($staleProcess.ExitCode -ne 0 -or $staleOutput -notmatch '(?m)^DONE:') { throw 'The stale manifest export did not publish with exit zero.' }
+} finally { [IO.Directory]::Delete($junction) }
+$staleArchive = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem -LiteralPath $staleDestination -Filter '*.zip').FullName)
+try {
+  Assert-ArchiveWindows $staleArchive $windows
+  $names = @($staleArchive.Entries | ForEach-Object { $_.FullName -replace '\\','/' })
+  foreach ($pattern in 'product/logs/withheld-', 'state/t3/logs/withheld-', 'state/browser/fixture-session/withheld-',
+      'installer/update/withheld-', 'state/install.json', 'state/captures/blobs/', 'config/') {
+    if (!($names -match [regex]::Escape($pattern))) { throw "Expected stale-manifest evidence was missing for $pattern." }
+  }
+  foreach ($entry in $staleArchive.Entries | Where-Object Name -Like 'withheld-*') {
+    $reader = [IO.StreamReader]::new($entry.Open())
+    try { if ($reader.ReadToEnd() -notmatch '^withheld: credential inventory could not be verified for [^\r\n]+\r?\n\z') { throw 'A log placeholder was invalid.' } }
+    finally { $reader.Dispose() }
+  }
+  if ($names -match 'host\.log|event-loop-stalls|relay-client|worker-error|\.msi\.log') { throw 'A raw log remained in the stale export.' }
+} finally { $staleArchive.Dispose() }
+[IO.File]::Move(($managed + '.removed'), $managed)
+Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
+
 if ($BaselineExporter) {
   $baseline = [IO.Path]::GetFullPath($BaselineExporter)
-  $oldDestination = Join-Path $Root 'baseline'
-  $oldArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -FixtureRoot "{1}" -Destination "{2}" -MaxFullTextBytes 8192' -f $baseline, $Root, $oldDestination
-  $oldStreams = @{
-    RedirectStandardOutput = Join-Path $Root 'baseline-export.stdout.txt'
-    RedirectStandardError = Join-Path $Root 'baseline-export.stderr.txt'
+  Put $manifestPath ($baselineManifest | ConvertTo-Json -Depth 8)
+  foreach ($rootPath in 'C:\', '\\example.invalid\export') {
+    $oldPaths = $baselineManifest.Clone()
+    $oldPaths.codex = @($rootPath)
+    Put $manifestPath ($oldPaths | ConvertTo-Json -Depth 8)
+    $p = Join-Path $Root 'baseline-manifest.ps1'
+    Put $p ". '$(Join-Path (Split-Path $baseline) 'Export-KnownSecrets.ps1')'`n`$null = Read-DiagnosticHomes '$state' ''"
+    # Parse-only. In particular, never pass these paths to the baseline inventory.
+    & $p
   }
-  $oldExport = Start-Process powershell.exe -ArgumentList $oldArgs -WindowStyle Hidden -Wait -PassThru @oldStreams
-  if ($oldExport.ExitCode -ne 0) { throw 'The baseline could not publish the synthetic export.' }
-  $oldExpanded = Join-Path $Root 'baseline-expanded'
-  Expand-Archive -LiteralPath (Get-ChildItem -LiteralPath $oldDestination -Filter '*.zip').FullName -DestinationPath $oldExpanded
-  $oldLog = [IO.File]::ReadAllText((Join-Path $oldExpanded 'product\logs\host-_redacted_.log'))
-  foreach ($label in 'aps-client','codex-headers','codex-root-env','claude-headers','claude-mcp-env',
-      'pea-headers','pea-env','firm-home','explicit-engine','managed-claude','custom-bearer','github','gitlab') {
-    if (!$oldLog.Contains($probes[$label])) { throw "The baseline did not reproduce the $label log leak." }
+  function Expand-Baseline($document, [string]$label) {
+    Put $manifestPath ($document | ConvertTo-Json -Depth 8)
+    $dest = Join-Path $Root $label
+    $argsText = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -FixtureRoot "{1}" -Destination "{2}"' -f $baseline, $Root, $dest
+    $process = Start-Process powershell.exe -ArgumentList $argsText -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw 'Baseline fixture did not publish.' }
+    $outputPath = Join-Path $Root "$label-expanded"
+    Expand-Archive -LiteralPath (Get-ChildItem -LiteralPath $dest -Filter '*.zip').FullName -DestinationPath $outputPath
+    $outputPath
   }
-  if (!$oldLog.Contains('password=26981374')) { throw 'The baseline did not reproduce the numeric password leak.' }
-  $oldCookies = Join-Path $oldExpanded 'state\browser\fixture-session\profile\Default\Network\Cookies'
-  if (!(Test-Path -LiteralPath $oldCookies) -or
-      !([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($oldCookies)).Contains($probes['cookie-db']))) {
-    throw 'The baseline did not copy the synthetic cookie database.'
+  $oldFiles = Expand-Baseline $baselineManifest 'baseline-current'
+  if (!(Test-Path -LiteralPath (Join-Path $oldFiles 'state\t3\logs\review-transcript.jsonl'))) { throw 'Did not reproduce the baseline transcript exposure.' }
+  $oldConfig = (Get-ChildItem -LiteralPath (Join-Path $oldFiles 'config') -Filter '*-settings.json.summary.json' |
+    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join ''
+  foreach ($needle in '"items"', 'privateArrayKey', 'privateObjectKey', '"on-request"') {
+    if (!$oldConfig.Contains($needle)) { throw 'Did not reproduce a baseline summary exposure.' }
   }
-  $oldSettings = [IO.File]::ReadAllText((Join-Path $oldExpanded 'user\claude-settings.json'))
-  $oldMcp = [IO.File]::ReadAllText((Join-Path $oldExpanded 'state\t3-provider-homes\claude\pea-mcp.json'))
-  if (!$oldSettings.Contains('719284653112') -or !$oldMcp.Contains($peaArgument)) {
-    throw 'The baseline did not reproduce both configuration leaks.'
+  $oldStale = $baselineManifest.Clone()
+  $oldStale.codex = @((Join-Path $Root 'missing-codex'))
+  $oldStale.claude = @((Join-Path $Root 'missing-claude'))
+  $oldStale.claudeConfigFiles = @()
+  $oldFiles = Expand-Baseline $oldStale 'baseline-stale'
+  $oldLogs = (Get-ChildItem -LiteralPath (Join-Path $oldFiles 'product\logs') | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join ''
+  if (!$oldLogs.Contains($probes['explicit-engine']) -or !$oldLogs.Contains($probes['managed-claude'])) {
+    throw 'Did not reproduce the stale manifest baseline leak.'
   }
-  $oldCaller = Join-Path $Root 'baseline-caller.ps1'
-  Put $oldCaller ([IO.File]::ReadAllText($caller).Replace($exporter, $baseline))
-  $oldStdout = Join-Path $Root 'baseline.stdout.txt'
-  $oldStderr = Join-Path $Root 'baseline.stderr.txt'
-  $null = Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $oldCaller) -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $oldStdout -RedirectStandardError $oldStderr -Wait -PassThru
-  if (!([IO.File]::ReadAllText($oldStderr).Contains($probes.stderr))) { throw 'The baseline did not reproduce the stderr invocation leak.' }
-  Write-Output 'The baseline reproduced the browser profile, APS, MCP, home, environment, numeric, and stderr leaks.'
+  $p = Join-Path $Root 'baseline-parameter.ps1'
+  Put $p ((Get-Content -LiteralPath $invalidArgs -Raw).Replace($exporter, $baseline))
+  $stderr = Join-Path $Root 'baseline-parameter.stderr.txt'
+  $process = Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $p) -WorkingDirectory $Root -WindowStyle Hidden -Wait -PassThru -RedirectStandardError $stderr
+  if ($process.ExitCode -ne 0 -or !(Get-Content -LiteralPath $stderr -Raw).Contains($probes.stderr)) {
+    throw 'Did not reproduce the baseline parameter invocation leak and zero exit.'
+  }
+  Put $manifestPath ($manifest | ConvertTo-Json -Depth 8)
+  Write-Output 'The baseline reproduced the stale manifest, root and UNC acceptance, transcript, summary, and parameter failures.'
 }
 Put (Join-Path $Root 'engine-environment.json') ('{ "bad": "' + $probes.stderr)
 $caller = Join-Path $Root 'parser-caller.ps1'

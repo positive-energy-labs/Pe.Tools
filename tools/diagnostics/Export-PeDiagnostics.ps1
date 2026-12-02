@@ -12,12 +12,12 @@
 #>
 param(
   [string]$Destination,
-  [int]$Days = 7,
+  $Days = 7,
   # A text file (log) larger than this keeps only its newest bytes.
-  [ValidateRange(1024, 67108864)][long]$MaxFileBytes = 40MB,
+  $MaxFileBytes = 40MB,
   # Maximum size of a screenshot.
-  [ValidateRange(1024, 268435456)][long]$MaxBinaryBytes = 250MB,
-  [ValidateRange(1024, 67108864)][long]$MaxFullTextBytes = 64MB,
+  $MaxBinaryBytes = 250MB,
+  $MaxFullTextBytes = 64MB,
   [string]$FixtureRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -29,46 +29,87 @@ function Protect-ExportName([string]$name) {
 function Protect-ExportPath([string]$path) {
   Join-Path $stage (Protect-ExportName $path.Substring($stage.Length + 1))
 }
-function Get-ConfigShape($node, [string]$key) {
+# Only documented keys at these paths survive. Map keys (servers, headers, env) are data.
+$configKeys = @{
+  claude = @('permissions','permissions.defaultMode','permissions.allow','permissions.deny','permissions.ask',
+    'env','mcpServers','enabledPlugins','hooks','model','includeCoAuthoredBy','enableAllProjectMcpServers')
+  mcp = @('mcpServers','mcp_servers')
+  claudeUser = @('mcpServers','projects')
+  codex = @('approval_policy','sandbox_mode','model_reasoning_effort','model','model_provider','model_providers',
+    'developer_instructions','cli_auth_credentials_store','mcp_servers','shell_environment_policy',
+    'shell_environment_policy.exclude','shell_environment_policy.include_only','features')
+}
+$configEnums = @{
+  'claude:permissions.defaultMode' = @('default','plan','acceptEdits','dontAsk','bypassPermissions','auto')
+  'codex:approval_policy' = @('untrusted','on-failure','on-request','never')
+  'codex:sandbox_mode' = @('read-only','workspace-write','danger-full-access')
+  'codex:model_reasoning_effort' = @('none','minimal','low','medium','high','xhigh')
+}
+function Get-ConfigShape($node, [string]$kind, [string]$path = '') {
   if ($null -eq $node) { return @{ type = 'null' } }
   if ($node -is [string]) {
     $result = @{ type = 'string' }
-    if ($key -in 'defaultMode','approval_policy','sandbox_mode','model_reasoning_effort' -and
-        $node -cin 'default','plan','acceptEdits','dontAsk','bypassPermissions','untrusted','on-request','never',
-          'read-only','workspace-write','danger-full-access','none','low','medium','high','xhigh') { $result.value = $node }
+    if ($node -cin $configEnums["${kind}:$path"]) { $result.value = $node }
     return $result
   }
-  if ($node -is [array]) {
-    $items = foreach ($item in $node) { Get-ConfigShape $item }
-    return @{ type = 'array'; length = $node.Length; items = @($items) }
-  }
+  if ($node -is [array]) { return @{ type = 'array'; length = $node.Length } }
+  if ($node -is [bool]) { return @{ type = 'boolean' } }
+  if ($node -is [ValueType]) { return @{ type = 'number' } }
   if ($node -is [Collections.IDictionary] -or $node -is [pscustomobject]) {
     $fields = [ordered]@{}
-    if ($node -is [Collections.IDictionary]) {
-      foreach ($name in $node.Keys) { $fields[$name] = Get-ConfigShape $node[$name] $name }
-    } else {
-      foreach ($property in $node.PSObject.Properties) { $fields[$property.Name] = Get-ConfigShape $property.Value $property.Name }
+    $hidden = [Collections.Generic.List[object]]::new()
+    $keys = if ($node -is [Collections.IDictionary]) { $node.Keys } else { $node.PSObject.Properties.Name }
+    foreach ($name in $keys) {
+      $value = if ($node -is [Collections.IDictionary]) { ,$node[$name] } else { ,$node.PSObject.Properties[$name].Value }
+      $child = if ($path) { "$path.$name" } else { $name }
+      if (!$name.Contains('.') -and $child -cin $configKeys[$kind]) {
+        $fields[$name] = Get-ConfigShape $value $kind $child
+      } else {
+        $hidden.Add((Get-ConfigShape $value $kind '<key>'))
+      }
     }
+    if ($hidden.Count) { $fields['<key>'] = @{ count = $hidden.Count; shapes = $hidden.ToArray() } }
     return @{ type = 'object'; fields = $fields }
-  }
-  if ($node -is [bool] -or $node -is [ValueType]) {
-    return @{ type = $(if ($node -is [bool]) { 'boolean' } else { 'number' }) }
   }
   @{ type = 'literal' }
 }
-function ConvertTo-ConfigSummary([string]$text, [string]$extension) {
-  if ($extension -eq '.toml') {
-    $rows = foreach ($entry in Get-CodexConfig $text) {
-      @{ path = $entry.path; shape = (Get-ConfigShape $entry.node $entry.path[-1]) }
+function ConvertTo-ConfigSummary([string]$text, [string]$fileName) {
+  if ($fileName -eq 'config.toml') {
+    $document = [ordered]@{}
+    foreach ($entry in Get-CodexConfig $text) {
+      $object = $document
+      for ($i = 0; $i -lt $entry.path.Length - 1; $i++) {
+        $key = $entry.path[$i]
+        if (!$object.Contains($key)) { $object[$key] = [ordered]@{} }
+        $object = $object[$key]
+      }
+      $object[$entry.path[-1]] = $entry.node
     }
-    return (ConvertTo-Json -InputObject @($rows) -Depth 80)
+    return (ConvertTo-Json -InputObject (Get-ConfigShape $document 'codex') -Depth 80 -Compress)
   }
-  try { $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop }
+  try { $document = ConvertFrom-Json -InputObject ('{"root":' + $text + '}') -ErrorAction Stop }
   catch { return '{"status":"Could not parse configuration as JSON."}' }
-  ConvertTo-Json -InputObject (Get-ConfigShape $document) -Depth 80
+  $kind = switch ($fileName) {
+    '.claude.json' { 'claudeUser' }
+    { $_ -in '.mcp.json','pea-mcp.json' } { 'mcp' }
+    default { 'claude' }
+  }
+  ConvertTo-Json -InputObject (Get-ConfigShape $document.root $kind) -Depth 80 -Compress
+}
+
+function Assert-ExportRange([string]$parameter, $value, [long]$min, [long]$max) {
+  $number = 0L
+  if ($value -is [array] -or ![long]::TryParse([string]$value, [ref]$number) -or $number -lt $min -or $number -gt $max) {
+    throw "-$parameter must be an integer between $min and $max."
+  }
+  $number
 }
 
 function Invoke-DiagnosticsExport {
+$Days = Assert-ExportRange 'Days' $Days 0 3652058
+$MaxFileBytes = Assert-ExportRange 'MaxFileBytes' $MaxFileBytes 1024 67108864
+$MaxBinaryBytes = Assert-ExportRange 'MaxBinaryBytes' $MaxBinaryBytes 1024 268435456
+$MaxFullTextBytes = Assert-ExportRange 'MaxFullTextBytes' $MaxFullTextBytes 1024 67108864
 $started = Get-Date
 $since = $started.AddDays(-$Days)
 $stamp = $started.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -85,8 +126,11 @@ if ($FixtureRoot) {
 $product = Join-Path $local 'Positive Energy\Pe.Tools'
 $state = Join-Path $product 'state'
 $manifest = Read-DiagnosticHomes $state $fixture
+$credentialInventory = @{ verified = $true }
 Import-DiagnosticSecrets $state $user $manifest $fixture
-$who = (Protect-ExportName ($env:USERNAME + '-' + $env:COMPUTERNAME)) -replace '[^A-Za-z0-9_.-]', '_'
+$who = if ($credentialInventory.verified) {
+  (Protect-ExportName ($env:USERNAME + '-' + $env:COMPUTERNAME)) -replace '[^A-Za-z0-9_.-]', '_'
+} else { 'limited' }
 $name = Protect-ExportName "pe-diagnostics-$who-$stamp"
 $collectionRoots = if ($fixture) { @($fixture) } else { @($product, $local, $temp) }
 # A unique short path leaves room for long Codex session paths, including simultaneous exports.
@@ -115,7 +159,7 @@ function Export-TextFile([string]$source, [string]$relative, [long]$limit, [swit
   $encoding = Get-TextEncoding $bytes ([Math]::Min(4096, $length))
   if (!$encoding) { Note 'Skipped a non-text input in a text evidence location.'; return }
   $content = $encoding.GetString($bytes, 0, $length).TrimStart([char]0xFEFF)
-  if ($Config) { $content = ConvertTo-ConfigSummary $content ([IO.Path]::GetExtension($path)) }
+  if ($Config) { $content = ConvertTo-ConfigSummary $content ([IO.Path]::GetFileName($path)) }
   $safe = [Text.Encoding]::UTF8.GetBytes((Protect-ExportText $content))
   $offset = 0
   if ($safe.Length -gt $limit) {
@@ -132,13 +176,21 @@ function Export-TextFile([string]$source, [string]$relative, [long]$limit, [swit
   try { $output.Write($safe, $offset, $safe.Length - $offset) } finally { $output.Dispose() }
 }
 
-function Export-NamedText([string]$source, [string]$relative, [string]$names, [long]$limit = $MaxFileBytes) {
+function Export-NamedText([string]$source, [string]$relative, [string]$names, [long]$limit = $MaxFileBytes, [string]$LogKind) {
   $directory = Resolve-DiagnosticPath $source $collectionRoots
   if (!$directory -or $directory -ine [IO.Path]::GetFullPath($source)) { return }
+  $index = 0
   foreach ($item in Get-ChildItem -LiteralPath $directory -File -Force) {
     if ($item.Name -match $names -and $item.LastWriteTime -ge $since -and
         !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      Export-TextFile $item.FullName (Join-Path $relative $item.Name) $limit
+      if ($LogKind -and !$credentialInventory.verified) {
+        $index++
+        $target = Protect-ExportPath (Join-Path $stage (Join-Path $relative ("withheld-{0}-{1:D3}.txt" -f $LogKind, $index)))
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        [IO.File]::WriteAllText($target, "withheld: credential inventory could not be verified for $LogKind`r`n")
+      } else {
+        Export-TextFile $item.FullName (Join-Path $relative $item.Name) $limit
+      }
     }
   }
 }
@@ -160,15 +212,18 @@ function Export-Screenshots([string]$source, [string]$relative, [string]$names) 
 }
 
 # These locations and names are the archive's evidence boundary. Never traverse a profile or engine home.
-Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$'
-Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^[\w.-]+\.(?:log|jsonl)(?:\.\d+)?$'
-Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$'
-Export-NamedText $state 'state' '^(?:host-update\.json|install\.json|msi-bootstrap\.log)$'
+Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'Pea and host logs'
+# T3 writes timing samples and relay transport diagnostics here. Its trace sink also accepts browser
+# spans, and service/desktop child stdout, provider events, and terminal history can contain user text.
+Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^(?:event-loop-stalls|relay-client)\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
+Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
+Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
+Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
 Export-NamedText (Join-Path $state 'install') 'state\install' '^(?:receipt|install)\.json$'
-Export-NamedText (Join-Path $state 'msi-bootstrap') 'installer\bootstrap' '^[\w.-]+\.log$' $MaxFullTextBytes
+Export-NamedText (Join-Path $state 'msi-bootstrap') 'installer\bootstrap' '^[\w.-]+\.log$' $MaxFullTextBytes -LogKind 'installer logs'
 $updates = Join-Path $local 'Pe.Revit.Sdk\sessions\receipts\_update'
 Export-NamedText $updates 'update-receipts\dir' '^[a-f0-9-]+[.\d-]*\.(?:started|done|failed|waiting|handoff)\.json(?:\.(?:timings\.json|legs\.jsonl))?$'
-Export-NamedText $updates 'installer\update' '^[a-f0-9-]+[.\d-]*\.started\.json\.msi\.log$' $MaxFullTextBytes
+Export-NamedText $updates 'installer\update' '^[a-f0-9-]+[.\d-]*\.started\.json\.msi\.log$' $MaxFullTextBytes -LogKind 'installer logs'
 
 $browser = Resolve-DiagnosticPath (Join-Path $state 'browser') $collectionRoots
 if ($browser -and $browser -ieq (Join-Path $state 'browser')) {
@@ -176,7 +231,8 @@ if ($browser -and $browser -ieq (Join-Path $state 'browser')) {
     if ($session.Attributes -band [IO.FileAttributes]::ReparsePoint -or $session.Name -notmatch '^[\w.-]+$' -or
         !(Test-Path -LiteralPath (Join-Path $session.FullName 'session.json') -PathType Leaf)) { continue }
     $relative = Join-Path 'state\browser' $session.Name
-    Export-NamedText $session.FullName $relative '^(?:session\.json|terminal\.json|closing\.json|created-targets\.json|attached-guardian\.json|lifecycle-timeline\.jsonl|operations\.jsonl|worker-error\.txt)$'
+    Export-NamedText $session.FullName $relative '^(?:session\.json|terminal\.json|closing\.json|created-targets\.json|attached-guardian\.json)$'
+    Export-NamedText $session.FullName $relative '^(?:lifecycle-timeline\.jsonl|operations\.jsonl|worker-error\.txt)$' -LogKind 'browser logs'
     Export-Screenshots $session.FullName $relative '^[\w.-]+\.png$'
   }
 }
@@ -184,8 +240,9 @@ if ($browser -and $browser -ieq (Join-Path $state 'browser')) {
 Export-Screenshots (Join-Path $state 'captures\blobs') 'state\captures\blobs' '^[a-f0-9]{64}\.png$'
 
 # Config sources were resolved against their own explicitly authorized homes during inventory.
-$collectionRoots = @($collectionRoots) + @($manifest.codex) + @($manifest.claude) +
-  @($manifest.claudeConfigFiles | ForEach-Object { [IO.Path]::GetDirectoryName($_) }) + @($user)
+$collectionRoots = @($collectionRoots) + @(
+  @($manifest.codex.path) + @($manifest.claude.path) + @($user) | Where-Object { $_ }
+) + @($manifest.claudeConfigFiles.path | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetDirectoryName($_) })
 $index = 0
 foreach ($path in $engineConfigs | Sort-Object) {
   $index++
@@ -209,7 +266,7 @@ if ((Test-Known "$name.zip") -or (Test-Known "$name.SUMMARY.md")) { throw 'A pub
 $zipBytes = (Get-Item -LiteralPath $zip).Length
 
 if (!$Destination) {
-  if ($manifest.firm) { $Destination = Join-Path $manifest.firm 'Diagnostics' }
+  if ($manifest.firm.status -ceq 'present') { $Destination = Join-Path $manifest.firm.path 'Diagnostics' }
   else { $Destination = Join-Path $user 'Desktop' }
 }
 [IO.Directory]::CreateDirectory($Destination) | Out-Null

@@ -1,19 +1,44 @@
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { statSync } from "node:fs";
+import { join, resolve, win32 } from "node:path";
 import { stateKind, writeState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { z } from "zod";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 
+const locationSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("present"), path: z.string() }),
+  z.object({ status: z.literal("absent"), path: z.string().nullable() }),
+]);
+type Location = z.infer<typeof locationSchema>;
+
+function location(path: string | null): Location {
+  if (path === null) return { status: "absent", path };
+  // Leave invalid paths for the exporter's manifest validation, without probing them here.
+  if (
+    process.platform === "win32" &&
+    (!/^[A-Z]:[/\\]/i.test(path) || /^[A-Z]:[/\\]$/i.test(win32.normalize(path)))
+  )
+    return { status: "present", path };
+  // Access errors are not proof of absence. The exporter must verify those paths itself.
+  try {
+    statSync(path);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      return { status: "absent", path };
+  }
+  return { status: "present", path };
+}
+
 const manifestKind = stateKind({
   place: () => "Diagnostics homes",
   segments: () => ["diagnostics-homes.json"],
   schema: z.object({
-    schemaVersion: z.literal(1),
-    firm: z.string().nullable(),
-    codex: z.array(z.string()),
-    claude: z.array(z.string()),
-    claudeConfigFiles: z.array(z.string()),
+    schemaVersion: z.literal(2),
+    firm: locationSchema,
+    codex: z.array(locationSchema),
+    claude: z.array(locationSchema),
+    claudeConfigFiles: z.array(locationSchema),
   }),
 });
 let lastManifest: z.infer<typeof manifestKind.schema> | undefined;
@@ -27,7 +52,7 @@ function writeManifest(manifest: NonNullable<typeof lastManifest>) {
 export function refreshDiagnosticFirmHome() {
   if (!lastManifest) return;
   try {
-    writeManifest({ ...lastManifest, firm: firmHome().root });
+    writeManifest({ ...lastManifest, firm: location(firmHome().root) });
   } catch {
     console.warn("Could not refresh the diagnostics firm home.");
   }
@@ -86,11 +111,11 @@ export function publishDiagnosticHomes(
       if (root) claudeConfigFiles.push(join(root, "ClaudeCode", "managed-settings.json"));
     }
     writeManifest({
-      schemaVersion: 1,
-      firm: lastManifest ? lastManifest.firm : firmHome().root,
-      codex: [...codex],
-      claude: [...claude],
-      claudeConfigFiles,
+      schemaVersion: 2,
+      firm: lastManifest ? location(lastManifest.firm.path) : location(firmHome().root),
+      codex: [...codex].map(location),
+      claude: [...claude].map(location),
+      claudeConfigFiles: claudeConfigFiles.map(location),
     });
   } catch {
     // An unavailable diagnostics export must not prevent the host from starting.
