@@ -1,7 +1,7 @@
 import { requireHostMount } from "./command-registry.ts";
 import { servePeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { HttpRouter, HttpEffect } from "effect/http";
 import { z } from "zod";
 import type { MachineShare } from "@pe/agent-contracts";
@@ -34,15 +34,14 @@ export interface ShareOptions {
 }
 
 export function tailscaleCommand(binary = "tailscale", prefix: readonly string[] = []) {
-  return (args: readonly string[]): Promise<string> =>
-    new Promise((resolve, reject) =>
-      execFile(
-        binary,
-        [...prefix, ...args],
-        { windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
-      ),
-    );
+  return async (args: readonly string[]): Promise<string> => {
+    const { stdout } = await execHostFile(binary, [...prefix, ...args], {
+      windowsHide: true,
+      timeout: 10_000,
+      maxBuffer: 1024 * 1024,
+    });
+    return stdout;
+  };
 }
 
 export function shareIntentFile(root: StateRoot): Pick<ShareOptions, "load" | "save"> {

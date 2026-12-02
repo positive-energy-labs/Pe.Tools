@@ -180,6 +180,10 @@ def env(state: dict) -> dict:
         result["PE_LANE"] = "installed"
     else:
         result["PE_TOOLS_PRODUCT_HOME"] = state["home"]
+        # Match the host's home-owned SDK directories so controlled sessions survive the handoff.
+        sdk_root = Path(state["home"]) / ".local-state" / "sdk"
+        result["PE_SESSION_FILES_ROOT"] = str(sdk_root / "files")
+        result["PE_SESSION_REGISTRY_ROOT"] = str(sdk_root / "registry")
     return result
 
 

@@ -60,6 +60,7 @@ import { ActionIncomplete } from "./action-journal.ts";
 import { type ActionExecution } from "@pe/host-internal/action-execution";
 import { guardDiscard, guardSave, guards, type GuardedDocument } from "./guards.ts";
 import { hostOwnership } from "./host-ownership.ts";
+import { resolveHomeRecent } from "./revit-home.ts";
 import type { SdkReceiptReader } from "./native-receipts.ts";
 import { worksharingHint } from "./pea-source.ts";
 import {
@@ -306,6 +307,7 @@ const preparedInstancesSchema = z.strictObject({
   project: z.string().nullable().optional(),
   acquisition: acquisitionIntentSchema.nullable(),
   artifactOf: z.string().optional(),
+  source: z.string().optional(),
 });
 
 const controlledPreparedSchema = preparedInstancesSchema.extend({
@@ -658,6 +660,14 @@ async function bindLaunch(
   start: z.infer<typeof instancesStartSchema> | null,
   launch: z.infer<typeof instancesLaunchSchema> | null,
 ) {
+  const source =
+    launch && !launch.template && !launch.reload
+      ? await resolveHomeRecent(launch.source, start?.year).catch((error: unknown) => {
+          throw refused(error instanceof Error ? error.message : String(error));
+        })
+      : launch?.source;
+  const resolvedSource = source !== launch?.source ? source : undefined;
+  if (launch && resolvedSource) launch = { ...launch, source: resolvedSource };
   const selection = launch && "session" in launch.into ? launch.into.session : undefined;
   if (launch?.reload && !selection)
     throw refused("Reload requires an existing Revit session", "stale-fence");
@@ -694,7 +704,10 @@ async function bindLaunch(
           },
         ]
       : [],
-    prepare: () => prepareAcquisition(ctx, deps, target, start, launch),
+    prepare: async () => ({
+      ...(await prepareAcquisition(ctx, deps, target, start, launch)),
+      ...(resolvedSource ? { source: resolvedSource } : {}),
+    }),
   };
 }
 
@@ -1029,7 +1042,8 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         ),
       run: (ctx, execution) =>
         Effect.gen(function* () {
-          const spec = ctx.admission.input;
+          const source = execution.prepared.source;
+          const spec = source ? { ...ctx.admission.input, source } : ctx.admission.input;
           const { target, acquisition } = execution.prepared;
           yield* allocateDocument(ctx, execution, deps, acquisition);
           const origin = acquisition?.document?.origin;

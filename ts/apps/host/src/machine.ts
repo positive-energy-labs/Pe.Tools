@@ -1,5 +1,5 @@
 import { cliFence } from "./sdk-document-identity.ts";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
@@ -1154,7 +1154,6 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(hostOwnership.rootPath, hostOwnership.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* (pid?: number) {
-      if (hostRevitState.kind === "isolated" && pid === undefined) return [];
       const { result } = yield* sdk<SessionListResult>(
         sessionListArgv(pid === undefined ? { all: true } : { pid }),
       );
@@ -1344,13 +1343,10 @@ async function readAutostart(executablePath: string): Promise<MachineHost["autos
   const name = productIdentity.productName.replaceAll("'", "''");
   const script = `$ErrorActionPreference='Stop'; $r=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue; $a=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -ErrorAction SilentlyContinue; $command=if($r){$r.GetValue('${name}')}else{$null}; $approved=if($a){$a.GetValue('${name}')}else{$null}; [pscustomobject]@{command=$command;approved=$approved} | ConvertTo-Json -Compress`;
   try {
-    const stdout = await new Promise<string>((resolve, reject) =>
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        { windowsHide: true, timeout: 3_000 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
-      ),
+    const { stdout } = await execHostFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 3_000 },
     );
     const entry = z
       .object({ command: z.string().nullable(), approved: z.array(z.number()).nullable() })

@@ -4,14 +4,12 @@ import { Effect, Option } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { Demand, type DemandValue } from "@pe/runtime";
 import {
-  capabilityRecentSchema,
   canonicalRouteInput,
   type SdkSessionSelection,
   type SdkReading,
   type Machine,
 } from "@pe/agent-contracts";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   docListArgv,
@@ -25,6 +23,7 @@ import { checkoutLayout } from "@pe/host-contracts/service-identity";
 import { hostRevitState, type HostLane } from "./host-ownership.ts";
 import { peRevitLauncher, validatePeRevitEnvelope, withStderr } from "./pe-revit-launch.ts";
 import { runHostChild } from "@pe/host-internal/host-child";
+import { homeSdkArgs, readHomeRecents } from "./revit-home.ts";
 
 /**
  * Control plane for Revit sessions — NOT a catalog op. Session lifecycle belongs to the SDK
@@ -129,11 +128,16 @@ export function executeSessionCli<R>(
 export const runPeRevitCli: SessionCliRunner = (args) =>
   Effect.gen(function* () {
     const launch = peRevitLauncher();
-    const { stdout, stderr } = yield* runHostChild(launch.cmd, [...launch.args, ...args], {
+    const scopedArgs = yield* Effect.tryPromise({
+      try: () => homeSdkArgs(args),
+      catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+    });
+    const { stdout, stderr } = yield* runHostChild(launch.cmd, [...launch.args, ...scopedArgs], {
       cwd: launch.cwd,
+      env: launch.env,
     });
     return yield* Effect.try({
-      try: () => validatePeRevitEnvelope(stdout, args, launch),
+      try: () => validatePeRevitEnvelope(stdout, scopedArgs, launch),
       catch: (error) => withStderr(error, stderr),
     });
   });
@@ -163,21 +167,6 @@ function sdkReadingArgs(request: SdkReading): string[] {
 /** One SDK observation owner; the browser's former fleet timer lives here. */
 const sdkReads = new Demand();
 
-async function readIsolatedRecents(path: string, year?: string) {
-  const text = await readFile(path, "utf8").catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "[]";
-    throw error;
-  });
-  const recents = capabilityRecentSchema.array().parse(JSON.parse(text.replace(/^\uFEFF/, "")));
-  const requestedYear = year === undefined ? undefined : Number(year);
-  const fullYear = requestedYear && requestedYear < 100 ? 2000 + requestedYear : requestedYear;
-  return {
-    result: {
-      recents: fullYear === undefined ? recents : recents.filter((row) => row.year === fullYear),
-    },
-  };
-}
-
 export function observeSdkReading(
   request: SdkReading,
   readMachine: () => Machine,
@@ -192,8 +181,11 @@ export function observeSdkReading(
       }
       if (hostRevitState.kind === "isolated") {
         if (request.read === "recents")
-          return readIsolatedRecents(hostRevitState.recentsFile, request.year);
-        throw Error("This isolated home has no SDK observation for " + request.read);
+          return {
+            result: { recents: await readHomeRecents(hostRevitState.recentsFile, request.year) },
+          };
+        if (request.read === "doctor")
+          throw Error("Machine Revit diagnostics are unavailable in an isolated home.");
       }
       const args = sdkReadingArgs(request);
       // effect-edge: island, phase 5

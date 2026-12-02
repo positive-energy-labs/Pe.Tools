@@ -32,11 +32,18 @@ const NO_REVIT_ARGUMENT = "--no-revit";
 export const hostCapabilities = resolveHostCapabilities();
 export const hostOwnership = resolveHostOwnership();
 
-/** A home override supplies its own Revit observations. The SDK reads Windows known folders. */
+/** A home override owns the SDK's session registry, endpoint files and recent documents. */
 const userHome = toldHome("user");
 export const hostRevitState =
   userHome?.found === "override"
-    ? { kind: "isolated" as const, recentsFile: join(userHome.path, "Revit", "recents.json") }
+    ? {
+        kind: "isolated" as const,
+        recentsFile: join(userHome.path, "Revit", "recents.json"),
+        sdkEnv: {
+          PE_SESSION_FILES_ROOT: join(hostOwnership.rootPath, "sdk", "files"),
+          PE_SESSION_REGISTRY_ROOT: join(hostOwnership.rootPath, "sdk", "registry"),
+        },
+      }
     : { kind: "machine" as const };
 /**
  * The one offer every product body takes. Every site hands a value this makes, so none assembles a

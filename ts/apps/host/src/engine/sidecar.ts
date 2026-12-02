@@ -1,8 +1,8 @@
-import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { execHostFile, logChildStreamErrors } from "@pe/host-internal/host-child";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
@@ -12,7 +12,6 @@ import { engineDiagnostics } from "./diagnostic.ts";
 
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
-const exec = promisify(execFile);
 const decodeBearer = Schema.decodeUnknownEffect(
   Schema.NonEmptyString.check(Schema.isPattern(/^\S+$/)),
 );
@@ -74,6 +73,7 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       windowsHide: true,
     },
   );
+  logChildStreamErrors("T3 sidecar", child);
   // The launcher context also advertises a remote update handoff. Only Pe can replace this payload.
   child.on("message", (message) => {
     if (
@@ -116,7 +116,7 @@ async function stop({ child, finished }: SidecarProcess) {
   }
   if (exited(child)) return;
   if (process.platform === "win32") {
-    await exec("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+    await execHostFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
       timeout: 4_000,
       windowsHide: true,
     });
@@ -204,7 +204,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
     }).pipe(Effect.timeout("120 seconds"));
     const bearer = yield* Effect.tryPromise({
       try: async (signal) => {
-        const { stdout } = await exec(
+        const { stdout } = await execHostFile(
           process.child.spawnfile,
           [
             "auth",

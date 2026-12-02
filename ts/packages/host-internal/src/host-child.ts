@@ -1,11 +1,25 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptions } from "node:child_process";
+import { promisify } from "node:util";
 import { Effect } from "effect";
+import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
+export { logChildStreamErrors };
+
+const execFilePromise = promisify(execFile);
+export function execHostFile(
+  command: string,
+  args: readonly string[],
+  options: Omit<ExecFileOptions, "encoding">,
+) {
+  const running = execFilePromise(command, [...args], { ...options, encoding: "utf8" });
+  logChildStreamErrors(command, running.child);
+  return running;
+}
 
 /** Native options reach Node unchanged; Effect's process adapter drops windowsHide. */
 export function runHostChild(
   command: string,
   args: readonly string[],
-  options: { cwd?: string; windowsHide?: boolean; all?: boolean } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; windowsHide?: boolean; all?: boolean } = {},
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -14,6 +28,7 @@ export function runHostChild(
           try: () => {
             const child = spawn(command, [...args], {
               cwd: options.cwd,
+              env: options.env,
               windowsHide: options.windowsHide ?? true,
               detached: process.platform !== "win32",
               stdio: ["ignore", "pipe", "pipe"],
@@ -43,8 +58,7 @@ export function runHostChild(
               exitCode: number | null;
             }>((resolve, reject) => {
               child.once("error", reject);
-              child.stdout.once("error", reject);
-              child.stderr.once("error", reject);
+              logChildStreamErrors(command, child, reject);
               child.once("close", (exitCode) =>
                 resolve({ stdout, output: options.all ? output : stdout, stderr, exitCode }),
               );
@@ -58,17 +72,10 @@ export function runHostChild(
             if (!running.needsCleanup()) return;
             const { child } = running;
             if (child.pid && process.platform === "win32")
-              await new Promise<void>((resolve) =>
-                execFile(
-                  "taskkill",
-                  ["/pid", String(child.pid), "/T", "/F"],
-                  { windowsHide: true, timeout: 5000 },
-                  (error) => {
-                    if (error) child.kill();
-                    resolve();
-                  },
-                ),
-              );
+              await execHostFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+                windowsHide: true,
+                timeout: 5000,
+              }).catch(() => child.kill());
             else if (child.pid) {
               try {
                 process.kill(-child.pid, "SIGTERM");

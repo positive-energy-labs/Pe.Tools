@@ -1,4 +1,5 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -17,13 +18,10 @@ const script = (pid: number) =>
 async function readRedirectionTrust(pid = process.pid): Promise<RedirectionTrust | null> {
   if (process.platform !== "win32") return null;
   try {
-    const stdout = await new Promise<string>((resolve, reject) =>
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script(pid)],
-        { windowsHide: true, timeout: 15_000 },
-        (error, out) => (error ? reject(error) : resolve(out)),
-      ),
+    const { stdout } = await execHostFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script(pid)],
+      { windowsHide: true, timeout: 15_000 },
     );
     const flags = Number.parseInt(stdout.trim(), 10);
     return Number.isNaN(flags) ? null : redirectionTrustOf(flags);

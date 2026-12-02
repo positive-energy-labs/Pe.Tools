@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -137,6 +138,10 @@ async function start(
       });
   let stderr = "";
   let spawnError: Error | undefined;
+  if (child)
+    logChildStreamErrors("Browser keeper", child, (error) => {
+      spawnError = error;
+    });
   child?.stderr?.on("data", (chunk) => {
     stderr = (stderr + String(chunk)).slice(-12000);
   });

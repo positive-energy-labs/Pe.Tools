@@ -37,9 +37,9 @@ import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
 import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { execHostFile, logChildStreamErrors } from "@pe/host-internal/host-child";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
 import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
@@ -232,14 +232,10 @@ export const hostProgram = (
         );
         if (open) await openWindow(incumbent.port);
         if (showTray)
-          await promisify(execFile)(
-            installedTrayExecutable(),
-            installedTrayArguments(incumbent, true),
-            {
-              windowsHide: true,
-              timeout: 10_000,
-            },
-          );
+          await execHostFile(installedTrayExecutable(), installedTrayArguments(incumbent, true), {
+            windowsHide: true,
+            timeout: 10_000,
+          });
       };
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
@@ -428,7 +424,7 @@ async function startInstalledTray(
       installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
-    child.stdin?.on("error", (error) => console.warn(`pe-host tray pipe: ${String(error)}`));
+    logChildStreamErrors("Tray", child);
     const exited = new Promise<void>((resolve) => {
       child.once("close", (code, signal) => {
         if (code !== 0) console.warn(`pe-host tray exited: ${code ?? signal}`);

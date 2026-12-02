@@ -1,5 +1,6 @@
 import { requireHostMount } from "./command-registry.ts";
 import { spawn } from "node:child_process";
+import { logChildStreamErrors } from "@pe/host-internal/host-child";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -27,10 +28,14 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       launch = peRevitLauncher();
       child = spawn(launch.cmd, [...launch.args, ...verbArgs], {
         cwd: launch.cwd,
+        env: launch.env,
         detached,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      logChildStreamErrors("Revit SDK updater", child, (cause) =>
+        reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+      );
     } catch (cause) {
       reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
       return;
