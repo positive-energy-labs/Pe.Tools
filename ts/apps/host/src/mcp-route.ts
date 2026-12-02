@@ -1,4 +1,4 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { findCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { Effect, Option } from "effect";
@@ -79,7 +79,7 @@ export function createMcpDoor(
         // Only the verified bearer context can bind a thread. A thread-id header carries no authority.
         const inherited =
           caller.caller?.kind === "pea"
-            ? readCredential(() => request.headers.get(HOST_CONTEXT_HEADER))
+            ? findCredential(request.headers.get(HOST_CONTEXT_HEADER))
             : null;
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
         const mintedToken = inherited

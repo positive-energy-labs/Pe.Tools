@@ -94,18 +94,18 @@ effectTest("Claude startup proves connection for its own thread or records one n
         notices.push(thread);
       }),
     );
-    yield* exchangeT3Context(secret, { kind: "claude-startup", thread: "connected" });
+    yield* exchangeT3Context(revealCredential(secret), {
+      kind: "claude-startup",
+      thread: "connected",
+    });
     source.publish({ kind: "claude-session", thread: "connected" });
     source.publish({ kind: "claude-session", thread: "missing" });
     expect(
       (yield* Effect.result(
-        exchangeT3Context(
-          readCredential(() => "bad-secret"),
-          {
-            kind: "claude-startup",
-            thread: "missing",
-          },
-        ),
+        exchangeT3Context("bad-secret", {
+          kind: "claude-startup",
+          thread: "missing",
+        }),
       ))._tag,
     ).toBe("Failure");
     yield* TestClock.adjust("14 seconds");
@@ -292,7 +292,7 @@ effectTest("a native Codex child retains its spawning run's Stop fence across pa
       },
     );
     const binding = yield* attachRunBinding(source.feed, secret);
-    const exchange = () => exchangeT3Context(secret, native);
+    const exchange = () => exchangeT3Context(revealCredential(secret), native);
     const { context } = yield* exchange();
     expect(
       callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) }),
@@ -305,10 +305,10 @@ effectTest("a native Codex child retains its spawning run's Stop fence across pa
       _tag: "Failure",
       failure: { code: "run.closed" },
     });
-    const missing = yield* exchangeT3Context(secret, { ...native, turn: "unlinked" }).pipe(
-      Effect.result,
-      Effect.forkScoped,
-    );
+    const missing = yield* exchangeT3Context(revealCredential(secret), {
+      ...native,
+      turn: "unlinked",
+    }).pipe(Effect.result, Effect.forkScoped);
     yield* TestClock.adjust("3 seconds");
     expect(yield* Fiber.join(missing)).toMatchObject({
       _tag: "Failure",
@@ -321,7 +321,8 @@ effectTest("shell calls bind the second run and refuse overlapping or settled ru
   Effect.gen(function* () {
     const source = fakeFeed(lineage(root.thread, null), running(root));
     const binding = yield* attachRunBinding(source.feed, secret);
-    const shell = () => exchangeT3Context(secret, { kind: "shell", thread: root.thread });
+    const shell = () =>
+      exchangeT3Context(revealCredential(secret), { kind: "shell", thread: root.thread });
     const { context } = yield* shell();
     expect(
       callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) }),
@@ -365,7 +366,7 @@ effectTest("the feed closes exact runs, preserves ancestry, and tombstones delet
       running(grandchild),
     );
     const binding = yield* attachRunBinding(source.feed, secret);
-    const exchange = (ref: typeof root) => exchangeT3Context(secret, codex(ref));
+    const exchange = (ref: typeof root) => exchangeT3Context(revealCredential(secret), codex(ref));
     const refusal = { _tag: "Failure", failure: { code: "run.closed" } };
     const context = (ref: typeof root) =>
       Effect.gen(function* () {
@@ -409,14 +410,16 @@ effectTest("an explicit ancestor Stop fences existing calls and children admitte
       running(child),
     );
     const binding = yield* attachRunBinding(source.feed, secret);
-    const { context } = yield* exchangeT3Context(secret, codex(child));
+    const { context } = yield* exchangeT3Context(revealCredential(secret), codex(child));
     const caller = () =>
       callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) });
     expect(caller()).toHaveProperty("caller");
     binding.closePeRunAuthority(root);
     source.publish(lineage(grandchild.thread, child));
     source.publish(running(grandchild));
-    const late = yield* Effect.result(exchangeT3Context(secret, codex(grandchild)));
+    const late = yield* Effect.result(
+      exchangeT3Context(revealCredential(secret), codex(grandchild)),
+    );
     expect({ late, existing: caller() }).toMatchObject({
       late: { _tag: "Failure", failure: { code: "run.closed" } },
       existing: { refusal: { code: "run.closed" } },
@@ -430,13 +433,13 @@ for (const phase of ["interrupted", "cancelled"] as const) {
       const runs = yield* RunRegistry;
       const source = fakeFeed(lineage(root.thread, null), running(root));
       yield* attachRunBinding(source.feed, secret);
-      const result = yield* exchangeT3Context(secret, codex(root));
+      const result = yield* exchangeT3Context(revealCredential(secret), codex(root));
       const identity = callerOf(
         { kind: "local" },
         { [HOST_CONTEXT_HEADER]: revealCredential(result.context) },
       );
       if (!("caller" in identity)) return yield* Effect.die(identity.refusal);
-      const startup = yield* exchangeT3Context(secret, {
+      const startup = yield* exchangeT3Context(revealCredential(secret), {
         kind: "claude-startup",
         thread: root.thread,
       });
@@ -448,7 +451,7 @@ for (const phase of ["interrupted", "cancelled"] as const) {
       });
       expect(
         yield* Effect.result(
-          exchangeT3Context(startup.context, {
+          exchangeT3Context(revealCredential(startup.context), {
             kind: "claude",
             thread: child.thread,
             toolUse: "original-tool",
@@ -456,7 +459,7 @@ for (const phase of ["interrupted", "cancelled"] as const) {
         ),
       ).toMatchObject({ _tag: "Failure", failure: { code: "context.unknown" } });
       expect(
-        yield* exchangeT3Context(startup.context, {
+        yield* exchangeT3Context(revealCredential(startup.context), {
           kind: "claude",
           thread: root.thread,
           toolUse: "original-tool",
@@ -466,7 +469,7 @@ for (const phase of ["interrupted", "cancelled"] as const) {
       expect(() => runs.checkpoint(originOf(identity.caller))).toThrow(/run.stopped/);
       expect(
         yield* Effect.result(
-          exchangeT3Context(startup.context, {
+          exchangeT3Context(revealCredential(startup.context), {
             kind: "claude",
             thread: root.thread,
             toolUse: "original-tool",
@@ -484,12 +487,16 @@ effectTest(
       const source = fakeFeed(lineage(root.thread, null), running(root), running(later));
       yield* attachRunBinding(source.feed, secret);
       source.publish({ kind: "run", ref: root, phase: "completed" });
-      const { context } = yield* exchangeT3Context(secret, {
+      const { context } = yield* exchangeT3Context(revealCredential(secret), {
         kind: "claude-startup",
         thread: root.thread,
       });
       const exchange = (toolUse: string) =>
-        exchangeT3Context(context, { kind: "claude", thread: root.thread, toolUse });
+        exchangeT3Context(revealCredential(context), {
+          kind: "claude",
+          thread: root.thread,
+          toolUse,
+        });
       const delayed = yield* Effect.forkChild(Effect.result(exchange("old-tool")));
       yield* Effect.yieldNow;
       expect(delayed.pollUnsafe()).toBeUndefined();

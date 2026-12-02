@@ -299,6 +299,7 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-11-17, a Workflow command core beside the journal (`ts/apps/host/src/commands/`, code at git `73d17472`); rejected by the owner after the spike, because the journal already owns admission, claims, receipts and settlement, and the Workflow column gave a false answer on case 3f-post ([ADR 0050](../../adr/0050-workflow-owns-durable-commands.md)).
 
 ## Owed
+- 2026-12-01, the exact-value diagnostic redactor starts at 12 characters. Eight-character device pairing codes fall below that cutoff. Pairing codes are short-lived and single-use.
 - 2026-12-01, prove an upgrade between two installed builds with Machine update state watched from a browser tab, installed app window, tray and Revit pane. Race requests, hold the old address permanently, deliver a result after the dialog bound, exercise real installer failure and cancellation, preserve Revit documents with unsaved edits, and check keyboard and screen-reader behavior in the real shells.
 - 2026-12-01, determine whether the per-user MSI ever shows a Windows consent prompt.
 - 2026-12-01, SDK needs an installed-product lease held for the worker and MSI lifetime. Pe.Revit.Sdk `source/Pe.Revit.Cli/UpdateCommand.cs:275` admits by request ID. Until the lease exists, a format change that discards a record while an installer runs leaves a second admission possible. Explicit abandonment also ends host tracking while that installer may still be running.

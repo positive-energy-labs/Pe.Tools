@@ -1,4 +1,4 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deviceSessionSchema, type DeviceTransport, type Pairing } from "@pe/host-contracts/pe-api";
@@ -25,7 +25,7 @@ export const devicesKind = stateKind({
   place: (_service: string) => "Paired devices",
   segments: (service: string) => [service, "devices.json"],
 });
-const digest = (token: Secret) => createHash("sha256").update(reveal(token)).digest("hex");
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const DEVICE_COOKIE = `pe-device-${hostOwnership.serviceName}`;
 const denied = (code: "device.unpaired" | "device.revoked" | "device.pairing", reason: string) =>
@@ -74,7 +74,7 @@ export function createDevices(
         audience,
         expiresAt: new Date(now() + 2 * 60_000).toISOString(),
       };
-      pending = { ...pairing, code: "", digest: digest(readCredential(() => code)), attempts: 0 };
+      pending = { ...pairing, code: "", digest: digest(code), attempts: 0 };
       return pairing;
     },
     claim(code: string, label: string, transport: DeviceTransport, login?: string) {
@@ -83,10 +83,7 @@ export function createDevices(
       // One budget across all addresses and transports. Only a host human can replace it.
       if (pending.attempts >= 5)
         throw denied("device.pairing", "Too many attempts. Ask the host for a new pairing code.");
-      if (
-        pending.digest !==
-        digest(readCredential(() => code.trim().toUpperCase().replace(/[\s-]/g, "")))
-      ) {
+      if (pending.digest !== digest(code.trim().toUpperCase().replace(/[\s-]/g, ""))) {
         pending.attempts++;
         throw denied(
           "device.pairing",
@@ -110,12 +107,15 @@ export function createDevices(
       const saved = save((state) => {
         if (pending?.environmentId !== state.environmentId)
           throw denied("device.pairing", "The host changed. Ask for a new pairing code.");
-        return { ...state, sessions: [...state.sessions, { ...session, digest: digest(token) }] };
+        return {
+          ...state,
+          sessions: [...state.sessions, { ...session, digest: digest(reveal(token)) }],
+        };
       });
       pending = undefined;
       return { environmentId: saved.environmentId, session, token };
     },
-    authenticate(token: Secret, transport: DeviceTransport, login?: string) {
+    authenticate(token: string, transport: DeviceTransport, login?: string) {
       const found = current().sessions.find((row) => row.digest === digest(token));
       if (!found)
         throw denied("device.unpaired", "The device credential is unknown to this environment.");
@@ -154,16 +154,12 @@ export function createDevices(
 export type Devices = ReturnType<typeof createDevices>;
 
 export function deviceCredential(headers: Readonly<Record<string, string | undefined>>) {
-  const bearer = readCredential(
-    () => headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1],
-  );
-  const cookie = readCredential(() =>
-    headers.cookie
-      ?.split(";")
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${DEVICE_COOKIE}=`))
-      ?.slice(DEVICE_COOKIE.length + 1),
-  );
+  const bearer = headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
+  const cookie = headers.cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${DEVICE_COOKIE}=`))
+    ?.slice(DEVICE_COOKIE.length + 1);
   return bearer
     ? { token: bearer, audience: "mcp" as const }
     : cookie

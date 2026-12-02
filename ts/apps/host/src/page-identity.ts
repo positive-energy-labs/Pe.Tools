@@ -1,4 +1,4 @@
-import { readCredential } from "@pe/host-contracts/credential-read";
+import { findCredential } from "@pe/host-contracts/credential-read";
 import type { Caller } from "@pe/agent-contracts";
 import { OPAQUE_ORIGIN, PAGE_LOAD_HEADER, pageLoadOf, pageRoot } from "./control.ts";
 
@@ -17,7 +17,7 @@ export function opaqueAdmitted(
   method: string,
 ) {
   if (headers.origin !== OPAQUE_ORIGIN) return false;
-  if (pageLoadOf(readCredential(() => headers[PAGE_LOAD_HEADER]))) return true;
+  if (pageLoadOf(findCredential(headers[PAGE_LOAD_HEADER]))) return true;
   return method === "GET" && PAGE_ASSET.test(new URL(path, "http://127.0.0.1").pathname);
 }
 

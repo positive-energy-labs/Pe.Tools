@@ -1,4 +1,3 @@
-import { readCredential, reveal } from "../credential-read.ts";
 // SDK-owned copy-in primitive. Keep this file byte-identical across consumers.
 // It owns service identity, verified eviction, service-file claim, and shutdown-token validation.
 // It does not own the HTTP server or product routes.
@@ -229,18 +228,5 @@ function portIsFree(port: number): Promise<boolean> {
 export function authorizeShutdownFor(
   handle: ServiceHostHandle,
 ): (headers: Record<string, string | string[] | undefined>, body: unknown) => boolean {
-  const expected = readCredential(() => handle.serviceFile.token);
-  return (headers, body) => {
-    const header = headers["x-pe-service-token"];
-    const fromHeader = readCredential(() => Array.isArray(header) ? header[0] : header);
-    const fromBody = readCredential(() => {
-      const value = typeof body === "object" && body ? Reflect.get(body, "token") : undefined;
-      return typeof value === "string" ? value : undefined;
-    });
-    return isAuthorizedShutdown(
-      { "x-pe-service-token": fromHeader && reveal(fromHeader) },
-      fromBody && { token: reveal(fromBody) },
-      reveal(expected),
-    );
-  };
+  return (headers, body) => isAuthorizedShutdown(headers, body, handle.serviceFile.token);
 }

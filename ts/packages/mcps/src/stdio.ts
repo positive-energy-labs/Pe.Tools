@@ -16,7 +16,7 @@ import {
 
 /** T3 stdio exchanges per-call evidence. External stdio initializes at the host's MCP door. */
 export async function startPeaMcp(hostBaseUrl?: string) {
-  const context = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim());
+  const context = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined);
   const agentShell = process.env[PE_AGENT_SHELL_VARIABLE] !== undefined;
   const provider = agentShell ? process.env[T3_PROVIDER_VARIABLE] : undefined;
   if (agentShell && !provider)

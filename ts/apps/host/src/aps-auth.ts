@@ -171,7 +171,11 @@ export const apsAuthToken: (
       const current = yield* loadPersistedToken(tokenKey, "aps.auth.token", interactive);
       if (current && isTokenFresh(current)) return toTokenResult(request, current);
 
-      if (request.flowKind === ApsAuthFlowKind.ThreeLeggedConfidential && current?.refreshToken) {
+      if (
+        request.flowKind === ApsAuthFlowKind.ThreeLeggedConfidential &&
+        current &&
+        reveal(current.refreshToken)
+      ) {
         const refreshed = yield* Effect.result(
           refreshApsToken(credentials, request, current.refreshToken),
         );
@@ -235,7 +239,7 @@ function toPersistedTokenStatus(
     exists: token != null,
     expiresAtUtc: token?.expiresAtUtc ?? null,
     flowKind: request.flowKind,
-    hasRefreshToken: Boolean(token?.refreshToken),
+    hasRefreshToken: Boolean(token && reveal(token.refreshToken)),
     scopeProfile: request.scopeProfile,
   };
 }
@@ -381,7 +385,7 @@ function toPersistedTokenRecord(
   fallbackRefreshToken: Secret = readCredential(() => ""),
 ): PersistedTokenRecord {
   const accessToken = readCredential(() =>
-    typeof response.access_token === "string" ? response.access_token : undefined,
+    typeof response.access_token === "string" ? response.access_token || undefined : undefined,
   );
   if (!accessToken) throw new Error("APS token response did not include an access token.");
   return {

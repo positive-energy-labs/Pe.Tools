@@ -36,7 +36,7 @@ export const runtimeMachine = () => stateTree(runtimeRoot());
  * is read only when no own key is set.
  */
 export function requireLlamaCloudKey(env: NodeJS.ProcessEnv = process.env): Secret {
-  const own = readCredential(() => env[LLAMA_CLOUD_KEY_VAR]?.trim());
+  const own = readCredential(() => env[LLAMA_CLOUD_KEY_VAR]?.trim() || undefined);
   if (own) return own;
   const key = resolveKey(null, "llamaparse.api-key", runtimeMachine());
   if ("refused" in key)

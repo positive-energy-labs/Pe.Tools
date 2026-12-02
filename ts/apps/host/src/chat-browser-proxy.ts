@@ -82,8 +82,8 @@ export async function openBrowserProxy(
   let lastRefusal: string | undefined;
   let authenticated = false;
   let closing = false;
-  const admits = (provided: Secret) => {
-    const auth = Buffer.from(reveal(provided));
+  const admits = (provided: string) => {
+    const auth = Buffer.from(provided);
     return auth.length === credential.length && timingSafeEqual(auth, credential);
   };
   const connectDestination = async (url: URL, alive: () => boolean) => {
@@ -171,7 +171,7 @@ export async function openBrowserProxy(
     socket.on("error", () => socket.destroy());
   };
   const server = createServer(async (incoming, reply) => {
-    if (!admits(readCredential(() => incoming.headers["proxy-authorization"] ?? ""))) {
+    if (!admits(incoming.headers["proxy-authorization"] ?? "")) {
       reply.writeHead(407, { "proxy-authenticate": challenge, connection: "close" }).end();
       return;
     }
@@ -220,7 +220,7 @@ export async function openBrowserProxy(
   server.on("connection", capture);
   server.on("upgrade", (_incoming, socket) => socket.destroy());
   server.on("connect", async (incoming, client, head) => {
-    if (!admits(readCredential(() => incoming.headers["proxy-authorization"] ?? ""))) {
+    if (!admits(incoming.headers["proxy-authorization"] ?? "")) {
       client.end(
         `HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: ${challenge}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
       );
@@ -282,4 +282,4 @@ export async function openBrowserProxy(
 }
 
 export type BrowserProxy = Awaited<ReturnType<typeof openBrowserProxy>>;
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";

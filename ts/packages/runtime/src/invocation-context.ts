@@ -34,7 +34,7 @@ const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();
 export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
   const headers = new Headers(value.headers);
-  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim());
+  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined);
   if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
   // Capture transport identity before async tool/process entry; retain live caller capabilities.
   return context.run({ ...value, headers: Object.freeze(Object.fromEntries(headers)) }, run);
@@ -42,13 +42,11 @@ export const withInvocationContext = <T>(value: InvocationContext, run: () => T)
 
 function capturedContextHash() {
   const held = invocationContext();
-  const identity = readCredential(() =>
-    held
-      ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
-      : process.env[HOST_CONTEXT_VARIABLE]?.trim(),
-  );
+  const identity = held
+    ? new Headers(held.headers).get(HOST_CONTEXT_HEADER)
+    : process.env[HOST_CONTEXT_VARIABLE]?.trim();
   return createHash("sha256")
-    .update(identity ? reveal(identity) : "human")
+    .update(identity || "human")
     .digest("hex");
 }
 function outboxFile(slot: string) {
@@ -172,6 +170,6 @@ export const carriesCallerContext = (): boolean =>
 /** This process's caller context (a harness child's, or the owner's terminal's) rides every host call. */
 function carryContext(headers: Headers) {
   if (invocationContext()) return;
-  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim());
+  const token = readCredential(() => process.env[HOST_CONTEXT_VARIABLE]?.trim() || undefined);
   if (token && !headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, reveal(token));
 }

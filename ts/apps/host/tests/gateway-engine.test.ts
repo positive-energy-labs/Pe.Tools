@@ -337,7 +337,7 @@ for (const finishes of [true, false]) {
           ...draft,
           delivery: { kind: "interrupt", run, attempt },
         });
-        expect(outcome).toMatchObject({ ok: false, refusal: finishes ? "stale" : "refused" });
+        expect(outcome).toMatchObject({ ok: false, refusal: finishes ? "stale" : "unavailable" });
         expect(fence).not.toHaveBeenCalled();
         if (finishes) expect(dispatch).not.toHaveBeenCalled();
         else {
@@ -347,19 +347,14 @@ for (const finishes of [true, false]) {
               dispatchMode: { type: "restart_active", targetRunId: run.turn },
             }),
           );
-          dispatch.mockReturnValueOnce(Effect.succeed({ sequence: 2 }));
           expect(
             yield* engine.handle.send({ ...draft, delivery: { kind: "queue" } }),
           ).toMatchObject({
-            ok: true,
+            ok: false,
+            refusal: "unavailable",
+            detail: expect.stringContaining("could not confirm"),
           });
-          expect(dispatch).toHaveBeenCalledTimes(2);
-          const [restart, queue] = dispatch.mock.calls.map(([command]) => command);
-          expect(queue).toMatchObject({
-            dispatchMode: { type: "queue_after_active" },
-            messageId: restart.messageId,
-          });
-          expect(queue.commandId).not.toBe(restart.commandId);
+          expect(dispatch).toHaveBeenCalledTimes(1);
         }
       }),
   );
@@ -480,7 +475,32 @@ effectTest("a failed browser grant leaves the same draft revision retryable", ()
   }).pipe(Effect.provide(logs.layer));
 });
 
-for (const settle of ["timeout", "scope closed", "refused"] as const) {
+effectTest("a dispatch error keeps the revision unconfirmed and cannot dispatch it twice", () =>
+  Effect.gen(function* () {
+    const { engine, dispatch } = yield* engineFixture();
+    yield* firstCatalog(engine);
+    dispatch
+      .mockReturnValueOnce(Effect.fail({ _tag: "OrchestrationV2DispatchCommandError" }))
+      .mockReturnValue(Effect.succeed({ sequence: 1 }));
+    const draft = {
+      session,
+      draftRevision: "typed-dispatch-error",
+      delivery: { kind: "send" as const },
+      text: "fixture",
+      attachments: [],
+      context: {},
+    };
+    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false });
+    expect(yield* engine.handle.send(draft)).toMatchObject({
+      ok: false,
+      refusal: "unavailable",
+      detail: expect.stringContaining("could not confirm"),
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  }),
+);
+
+for (const settle of ["timeout", "scope closed", "authorization error"] as const) {
   effectTest(`send audit records before dispatch and reports the reply evidence: ${settle}`, () => {
     const logs = captureLogs();
     const records = () =>
@@ -516,7 +536,7 @@ for (const settle of ["timeout", "scope closed", "refused"] as const) {
                 }),
               ]);
               yield* Deferred.succeed(received, undefined);
-              if (settle === "refused")
+              if (settle === "authorization error")
                 return yield* Effect.fail({
                   _tag: "EnvironmentAuthorizationError",
                   message: "Fixture refused",
@@ -543,7 +563,7 @@ for (const settle of ["timeout", "scope closed", "refused"] as const) {
               refusal: "unavailable",
             });
           }
-          if (settle === "refused") yield* Fiber.join(caller);
+          if (settle === "authorization error") yield* Fiber.join(caller);
         }),
       );
       const [attempt, outcome] = records();
@@ -551,7 +571,7 @@ for (const settle of ["timeout", "scope closed", "refused"] as const) {
       expect(outcome).toMatchObject({
         phase: "outcome",
         attemptId: attempt.attemptId,
-        outcome: settle === "refused" ? "refused" : "unknown",
+        outcome: "unknown",
       });
       expect(outcome.observedAt).toBeGreaterThanOrEqual(attempt.dispatchAt);
     }).pipe(Effect.provide(logs.layer));

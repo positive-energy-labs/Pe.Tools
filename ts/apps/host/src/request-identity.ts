@@ -1,4 +1,4 @@
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { reveal } from "@pe/host-contracts/credential-read";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
@@ -328,7 +328,7 @@ export async function readRequestIdentity(
                 ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
                 : {}),
               ...(credential?.audience === "mcp"
-                ? { authorization: `Bearer ${reveal(credential.token)}` }
+                ? { authorization: `Bearer ${credential.token}` }
                 : {}),
             },
           };
@@ -356,7 +356,7 @@ export async function readRequestIdentity(
       const cookies = [
         selected.cookie,
         browser && device && credential?.audience === "browser"
-          ? `${DEVICE_COOKIE}=${reveal(credential.token)}`
+          ? `${DEVICE_COOKIE}=${credential.token}`
           : undefined,
       ].filter((value): value is string => value !== undefined);
       result = {
@@ -481,7 +481,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
               { status: 400 },
             );
           const exchange = yield* exchangeT3Context(
-            readCredential(() => request.headers[T3_CONTEXT_SECRET_HEADER] ?? ""),
+            request.headers[T3_CONTEXT_SECRET_HEADER] ?? "",
             body.success,
           ).pipe(Effect.result);
           if (exchange._tag === "Failure") {

@@ -1,4 +1,9 @@
-import { readCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import {
+  findCredential,
+  readCredential,
+  reveal,
+  type Secret,
+} from "@pe/host-contracts/credential-read";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -70,7 +75,7 @@ export function mintBrowserContext(
   principal: RequestPrincipal,
   headers: Readonly<Record<string, string | undefined>> = {},
 ): string {
-  const existing = readCredential(() =>
+  const existing = findCredential(
     browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1),
   );
   // Navigation in another tab must not change the owner of already-open Readings.
@@ -127,7 +132,7 @@ export class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3
 }) {}
 
 type T3ContextExchange = (
-  secret: Secret,
+  secret: string,
   evidence: T3ContextRequest,
 ) => Effect.Effect<{ context: Secret }, T3ContextRefused>;
 let t3Exchange: T3ContextExchange | undefined;
@@ -137,7 +142,7 @@ export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
     if (t3Exchange === exchange) t3Exchange = undefined;
   };
 };
-export const exchangeT3Context = (secret: Secret, evidence: T3ContextRequest) =>
+export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
   Effect.suspend(
     () =>
       t3Exchange?.(secret, evidence) ??
@@ -172,8 +177,7 @@ export function writeTerminalContext(serviceName: string) {
     retire() {
       retireContext(token);
       // A competing host may have written the path since (acceptance R4d): remove only our own.
-      if (existsSync(path) && readCredential(() => readFileSync(path, "utf8")) === token)
-        rmSync(path);
+      if (existsSync(path) && readFileSync(path, "utf8") === reveal(token)) rmSync(path);
     },
   };
 }
@@ -246,10 +250,11 @@ export function callerOf(
   principal: RequestPrincipal,
   headers: Readonly<Record<string, string | undefined>>,
 ): { caller: Caller } | { refusal: { code: RefusalCode; detail: string } } {
-  const token = readCredential(() => headers[HOST_CONTEXT_HEADER]);
+  const presented = headers[HOST_CONTEXT_HEADER];
+  const token = findCredential(presented);
   const browser = headers.origin !== undefined || headers["sec-fetch-site"] !== undefined;
-  if (token !== undefined) {
-    if (browser || (t3Runs.has(token) && principal.kind !== "local"))
+  if (presented !== undefined) {
+    if (browser || (token && t3Runs.has(token) && principal.kind !== "local"))
       return {
         refusal: {
           code: "context.unknown",
@@ -258,8 +263,8 @@ export function callerOf(
             : "T3 caller contexts require the local transport.",
         },
       };
-    const caller = contexts.get(token);
-    const runs = t3Runs.get(token);
+    const caller = token && contexts.get(token);
+    const runs = token && t3Runs.get(token);
     if (caller && runs && !runs.isOpen(originOf(caller)))
       return { refusal: { code: "run.closed", detail: "This T3 run has ended." } };
     return caller
@@ -273,7 +278,7 @@ export function callerOf(
   }
   const anonymous = { caller: { kind: "anonymous" } } as const;
   if (headers.origin === OPAQUE_ORIGIN) {
-    const load = pageLoadOf(readCredential(() => headers[PAGE_LOAD_HEADER]));
+    const load = pageLoadOf(findCredential(headers[PAGE_LOAD_HEADER]));
     return load
       ? {
           caller: {
@@ -290,7 +295,7 @@ export function callerOf(
   }
   if (!browser || headers[HOST_RUNTIME_SERVICE_HEADER] === undefined || !headers.referer)
     return anonymous;
-  const cookie = readCredential(() =>
+  const cookie = findCredential(
     browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1),
   );
   const minted = cookie ? browserContexts.get(cookie) : undefined;
@@ -309,9 +314,8 @@ export function browserContextHeaders(
   for (const key of ["origin", "referer", "sec-fetch-site"])
     if (headers[key] !== undefined) selected[key] = headers[key];
   // A Page carries no browser credential; its identity is its load, on its own Page's paths only.
-  const cookie =
-    admitted.caller.kind === "human" ? readCredential(() => browserCookiePair(headers)) : undefined;
-  if (cookie) selected.cookie = reveal(cookie);
+  const cookie = admitted.caller.kind === "human" ? browserCookiePair(headers) : undefined;
+  if (cookie) selected.cookie = cookie;
   return selected;
 }
 

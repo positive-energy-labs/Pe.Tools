@@ -1,3 +1,5 @@
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { readServiceFile, serviceFilePath } from "@pe/host-contracts/pe-service";
 import { Effect, References } from "effect";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -300,4 +302,37 @@ effectTest("each diagnostic writer projects credentials out before writing", () 
     const transcript = JSON.stringify({ key: null, documentKey: "demo-document", hash });
     expect(diagnostics.redact(transcript)).toBe(transcript);
   }).pipe(Effect.provide(logs.layer));
+});
+
+test.each([
+  ["unknown cast", "fixture-forged-credential"],
+  ["spread", { ...readCredential(() => "fixture-issued-credential") }],
+  ["parsed JSON", JSON.parse('"fixture-parsed-credential"')],
+])("reveal rejects a %s at runtime", (_source, forged) => {
+  // Reflect simulates an untyped caller at the sink boundary.
+  expect(() => Reflect.apply(reveal, undefined, [forged])).toThrow(TypeError);
+});
+
+test("reading a service file masks its shutdown credential in an unlabeled diagnostic", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-service-diagnostic-"));
+  try {
+    const path = serviceFilePath(dir, "fixture");
+    const token = "fixture-service-credential";
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(
+      path,
+      JSON.stringify({
+        schemaVersion: 3,
+        pid: 123,
+        port: 9876,
+        token,
+      }),
+    );
+    const file = await readServiceFile(dir, "fixture");
+    expect(file).not.toBeNull();
+    expect(redactDiagnosticLines(`Service error ${token}`)).toBe("Service error [redacted]");
+    expect(reveal(file!.token)).toBe(token);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -86,7 +86,10 @@ const dispose: Array<() => Promise<void>> = [];
 test("access-084/086: revoke refuses the next HTTP request of a paired MCP session", async () => {
   const f = await fixture();
   const claimed = devices.claim(devices.pair("mcp").code, "Laptop MCP", "tailnet", "one");
-  const session = await f.init({ ...remote("one"), authorization: `Bearer ${claimed.token}` });
+  const session = await f.init({
+    ...remote("one"),
+    authorization: `Bearer ${reveal(claimed.token)}`,
+  });
   const message = { jsonrpc: "2.0", id: 2, method: "tools/list" };
   expect((await f.send(message, session)).status).toBe(200);
   expect(devices.list().sessions.find((row) => row.id === claimed.session.id)?.transports).toEqual([

@@ -1,3 +1,4 @@
+import { readCredential, reveal } from "../src/credential-read.ts";
 import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +19,7 @@ const receipt: ServiceFile = {
   port: 12345,
   version: "test",
   lane: "dev",
-  token: "test-token",
+  token: readCredential(() => "test-token"),
 };
 
 beforeEach(async () => {
@@ -38,7 +39,10 @@ test.each(["EPERM", "EBUSY", "EACCES"])(
     );
     const next = { ...receipt, instanceId: "next-launch" };
     await writeServiceFile(root, "host", next);
-    expect(JSON.parse(await readFile(serviceFilePath(root, "host"), "utf8"))).toEqual(next);
+    expect(JSON.parse(await readFile(serviceFilePath(root, "host"), "utf8"))).toEqual({
+      ...next,
+      token: reveal(next.token),
+    });
     expect(rename).toHaveBeenCalledTimes(3); // initial publish, refused replacement, successful replacement
     expect(await readdir(dirname(serviceFilePath(root, "host")))).toEqual(["host.json"]);
   },
@@ -53,7 +57,10 @@ test("persistent sharing failure is bounded and leaves the old receipt intact", 
     writeServiceFile(root, "host", { ...receipt, instanceId: "next-launch" }),
   ).rejects.toBe(failure);
   expect(rename).toHaveBeenCalledTimes(5);
-  expect(JSON.parse(await readFile(serviceFilePath(root, "host"), "utf8"))).toEqual(receipt);
+  expect(JSON.parse(await readFile(serviceFilePath(root, "host"), "utf8"))).toEqual({
+    ...receipt,
+    token: reveal(receipt.token),
+  });
   expect(await readdir(dirname(serviceFilePath(root, "host")))).toEqual(["host.json"]);
 });
 

@@ -1,4 +1,4 @@
-import { reveal } from "@pe/host-contracts/credential-read";
+import { currentDiagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -169,7 +169,7 @@ test("a page native read keeps only its minted door through request admission", 
     expect(Object.isFrozen(identity.caller)).toBe(true);
     expect(Reflect.set(transport.caller, "page", "page:@pages/other")).toBe(false);
     expect(originOf(identity.caller).caller).toEqual({ kind: "page", page: "page:@pages/pin" });
-    expect(JSON.stringify(originOf(identity.caller))).not.toContain(minted.token);
+    expect(JSON.stringify(originOf(identity.caller))).not.toContain(reveal(minted.token));
     expect(admitCrossing(identity.caller, act(docA), "/call", true)).toBeNull();
     const unminted = admittedRequestIdentity({ kind: "page", page: "page:@pages/pin" }, {});
     expect(refusal(() => admitCrossing(unminted.caller, act(docA), "/call", true))).toBe(
@@ -193,4 +193,14 @@ test("request admission preserves a human caller's native authority", () => {
   ).toEqual({
     kind: "human",
   });
+});
+
+test("one thousand refused caller headers leave the credential inventory unchanged", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_000; i++) {
+    expect(
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: `fixture-refused-context-${i}` }),
+    ).toMatchObject({ refusal: { code: "context.unknown" } });
+  }
+  expect(currentDiagnosticSecrets().size).toBe(before);
 });

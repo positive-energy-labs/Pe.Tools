@@ -58,7 +58,7 @@ export function resolveKey(
   role: KeyRole,
   machine: StateRoot,
 ): ResolvedKey {
-  const own = readCredential(() => user?.trim());
+  const own = readCredential(() => user?.trim() || undefined);
   const valid = (value: Secret) =>
     (role !== "openai.api-key" && role !== "anthropic.api-key") ||
     reveal(value).length >= minimumInferenceKeyLength;

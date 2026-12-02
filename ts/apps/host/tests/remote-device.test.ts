@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { serviceHeaders } from "./callers.ts";
 import { expect, test } from "vite-plus/test";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
@@ -31,8 +32,10 @@ const options: IdentityOptions = {
 };
 const remote = { host: "box.tailabc.ts.net", "tailscale-user-login": "person@example.com" };
 
-test("device credential reads protect unlabeled diagnostics", () => {
-  const fake = "fixture-short-device-value";
+test("host-issued device credentials are masked in unlabeled diagnostics", () => {
+  const devices = createDevices();
+  const { token } = devices.claim(devices.pair("mcp").code, "Fixture", "ssh");
+  const fake = reveal(token);
   expect(deviceCredential({ authorization: `Bearer ${fake}` })?.audience).toBe("mcp");
   expect(redactDiagnosticText(`Device error ${fake}`)).toBe("Device error [redacted]");
 });
@@ -63,13 +66,13 @@ test("access-084: one device persists across LAN, tailnet and SSH; revoke refuse
       remote["tailscale-user-login"],
     );
     expect(() => devices.claim(pairing.code, "Replay", "tailnet")).toThrow("device.pairing");
-    expect(readFileSync(path, "utf8")).not.toContain(claimed.token);
+    expect(readFileSync(path, "utf8")).not.toContain(reveal(claimed.token));
     devices = createDevices(file);
     expect(devices.list().environmentId).toBe(pairing.environmentId);
     const settings = { ...options, devices };
     expect(
       await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
+        { ...remote, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
         "/pe/threads",
         settings,
       ),
@@ -82,7 +85,7 @@ test("access-084: one device persists across LAN, tailnet and SSH; revoke refuse
     for (const host of ["office.lan:5180", "localhost:65180"])
       expect(
         await readRequestIdentity(
-          { host, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
+          { host, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
           "/pe/threads",
           settings,
         ),
@@ -92,12 +95,14 @@ test("access-084: one device persists across LAN, tailnet and SSH; revoke refuse
     devices.revoke(claimed.session.id);
     expect(
       await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
+        { ...remote, cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}` },
         "/pe/threads",
         settings,
       ),
     ).toMatchObject({ refusal: { code: "device.revoked" } });
-    expect(() => createDevices(file).authenticate(claimed.token, "ssh")).toThrow("device.revoked");
+    expect(() => createDevices(file).authenticate(reveal(claimed.token), "ssh")).toThrow(
+      "device.revoked",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -108,7 +113,7 @@ test("access-005/006: paired remote browser cannot grant rw or reach local pairi
   const claimed = devices.claim(devices.pair("browser").code, "Laptop", "tailnet");
   const headers = {
     ...remote,
-    cookie: `${DEVICE_COOKIE}=${claimed.token}`,
+    cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}`,
     ...serviceHeaders(),
   };
   expect(
@@ -152,12 +157,16 @@ test("pairing expires, and credentials cannot cross browser/MCP audiences or tai
   now += 5 * 60_000;
   expect(() => devices.claim(expired.code, "Laptop", "lan")).toThrow("device.pairing");
   const claimed = devices.claim(devices.pair("browser").code, "Laptop", "tailnet", "owner");
-  expect(() => devices.authenticate(claimed.token, "tailnet", "stranger")).toThrow(
+  expect(() => devices.authenticate(reveal(claimed.token), "tailnet", "stranger")).toThrow(
     "device.unpaired",
   );
   expect(
     await readRequestIdentity(
-      { ...remote, "tailscale-user-login": "owner", authorization: `Bearer ${claimed.token}` },
+      {
+        ...remote,
+        "tailscale-user-login": "owner",
+        authorization: `Bearer ${reveal(claimed.token)}`,
+      },
       "/mcp",
       { ...options, devices },
       "POST",

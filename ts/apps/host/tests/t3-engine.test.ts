@@ -3440,7 +3440,7 @@ effectTest(
               const original = yield* delegate("original child");
               const originalEvidence = yield* evidence(original);
               const rootEvidence = yield* evidence(root);
-              const rootContext = yield* exchangeT3Context(secret, rootEvidence);
+              const rootContext = yield* exchangeT3Context(revealCredential(secret), rootEvidence);
               const admit = (context: Secret) =>
                 callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: revealCredential(context) });
               expect(admit(rootContext.context)).toHaveProperty("caller");
@@ -3465,7 +3465,9 @@ effectTest(
               const laterEvidence = yield* evidence(later);
               expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
               for (const captured of [rootEvidence, originalEvidence, laterEvidence])
-                expect(yield* Effect.result(exchangeT3Context(secret, captured))).toMatchObject({
+                expect(
+                  yield* Effect.result(exchangeT3Context(revealCredential(secret), captured)),
+                ).toMatchObject({
                   _tag: "Failure",
                   failure: { code: "run.closed" },
                 });

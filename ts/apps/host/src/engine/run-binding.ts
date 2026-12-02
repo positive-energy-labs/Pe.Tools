@@ -71,11 +71,9 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const startup = new Map<string, "pending" | "connected" | "noticed">();
   const secret = Buffer.from(reveal(exchangeSecret));
   const claudeThreadCredential = (thread: string) =>
-    readCredential(() =>
-      createHmac("sha256", secret)
-        .update(JSON.stringify(["claude", thread]))
-        .digest("base64url"),
-    );
+    createHmac("sha256", secret)
+      .update(JSON.stringify(["claude", thread]))
+      .digest("base64url");
   const lineage = new Map<string, RunRef | null>();
   const deleted = new Set<string>();
   const phases = new Map<string, RunPhase>();
@@ -243,14 +241,12 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   });
 
   const exchange = Effect.fn("T3.exchangeContext")(function* (
-    credential: Secret,
+    credential: string,
     evidence: T3ContextRequest,
   ) {
-    const given = Buffer.from(reveal(credential));
+    const given = Buffer.from(credential);
     const expected =
-      evidence.kind === "claude"
-        ? Buffer.from(reveal(claudeThreadCredential(evidence.thread)))
-        : secret;
+      evidence.kind === "claude" ? Buffer.from(claudeThreadCredential(evidence.thread)) : secret;
     if (
       secret.length === 0 ||
       given.length !== expected.length ||
@@ -262,7 +258,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     // Claude's process can start before its first run appears and be reused by later turns.
     if (evidence.kind === "claude-startup") {
       startup.set(evidence.thread, "connected");
-      return { context: claudeThreadCredential(evidence.thread) };
+      return { context: readCredential(() => claudeThreadCredential(evidence.thread)) };
     }
     const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
     if (Option.isNone(matched))

@@ -10,7 +10,7 @@ import type { T3ContextRequest } from "./server.ts";
 export const T3_THREAD_VARIABLE = "T3CODE_THREAD_ID";
 
 export const t3ExchangeCredential = () =>
-  readCredential(() => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim());
+  readCredential(() => process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim() || undefined);
 
 const exchanged = Schema.Struct({ context: Schema.NonEmptyString });
 const refusal = Schema.Struct({

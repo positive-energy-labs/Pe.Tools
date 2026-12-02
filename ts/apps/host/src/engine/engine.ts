@@ -162,10 +162,6 @@ const errorChain = Schema.Struct({
     }),
   ),
 });
-// Generic T3 errors can come back after commit. Authorization rejects up front.
-const isDispatchRefusal = Schema.is(
-  Schema.Struct({ _tag: Schema.Literal("EnvironmentAuthorizationError") }),
-);
 const readFailure = (error: unknown) => {
   const result = Schema.decodeUnknownOption(errorChain)(error);
   if (
@@ -1405,13 +1401,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
                     phase: "outcome",
                     attemptId,
                     observedAt: yield* Clock.currentTimeMillis,
-                    outcome: Exit.isSuccess(exit)
-                      ? "accepted"
-                      : Option.isSome(
-                            Option.filter(Cause.findErrorOption(exit.cause), isDispatchRefusal),
-                          )
-                        ? "refused"
-                        : "unknown",
+                    outcome: Exit.isSuccess(exit) ? "accepted" : "unknown",
                   });
                 })
               : Effect.void,
@@ -1480,6 +1470,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       facts.cause = cause;
       return refuse(refusal, detail);
     };
+    const unconfirmed = () =>
+      decline(
+        "unavailable",
+        "Pea could not confirm this message. Check the chat before sending it again.",
+        "delivery-unconfirmed",
+      );
     const receipts = deliveryReceipts(options.baseDir, stableId(session));
     const entries = yield* receipts.read();
     const prior = entries.find(({ id }) => id === messageId);
@@ -1528,12 +1524,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       if (!run || !current.runs.get(run)?.completedAt) yield* watchSend(session, messageId);
       return yield* accepted(Effect.succeed(run));
     }
-    if (prior)
-      return decline(
-        "unavailable",
-        "Pea could not confirm this message. Check the chat before sending it again.",
-        "delivery-unconfirmed",
-      );
+    if (prior) return unconfirmed();
     if (current?.archived) return decline("closed", "The session is archived", "archived");
     const checkDelivery = (state: ThreadView | undefined) => {
       if (delivery.kind === "send" && state?.delivery.busy)
@@ -1616,11 +1607,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             ),
           )
         : send;
-    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (
-      error: unknown,
-      stopWatching: Effect.Effect<void>,
-    ) {
-      const definite = error instanceof ActUnavailable && error.refusal === "refused";
+    const deliveryFailure = Effect.fn("T3Engine.deliveryFailure")(function* (error: unknown) {
       const rejectedUpload = Schema.is(
         Schema.Struct({
           _tag: Schema.Literal("OrchestrationV2ThreadLaunchError"),
@@ -1629,12 +1616,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           ),
         }),
       )(error);
-      if (definite || rejectedUpload) {
-        yield* stopWatching;
-        yield* receipts.write(entries, messageId);
-      }
       // The upload can disappear after preflight and before the engine claims it.
-      if ((definite || rejectedUpload) && input.attachments.some((ref) => stagedAssets.has(ref))) {
+      if (rejectedUpload && input.attachments.some((ref) => stagedAssets.has(ref))) {
         const files = yield* stagedFiles();
         const attached = current?.attachmentIndex();
         const missing = input.attachments.filter(
@@ -1642,7 +1625,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
         if (missing.length) return missingAttachments(missing);
       }
-      return yield* Effect.fail(error);
+      return unconfirmed();
     });
     const deliver = <A, E, F>(
       operation: () => Effect.Effect<A, E>,
@@ -1651,7 +1634,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         ReturnType<typeof checkDelivery>,
         Effect.Error<ReturnType<typeof view>>
       > = () => Effect.succeed(undefined),
-      mapFailure: (error: E) => unknown = (error) => error,
     ) => {
       let pendingPersisted = false;
       let dispatched = false;
@@ -1700,8 +1682,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             },
           ),
         ).pipe(Effect.result);
-        if (Result.isFailure(result))
-          return yield* deliveryFailure(mapFailure(result.failure), stopWatching);
+        if (Result.isFailure(result)) return yield* deliveryFailure(result.failure);
         return yield* accepted(runId(result.success));
       }).pipe(
         Effect.onExit(() =>
@@ -1771,7 +1752,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.map((state) => state.messages.get(messageId)?.runId ?? undefined),
         ),
       () => view(session).pipe(Effect.map(checkDelivery)),
-      commandFailure,
     );
   });
 
