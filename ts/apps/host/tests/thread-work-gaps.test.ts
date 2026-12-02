@@ -13,9 +13,16 @@ import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { openThreadWork } from "../src/thread-work-context.ts";
 
 // Review 2026-12-01: a chat's Work gaps reach its row through the production readers: the Work
-// census (a record that does not decode) joined to the saved links file, and that file unreadable.
+// census joined to the saved links file. Per the owner's ruling, a file that does not decode is
+// absent (no gap); one that cannot be read at all is a gap. `UNREADABLE` puts a folder at the name,
+// so the read itself fails.
 const TORN = '{"format":"route-state-record-v2","targetKey":"x","value":{"trunc';
-async function gapsFor(links: string, record = TORN) {
+const UNREADABLE = Symbol("unreadable");
+const LINKED = '{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}';
+async function gapsFor(
+  links: string | typeof UNREADABLE,
+  record: string | typeof UNREADABLE = TORN,
+) {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-gaps-"));
   const key = bindWork("thread-work-gaps", null);
   const name =
@@ -40,8 +47,11 @@ async function gapsFor(links: string, record = TORN) {
   await mkdir(saved);
   let release: (() => void) | undefined;
   try {
-    await writeFile(join(work, name), record);
-    await writeFile(join(saved, "thread-work.json"), links.replace("$KEY", JSON.stringify(key)));
+    if (record === UNREADABLE) await mkdir(join(work, name));
+    else await writeFile(join(work, name), record);
+    if (links === UNREADABLE) await mkdir(join(saved, "thread-work.json"));
+    else
+      await writeFile(join(saved, "thread-work.json"), links.replace("$KEY", JSON.stringify(key)));
     const threadWork = openThreadWork(stateFixture(saved), () => []);
     const app = createPeRoutes({
       store: fileRouteDocumentStore(stateFixture(work)),
@@ -68,21 +78,14 @@ async function gapsFor(links: string, record = TORN) {
   }
 }
 
-test("a chat whose linked Work did not decode says so; one whose links are unreadable says that", async () => {
-  expect(
-    await gapsFor('{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}'),
-  ).toEqual({ links: false, unreadable: 1 });
-  expect(await gapsFor('{"chat-1":{"documents":[], "works": [tor')).toEqual({
-    links: true,
-    unreadable: 0,
-  });
-  // Valid JSON in an older shape at the linked name is unreadable, the same as a torn record.
-  expect(
-    await gapsFor(
-      '{"chat-1":{"documents":[],"works":[{"key":$KEY,"documentId":null}]}}',
-      '{"targetKey":"x","value":{"note":"old"}}',
-    ),
-  ).toEqual({ links: false, unreadable: 1 });
+test("a chat says when its linked Work or its links cannot be read; undecodable bytes are absent", async () => {
+  // A linked record that cannot be read at all, and a links file that cannot be read at all.
+  expect(await gapsFor(LINKED, UNREADABLE)).toEqual({ links: false, unreadable: 1 });
+  expect(await gapsFor(UNREADABLE)).toEqual({ links: true, unreadable: 0 });
+  // Torn or older-shape bytes are absent: the record is simply not there, and nothing is said.
+  expect(await gapsFor(LINKED, TORN)).toBeUndefined();
+  expect(await gapsFor(LINKED, '{"targetKey":"x","value":{"note":"old"}}')).toBeUndefined();
+  expect(await gapsFor('{"chat-1":{"documents":[], "works": [tor')).toBeUndefined();
   // No links is not a gap.
   expect(await gapsFor("{}")).toBeUndefined();
 }, 60_000);

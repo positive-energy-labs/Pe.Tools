@@ -1,5 +1,5 @@
 import { hostState } from "./host-ownership.ts";
-import { spawn } from "node:child_process";
+import { spawnHostChild } from "@pe/host-internal/host-child";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { Effect, FileSystem } from "effect";
 import {
@@ -26,6 +26,7 @@ import { hostCapabilities, hostOwnership } from "./host-ownership.ts";
 
 import { contentHomesFound } from "./content-roots.ts";
 import { processCustody } from "./machine.ts";
+import { consoleLogSegments } from "./console-log.ts";
 
 /** Status must answer even when the installed manifest is unreadable; the throw belongs to boot. */
 function hostVersion(): string {
@@ -197,7 +198,7 @@ function launchWithDefaultHandler(path: string): Promise<void> {
         ? ["open", [path]]
         : ["xdg-open", [path]];
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawnHostChild("Default file handler", command, args, {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -245,8 +246,13 @@ const readLogFile = Effect.fnUntraced(function* (
   filePath: string,
   tailLineCount: number,
 ) {
-  const text = yield* readFileStringOrEmpty(filePath, "logs.tail");
-  const lines = text ? splitLogLines(text) : [];
+  const paths = label === "host" ? consoleLogSegments(filePath) : [filePath];
+  let lines: string[] = [];
+  for (const path of paths) {
+    const text = yield* readFileStringOrEmpty(path, "logs.tail");
+    if (text) lines = [...splitLogLines(text), ...lines];
+    if (lines.length >= tailLineCount) break;
+  }
   return {
     label,
     filePath,

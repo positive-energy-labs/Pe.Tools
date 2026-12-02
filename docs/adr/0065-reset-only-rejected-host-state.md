@@ -1,0 +1,19 @@
+# 0065 Read rejected host state as absent
+
+Date 2026-12-01. Accepted. This supersedes the set-aside and notice provisions of [ADR 0039](0039-two-failure-policies-by-class.md), the preservation, set-aside and notice clauses of rule 7 in [ADR 0042](0042-handles-host-timeline-honest-answers.md), the host-state recovery provisions of [ADR 0056](0056-recover-stored-state-without-manual-file-deletion.md), and the consequence "Old Places files are set aside whole (no-legacy)" in [ADR 0063](0063-a-place-is-a-host-record-the-address-names-it.md).
+
+## Decision
+
+- Reads use the current decoder. Absent or rejected state supplies the current default. Rejected bytes stay where they are, with one host log line per file per process at most. There is no migration, copy, or product notice. I/O failure returns unavailable, and the next use can retry.
+- An explicit save reads and decodes afresh, applies its change, and renames a temporary sibling over the destination. If the read is unavailable, the save makes no change. The host serializes this operation per file. A different process replacing a file between the read and rename loses to the host's save.
+- Every saved-state read checks the actual bytes. The shared store reuses a successful projection only when the content hash matches. A rewrite can preserve filesystem metadata, so that metadata never determines whether a projection is current.
+- Replay fences declare their kind at the store. A rejected fence remains closed until its owner can establish a new admission. The update cutoff and journal conflict fences leave existing bytes intact on read. Journal conflicts fence the affected action IDs, and later compaction carries the fences forward.
+- Settings patches change only fields present in the request, with an explicit null to clear an optional value. The client waits for a successful load before enabling save.
+- Work drafts, pending moves and landed markers share this rule. Work listings omit rejected drafts, and run listings omit entries whose receipt cannot be decoded. Valid run output still preserves prior bytes on replacement. Authored files and [model records under ADR 0057](0057-an-unreadable-model-record-may-be-overwritten.md) retain their prior-byte protection. This ADR supersedes ADR 0057's product-notice clause. Native model recovery keeps its warning in the logs.
+- Row logs skip invalid rows and keep readable rows and their IDs. Normal appends preserve the existing bytes. The action journal and host timelines retain their existing retention limits, and the journal's replay fence applies when no current epoch can be established. The bounded automatic recording's `takings.jsonl` is the sole exception for rejected bytes. Its first actual append can replace an all-invalid log. A log with any usable row continues to append under the existing quota. Writers reserve capacity under the same per-file queue.
+- Autodesk credentials and encrypted sign-ins sit outside the defaulting rule. Read, decode and decryption failures leave their bytes intact. The affected sign-in needs attention. The host and Revit share the token file and take the same Windows mutex for explicit sign-in and sign-out changes.
+- Native Revit also writes run receipts, inputs and outputs under `state/Runs`. Its per-run folders have independently minted IDs. Explicit run replacements preserve prior readable evidence. The tray alone writes its pin, resume and notice-cursor files. Revit reads `homes.json` and Autodesk client credentials. The host does not write client credentials.
+
+## Consequences
+
+The journal compares the opened handle's content with the base of its pending append. On mismatch it reloads and rebuilds. A concurrent external swap once the journal handle is open is an accepted limit of host-owned state. The pending append continues on that handle if its bytes match the base.

@@ -1,7 +1,8 @@
 import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
 import { Effect, Queue } from "effect";
 import { expect, test } from "vite-plus/test";
-import { RevitBridgeLive, subscribeReceiptProducers } from "../src/bridge.ts";
+import { subscribeReceiptProducers } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 
 test("receipt.producer is admitted to the host-only tap and never the generic UI stream", () =>

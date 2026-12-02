@@ -348,7 +348,7 @@ After that rebuild and before signing, `CreateInstallerModule.MakeGuiSubsystem` 
 executable's PE subsystem from console to windowed: Node's apphost is a console image, and a host
 started from the login Run value or the Start Menu shortcut would otherwise own a console window
 whose close kills the host and its tray. Node black-holes stdout without a console; the installed
-lane tees its console to `logs/host.log.txt` under the product root (`host-main.ts`, name from `productPathNames.hostLogFileName`).
+lane tees its console to `logs/host.log.txt` under the product root and keeps three numbered segments beside it. Each segment is capped at 5 MiB.
 
 Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
 year declared in `product.payloads.json`. Those years must come from the repo matrix in

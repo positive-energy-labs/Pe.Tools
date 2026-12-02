@@ -28,6 +28,10 @@ const sdk = vi.hoisted(() => ({
     throw Error("Unexpected SDK launch");
   },
 }));
+vi.mock("../src/host-ownership.ts", async (original) => ({
+  ...(await original<typeof import("../src/host-ownership.ts")>()),
+  hostRevitState: { kind: "machine" },
+}));
 // Only process I/O is recorded. SDK argv, envelope validation and reading owner stay real.
 vi.mock("@pe/host-internal/host-child", async (original) => {
   const real = await original<typeof import("@pe/host-internal/host-child")>();

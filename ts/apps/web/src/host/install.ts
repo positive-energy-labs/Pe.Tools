@@ -2,7 +2,11 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { Schema } from "effect";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostProbeDataSchema } from "@pe/host-contracts/operation-types";
-import type { AppSurface } from "@pe/agent-contracts";
+import {
+  updateTimingReportSchema,
+  type AppSurface,
+  type UpdateTimingReport,
+} from "@pe/agent-contracts";
 /** Update mutation only. Machine owns checks and durable receipt recovery. */
 export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
   const response = await hostFetch("/host/update", {
@@ -41,9 +45,21 @@ export function resumeAutomaticUpdate(version: string) {
 
 export async function recheckUpdate(): Promise<void> {
   const response = await hostFetch("/host/update?recheck=1");
-  const body = (await response.json()) as { planLeg?: { error: string | null } };
+  const body = (await response.json()) as {
+    planLeg?: { error: string | null };
+  };
   if (!response.ok || body.planLeg?.error)
     throw Error(body.planLeg?.error ?? `Update check failed (${response.status}).`);
+}
+
+export async function readSavedUpdateTimings(
+  signal: AbortSignal,
+): Promise<UpdateTimingReport | null> {
+  const response = await hostFetch("/host/update?timings=1", { signal });
+  if (!response.ok) return null;
+  const body = (await response.json()) as { updateTimings?: unknown };
+  const timings = updateTimingReportSchema.safeParse(body.updateTimings);
+  return timings.success ? timings.data : null;
 }
 
 export type SuccessorProbe = "down" | "same" | "successor";

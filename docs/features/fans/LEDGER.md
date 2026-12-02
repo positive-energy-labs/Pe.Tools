@@ -7,7 +7,7 @@
 - 2026-11-16, MAP Q3, kaitpw: "im pretty sure this is backflow which we need to handle and show errors for". Encounters carry a verdict and static contribution; an unruled encounter cannot certify a complete claim.
 - 2026-11-16, MAP Q4, kaitpw: "the family, but this mismatch should be shown as an error/warning, probably onn the picture". Family connector direction wins over network direction.
 - 2026-11-16, MAP Q5, kaitpw: "ideally on fans, but if this if its convoluted then it can b an occam cut and a is ok". Prefer accepting a join in Fans; a linked duct-systems repair is an allowed cut.
-- 2026-11-16, MAP D1, kaitpw: "calc is fine". A priced fan result is a calc. Old wire names and retained data are set aside with one notice, never migrated.
+- 2026-11-16, MAP D1, kaitpw: "calc is fine". A priced fan result is a calc. The saved Work reader accepts the current format.
 - 2026-11-16, MAP invariants 1 to 6: only a complete claim mints the write request; it writes no derived flow. One contract table owns inputs, and staged values retain author and evidence through resolution and write review.
 - 2026-11-16, RULES.md ESP ruling, kaitpw: "we actually dont have a standard" and "we need to make our products flexible to accomodate changes to company standartds as well as different topologies of standards at other companies." Parameter names and instance/type homes are firm configuration, not company standards inferred from Chadds.
 - 2026-11-16, RULES.md RequiredEsp/RatedEsp default, re-openable: RequiredEsp is the write target, with the current default name; RatedEsp is read-only with no default. The same parameter cannot serve both. Resolution is instance first, then type.
@@ -57,7 +57,7 @@
 - Remove generic product names under the [shared-base Owed item](../ducts/LEDGER.md#owed); a green ratchet does not certify zero debt.
 
 - MAP W0-1, W0-2, W0-3 and W0-6; prior ducts ledger FANS CRUSADE: retain proof of shared Place undo, bounded mark roster lookup, removal of ignored proposal/edits read inputs, and review author from the staged cell. Source history at 6648a9bf preserves the readiness findings; this doc migration does not certify runtime closure.
-- MAP L1-2, L1-3, L1-4 and L1-6: retain producer-to-write evidence refs, typed closers without prose parsing, lost-peer claim refusal, generated native vocabulary and row/source set-aside notices. Recheck end-to-end claims against the merged tip, not just schemas.
+- MAP L1-2, L1-3, L1-4 and L1-6: retain producer-to-write evidence refs, typed closers without prose parsing, lost-peer claim refusal, generated native vocabulary. Recheck end-to-end claims against the merged tip, not just schemas.
 - MAP L2-1, L2-2, L2-3, L2-5 and R1/R2/R3: finish typed per-leg evidence, legacy engine/read/guide deletion and generic product leak cleanup at the integrated tip. Old write parity was falsified by tap metadata, free-text provenance, port versus group scope and the intended required-ESP change; do not silently restore parity as an acceptance rule.
 - RULES.md 2026-11-17 Chadds priority and MAP risk tiers: drive Chadds before fixtures on each new build; the owner's heavy manual use remains final acceptance. Deterministic, compile and browser evidence do not certify a native write.
 

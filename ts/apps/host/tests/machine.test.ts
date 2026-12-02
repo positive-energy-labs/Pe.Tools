@@ -39,6 +39,10 @@ const FAKE_CLOCK: { toFake: ("setTimeout" | "clearTimeout" | "Date")[] } = {
   toFake: ["setTimeout", "clearTimeout", "Date"],
 };
 const sdkRun = vi.hoisted(() => vi.fn<(args: readonly string[]) => Promise<string>>());
+vi.mock("../src/host-ownership.ts", async (original) => ({
+  ...(await original<typeof import("../src/host-ownership.ts")>()),
+  hostRevitState: { kind: "machine" },
+}));
 vi.mock("../src/session-route.ts", async (original) => {
   const real = await original<typeof import("../src/session-route.ts")>();
   const { Effect } = await import("effect");
@@ -150,6 +154,7 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     years: vi.fn(async () => [2025]),
     update: {
       automaticPending: () => false,
+      timings: async () => null,
       observe: () => () => {},
       stopping: () => {},
       announce: vi.fn(),

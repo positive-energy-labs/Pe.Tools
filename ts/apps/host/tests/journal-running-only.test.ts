@@ -43,30 +43,6 @@ const launch = {
     },
   ],
 };
-// Written before K1c: a stop step that recorded `releases` for the launch's slot.
-const stop = {
-  id: "stop",
-  key: "instances.stop",
-  state: "succeeded",
-  result: null,
-  startedAt: "2026-11-18T09:12:00Z",
-  effects: [],
-  claims: [],
-  steps: [
-    {
-      id: "s2",
-      key: "instances.stop",
-      kind: "native",
-      input: {},
-      transport: "sdk",
-      state: "succeeded",
-      result: {},
-      dispatchedAt: "2026-11-18T09:12:01Z",
-      releases: [{ action: "launch", claim: slot }],
-    },
-  ],
-};
-
 async function journalFile(rows: object[]) {
   const dir = await mkdtemp(join(tmpdir(), "pe-running-only-"));
   const uuid = (n: number) => `40000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -80,6 +56,7 @@ async function journalFile(rows: object[]) {
       prepared: { state: "unprepared" },
       recovery: [],
       retirements: "none",
+      consumes: [],
       ...row,
     });
     lines.push(
@@ -153,17 +130,5 @@ test("case 4(b): a succeeded launch whose Revit ended outside the host holds no 
     } finally {
       await f.close();
     }
-  }
-});
-
-test("a journal written before K1c, with `releases` on a step, still loads and keeps it", async () => {
-  const f = await journalAt(await journalFile([launch, stop]));
-  try {
-    expect((await f.journal.list(undefined, "stop"))[0]?.steps[0]).toMatchObject({
-      releases: [{ action: "launch", claim: slot }],
-    });
-    expect(await f.start("second")).toMatchObject({ state: "succeeded" });
-  } finally {
-    await f.close();
   }
 });

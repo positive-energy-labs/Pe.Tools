@@ -1,4 +1,4 @@
-import { NodeSocket } from "@effect/platform-node";
+import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -16,6 +16,7 @@ import {
   WorkspaceProviderCatalog,
 } from "./wire.ts";
 
+const T3RpcSocket = observedNodeWebSocket("T3 engine RPC");
 const sequence = Schema.optionalKey(Schema.Int);
 const threadId = Schema.NonEmptyString;
 const wireError = Schema.Struct({
@@ -136,13 +137,10 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
     },
   ).pipe(
     Effect.provideService(Socket.WebSocketConstructor, (url) => {
-      const ws = new NodeSocket.NodeWS.WebSocket(url, {
+      const ws = new T3RpcSocket(url, {
         headers: { authorization: `Bearer ${sidecar.bearer}` },
         maxPayload: 64 * 1024 * 1024,
       });
-      // Effect removes its listeners before closing the socket. Closing a
-      // connecting Node socket can then emit an error on the next tick.
-      ws.on("error", () => undefined);
       if (recordFrame)
         ws.on("message", (frame) => {
           const bytes = Array.isArray(frame)

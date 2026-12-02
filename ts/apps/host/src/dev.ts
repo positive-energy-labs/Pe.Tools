@@ -1,5 +1,5 @@
 import "./ensure-source-lane.ts";
-import { spawn } from "node:child_process";
+import { spawnHostChild } from "@pe/host-internal/host-child";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { Deferred, Effect } from "effect";
@@ -43,7 +43,8 @@ const program = hostProgram(
     Effect.gen(function* () {
       const child = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          spawn(
+          spawnHostChild(
+            "Dev frontend",
             process.execPath,
             [fileURLToPath(new URL("../scripts/dev-web.ts", import.meta.url))],
             {

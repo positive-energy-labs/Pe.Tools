@@ -80,7 +80,7 @@ export type RouteWorkspaceEvent = {
 );
 
 export interface RouteDocumentStore {
-  /** Visit retired addresses without decoding their value; unreadable files stay in place. */
+  /** Visit retired addresses without decoding their route-specific value. */
   retireRoutes?(routes: ReadonlySet<string>): Promise<void>;
   getState(input: { targetKey: string; route: string }): Promise<unknown>;
   /**
@@ -97,15 +97,12 @@ export interface RouteDocumentStore {
       expectedSource: unknown;
     }[];
   }): Promise<boolean>;
-  /**
-   * `value: null` sets the stored Work aside with its bytes kept and one notice. With a `reason`
-   * the runtime refused it; without one a person cleared their own Work.
-   */
+  /** A null value clears stored Work. A rejected decode names the value it examined. */
   setState(input: {
     targetKey: string;
     route: string;
     value: unknown;
-    reason?: string;
+    rejected?: { value: unknown; reason: string };
   }): Promise<void>;
   /**
    * The lineage events whose move drained but whose shell install has not settled them, one record
@@ -1539,48 +1536,20 @@ export class RouteWorkspace {
     }
   }
 
-  /** Keep valid cells; invalid cells block fallback, with the original bytes kept by set-aside. */
+  /** A stored Work file must decode as a whole before it can supply edits. */
   async #decodeStored(targetKey: string, spec: RouteStateSpec<z.ZodType>, raw: unknown) {
     if (raw == null) return null;
     try {
       const envelope = parseEnvelope(raw, spec);
-      // A staged value with no host stamp has no caller. It is set aside, never read as someone's edit.
-      const unstamped = stagedRows(spec.route, raw).filter((row) => row.by == null).length;
-      if (unstamped)
-        throw Error(
-          `${unstamped} staged row${unstamped === 1 ? " carries" : "s carry"} no caller stamp.`,
-        );
+      if (stagedRows(spec.route, raw).some((row) => row.by == null))
+        throw Error("Staged Work has no caller stamp");
       return { raw, envelope };
     } catch (error) {
-      const recovered = recoverCells(raw, spec);
-      if (recovered) {
-        if (Object.keys(recovered.failed).length)
-          await this.#store.setState({
-            targetKey,
-            route: spec.route,
-            value: null,
-            reason: [setAsideRows(spec.route, { doc: recovered.failed }), ...recovered.unknown]
-              .filter(Boolean)
-              .join(" "),
-          });
-        await this.#store.setState({ targetKey, route: spec.route, value: recovered.raw });
-        return recovered;
-      }
-      // One notice for the whole record: every staged row it held, then why it was refused.
       await this.#store.setState({
         targetKey,
         route: spec.route,
         value: null,
-        reason: [
-          setAsideRows(spec.route, raw),
-          error instanceof z.ZodError
-            ? [error.issues[0]?.path.join("/"), error.issues[0]?.message].filter(Boolean).join(": ")
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        ]
-          .filter(Boolean)
-          .join(" "),
+        rejected: { value: raw, reason: error instanceof Error ? error.message : String(error) },
       });
       return null;
     }
@@ -1909,112 +1878,12 @@ export function stagedRows(route: string, raw: unknown) {
   return walk(record(raw) && record(raw.doc) ? raw.doc : raw, []);
 }
 
-/**
- * The rows of a refused record as one line of the notice. The store keeps a notice short, so the
- * list stops at a budget and says how many rows it left to the kept bytes, rather than be cut mid-row.
- */
-// ponytail: fixed 300-character budget for the list; raise it with the store's own notice limit if rows are lost in practice.
-function setAsideRows(route: string, raw: unknown): string {
-  const rows = stagedRows(route, raw).map(
-    (row) =>
-      `${row.segment}${row.row === row.segment ? "" : `/${row.row}`} by ${row.by ?? "nobody"}${row.source ? ` source ${row.source}` : ""}${row.ref ? ` ref ${row.ref}` : ""}`,
-  );
-  if (!rows.length) return "";
-  const shown: string[] = [];
-  for (const row of rows) {
-    if (shown.join("; ").length + row.length > 300) break;
-    shown.push(row);
-  }
-  const rest = rows.length - shown.length;
-  return `Set aside ${rows.length} staged row${rows.length === 1 ? "" : "s"} of ${route}: ${shown.join("; ")}${rest ? `; and ${rest} more in the kept bytes` : ""}.`;
-}
-
 function parseEnvelope(raw: unknown, spec: RouteStateSpec<z.ZodType>): RouteEnvelope<unknown> {
   const envelope = envelopeSchema
     .extend({ schemaVersion: z.literal(spec.schemaVersion ?? 1) })
     .parse(raw);
   const schema = spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
   return { ...envelope, doc: schema.parse(envelope.doc) };
-}
-
-/** Cell and unknown-key failures recover locally; other failures stay whole-record refusals. */
-function recoverCells(raw: unknown, spec: RouteStateSpec<z.ZodType>) {
-  const header = envelopeSchema
-    .extend({ schemaVersion: z.literal(spec.schemaVersion ?? 1) })
-    .safeParse(raw);
-  if (!header.success) return null;
-  const schema = spec.schema instanceof z.ZodObject ? spec.schema.strict() : spec.schema;
-  const result = schema.safeParse(header.data.doc);
-  if (result.success) return null;
-  const object = (value: unknown): value is Record<string, unknown> =>
-    value !== null && typeof value === "object";
-  const doc = structuredClone(header.data.doc),
-    failed: Record<string, unknown> = {};
-  if (!object(doc) || !object(raw)) return null;
-  const paths: string[][] = [];
-  const walk = (node: unknown, path: string[]) => {
-    if (!node || typeof node !== "object") return;
-    if (Object.hasOwn(node, "edit")) {
-      paths.push(path);
-      return;
-    }
-    for (const [key, value] of Object.entries(node)) walk(value, [...path, key]);
-  };
-  walk(doc, []);
-  const bad = new Map<string[], string | null>(),
-    unknown: string[] = [];
-  for (const issue of result.error.issues) {
-    const path = paths.find(
-      (path) => path.length && path.every((key, i) => String(issue.path[i]) === key),
-    );
-    // "Work that no longer decodes is set aside with the one notice" (owner, 2026-11-16).
-    // Outside cells, an unknown key is set aside alone because the record's other cells still decode.
-    if (issue.code === "unrecognized_keys" && !path) {
-      for (const key of issue.keys) bad.set([...issue.path.map(String), key], null);
-      continue;
-    }
-    if (!path) return null;
-    bad.set(path, issue.message);
-  }
-  const put = (root: Record<string, unknown>, path: string[], value: unknown) => {
-    let node = root;
-    for (const key of path.slice(0, -1)) {
-      const child = (node[key] ??= {});
-      if (!object(child)) throw Error("Stored cell path crosses a scalar");
-      node = child;
-    }
-    const last = path.at(-1);
-    if (last !== undefined) node[last] = value;
-  };
-  for (const [path, reason] of [...bad].sort(([a], [b]) => b.length - a.length)) {
-    let original: unknown = header.data.doc;
-    for (const key of path) {
-      if (!object(original)) return null;
-      original = original[key];
-    }
-    if (
-      reason !== null ||
-      !(original === null || (object(original) && !Object.keys(original).length))
-    ) {
-      put(failed, path, original);
-      if (reason === null) unknown.push(`Set aside unknown key: ${path.join("/")}.`);
-    }
-    if (reason === null) {
-      let parent = doc;
-      for (const key of path.slice(0, -1)) {
-        const child = parent[key];
-        if (!object(child)) return null;
-        parent = child;
-      }
-      delete parent[path.at(-1)!];
-    } else put(doc, path, { invalid: reason });
-  }
-  const projected = { ...raw, doc };
-  try {
-    return { raw: projected, envelope: parseEnvelope(projected, spec), failed, unknown };
-  } catch {
-    return null;
-  }
 }
 
 function toJsonSchema(schema: z.ZodType): unknown {

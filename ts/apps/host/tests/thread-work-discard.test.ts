@@ -1,4 +1,3 @@
-import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
@@ -14,12 +13,7 @@ import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 
-// Driver defect (gate 7e350aba): the sidebar kept a discarded Work record's state. The cause was the
-// host: a read that discards raises no workspace event, so the `thread-work` Reading was never read
-// again. The notice file is the event.
-// Mutant, run red once (2026-11-12, again 2026-12-01): drop the `watchFile(hostState().notices, …)`
-// beside `work.subscribeUncaptured` in `pe-routes.ts`.
-test("after a read discards an unreadable Work record, the thread-work Reading is read again", async () => {
+test("the thread-work Reading skips an unreadable record silently", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
   const key = bindWork("thread-work-discard", null);
   const name =
@@ -33,8 +27,10 @@ test("after a read discards an unreadable Work record, the thread-work Reading i
     schemaVersion: 2,
     schema: z.object({ note: z.string().default("") }),
   };
-  const observed = (frame: unknown) =>
-    (frame as { value?: { observedAt?: string } } | undefined)?.value?.observedAt;
+  const unread = (frame: unknown) =>
+    ((frame as { value?: { observations?: string[] } }).value?.observations ?? []).filter((line) =>
+      line.includes("could not be inspected"),
+    );
   const priorRoot = hostOwnership.rootPath;
   Object.defineProperty(hostOwnership, "rootPath", {
     value: dirname(stateMachine(dir).state),
@@ -58,15 +54,12 @@ test("after a read discards an unreadable Work record, the thread-work Reading i
         null as never,
       ) ?? undefined;
     await expect.poll(() => frames.length, { timeout: 5_000 }).toBeGreaterThan(0);
-    const before = observed(frames.at(-1));
-    expect(before).toBeDefined();
+    expect(unread(frames.at(-1))).toEqual([]);
     expect((await app.fetch(new Request(`http://host/pe/route-state/${key.route}`))).status).toBe(
       200,
     );
-    expect(await readdir(dir)).toEqual([]);
-    await expect
-      .poll(() => observed(frames.at(-1)), { timeout: 10_000, interval: 250 })
-      .not.toBe(before);
+    expect(await readdir(dir)).toEqual([name]);
+    await expect.poll(() => unread(frames.at(-1)), { timeout: 10_000, interval: 250 }).toEqual([]);
   } finally {
     release?.();
     Object.defineProperty(hostOwnership, "rootPath", { value: priorRoot, configurable: true });

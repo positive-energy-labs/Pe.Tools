@@ -180,7 +180,26 @@ def env(state: dict) -> dict:
         result["PE_LANE"] = "installed"
     else:
         result["PE_TOOLS_PRODUCT_HOME"] = state["home"]
+        # Match the host's home-owned SDK directories so controlled sessions survive the handoff.
+        sdk_root = Path(state["home"]) / ".local-state" / "sdk"
+        if ";" in str(sdk_root):
+            raise ValueError("The isolated home path cannot contain the SDK session-root separator (;).")
+        result["PE_SESSION_FILES_ROOT"] = str(sdk_root / "files")
+        result["PE_SESSION_REGISTRY_ROOT"] = str(sdk_root / "registry")
     return result
+
+
+def home_sdk_request(home: str, args: list[str]) -> dict:
+    # Only requests carrying recent-file syntax need the shared host resolver.
+    if not any(arg == "--recent" or arg.lower().startswith("recent:") for arg in args):
+        return {"kind": "sdk", "args": args}
+    resolver = CHECKOUT / "ts" / "apps" / "host" / "scripts" / "home-sdk-request.ts"
+    result = subprocess.run(["node", str(resolver)], cwd=resolver.parent,
+                            input=json.dumps({"home": home, "args": args}),
+                            encoding="utf-8", capture_output=True)
+    if result.returncode != 0:
+        raise ValueError(result.stderr.strip() or "The isolated home could not resolve the SDK request.")
+    return json.loads(result.stdout)
 
 
 def sdk(run: str, name: str, args: list[str]) -> dict:
@@ -192,6 +211,16 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
     argv = [*command, *args, "--json"]
     cwd = Path(state["installation"]["root"] if installed else state.get("checkout", CHECKOUT))
     with command_record(run, argv, cwd) as record:
+        if not installed:
+            request = home_sdk_request(state["home"], args)
+            if request["kind"] == "local":
+                output = out / f"{name}.json"
+                output.write_text(json.dumps(request["value"]), encoding="utf-8")
+                record.update(output=str(output), source="isolated-home")
+                return request["value"]
+            args = request["args"]
+            argv = [*command, *args, "--json"]
+            record["argv"] = argv
         guard_sdk(run, name, state, args)
         result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
         record["exitCode"] = result.returncode

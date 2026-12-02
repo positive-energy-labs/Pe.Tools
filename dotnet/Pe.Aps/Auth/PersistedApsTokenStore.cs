@@ -6,7 +6,8 @@ using System.Text;
 namespace Pe.Aps.Auth;
 
 internal sealed class PersistedApsTokenStore {
-    private static readonly object FileLock = new();
+    // Shared by every Pe process that writes this file, including aps-auth.ts.
+    private const string MutexName = @"Global\Pe.Tools.AutodeskSignIns";
     private readonly string _filePath;
 
     public PersistedApsTokenStore(string? filePathOverride = null) {
@@ -24,99 +25,80 @@ internal sealed class PersistedApsTokenStore {
             Directory.CreateDirectory(root);
     }
 
-    public PersistedTokenRecord? Load(string key) {
-        lock (FileLock) {
-            var map = this.ReadMap();
-            return map.TryGetValue(key, out var record) ? record : null;
+    public PersistedTokenRecord? Load(string key) => WithLock(() => {
+        var entry = this.ReadFile().Entries.LastOrDefault(row => row.Key == key);
+        if (entry is null || string.IsNullOrEmpty(entry.ProtectedPayload)) return null;
+        try {
+            var plaintext = ProtectedData.Unprotect(
+                Convert.FromBase64String(entry.ProtectedPayload), null, DataProtectionScope.CurrentUser);
+            return JsonConvert.DeserializeObject<PersistedTokenRecord>(Encoding.UTF8.GetString(plaintext));
+        } catch (Exception error) when (error is FormatException or System.Security.Cryptography.CryptographicException or JsonException) {
+            // An unusable sign-in is renewed through browser auth. Other entries stay intact.
+            return null;
         }
+    });
+
+    public void Save(string key, PersistedTokenRecord record) => WithLock(() => {
+        var file = this.ReadFile();
+        var protectedPayload = ProtectedData.Protect(
+            Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(record)), null, DataProtectionScope.CurrentUser);
+        file.Entries.RemoveAll(row => row.Key == key);
+        file.Entries.Add(new PersistedTokenFileEntry {
+            Key = key,
+            ProtectedPayload = Convert.ToBase64String(protectedPayload)
+        });
+        this.WriteFile(file);
+        return true;
+    });
+
+    public void DeleteByClientId(string clientId) => WithLock(() => {
+        var file = this.ReadFile();
+        var removed = file.Entries.RemoveAll(row =>
+            row.Key.StartsWith(clientId + "|", StringComparison.OrdinalIgnoreCase));
+        if (removed > 0) this.WriteFile(file);
+        return true;
+    });
+
+    private static T WithLock<T>(Func<T> operation) {
+        using var mutex = new Mutex(false, MutexName);
+        try {
+            if (!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new IOException("Autodesk sign-ins are in use.");
+        } catch (AbandonedMutexException) {
+            // The OS granted ownership after the previous writer exited.
+        }
+        try { return operation(); }
+        finally { mutex.ReleaseMutex(); }
     }
 
-    public void Save(string key, PersistedTokenRecord record) {
-        lock (FileLock) {
-            var map = this.ReadMap();
-            map[key] = record;
-            this.WriteMap(map);
+    private PersistedTokenFile ReadFile() {
+        string text;
+        try { text = File.ReadAllText(this._filePath); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) {
+            return new PersistedTokenFile { Entries = [] };
         }
+        var file = JsonConvert.DeserializeObject<PersistedTokenFile>(text);
+        if (file?.Entries is null || file.Entries.Any(row => row?.Key is null))
+            throw new IOException("The saved Autodesk sign-ins need attention.");
+        return file;
     }
 
-    public void DeleteByClientId(string clientId) {
-        lock (FileLock) {
-            var map = this.ReadMap();
-            var removed = map.Keys
-                .Where(key => key.StartsWith(clientId + "|", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            if (removed.Length == 0)
-                return;
-
-            foreach (var key in removed)
-                _ = map.Remove(key);
-
-            this.WriteMap(map);
+    private void WriteFile(PersistedTokenFile file) {
+        var temporary = this._filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temporary, JsonConvert.SerializeObject(file, Formatting.Indented));
+            File.Move(temporary, this._filePath, overwrite: true);
+        } finally {
+            File.Delete(temporary);
         }
-    }
-
-    private Dictionary<string, PersistedTokenRecord> ReadMap() {
-        if (!File.Exists(this._filePath))
-            return new Dictionary<string, PersistedTokenRecord>(StringComparer.Ordinal);
-
-        var content = File.ReadAllText(this._filePath);
-        if (string.IsNullOrWhiteSpace(content))
-            return new Dictionary<string, PersistedTokenRecord>(StringComparer.Ordinal);
-
-        var file = JsonConvert.DeserializeObject<PersistedTokenFile>(content);
-        if (file?.Entries == null)
-            return new Dictionary<string, PersistedTokenRecord>(StringComparer.Ordinal);
-
-        var result = new Dictionary<string, PersistedTokenRecord>(StringComparer.Ordinal);
-        foreach (var entry in file.Entries) {
-            if (string.IsNullOrWhiteSpace(entry.Key) || string.IsNullOrWhiteSpace(entry.ProtectedPayload))
-                continue;
-
-            try {
-                var payloadBytes = ProtectedData.Unprotect(
-                    Convert.FromBase64String(entry.ProtectedPayload),
-                    null,
-                    DataProtectionScope.CurrentUser
-                );
-                var payloadJson = Encoding.UTF8.GetString(payloadBytes);
-                var record = JsonConvert.DeserializeObject<PersistedTokenRecord>(payloadJson);
-                if (record != null)
-                    result[entry.Key] = record;
-            } catch {
-                // Ignore unreadable persisted entries. The caller will fall back to browser auth.
-            }
-        }
-
-        return result;
-    }
-
-    private void WriteMap(IReadOnlyDictionary<string, PersistedTokenRecord> map) {
-        var file = new PersistedTokenFile {
-            Entries = map
-                .Select(item => new PersistedTokenFileEntry {
-                    Key = item.Key,
-                    ProtectedPayload = Convert.ToBase64String(
-                        ProtectedData.Protect(
-                            Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(item.Value)),
-                            null,
-                            DataProtectionScope.CurrentUser
-                        )
-                    )
-                })
-                .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-                .ToList()
-        };
-
-        File.WriteAllText(this._filePath, JsonConvert.SerializeObject(file, Formatting.Indented));
     }
 
     private sealed class PersistedTokenFile {
-        [JsonProperty("entries")]
-        public List<PersistedTokenFileEntry> Entries { get; init; } = [];
+        [JsonProperty("entries", Required = Required.Always)]
+        public required List<PersistedTokenFileEntry> Entries { get; init; }
     }
 
     private sealed class PersistedTokenFileEntry {
-        [JsonProperty("key")]
+        [JsonProperty("key", Required = Required.Always)]
         public string Key { get; init; } = "";
 
         [JsonProperty("protectedPayload")]

@@ -1,14 +1,14 @@
 import { cliFence } from "./sdk-document-identity.ts";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
 import {
-  read as readState,
+  createStateCache,
   stateKind,
-  writeState,
+  updateState,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import {
@@ -49,7 +49,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
 import { runPeRevitCli } from "./session-route.ts";
-import { hostOwnership } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
@@ -312,7 +312,9 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let sessions: readonly SessionObservation[] | null = null;
   let attachments: readonly AttachmentRead[] = [];
   const yearsFile = options.yearsState && installedYearsKind.in(options.yearsState);
-  const storedYears = yearsFile && readState(yearsFile);
+  const savedYears = yearsFile && createStateCache(yearsFile, (value) => value);
+  const storedYears = savedYears && savedYears.read();
+  let liveYears = false;
   const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
   let share: MachineShare | null = null;
@@ -396,9 +398,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     const check = Effect.gen(function* () {
       const readYears = yield* read("years", sources.years(), (value, observedAtUtc) => {
         years = value;
+        liveYears = true;
         if (yearsFile)
           try {
-            writeState(yearsFile, JSON.stringify({ years, observedAtUtc }));
+            updateState(yearsFile, () => ({ years, observedAtUtc }));
           } catch (error) {
             console.warn("Could not keep installed Revit versions for the next host start", error);
           }
@@ -832,9 +835,28 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
+  function readRetainedYears() {
+    if (liveYears || !savedYears) return latest;
+    const saved = savedYears.read();
+    const prior = saved.kind === "ok" ? saved.value : undefined;
+    const known = prior?.years ?? null;
+    const observedAtUtc = prior?.observedAtUtc ?? null;
+    if (years !== known || (legs.years?.observedAtUtc ?? null) !== observedAtUtc) {
+      years = known;
+      legs.years = { ...unreadLeg(), observedAtUtc };
+      latest = {
+        ...latest,
+        revit: { ...latest.revit, years },
+        legs: { ...latest.legs, years: legs.years },
+      };
+    }
+    return latest;
+  }
+
   function observe(accept: MachineListener) {
     if (closed) throw new MachineRetired();
     listeners.add(accept);
+    readRetainedYears();
     if (published || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
@@ -862,7 +884,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     sessionCensus,
     roster: sources.attachments,
     observe,
-    current: () => latest,
+    current: readRetainedYears,
     acquisitions: () => acquisitions,
   };
 });
@@ -1219,6 +1241,7 @@ export function machineSources(
     attachments: () => bridgeAttachments(bridge),
     // Doctor can report unrelated wiring refusals while still identifying installed years.
     years: Effect.fn("machine.years")(function* () {
+      if (hostRevitState.kind === "isolated") return [];
       // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
       const { result } = yield* sdk<DoctorResult>(doctorArgv({ timeoutSeconds: 5 }), [0, 1, 3]);
@@ -1329,13 +1352,10 @@ async function readAutostart(executablePath: string): Promise<MachineHost["autos
   const name = productIdentity.productName.replaceAll("'", "''");
   const script = `$ErrorActionPreference='Stop'; $r=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue; $a=Get-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -ErrorAction SilentlyContinue; $command=if($r){$r.GetValue('${name}')}else{$null}; $approved=if($a){$a.GetValue('${name}')}else{$null}; [pscustomobject]@{command=$command;approved=$approved} | ConvertTo-Json -Compress`;
   try {
-    const stdout = await new Promise<string>((resolve, reject) =>
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        { windowsHide: true, timeout: 3_000 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
-      ),
+    const { stdout } = await execHostFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 3_000 },
     );
     const entry = z
       .object({ command: z.string().nullable(), approved: z.array(z.number()).nullable() })

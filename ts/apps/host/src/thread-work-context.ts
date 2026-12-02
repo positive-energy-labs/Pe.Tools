@@ -1,7 +1,7 @@
 import {
-  keptStateKind,
+  stateKind,
   read,
-  writeState,
+  updateState,
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -88,21 +88,25 @@ export function rememberPlace(
   return { ...context, works: [...previous, { key, documentId }] };
 }
 
-const threadWork = keptStateKind({
+const threadWork = stateKind({
   place: () => "Thread Work links",
   schema: z.record(z.string(), threadWorkContextSchema),
   segments: () => ["thread-work.json"],
+  empty: () => ({}),
 });
 
 export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
   const file = threadWork.in(root);
-  const saved = read(file);
-  const entries = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
   const listeners = new Set<() => void>();
   return {
-    /** A chat's links; null when the links file could not be read, distinct from having none. */
-    context: (threadId: string): ThreadWorkContext | null =>
-      saved.kind === "kept" ? null : (entries.get(threadId) ?? emptyWorkContext()),
+    /** A chat's links; null when the links file could not be read (unavailable), distinct from
+     *  having none. A file that does not decode is absent, as every store reads it. */
+    context: (threadId: string): ThreadWorkContext | null => {
+      const saved = read(file);
+      return saved.kind === "unavailable"
+        ? null
+        : ((saved.kind === "ok" ? saved.value[threadId] : undefined) ?? emptyWorkContext());
+    },
     subscribe(notify: () => void) {
       listeners.add(notify);
       return () => void listeners.delete(notify);
@@ -112,32 +116,32 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
       links: readonly string[],
       titleOf?: Parameters<typeof rememberPlace>[3],
     ) {
-      const prior = entries.get(threadId) ?? emptyWorkContext();
-      let context = prior;
-      for (const link of links) {
-        const place = URL.parse(link, "http://place.invalid");
-        if (!place || place.origin !== "http://place.invalid") continue;
-        const route =
-          routeAt(place.pathname) ??
-          admittedRoutes().find(({ address }) => address === place.pathname)?.key;
-        if (!route) continue;
-        const registered = admittedRoutes().find(({ key }) => key === route);
-        const read = openerOf(route, place.searchParams, registered);
-        const canonical = read.ok && canonicalPlace(route, read.opener, registered);
-        if (read.ok && canonical && canonical.ok)
-          context = rememberPlace(
-            context,
-            route,
-            { ...read.opener, fields: canonical.fields },
-            titleOf,
-          );
-      }
-      if (JSON.stringify(prior) === JSON.stringify(context)) return;
-      if (saved.kind === "kept")
-        throw Error("Thread Work links are unreadable. Their file was kept.");
-      writeState(file, JSON.stringify(Object.fromEntries([...entries, [threadId, context]])));
-      entries.set(threadId, context);
-      listeners.forEach((notify) => notify());
+      let changed = false;
+      updateState(file, (stored) => {
+        const prior = stored?.[threadId] ?? emptyWorkContext();
+        let context = prior;
+        for (const link of links) {
+          const place = URL.parse(link, "http://place.invalid");
+          if (!place || place.origin !== "http://place.invalid") continue;
+          const route =
+            routeAt(place.pathname) ??
+            admittedRoutes().find(({ address }) => address === place.pathname)?.key;
+          if (!route) continue;
+          const registered = admittedRoutes().find(({ key }) => key === route);
+          const read = openerOf(route, place.searchParams, registered);
+          const canonical = read.ok && canonicalPlace(route, read.opener, registered);
+          if (read.ok && canonical && canonical.ok)
+            context = rememberPlace(
+              context,
+              route,
+              { ...read.opener, fields: canonical.fields },
+              titleOf,
+            );
+        }
+        changed = JSON.stringify(prior) !== JSON.stringify(context);
+        return changed ? { ...stored, [threadId]: context } : stored;
+      });
+      if (changed) listeners.forEach((notify) => notify());
     },
   };
 }

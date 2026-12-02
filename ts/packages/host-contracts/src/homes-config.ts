@@ -23,6 +23,10 @@ export const homesConfigSchema = z.strictObject({
   /** The user home. Needs no marker: the user home always exists. */
   user: absolutePath.optional(),
 });
+export const homesPatchSchema = z.strictObject({
+  firm: absolutePath.nullable().optional(),
+  user: absolutePath.nullable().optional(),
+});
 export type HomesConfig = z.infer<typeof homesConfigSchema>;
 
 /** How a home was found: env override (dev/test isolation), this machine's homes.json, or the default. */
@@ -31,8 +35,6 @@ const homeFoundValues = ["documents", "override", "config", "pointer", "default"
 /** What Settings reads and what a write answers: the file, and the homes as resolved after it. */
 export const homesStatusSchema = z.strictObject({
   config: homesConfigSchema,
-  /** Why the file on disk was not used, when it does not parse; null when it parses or is absent. */
-  configError: z.string().nullable(),
   homes: z.array(
     z.strictObject({
       tier: z.enum(["user", "project", "firm"]),

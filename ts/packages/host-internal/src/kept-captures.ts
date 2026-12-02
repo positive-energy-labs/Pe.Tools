@@ -60,7 +60,7 @@ export class KeptCaptures<T extends Kept> {
     private readonly schema: z.ZodType<T>,
     private readonly live: Live,
   ) {
-    // Captures are derived files (ADR 0039 rule 1): one that does not decode reads as missing.
+    // Captures rejected by the current decoder read as missing after reset (ADR 0065).
     this.files = stateKind({
       schema,
       place: (_id: string) => "Captures",
@@ -134,6 +134,7 @@ export class KeptCaptures<T extends Kept> {
   async saved(id: string): Promise<T> {
     const path = this.path(id);
     const stored = readStoredFile(this.files.in(this.storage, id));
+    if (stored.kind === "unavailable") throw stored.error;
     if (stored.kind !== "ok")
       throw Object.assign(Error(`ENOENT: no readable capture at '${path}'`), { code: "ENOENT" });
     return stored.value;
@@ -151,11 +152,12 @@ export class KeptCaptures<T extends Kept> {
         throw error;
       },
     );
-    return Promise.all(
-      files
-        .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-        .map((name) => this.saved(name.slice(0, -5))),
-    );
+    return files.flatMap((name) => {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return [];
+      const stored = readStoredFile(this.files.in(this.storage, name.slice(0, -5)));
+      if (stored.kind === "unavailable") throw stored.error;
+      return stored.kind === "ok" ? [stored.value] : [];
+    });
   }
   /** Keep this exact value; the acquiring read owns its scope and freshness fence. */
   private async keep(value: Omit<T, "id">): Promise<T> {

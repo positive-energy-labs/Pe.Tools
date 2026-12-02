@@ -8,10 +8,11 @@ import { lstat, mkdir, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
-  note,
   read as readStoredFile,
+  readState,
+  stateValue,
   writeHome,
-  writeState,
+  updateState,
   stateKind,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -19,6 +20,7 @@ import { sha256Hex, validatePageHtml, writeArtifact } from "./page-artifacts.ts"
 import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
 import { stateDirectory, stateTree, stateSegments } from "@pe/host-contracts/service-identity";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { recordStartup } from "./update-startup.ts";
 import {
   archiveId,
   preparePodExport,
@@ -159,8 +161,32 @@ export const importShippedPods = (
 ): Promise<ShippedPodsReport> => {
   const owned = { ...options, machine: options.machine ?? options.ledger?.machine ?? hostState() };
   if (options.shippedRoot !== undefined || options.ledger !== undefined) return run(owned);
-  return (firstRun ??= run(owned));
+  return (firstRun ??= hostOwnership.lane === "installed" ? timedImport(owned) : run(owned));
 };
+
+async function timedImport(options: TransferOptions): Promise<ShippedPodsReport> {
+  const started = performance.now();
+  let status = "failed";
+  let detail: string | null = "The shipped examples did not finish importing.";
+  try {
+    const report = await run(options);
+    if (!report.outcomes.some((row) => row.outcome === "refused")) {
+      const unpacked = report.outcomes.some(
+        (row) => row.outcome === "imported" || row.outcome === "updated",
+      );
+      status = unpacked ? "measured" : "skipped";
+      detail = unpacked ? "Shipped example import." : "No shipped examples needed unpacking.";
+    }
+    return report;
+  } finally {
+    recordStartup("unpack", {
+      observedAtUtc: new Date().toISOString(),
+      status,
+      durationMs: status === "skipped" ? null : Math.round(performance.now() - started),
+      detail,
+    });
+  }
+}
 
 /**
  * The default pod: where inline scripts land their runs and traces. A fresh install has none, and
@@ -205,13 +231,12 @@ async function run(
     archives = (await readdir(shippedRoot)).filter((name) => /\.zip$/i.test(name)).sort();
   } catch (error) {
     options.signal?.throwIfAborted();
-    note(options.machine ?? hostState(), {
-      class: "keep",
+    console.warn("Shipped Pod", {
       place: "Shipped examples",
       path:
         shippedRoot ??
         join(hostOwnership.sourceRoot ?? dirname(process.execPath), "examples", "pods"),
-      sha256: null,
+
       reason: `Examples unavailable: ${String(error)}`,
     });
     return { shippedRoot, outcomes: [] };
@@ -220,9 +245,9 @@ async function run(
   if (!archives.length) return { shippedRoot, outcomes: [] };
 
   const ledgerFile = options.ledger ?? ledgerKind.in(options.machine ?? hostState());
-  // Machine state (ADR 0039): a ledger that does not decode is discarded with a notice, and every
-  // shipped Pod is offered once more.
+  // A rejected format resets, so the current examples can be offered again.
   const read = readStoredFile(ledgerFile);
+  if (read.kind === "unavailable") throw read.error;
   const ledger = read.kind === "ok" ? read.value : { offered: {} };
   // An id is unique across homes (ADR 0037 rule 4): the offer looks in every home, and
   // `installArchive` places a new pod in the user home.
@@ -275,7 +300,11 @@ async function run(
     };
   }
   options.signal?.throwIfAborted();
-  writeState(ledgerFile, `${JSON.stringify(ledger, null, 2)}\n`);
+  updateState(
+    ledgerFile,
+    () => `${JSON.stringify(ledger, null, 2)}\n`,
+    (bytes) => bytes,
+  );
   return { shippedRoot, outcomes };
 }
 
@@ -324,19 +353,21 @@ async function offer(
       if (!matches(readZip(bytes), installed)) {
         const writes: HomeMemberUndo[] = [];
         try {
-          // Derived machine state (ADR 0039): a record that does not decode is discarded with a notice.
           const record = readStoredFile(importRecordFile(id, options));
-          if (record.kind === "missing") throw Error("no import record");
-          if (record.kind !== "ok") throw Error("its original import record is incomplete");
-          const provenance = record.value;
+          const provenance = stateValue(record);
+          if (!provenance) throw Error("no import record");
           // The record holds no machine path: the original is found by its hash in this machine's store.
-          const original = await readFile(
-            join(options.originalsRoot.path, `${provenance.archiveSha256}.zip`),
-          ).catch(() => {
-            throw Error("its original archive is unavailable");
-          });
-          if (createHash("sha256").update(original).digest("hex") !== provenance.archiveSha256)
-            throw Error("its original archive no longer matches the import record");
+          const original = stateValue(
+            readState(
+              originalArchiveKind.in(options.originalsRoot, provenance.archiveSha256).path,
+              (bytes) => {
+                if (createHash("sha256").update(bytes).digest("hex") !== provenance.archiveSha256)
+                  throw Error("Example archive hash does not match its address");
+                return bytes;
+              },
+            ),
+          );
+          if (!original) throw Error("its original archive is unavailable");
           if (archiveId(readZip(original)) !== id || !matches(readZip(original), installed))
             throw Error("its authored members differ from the original archive");
           const retained = join(options.originalsRoot.path, `${provenance.archiveSha256}.zip`);
@@ -363,8 +394,7 @@ async function offer(
           // The write door has no delete verb. Keep an example that needs member removal,
           // rather than bypassing CAS or moving its home folder across volumes.
           if (fresh.members.some((member) => !next.has(member.path))) {
-            note(options.machine ?? hostState(), {
-              class: "keep",
+            console.warn("Shipped Pod", {
               place: `Shipped example ${installed.name}`,
               path: installed.directory,
               sha256,
@@ -400,9 +430,11 @@ async function offer(
                 await options.captures!.adopt(content);
             await activateImportedPackage(id, options.podsRoot ?? productPodsRootPath());
             options.signal?.throwIfAborted();
-            writeState(
+            updateState(
               importRecordFile(id, options),
-              `${JSON.stringify({ archiveSha256: sha256, archive, date: new Date().toISOString() })}\n`,
+              () =>
+                `${JSON.stringify({ archiveSha256: sha256, archive, date: new Date().toISOString() })}\n`,
+              (bytes) => bytes,
             );
             return { archive, sha256, outcome: "updated", id, folder: installed.folder };
           } catch (error) {
@@ -450,8 +482,7 @@ async function offer(
       /folder already exists/.test(reason)
     ) {
       const id = archiveId(readZip(bytes));
-      note(options.machine ?? hostState(), {
-        class: "keep",
+      console.warn("Shipped Pod", {
         place: `Shipped example ${id}`,
         path: join(options.podsRoot ?? productPodsRootPath(), id),
         sha256,
@@ -459,8 +490,7 @@ async function offer(
       });
       return { archive, sha256, outcome: "present", id, reason };
     }
-    note(options.machine ?? hostState(), {
-      class: "keep",
+    console.warn("Shipped Pod", {
       place: `Shipped example ${archiveId(readZip(bytes))}`,
       path,
       sha256,

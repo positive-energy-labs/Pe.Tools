@@ -32,7 +32,9 @@
     "./route-scope-gate": "./src/route-scope-gate.ts",
     "./work-journal": "./src/work-journal.ts",
     "./resource-stream": "./src/resource-stream.ts",
-    "./runtime-owner": "./src/runtime-owner.ts"
+    "./runtime-owner": "./src/runtime-owner.ts",
+    "./node-websocket": "./src/node-websocket.ts",
+    "./node-child-streams": "./src/node-child-streams.ts"
   },
   "publishConfig": {
     "access": "public"
@@ -47,10 +49,12 @@
   "dependencies": {
     "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
+    "ws": "8.22.0",
     "zod": "4.3.6"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
+    "@types/ws": "^8.18.1",
     "@typescript/native-preview": "7.0.0-dev.20260509.2",
     "bumpp": "^11.1.0",
     "fast-check": "catalog:",

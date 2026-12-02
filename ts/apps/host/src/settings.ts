@@ -51,7 +51,7 @@ import { hostState } from "./host-ownership.ts";
 import {
   sha256Hex,
   writeHome,
-  writeState,
+  writeRunOutput,
   homeKind,
   type StoredFile,
   type StateRoot,
@@ -265,7 +265,8 @@ export const listRuns = Effect.fnUntraced(function* (
     const receipt = read === null ? null : parseReceipt(read.content);
     const input = yield* readText(join(folder, entry.name, "input.json"), "pod.runs");
     const source = input === null ? undefined : parseRunSource(input.content);
-    if (typeof receipt !== "string" && receipt?.outputs.includes("written-member.json")) {
+    if (typeof receipt === "string" || (!receipt && !source)) continue;
+    if (receipt?.outputs.includes("written-member.json")) {
       const written = yield* readText(join(folder, entry.name, "written-member.json"), "pod.runs");
       const path = written === null ? undefined : writtenMemberPath(written.content);
       if (path) wrote.set(entry.name, path);
@@ -273,16 +274,12 @@ export const listRuns = Effect.fnUntraced(function* (
     runs.push({
       runId: entry.name,
       receiptPath,
-      receipt: typeof receipt === "string" ? null : receipt,
+      receipt,
       ...(source ? { source } : {}),
       error:
-        read === null
-          ? source
-            ? "The run holds its input but no receipt.json; its outcome is unresolved."
-            : "The run folder holds no receipt.json."
-          : typeof receipt === "string"
-            ? receipt
-            : null,
+        receipt === null
+          ? "The run holds its input but no receipt.json; its outcome is unresolved."
+          : null,
     });
   }
   return {
@@ -304,8 +301,7 @@ function writtenMemberPath(content: string): string | undefined {
   try {
     const value: unknown = JSON.parse(content.replace(/^﻿/, ""));
     return isRecord(value) && typeof value.path === "string" ? value.path : undefined;
-  } catch (error) {
-    console.warn("ts/apps/host/src/settings.ts: fallback after failure", error);
+  } catch {
     return undefined;
   }
 }
@@ -328,8 +324,7 @@ function parseRunSource(content: string): PodRunSource | undefined {
       ...field("sha256"),
       ...field("name"),
     };
-  } catch (error) {
-    console.warn("ts/apps/host/src/settings.ts: fallback after failure", error);
+  } catch {
     return undefined;
   }
 }
@@ -487,7 +482,7 @@ export const writeRun = (
         // Run output is kept machine evidence, so replacement preserves the prior bytes.
         yield* Effect.try({
           try: () =>
-            writeState(
+            writeRunOutput(
               runFileKind.in(runsDirectory(pod, ctx), runId, name.split(/[\\\\/]/)),
               content,
             ),

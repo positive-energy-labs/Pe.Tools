@@ -5,7 +5,8 @@ import {
 import { Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
 import type { Caller } from "@pe/agent-contracts";
-import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
+import { RevitProcessAlive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
 import { effectTest } from "./effect-test.ts";
