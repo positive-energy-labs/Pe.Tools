@@ -311,6 +311,8 @@ export const SessionView = Schema.Struct({
   runs: Schema.Array(
     Schema.Struct({
       ref: RunRef,
+      /** The engine's number for this run in its chat; later runs have higher numbers. */
+      ordinal: Schema.Int,
       phase: RunPhase,
       startedAt: optional(DateTime),
       endedAt: optional(DateTime),

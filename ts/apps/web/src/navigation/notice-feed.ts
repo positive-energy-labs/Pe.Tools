@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
+  markCovers,
   shellRunsSchema,
   type RegisterRow,
   type ShellCut,
@@ -18,15 +19,9 @@ export function currentRegister(cut: ShellCut | null) {
 
 type Row = Pick<RegisterRow, "key" | "revision" | "run">;
 
-/** Whether a delivered or read mark covers this row: a chat run's must name that exact run, so two
- *  runs that end at the same moment are two runs; every other row compares revisions. */
-const covers = (map: ShellRuns["seen"], row: Row) => {
-  const mark = Object.hasOwn(map, row.key) ? map[row.key] : undefined;
-  if (row.run !== undefined) return typeof mark === "object" && mark.run === row.run;
-  return (
-    (mark === undefined ? -1 : typeof mark === "number" ? mark : mark.revision) >= row.revision
-  );
-};
+/** Whether a delivered or read mark covers this row, by the rule the host enforces. */
+const covers = (map: ShellRuns["seen"], row: Row) =>
+  markCovers(Object.hasOwn(map, row.key) ? map[row.key] : undefined, row);
 
 export const isUnseen = (runs: Pick<ShellRuns, "seen">, row: Row) => !covers(runs.seen, row);
 
@@ -37,7 +32,7 @@ export const cardDue = (runs: ShellRuns, row: RegisterRow) =>
 export const markItem = (row: Row) => ({
   id: row.key,
   revision: row.revision,
-  run: row.run ?? null,
+  run: row.run?.id ?? null,
 });
 
 /** A chat run is read only when its transcript has shown it (`useAcknowledgeShown`), never on a press. */
@@ -145,7 +140,7 @@ export function useAcknowledgeShown(thread: string | undefined, turn: string | u
       if (disposed || done || sending) return;
       const register = currentRegister(readings.read());
       const row = register?.rows.find(
-        (candidate) => candidate.key === key && candidate.run === turn,
+        (candidate) => candidate.key === key && candidate.run?.id === turn,
       );
       // Already read (another window may have committed it): nothing to write or wait for.
       if (register && row && !isUnseen(register, row)) return void (done = true);

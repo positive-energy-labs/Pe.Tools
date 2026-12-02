@@ -19,7 +19,7 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
     environment: "fixture-env",
     lineage: { root: ref },
     model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "test" },
-    runs: [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }],
+    runs: [{ ref: run, ordinal: 1, phase: "running", startedAt: DateTime.makeUnsafe(0) }],
     delivery: { busy: false },
     items: [],
     children: [],

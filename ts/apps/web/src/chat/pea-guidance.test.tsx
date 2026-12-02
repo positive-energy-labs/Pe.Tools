@@ -145,12 +145,12 @@ test("retired, from before lanes, unknown, and withdrawn chats all end with New 
 test("a refused turn is the one Pea's message explains; a turn that never failed is not", () => {
   const broke = needs("claude-firm", "claude", "firm-key", "out-of-credit");
   const started = { kind: "live", ...identity(broke) } as const;
-  const failed = chatOn(started, { runs: [{ ref: run, phase: "failed" }] });
+  const failed = chatOn(started, { runs: [{ ref: run, ordinal: 1, phase: "failed" }] });
   expect(guidanceOf({ lanes: [broke], session: failed })).toMatchObject({
     kind: "blocked",
     failed: run,
   });
-  const done = chatOn(started, { runs: [{ ref: run, phase: "completed" }] });
+  const done = chatOn(started, { runs: [{ ref: run, ordinal: 1, phase: "completed" }] });
   expect(guidanceOf({ lanes: [broke], session: done })).not.toHaveProperty("failed");
 });
 
@@ -450,7 +450,7 @@ test("a turn refused for credit reads as that cause once, not as an engine probl
     session: chatOn(
       { kind: "live", ...identity(broke) },
       {
-        runs: [{ ref: run, phase: "failed" }],
+        runs: [{ ref: run, ordinal: 1, phase: "failed" }],
         items: [
           {
             kind: "user",

@@ -88,10 +88,12 @@ test("two tray followers observe each id and revision once, including after reco
   }
 });
 
-// Verifier repro (f59108a1): the sender left `run` out, so the host refused finished-run deliveries
-// as missing; and two runs ending at the same moment shared one delivery mark. Two completed runs in
-// one chat, published one at a time with identical end times: both notices render, each once.
-test("two finished runs in one chat with the same end time each deliver once", async () => {
+// Verifier repros (f59108a1, b75ddff5): the sender left `run` out, so the host refused finished-run
+// deliveries as missing; two runs ending at the same moment shared one delivery mark; and a mark
+// each run overwrote let an older run, published again, notify a second time. Two completed runs in
+// one chat with identical end times, published one at a time, then each republished: each notice
+// renders once, and the mark holds the furthest run.
+test("each finished run in a chat delivers once, whatever order it is published in", async () => {
   shell = createShellState({
     incarnation: 1,
     initial: { places: { places: [] }, delivered: {}, seen: {}, selected: null, lineage: {} },
@@ -99,30 +101,35 @@ test("two finished runs in one chat with the same end time each deliver once", a
   });
   const shown = vi.fn();
   const stop = followNotices("tray", shown);
-  const finished = (run: string): RegisterRow => ({
+  const finished = (id: string, ordinal: number): RegisterRow => ({
     ...row,
     key: "thread:chat",
     threadId: "chat",
-    run,
+    run: { id, ordinal },
     revision: 500,
     what: "Size the ducts",
     act: { kind: "reply", threadId: "chat" },
   });
+  const older = finished("u1", 1);
+  const newer = finished("u2", 2);
   const publish = (rows: RegisterRow[]) =>
     shell.project({ rows, directory: [], delivery: { tray: true, looking: [] } });
+  const settle = () => new Promise((done) => setTimeout(done, 50));
   try {
-    publish([finished("u1")]);
+    publish([older]);
     await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
-    publish([finished("u2")]);
+    publish([newer]);
     await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(2));
-    publish([finished("u2")]);
-    await new Promise((done) => setTimeout(done, 50));
-    expect(shown.mock.calls.map(([delivered]) => (delivered as RegisterRow).run)).toEqual([
+    publish([older]);
+    await settle();
+    publish([newer]);
+    await settle();
+    expect(shown.mock.calls.map(([delivered]) => (delivered as RegisterRow).run?.id)).toEqual([
       "u1",
       "u2",
     ]);
     expect(shell.read().Runs.outcome).toMatchObject({
-      value: { delivered: { "thread:chat": { run: "u2", revision: 500 } } },
+      value: { delivered: { "thread:chat": { run: "u2", ordinal: 2 } } },
     });
   } finally {
     stop();

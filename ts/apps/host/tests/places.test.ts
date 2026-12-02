@@ -197,18 +197,19 @@ test("undecodable Places read as empty without changing the file", () => {
 });
 
 // Review probe (2026-12-01): run A acknowledged, then run B published as the chat's latest with an
-// earlier end time. B must read unread and its acknowledgement must commit; one entry per chat.
+// earlier end time. B must read unread and its acknowledgement must commit; one entry per chat,
+// holding the furthest run by the engine's number for it.
 test("a chat's read names its exact run; a later run with an earlier end is still unread", () => {
   const root = machine();
   const shell = openShellState(root);
-  const chat = (run: string, revision: number) =>
+  const chat = (run: string, ordinal: number, revision: number) =>
     shell.project({
       directory: [],
       delivery: { tray: false, looking: [] },
       rows: [
         {
           key: "thread:t",
-          run,
+          run: { id: run, ordinal },
           revision,
           group: "unread",
           verb: "done",
@@ -233,10 +234,10 @@ test("a chat's read names its exact run; a later run with an earlier end is stil
       reads: { Runs: shell.read().Runs.basis },
       items: [{ id: "thread:t", revision, run }],
     });
-  chat("run-a", 200);
+  chat("run-a", 1, 200);
   expect(see("run-a", 200).kind).toBe("committed");
   expect(see("run-a", 200)).toMatchObject({ kind: "refused", reason: "stale-revision" });
-  chat("run-b", 100);
+  chat("run-b", 2, 100);
   const file = placesKind.in(root).path;
   const before = JSON.parse(readFileSync(file, "utf8"));
   expect(see("run-b", 100).kind).toBe("committed");
@@ -246,6 +247,6 @@ test("a chat's read names its exact run; a later run with an earlier end is stil
     Object.keys(after).filter((field) => !isDeepStrictEqual(after[field], before[field])),
   ).toEqual(["seen"]);
   expect(openShellState(root).read().Runs.outcome).toMatchObject({
-    value: { seen: { "thread:t": { run: "run-b", revision: 100 } } },
+    value: { seen: { "thread:t": { run: "run-b", ordinal: 2 } } },
   });
 });

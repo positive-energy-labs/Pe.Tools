@@ -71,11 +71,37 @@ export async function scanStateDirectory(directory: string, clean = false): Prom
 }
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
+/** A state file over its kind's `maxBytes`: never read past the limit, never written over it. */
+export class StateOverLimit extends Error {
+  constructor(path: string, maxBytes: number) {
+    super(`Saved state at ${path} is over its limit of ${maxBytes} bytes`);
+  }
+}
+
+/** Through one open handle, at most `maxBytes` + 1 bytes: one more than the limit is the refusal. */
+function readAtMost(path: string, maxBytes: number): Buffer {
+  const file = openSync(path, "r");
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes + 1 - total));
+      const read = readSync(file, chunk, 0, chunk.length, null);
+      if (read === 0) return Buffer.concat(chunks, total);
+      chunks.push(chunk.subarray(0, read));
+      total += read;
+      if (total > maxBytes) throw new StateOverLimit(path, maxBytes);
+    }
+  } finally {
+    closeSync(file);
+  }
+}
+
 /** The file's bytes, or null when it is missing. A passing hold is waited out, as a rename is. */
-const readOrNull = (path: string): Buffer | null => {
+const readOrNull = (path: string, maxBytes?: number): Buffer | null => {
   for (let attempt = 0; ; attempt++)
     try {
-      return readFileSync(path);
+      return maxBytes === undefined ? readFileSync(path) : readAtMost(path, maxBytes);
     } catch (error) {
       if (errno(error) === "ENOENT") return null;
       if (attempt >= 3 || !TRANSIENT.has(errno(error))) throw error;
@@ -240,10 +266,11 @@ export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
+  maxBytes?: number,
 ): StateRead<T> {
   let bytes: Buffer | null;
   try {
-    bytes = readOrNull(path);
+    bytes = readOrNull(path, maxBytes);
   } catch (error) {
     return unavailable(path, error);
   }
@@ -254,6 +281,7 @@ export async function readStateAsync<T>(
   file: string,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
+  maxBytes?: number,
 ): Promise<StateRead<T>> {
   const path = mintStatePath(file);
   let bytes: Buffer | null;
@@ -266,6 +294,9 @@ export async function readStateAsync<T>(
       if (attempt >= 3 || !TRANSIENT.has(errno(error))) return unavailable(path, error);
       await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
     }
+  // ponytail: the async read sizes after reading; give it a bounded handle read when one is hot.
+  if (maxBytes !== undefined && bytes.length > maxBytes)
+    return unavailable(path, new StateOverLimit(path, maxBytes));
   return decodeState(path, bytes, decode, onInvalid);
 }
 
@@ -402,7 +433,12 @@ export function read<T>(
   StoredFile.assert(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
   if (file.kind.at === "state") {
-    const result = readState(file.path as StatePath, decode, file.kind.onInvalid);
+    const result = readState(
+      file.path as StatePath,
+      decode,
+      file.kind.onInvalid,
+      file.kind.maxBytes,
+    );
     return result.kind === "ok" ? result.value : result;
   }
   try {
@@ -420,6 +456,7 @@ export async function readAsync<T>(file: StoredFile<T, "state">) {
     file.path,
     (bytes) => decodeStored(file, bytes),
     file.kind.onInvalid,
+    file.kind.maxBytes,
   );
   return result.kind === "ok" ? result.value : result;
 }
@@ -450,16 +487,21 @@ export function serializeStateSync<A>(path: StatePath, work: () => A): A {
 function changeState(
   path: StatePath,
   change: (bytes: Buffer | null) => Uint8Array | string | undefined,
+  maxBytes?: number,
 ) {
   serializeStateSync(path, () => {
     let bytes: Buffer | null;
     try {
-      bytes = readOrNull(path);
+      bytes = readOrNull(path, maxBytes);
     } catch (error) {
       throw new StateUnavailable(path, error);
     }
     const next = change(bytes);
-    if (next !== undefined) writeAtomic(path, next);
+    if (next === undefined) return;
+    // The write keeps the bound the read holds: a change that would cross it writes nothing.
+    if (maxBytes !== undefined && Buffer.byteLength(next) > maxBytes)
+      throw new StateOverLimit(path, maxBytes);
+    writeAtomic(path, next);
   });
 }
 
@@ -494,10 +536,12 @@ export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (v
       return cached !== undefined && digest === cached.digest;
     },
     read(): StateRead<P> {
-      return finish(readState(file.path, decode, file.kind.onInvalid));
+      return finish(readState(file.path, decode, file.kind.onInvalid, file.kind.maxBytes));
     },
     async readAsync(): Promise<StateRead<P>> {
-      return finish(await readStateAsync(file.path, decode, file.kind.onInvalid));
+      return finish(
+        await readStateAsync(file.path, decode, file.kind.onInvalid, file.kind.maxBytes),
+      );
     },
     /** Publish the projection of the exact bytes the serialized owner confirmed it wrote. */
     committed(value: P, bytes: string, append = false): void {
@@ -541,20 +585,24 @@ export function updateState<T, Output>(
 ): Output {
   StoredFile.assert(file, ["state"]);
   let next!: Output;
-  changeState(file.path, (bytes) => {
-    const read = decodeState(
-      file.path,
-      bytes,
-      (raw) => decodeStored<T>(file, raw).value,
-      file.kind.onInvalid,
-    );
-    const value = stateValue(read);
-    const current = read.kind === "missing" ? file.kind.empty?.() : value;
-    next = change(current);
-    return next === undefined || (read.kind === "ok" && Object.is(next, current))
-      ? undefined
-      : encode(next);
-  });
+  changeState(
+    file.path,
+    (bytes) => {
+      const read = decodeState(
+        file.path,
+        bytes,
+        (raw) => decodeStored<T>(file, raw).value,
+        file.kind.onInvalid,
+      );
+      const value = stateValue(read);
+      const current = read.kind === "missing" ? file.kind.empty?.() : value;
+      next = change(current);
+      return next === undefined || (read.kind === "ok" && Object.is(next, current))
+        ? undefined
+        : encode(next);
+    },
+    file.kind.maxBytes,
+  );
   return next;
 }
 
@@ -566,8 +614,13 @@ export function updateFence<T, Output>(
 ): void {
   StoredFile.assert(file, ["state"]);
   if (file.kind.onInvalid !== "fence") throw Error("Expected a replay fence");
-  changeState(file.path, (bytes) =>
-    encode(change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence"))),
+  changeState(
+    file.path,
+    (bytes) =>
+      encode(
+        change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence")),
+      ),
+    file.kind.maxBytes,
   );
 }
 

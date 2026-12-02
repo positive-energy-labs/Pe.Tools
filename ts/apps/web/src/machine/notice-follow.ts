@@ -59,7 +59,9 @@ export function cardOf(row: RegisterRow): MachineNotice {
         ? `Pea stopped · ${row.what}`
         : `${row.what} · ${row.verb}`;
   return {
-    id: row.key,
+    // A chat's card is its run: two runs that end at the same moment are two cards. A press still
+    // reads nothing of a chat run (`markSeen`), so the id never has to name a Register row.
+    id: row.run ? `${row.key}#${row.run.id}` : row.key,
     revision: row.revision,
     title,
     body: row.says ?? "",

@@ -2,6 +2,7 @@ import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { mkdir, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -96,4 +97,29 @@ test("a chat says when its linked Work or its links cannot be read; undecodable 
   expect(await gapsFor('{"chat-1":{"documents":[], "works": [tor')).toBeUndefined();
   // No links is not a gap.
   expect(await gapsFor("{}")).toBeUndefined();
+}, 60_000);
+
+// Verifier repro (b75ddff5): the links writer had no limit, so recording one link into a file just
+// under 16 MiB produced a file the reader then refused, and the chat warned. Read and write share
+// the kind's bound: the write keeps nothing, says so, and the file stays readable as it was.
+test("a links write that would cross the limit keeps nothing and the file stays readable", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-cap-"));
+  try {
+    const threadWork = openThreadWork(stateFixture(dir), () => []);
+    const link = "/pods";
+    // The link is one the store keeps: on an empty file it is recorded.
+    expect(threadWork.remember("probe", [link])).toBe("kept");
+    const file = join(dir, "thread-work.json");
+    const shell = '{"pad":{"documents":[],"works":[]}}';
+    // Compact, as the store writes it, ten bytes under the limit.
+    const seed = shell.replace("pad", "p".repeat(16 * 1024 * 1024 - 10 - shell.length + 3));
+    expect(Buffer.byteLength(seed)).toBe(16 * 1024 * 1024 - 10);
+    await writeFile(file, seed);
+    expect(threadWork.remember("chat-1", [link])).toBe("over-limit");
+    expect(statSync(file).size).toBe(16 * 1024 * 1024 - 10);
+    // Readable, so the chat has its (empty) links and nothing warns.
+    expect(threadWork.context("chat-1")).toEqual({ documents: [], works: [] });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }, 60_000);

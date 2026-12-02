@@ -45,21 +45,9 @@ type StateRecord = z.infer<typeof recordSchema>;
 const isMissing = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
-/** The most one saved Work or links file may hold. Larger reads as unavailable, never into memory. */
-const MAX_SAVED_BYTES = 16 * 1024 * 1024;
-/**
- * The one bounded read for Work records and a chat's Work links: a file over 16 MiB cannot be read
- * (unavailable, so whoever links it can say so); otherwise the store reads and decodes it.
- */
-export function readBounded<T>(file: StoredFile<T, "state">) {
-  const size = statSync(file.path, { throwIfNoEntry: false })?.size ?? 0;
-  return size > MAX_SAVED_BYTES
-    ? {
-        kind: "unavailable" as const,
-        error: new StateUnavailable(file.path, Error(`${size} bytes is over 16 MiB`)),
-      }
-    : readStoredFile(file);
-}
+/** The most one saved Work record or a chat's Work links file holds (`stateKind` `maxBytes`): a
+ *  larger file reads as unavailable and no write produces one. */
+export const MAX_SAVED_BYTES = 16 * 1024 * 1024;
 
 /** A Work record's file name: the store's address for `route` and its target key (`workKey`). */
 export const workFileName = (targetKey: string, route: string) =>
@@ -81,9 +69,11 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       place: () => "Work",
       segments: () => [name],
       onInvalid: invalidWork,
+      maxBytes: MAX_SAVED_BYTES,
     }).in(root);
   const work = (targetKey: string, route: string) => workFile(workFileName(targetKey, route));
-  const valueOf = <T>(file: StoredFile<T, "state">) => stateValue(readBounded(file)) ?? undefined;
+  const valueOf = <T>(file: StoredFile<T, "state">) =>
+    stateValue(readStoredFile(file)) ?? undefined;
   const pendingMove = stateKind({
     place: () => "Committed Work move",
     schema: movesSchema.nullable(),
@@ -174,7 +164,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       // The envelope names its route, so retirement requires no decoder for the retired value.
       for (const file of files()) {
         const account = workFile(file);
-        const stored = readBounded(account);
+        const stored = readStoredFile(account);
         if (stored.kind === "ok" && stored.value && routes.has(stored.value.route))
           updateState(account, () => null);
       }
@@ -272,8 +262,8 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       // A snapshot reads at most 2,000 files, 16 MiB per file, and 32 MiB in total.
       for (const file of names.slice(0, 2000)) {
         try {
-          // Only the snapshot's total budget is sized here; the per-file bound is `readBounded`'s,
-          // whose refusal lands in the catch below as unreadable.
+          // Only the snapshot's total budget is sized here; the per-file bound is the kind's, whose
+          // refusal lands in the catch below as unreadable.
           const size = statSync(join(dir, file), { throwIfNoEntry: false })?.size ?? 0;
           if (size <= MAX_SAVED_BYTES && bytesRead + size > READ_VALUE_BYTES) {
             truncated = true;

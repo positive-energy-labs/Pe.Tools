@@ -84,7 +84,12 @@ const view = (items: Item[], running = false): SessionView => ({
   },
   lineage: { root: ref },
   runs: [
-    { ref: run, phase: running ? "running" : "completed", startedAt: DateTime.makeUnsafe(at(30)) },
+    {
+      ref: run,
+      ordinal: 1,
+      phase: running ? "running" : "completed",
+      startedAt: DateTime.makeUnsafe(at(30)),
+    },
   ],
   delivery: running ? { busy: true, run } : { busy: false },
   children: [],

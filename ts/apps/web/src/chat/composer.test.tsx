@@ -111,7 +111,9 @@ function mount({
     environment: "fixture-env",
     lineage: { root: ref },
     model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
-    runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
+    runs: busy
+      ? [{ ref: run, ordinal: 1, phase: "running", startedAt: DateTime.makeUnsafe(0) }]
+      : [],
     delivery: busy ? { busy: true, run, attempt: "attempt" } : { busy: false },
     items: [],
     children: [],

@@ -14,6 +14,7 @@ import {
   type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
+  markCovers,
   type RowMark,
   type ShellRuns,
   shellWorkSchema,
@@ -374,23 +375,14 @@ export function createShellState({ incarnation, initial, load, persist, admitted
         const runs = value(cut.Runs.outcome);
         const records = new Map<string, RowMark>(Object.entries(shared[act.mark]));
         for (const { id, revision, run } of act.items) {
-          if (
-            !runs.rows.some(
-              (row) => row.key === id && row.revision === revision && (row.run ?? null) === run,
-            )
-          )
-            return refuse("missing");
-          const held = records.get(id);
-          if (run !== null) {
-            // A chat run's mark names the run: that run again is stale, the latest one is new
-            // whatever its end time says (times only order runs). Delivery and read alike.
-            if (typeof held === "object" && held.run === run) return refuse("stale-revision");
-            records.set(id, { run, revision });
-            continue;
-          }
-          if ((typeof held === "object" ? held.revision : (held ?? -1)) >= revision)
-            return refuse("stale-revision");
-          records.set(id, revision);
+          const row = runs.rows.find(
+            (row) => row.key === id && row.revision === revision && (row.run?.id ?? null) === run,
+          );
+          if (!row) return refuse("missing");
+          // A chat run's mark is the furthest run reached (`markCovers`): this run or a later one
+          // already marked is stale, so an older run republished never notifies or reads again.
+          if (markCovers(records.get(id), row)) return refuse("stale-revision");
+          records.set(id, row.run ? { run: row.run.id, ordinal: row.run.ordinal } : revision);
         }
         const mark = { [act.mark]: Object.fromEntries(records) };
         return {

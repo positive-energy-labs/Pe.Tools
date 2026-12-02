@@ -23,6 +23,7 @@ export {
   readAsync,
   stateValue,
   StateUnavailable,
+  StateOverLimit,
   type StateRead,
   writeRunOutput,
   publishStateArtifact,
@@ -116,6 +117,9 @@ type KindRule<T, A extends At> = {
   readonly parseBytes?: (bytes: Buffer) => unknown;
   readonly empty?: () => T;
   readonly onInvalid?: "discard" | "keep" | "fence";
+  /** The most bytes a file of this kind holds: a larger one reads as unavailable through one
+   *  bounded handle, and a write that would cross it is refused (`StateOverLimit`). */
+  readonly maxBytes?: number;
 };
 export type Kind<T, A extends At, Args extends readonly unknown[]> = KindRule<T, A> & {
   /** The only way to a path. A home kind takes a home bound to this machine; a state kind takes the state root. */
@@ -177,6 +181,7 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
   bind: (root: RootAt<A>, segments: readonly string[]) => { path: PathAt<A>; machine: StateRoot },
   empty?: () => T,
   onInvalid?: "discard" | "keep" | "fence",
+  maxBytes?: number,
 ): Kind<T, A, Args> {
   const made: Kind<T, A, Args> = {
     at,
@@ -185,6 +190,7 @@ function kind<T, A extends At, Args extends readonly unknown[]>(
     parseBytes: spec.parseBytes,
     empty,
     onInvalid,
+    maxBytes,
     in: (root, ...args) =>
       mintStored(made, bind(root, spec.segments(...args)), spec.place(...args)),
   };
@@ -198,7 +204,11 @@ export const homeKind = <T, Args extends readonly unknown[] = []>(spec: KindSpec
   }));
 /** Machine state. An optional file is empty when absent. Updates to an absent or rejected file begin with its empty value. */
 export const stateKind = <T, Args extends readonly unknown[] = []>(
-  spec: KindSpec<T, Args> & { empty?: () => NoInfer<T>; onInvalid?: "discard" | "keep" },
+  spec: KindSpec<T, Args> & {
+    empty?: () => NoInfer<T>;
+    onInvalid?: "discard" | "keep";
+    maxBytes?: number;
+  },
 ) =>
   kind(
     "state",
@@ -209,6 +219,7 @@ export const stateKind = <T, Args extends readonly unknown[] = []>(
     }),
     spec.empty,
     spec.onInvalid,
+    spec.maxBytes,
   );
 /** Replay authority cannot turn rejected bytes into an empty default. */
 export const fenceKind = <T, Args extends readonly unknown[] = []>(

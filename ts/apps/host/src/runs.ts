@@ -54,7 +54,7 @@ function threadRow(
   const revision = DateTime.toEpochMillis(!live && ended ? ended : session.updatedAt);
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
     key: `thread:${session.ref}`,
-    ...(run ? { run: run.ref.turn } : {}),
+    ...(run ? { run: { id: run.ref.turn, ordinal: run.ordinal } } : {}),
     group,
     revision,
     verb,

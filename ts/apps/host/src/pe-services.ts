@@ -726,13 +726,20 @@ function* hostPeRoutes(
                 const documents = sessions.flatMap(({ connected, state }) =>
                   connected ? (state?.openDocuments ?? []) : [],
                 );
-                threadWork.remember(result.value.session, workLinks, (key) => {
+                return threadWork.remember(result.value.session, workLinks, (key) => {
                   const titles = new Set(
                     documents.filter((doc) => doc.key === key).map(({ title }) => title),
                   );
                   return titles.size === 1 ? [...titles][0] : undefined;
                 });
               }),
+            ),
+            Effect.flatMap((kept) =>
+              kept === "over-limit"
+                ? Effect.logWarning(
+                    "Thread Work link not kept: the saved links file is at its 16 MiB limit",
+                  )
+                : Effect.void,
             ),
             Effect.catch((error) => Effect.logWarning("Thread Work link could not be kept", error)),
           );

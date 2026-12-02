@@ -47,7 +47,7 @@ vi.mock(import("#/workbench/session-reading"), async (original) => {
       observation: {
         ...observation,
         delivery: running ? { busy: true, run, attempt: "reply-attempt" } : { busy: false },
-        runs: [{ ref: run, phase: running ? "running" : "interrupted" }],
+        runs: [{ ref: run, ordinal: 1, phase: running ? "running" : "interrupted" }],
       },
     });
   });
@@ -162,6 +162,18 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
   expect(await screen.findByText("1/1")).toBeTruthy();
   act(() => listeners.forEach((listener) => listener({ data: { type: "notice", notice: null } })));
   expect(card()).toBeNull();
+});
+
+// Verifier repro (b75ddff5): the tray matched cards by chat and end time, so a chat's second run
+// ending at the same moment replaced the first. Each run is its own card.
+test("two runs of one chat with the same end time put up two tray cards", async () => {
+  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
+  await show({ ...finished, run: { id: "u1", ordinal: 1 } });
+  expect(await screen.findByText("1/1")).toBeTruthy();
+  await show({ ...finished, run: { id: "u2", ordinal: 2 } });
+  expect(await screen.findByText("1/2")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "next" }));
+  expect(await screen.findByText("2/2")).toBeTruthy();
 });
 
 test("the card sends and stops a reply through its typed thread action", async () => {

@@ -48,7 +48,7 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
       model: "fixture",
     },
-    runs: [{ ref: run, phase: row.phase, ...(reason ? { reason } : {}) }],
+    runs: [{ ref: run, ordinal: 1, phase: row.phase, ...(reason ? { reason } : {}) }],
     delivery: { busy: false },
     children: [],
     background: [],
@@ -238,14 +238,17 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     "working",
   ]);
   // One row per chat, keyed by the chat; the run it describes is its own field.
-  expect(by["thread:cut"]).toMatchObject({ run: "u1", act: { kind: "resume", threadId: "cut" } });
+  expect(by["thread:cut"]).toMatchObject({
+    run: { id: "u1", ordinal: 1 },
+    act: { kind: "resume", threadId: "cut" },
+  });
   expect(by["thread:died"]).toMatchObject({
-    run: "u1",
+    run: { id: "u1", ordinal: 1 },
     verb: "failed",
     says: "The run failed",
   });
   expect(by["thread:done"]).toMatchObject({
-    run: "u1",
+    run: { id: "u1", ordinal: 1 },
     verb: "done",
     says: "Resized 41 of 43.",
     act: { kind: "reply", threadId: "done" },

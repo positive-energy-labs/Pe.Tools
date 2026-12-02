@@ -30,6 +30,8 @@ vi.mock("#/host/resource-stream", () => ({
   }),
 }));
 
+// The engine numbers a chat's runs; here "run-a" came before "run-b".
+const ordinals: Record<string, number> = { "run-1": 1, "run-a": 1, "run-b": 2 };
 const row = (run: string) => ({
   key: "thread:t",
   group: "unread",
@@ -41,7 +43,7 @@ const row = (run: string) => ({
   at: null,
   url: null,
   act: null,
-  run,
+  run: { id: run, ordinal: ordinals[run]! },
   threadId: "t",
   delivery: "terminal",
   author: null,
@@ -248,7 +250,7 @@ test("closing the chat while a write fails starts no timer", async () => {
 });
 
 test("another run's read mark does not read this run", async () => {
-  publish(1, "run-b", { "thread:t": { run: "run-a", revision: 99 } });
+  publish(1, "run-b", { "thread:t": { run: "run-a", ordinal: 1 } });
   render(<Transcript run="run-b" />);
   await settle();
   expect(calls).toHaveLength(1);
@@ -290,7 +292,7 @@ test("polling under a dialog stops once another window has read the run", async 
   await settle(1_000);
   expect(calls).toHaveLength(0);
   const timers = vi.getTimerCount();
-  publish(2, "run-1", { "thread:t": { run: "run-1", revision: 10 } });
+  publish(2, "run-1", { "thread:t": { run: "run-1", ordinal: 1 } });
   await settle(1_000);
   expect(vi.getTimerCount(), "no timer left").toBeLessThan(timers);
   await settle(5_000);
