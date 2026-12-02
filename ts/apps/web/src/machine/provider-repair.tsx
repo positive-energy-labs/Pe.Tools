@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 import { laneNeed } from "#/host/agent-lanes";
 import { useState } from "react";
 import type { AgentSettingsAct } from "@pe/agent-contracts/agent-settings";
@@ -10,6 +11,7 @@ import { ProviderSignInFlow } from "./provider-parts";
 
 export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () => void }) {
   const navigation = useShellNavigation();
+  const visit = useAddressVisit();
   const [started, setStarted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -45,7 +47,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
   const repair = () => {
     if (act === "add-key" || act === "fix-gateway") {
       onNavigate?.();
-      void navigation?.open("settings", { section: "pea", lane: lane.id }, undefined, true);
+      void navigation?.open(visit(), "settings", { section: "pea", lane: lane.id });
       return;
     }
     if (act === "install" || act === "sign-in") setStarted(true);

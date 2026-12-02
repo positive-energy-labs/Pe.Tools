@@ -47,6 +47,7 @@ type Intent =
       delivery: SendDelivery;
       context?: MessageDraft["context"];
       model?: LaneChoice;
+      onCreated?: (session: SessionRef) => void;
     }
   | { kind: "cancelQueued"; run: RunRef }
   | { kind: "stop"; target: RunningAttempt };
@@ -73,7 +74,6 @@ export function createComposer(deps: {
   agent: PromisePort<AgentHandle, AgentActs>;
   assets: PromisePort<AssetPort, "stage">;
   storage?: Pick<Storage, "getItem" | "setItem">;
-  onCreated(key: DraftKey, session: SessionRef): void;
   onSent?(run: SessionView["runs"][number]["ref"] | undefined): void;
 }) {
   type Slot = {
@@ -377,7 +377,7 @@ export function createComposer(deps: {
               if (slot.draft.normal.revision === latest.revision)
                 write(key, slot, { version: 1, normal: editor() });
             }
-            deps.onCreated(key, outcome.session);
+            intent.onCreated?.(outcome.session);
           }
         });
       }

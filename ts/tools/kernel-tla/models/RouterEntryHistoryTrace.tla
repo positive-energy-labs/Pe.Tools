@@ -24,7 +24,6 @@ Prepare ==
     /\ LET row == Trace[step + 1] IN
        CASE row.kind \in {"push", "replace"} -> Attempt(row.kind, row.urls[row.cursor], FALSE)
          [] row.kind = "reject" -> Attempt("push", 0, TRUE)
-         [] row.kind = "reject-forward" -> Attempt("forward", row.urls[row.cursor + 1], TRUE)
          [] row.kind = "reload" -> StartReload
          [] OTHER -> FALSE
     /\ UNCHANGED step
@@ -33,7 +32,7 @@ Advance ==
     /\ step < Len(Trace)
     /\ step' = step + 1
     /\ LET row == Trace[step'] IN
-       CASE row.kind \in {"push", "replace", "reject", "reject-forward"} -> Decide
+       CASE row.kind \in {"push", "replace", "reject"} -> Decide
          [] row.kind = "reload" -> FinishReload
          [] row.kind = "back" -> Back
          [] row.kind = "forward" -> Forward

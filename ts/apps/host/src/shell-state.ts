@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
 import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type {
   DocumentActTarget,
@@ -12,6 +13,7 @@ import {
   shellActReads,
   shellDomains,
   type ShellAct,
+  type OpenPlaceAct,
   type ShellActRefusal,
   type ShellActResult,
   type ShellRuns,
@@ -68,6 +70,7 @@ type Options = {
   load?: () => Shared;
   persist: (state: Shared, previous: Shared) => void;
   admittedRoutes?: AdmittedRoutes;
+  now?: () => string;
 };
 
 type MoveLineage = (
@@ -84,6 +87,11 @@ const refuse = (
   kind: "refused",
   reason,
 });
+type ShownPlace = (
+  route: string,
+  show: { thread: string; facing?: "tutorial" | "settings" },
+  id: string,
+) => void;
 const entries = <T>(read: (domain: ShellDomain) => T) => ({
   Machine: read("Machine"),
   Inventory: read("Inventory"),
@@ -108,8 +116,15 @@ function makeFrame<D extends ShellDomain>(
   domain: D,
   vector: ShellVector,
   outcome: Required<Update>[D],
+  hostStart: string,
 ): HostFrame<D> {
-  return immutable({ domain, basis: vector[domain], vector, outcome });
+  return immutable({
+    domain,
+    basis: vector[domain],
+    vector,
+    outcome,
+    ...(domain === "Places" && { hostStart }),
+  });
 }
 
 function value<T>(outcome: ReadingOutcome<T, string>): T {
@@ -138,7 +153,15 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, load, persist, admittedRoutes }: Options) {
+export function createShellState({
+  incarnation,
+  initial,
+  load,
+  persist,
+  admittedRoutes,
+  now,
+}: Options) {
+  const hostStart = randomUUID();
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -160,7 +183,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     }),
     Threads: ok({ directory: [], selected: shared.selected }),
   };
-  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
+  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain], hostStart));
   const subscribers = new Set<Subscriber>();
   const trace = {};
   const lineageTrace = (outcome: ShellLineageOutcome) =>
@@ -236,7 +259,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
       : bases;
     const nextCut = cutOf((domain) =>
       changed.includes(domain)
-        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome)
+        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome, hostStart)
         : cut[domain],
     );
     if (next !== shared) {
@@ -268,6 +291,21 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     return committedBases;
   }
 
+  const opened = new Map<
+    number,
+    {
+      request: OpenPlaceAct;
+      result: ShellActResult;
+    }
+  >();
+  // Tickets are ordered when issued, so unused tickets in the last 512 can arrive out of order.
+  const ticketWindow = 512;
+  let lastTicket = 0;
+  const issuePlaceTicket = () => {
+    const ticket = ++lastTicket;
+    opened.delete(ticket - ticketWindow);
+    return { hostStart, ticket };
+  };
   const refresh = () => {
     if (!load || applyingLineage) return;
     let stored;
@@ -289,13 +327,48 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     });
   };
 
-  function act(request: ShellAct) {
+  function act(request: ShellAct, showPlace?: ShownPlace) {
     const unavailable = refresh();
     if (unavailable) throw unavailable;
+    if (request.kind === "open-place") {
+      if (request.hostStart !== hostStart) return refuse("open-expired");
+      if (request.ticket <= lastTicket - ticketWindow || request.ticket > lastTicket)
+        return refuse("open-forgotten");
+      const previous = opened.get(request.ticket);
+      if (previous) {
+        if (!isDeepStrictEqual(previous.request, request)) return refuse("open-conflict");
+        const result = previous.result;
+        if (
+          result.kind === "place-saved" &&
+          !shared.places.places.some(({ id }) => id === result.place.id)
+        )
+          return refuse("missing");
+        return result;
+      }
+      if (
+        [...opened.values()].some(
+          ({ request: accepted }) => accepted.requestId === request.requestId,
+        )
+      )
+        return refuse("open-conflict");
+    }
     const before = bases;
     const result = apply(request);
-    if (result.kind !== "held")
+    if (result.kind !== "held") {
+      if (request.kind === "open-place") {
+        opened.set(request.ticket, {
+          request: immutable(structuredClone(request)),
+          result: immutable(result),
+        });
+        if (
+          result.kind === "place-saved" &&
+          "show" in request.destination &&
+          request.destination.show
+        )
+          showPlace?.(request.destination.route, request.destination.show, result.place.id);
+      }
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
+    }
     return result;
   }
   function check(kind: keyof typeof shellActReads, reads: Partial<ShellVector>) {
@@ -332,7 +405,6 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     if (applyingLineage) return HELD;
     switch (act.kind) {
       case "open-place":
-      case "duplicate-place":
       case "retarget-place":
       case "patch-place":
       case "close-place": {
@@ -342,6 +414,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
           shared.saveAs,
           inventory().map(({ key }) => key),
           admittedRoutes,
+          now,
         );
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;
@@ -387,6 +460,8 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     }
   }
   return {
+    issuePlaceTicket,
+    hostStart,
     full: () => {
       refresh();
       return full();
@@ -565,10 +640,10 @@ export function createShellState({ incarnation, initial, load, persist, admitted
      * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
      * window never retries, and an edit is never dropped by a Save As.
      */
-    async answer(request: ShellAct): Promise<ShellActResult> {
+    async answer(request: ShellAct, showPlace?: ShownPlace): Promise<ShellActResult> {
       for (;;) {
         const ends = lineageEnds;
-        const result = act(request);
+        const result = act(request, showPlace);
         if (result.kind !== "held") return result;
         await ends;
       }

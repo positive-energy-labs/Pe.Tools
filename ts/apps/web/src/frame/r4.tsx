@@ -1,3 +1,4 @@
+import { historyOf } from "#/route/address-transport";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -48,7 +49,8 @@ type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => React
 
 export function R4Frame(props: FrameProps) {
   const host = useSurfaceHost();
-  const failure = useShellNavigation()?.failure;
+  const navigation = useShellNavigation();
+  const failure = navigation?.failure;
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   const face = useFace();
@@ -80,9 +82,19 @@ export function R4Frame(props: FrameProps) {
                 {failure && (
                   <div className="px-3 py-1">
                     <p role="alert" className="m-0">
-                      This tool didn’t open.
+                      {navigation?.retry ? failure : "This tool didn’t open."}
                     </p>
-                    <OutcomeDetails detail={failure} />
+                    {!navigation?.retry && <OutcomeDetails detail={failure} />}
+                    {navigation?.retry && (
+                      <Button
+                        kind="nav"
+                        direction="forward"
+                        label={navigation.retryLabel ?? "Try again"}
+                        onPress={navigation.retry}
+                      >
+                        {navigation.retryLabel ?? "Try again"}
+                      </Button>
+                    )}
                   </div>
                 )}
                 <Page {...props} />
@@ -192,8 +204,8 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   const chatAddress = useMemo(
     () =>
       dockChatAddress(
-        admittedRouterAddress(router.history),
-        () => router.history.location.pathname !== routeAddress("chat").path,
+        admittedRouterAddress(historyOf(router)),
+        () => historyOf(router).location.pathname !== routeAddress("chat").path,
       ),
     [router],
   );

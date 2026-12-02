@@ -1,3 +1,5 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import { browserAddress } from "#/route/address-transport";
 import type { Reading } from "@pe/agent-contracts";
 import { CHAT_SEEDS, CHAT_SEED_THREADS, CHAT_SEED_THREAD_WORK } from "./chat-examples";
 import { MACHINE_SEEDS } from "../machine/open-examples";
@@ -6,7 +8,7 @@ export function environmentExample(name: string, slot: string): Reading<unknown>
     const seed = Object.entries(MACHINE_SEEDS).find(([key]) => key === name)?.[1];
     return seed ?? { state: "failed", message: `Unknown fixture: ${name}` };
   }
-  const key = typeof location !== "undefined" && location.pathname !== "/pea" ? "attach" : name;
+  const key = browserHasDocument() && browserAddress().pathname !== "/pea" ? "attach" : name;
   const seed = CHAT_SEEDS[key as keyof typeof CHAT_SEEDS];
   if (!seed) return { state: "failed", message: `Unknown fixture: ${name}` };
   const rows = CHAT_SEED_THREADS.map(({ id, ...row }) => ({

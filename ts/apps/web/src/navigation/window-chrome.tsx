@@ -1,15 +1,13 @@
-import { useEffect, useState, type RefObject } from "react";
-import { useCanGoBack, useRouter, useRouterState } from "@tanstack/react-router";
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
-  ArrowLeft,
-  ArrowRight,
-  ExternalLink,
-  Inbox,
-  MessageSquare,
-  Pin,
-  Settings2,
-  X,
-} from "lucide-react";
+  browserAddress,
+  historyOf,
+  useAddressVisit,
+  captureVisit,
+} from "#/route/address-transport";
+import { useEffect, useState, type RefObject } from "react";
+import { useRouter, useRouterState } from "@tanstack/react-router";
+import { ExternalLink, Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
 import { routeAt } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { useScopeKeys } from "@pe/kit/keys";
@@ -19,14 +17,17 @@ import { admittedDestination, locationLabel, shellButtons } from "#/navigation/m
 import { useDestination, useNavigation } from "#/navigation/state";
 import { useSurfaceHost } from "#/navigation/surface-host";
 
-type LaunchWindow = Window & {
-  launchQueue?: { setConsumer(consumer: (params: { targetURL?: string }) => void): void };
-};
+declare global {
+  interface Window {
+    launchQueue?: { setConsumer(consumer: (params: { targetURL?: string }) => void): void };
+  }
+}
 const trayIcons = { Inbox, MessageSquare, Settings2 };
 
 export function TrayChrome() {
   const host = useSurfaceHost();
   const go = useDestination();
+  const visit = useAddressVisit();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   useScopeKeys(
     host.surface === "tray" && !host.pinned
@@ -41,7 +42,7 @@ export function TrayChrome() {
               ignoreInputs: false,
               preventDefault: false,
               stopPropagation: false,
-              target: typeof window === "undefined" ? undefined : window,
+              target: browserHasDocument() ? document.documentElement : undefined,
             },
           },
         ]
@@ -62,7 +63,7 @@ export function TrayChrome() {
           label={button.label}
           icon={button.iconKey ? trayIcons[button.iconKey] : undefined}
           pressed={button.pressed}
-          onPress={() => void go(button.path)}
+          onPress={() => void go(button.path, visit())}
         />
       ))}
       <span className="flex-1" />
@@ -70,7 +71,7 @@ export function TrayChrome() {
         kind="quiet"
         icon={ExternalLink}
         label="Open in window"
-        onPress={() => void host.openFullWindow(window.location.href)}
+        onPress={() => void host.openFullWindow(browserAddress().href)}
       >
         Open in window
       </Button>
@@ -79,52 +80,8 @@ export function TrayChrome() {
   );
 }
 
-export function WindowHistory() {
-  const host = useSurfaceHost();
-  const router = useRouter();
-  const canGoBack = useCanGoBack();
-  const index = useRouterState({ select: (state) => state.location.state.__TSR_index });
-  const [furthest, setFurthest] = useState(index);
-  useEffect(
-    () =>
-      router.history.subscribe(({ action, location }) => {
-        const next = location.state.__TSR_index;
-        setFurthest((prior) => (action.type === "PUSH" ? next : Math.max(prior, next)));
-      }),
-    [router],
-  );
-  if (host.shell.history !== "window") return null;
-  return (
-    <span data-line-history="">
-      <Button
-        label="Back"
-        icon={ArrowLeft}
-        refusal={
-          (host.native ? host.nativeHistory?.canGoBack : canGoBack)
-            ? undefined
-            : "No previous entry in this window's history"
-        }
-        onPress={() =>
-          void (host.native ? host.navigateNativeHistory("back") : router.history.back())
-        }
-      />
-      <Button
-        label="Forward"
-        icon={ArrowRight}
-        refusal={
-          (host.native ? host.nativeHistory?.canGoForward : index < furthest)
-            ? undefined
-            : "No forward entry has been observed in this window"
-        }
-        onPress={() =>
-          void (host.native ? host.navigateNativeHistory("forward") : router.history.forward())
-        }
-      />
-    </span>
-  );
-}
-
 export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
+  const router = useRouter();
   const host = useSurfaceHost();
   const go = useDestination();
   const location = useRouterState({ select: (state) => state.location });
@@ -188,14 +145,13 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
     };
   }, [surface]);
   useEffect(() => {
-    const launchWindow: LaunchWindow = window;
-    const queue = launchWindow.launchQueue;
+    const queue = window.launchQueue;
     if (!queue) return;
     queue.setConsumer(({ targetURL }) => {
       if (!targetURL) return;
-      const admitted = admittedDestination(targetURL, window.location.origin);
+      const admitted = admittedDestination(targetURL, browserAddress().origin);
       setLaunchRefusal(admitted ? null : "The launch destination is not a same-origin app URL.");
-      if (admitted) go(admitted);
+      if (admitted) go(admitted, captureVisit(historyOf(router)));
     });
     return () => queue.setConsumer(() => {});
   }, [go]);

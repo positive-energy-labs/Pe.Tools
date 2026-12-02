@@ -124,7 +124,7 @@ test("launchQueue admits a local route and refuses a foreign origin", async () =
   await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
 });
 
-test("the sentence chrome walks router Back and Forward", async () => {
+test("the standalone sentence chrome leaves Back and Forward to the browser", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query === "(display-mode: standalone)",
     addEventListener() {},
@@ -132,10 +132,8 @@ test("the sentence chrome walks router Back and Forward", async () => {
   }));
   const router = await mount();
   await act(() => router.history.push("/settings"));
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
-  fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Forward" })).toBeNull();
 });
 
 test("the document title follows the current route", async () => {

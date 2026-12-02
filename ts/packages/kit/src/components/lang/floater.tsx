@@ -173,7 +173,7 @@ export function Floater({ spec }: { spec: FloaterSurfaceSpec }) {
   const [slide, setSlide] = useState(0);
   const [box, setBox] = useState(spec.size);
   const storageKey = () =>
-    `pe:floater:${location.pathname}:${ref.current?.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? ""}:${spec.key}`;
+    `pe:floater:${new URL(document.URL).pathname}:${ref.current?.closest("[data-pane-id]")?.getAttribute("data-pane-id") ?? ""}:${spec.key}`;
   useLayoutEffect(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(storageKey()) ?? "null");

@@ -32,8 +32,8 @@ import { AutomaticUpdates } from "./update";
 import { NoticePreview } from "./notice-preview";
 
 declare global {
-  interface Window {
-    chrome?: { webview?: NativeWebView };
+  interface PeBrowserChrome {
+    webview?: NativeWebView & { postMessage(message: { kind: "pe.focus-return" }): void };
   }
 }
 
@@ -255,7 +255,6 @@ function Reply({
         getItem: (key) => sessionStorage.getItem(`notice:${key}`),
         setItem: (key, value) => sessionStorage.setItem(`notice:${key}`, value),
       },
-      onCreated: () => {},
       onSent: setRun,
     }),
   );

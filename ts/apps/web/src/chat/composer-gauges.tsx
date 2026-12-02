@@ -9,17 +9,17 @@ import { Scroll } from "@pe/kit/lang/scroll";
 /** The context window in words; no window means no share, never a guessed one. */
 export function contextReading(usage: SessionView["usage"]) {
   if (!usage) return { hint: "Context use unavailable", word: "context —" };
-  const { used, window } = usage;
-  if (!window)
+  const { used, window: capacity } = usage;
+  if (!capacity)
     return {
       hint: `${used.toLocaleString()} tokens, window unknown`,
       word: `${used.toLocaleString()} tok`,
     };
-  const share = Math.min(1, used / window);
+  const share = Math.min(1, used / capacity);
   const percent = Math.round(share * 100);
   return {
     share,
-    hint: `${used.toLocaleString()} of ${window.toLocaleString()} tokens (${percent}%)`,
+    hint: `${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${percent}%)`,
     word: `context ${percent}%`,
   };
 }

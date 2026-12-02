@@ -1,3 +1,5 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import { browserAddress } from "#/route/address-transport";
 import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
@@ -27,10 +29,9 @@ import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { AppUtilities } from "../route/app-chrome";
 import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
-import { SurfaceHostProvider } from "#/navigation/surface-host";
+import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
-import { useSurfaceHost } from "#/navigation/surface-host";
-import { appRouteMount, appRouteByPath } from "@pe/agent-contracts";
+import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { RemoteDeviceGate } from "#/machine/devices";
 
@@ -45,15 +46,20 @@ import { startupWatch } from "#/route/startup-watch";
 
 import appCss from "../styles.css?url";
 
-if (import.meta.env.DEV)
-  Object.assign(globalThis, { __PE_INSPECT__: inspectAtomRegistry(appAtomRegistry) });
+declare global {
+  interface Window {
+    __PE_INSPECT__?: ReturnType<typeof inspectAtomRegistry>;
+  }
+}
+if (import.meta.env.DEV && browserHasDocument())
+  window.__PE_INSPECT__ = inspectAtomRegistry(appAtomRegistry);
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
 interface MyRouterContext {}
 
 // The Revit pane ignores the saved theme and follows Revit; same check as followsRevit in @pe/kit/theme.
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URLSearchParams(location.search).has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
   validateSearch: (
@@ -120,7 +126,7 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const pathnameNow = useRouterState({ select: (state) => state.location.pathname });
   const scope = useRouteActivity();
   const pathname = scope?.pathname ?? pathnameNow;
-  if (host.shell.routes === "all" || appRouteMount(pathname, host.surface))
+  if (surfaceMountsPath(host.surface, pathname))
     return (
       <TeachPage value={pathname}>
         {/* The route's work owner: a flex column, so a route root that fills by `flex-1` still fills. */}
@@ -135,7 +141,7 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
       <Button
         kind="quiet"
         label="Open in full window"
-        onClick={() => host.openFullWindow(window.location.href)}
+        onClick={() => host.openFullWindow(browserAddress().href)}
       >
         Open in full window
       </Button>
@@ -167,9 +173,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 {card ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
-                  <SurfaceHostProvider>
-                    <OpenControlsFactory value={OpenControls}>
-                      <ShellKernelRoot>
+                  <ShellKernelRoot>
+                    <SurfaceHostProvider>
+                      <OpenControlsFactory value={OpenControls}>
                         <TooltipProvider>
                           <TeachTarget value={pathname}>
                             <TeachReference value={reference}>
@@ -188,9 +194,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                             </TeachReference>
                           </TeachTarget>
                         </TooltipProvider>
-                      </ShellKernelRoot>
-                    </OpenControlsFactory>
-                  </SurfaceHostProvider>
+                      </OpenControlsFactory>
+                    </SurfaceHostProvider>
+                  </ShellKernelRoot>
                 )}
               </WorkOwner>
             </ElementActionSubmission>

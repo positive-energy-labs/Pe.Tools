@@ -1,5 +1,6 @@
+import { Link } from "#/route/address-link";
 /** /design-system/lanes-guidance — Pea says why a chat cannot answer, with its fix, per sample. */
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
 import {
   GUIDANCE_CASES,

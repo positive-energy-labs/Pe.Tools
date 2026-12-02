@@ -31,6 +31,7 @@ import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
 import { useDestination } from "#/navigation/state";
+import { useAddressVisit } from "#/route/address-transport";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
@@ -112,9 +113,10 @@ test.each(["saved address", "saved Settings address", "held action link"])(
       }),
       component: () => {
         const go = useDestination();
+        const visit = useAddressVisit();
         return (
           <>
-            <button onClick={() => go(link)}>Open held action chat</button>
+            <button onClick={() => go(link, visit())}>Open held action chat</button>
             <Outlet />
           </>
         );

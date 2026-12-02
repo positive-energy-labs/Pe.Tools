@@ -68,11 +68,58 @@ const config = {
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "pe", specifier: "./scripts/oxlint-effect-edge.js" },
+      { name: "browser-address", specifier: "./scripts/oxlint-browser-window.js" },
     ],
-    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    rules: {
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "browser-address/no-traversal": "error",
+    },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [
       { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
+      {
+        files: [
+          "apps/web/src/**",
+          "packages/web-kernel/src/**",
+          "packages/kit/src/**",
+          "products/*/web/src/**",
+        ],
+        rules: {
+          "no-restricted-globals": [
+            "error",
+            "parent",
+            "top",
+            "frames",
+            "self",
+            "opener",
+            "location",
+            "history",
+            "navigation",
+            "globalThis",
+            "open",
+          ],
+          "browser-address/window-member": "error",
+        },
+      },
+      {
+        files: ["packages/web-kernel/src/shell/browser-address.ts"],
+        rules: {
+          "no-restricted-globals": ["error", "history", "navigation"],
+          "browser-address/window-member": "off",
+        },
+      },
+      {
+        // Tests simulate native browser events.
+        files: [
+          "packages/web-kernel/src/test-setup.ts",
+          "**/*.{test,test-support,test.fixture}.{ts,tsx}",
+        ],
+        rules: {
+          "no-restricted-globals": "off",
+          "browser-address/window-member": "off",
+          "browser-address/no-traversal": "off",
+        },
+      },
       {
         files: ["apps/host/src/**", "packages/browser/src/**"],
         rules: {

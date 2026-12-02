@@ -23,6 +23,7 @@ import {
   type CapabilityActRequest,
   type DocumentKey,
   type DocumentExecutionTarget,
+  type PlaceOpenIdentity,
 } from "@pe/agent-contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { commands } from "@pe/mcps/product-actions";
@@ -125,7 +126,12 @@ export type CapabilityActPorts = {
   ): Promise<ScriptSource | { problem: string } | undefined>;
   tool(route: string): { address: string } | undefined;
   open(
-    destination: { route: string; document: DocumentKey | null; fields: Record<string, JsonValue> },
+    destination: {
+      route: string;
+      document: DocumentKey | null;
+      fields: Record<string, JsonValue>;
+      identity: PlaceOpenIdentity;
+    },
     request: CapabilityActRequest,
     caller: Caller,
   ): Promise<CapabilityActOutcome>;
@@ -157,6 +163,9 @@ export async function actCapability(
     );
   try {
     if (kind === "tool" || kind === "page") {
+      const identity = request.opening;
+      if (!identity)
+        return actRefusal("capability.open-failed", "Open the tool again with the current host.");
       const document =
         caller.kind === "page" && caller.load
           ? caller.load.document
@@ -179,14 +188,14 @@ export async function actCapability(
         );
         if (!read.ok) return actRefusal("capability.unavailable", read.error);
         const { fields } = read.opener;
-        return await ports.open({ route: "page", document, fields }, request, caller);
+        return await ports.open({ route: "page", document, fields, identity }, request, caller);
       }
       const route = parseRouteKey(key)?.route;
       if (!route || !ports.tool(route))
         return actRefusal("capability.unavailable", `Tool '${route ?? key}' is unavailable.`);
       const { facing: _, ...initial } = input;
       const fields = z.record(z.string(), jsonValue).parse(initial);
-      return await ports.open({ route, document, fields }, request, caller);
+      return await ports.open({ route, document, fields, identity }, request, caller);
     }
     let payload: Record<string, unknown> = input;
     const scriptInput = {

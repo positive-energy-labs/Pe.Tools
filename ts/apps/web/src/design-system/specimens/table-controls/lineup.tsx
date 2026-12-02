@@ -1,3 +1,4 @@
+import { useAddressPress } from "#/route/address-transport";
 /**
  * Table controls, round 2 (2026-10-19): the real `TableFrame` over two fixture tables. The query
  * box, the Filters workbench and every header button are the kit's one query (`@pe/kit/table/
@@ -6,7 +7,6 @@
  */
 import { useState } from "react";
 import type { RowData } from "@tanstack/react-table";
-import { useNavigate } from "@tanstack/react-router";
 
 import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
@@ -28,7 +28,7 @@ import {
 const DATASETS = [SEGMENT_DATASET, PARAMETER_DATASET] as const;
 
 export function Lineup({ dataset }: { dataset: string }) {
-  const navigate = useNavigate();
+  const navigate = useAddressPress();
   const active = DATASETS.find((each) => each.id === dataset) ?? DATASETS[0];
   // Each table keeps its own view: switching never carries one schema's query to the other.
   const [states, setStates] = useState<Record<string, TableState>>({});

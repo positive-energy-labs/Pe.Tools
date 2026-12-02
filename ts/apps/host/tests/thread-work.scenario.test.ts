@@ -16,12 +16,13 @@ import { hostResourceObserver } from "../src/resource-adapters.ts";
 
 test("explicit Pea opens travel live through world and cannot address another conversation", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-view-open-"));
-  const app = createPeRoutes({
-    shell: openShellState(stateTree(root)),
+  const shell = openShellState(stateTree(root));
+  const options = {
     registrations: createRouteRegistrations(),
     store: fileRouteDocumentStore(stateFixture(root)),
     observeHostResource: hostResourceObserver(),
-  });
+  };
+  const app = createPeRoutes({ ...options, shell });
   const abort = new AbortController();
   const stream = await app.fetch(
     new Request(
@@ -52,7 +53,12 @@ test("explicit Pea opens travel live through world and cannot address another co
         new Request(`http://host/pe/route-view/${route}/open`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ thread, ...extra }),
+          body: JSON.stringify({
+            thread,
+            requestId: randomUUID(),
+            ...shell.issuePlaceTicket(),
+            ...extra,
+          }),
         }),
       ),
     );
@@ -78,7 +84,8 @@ test("explicit Pea opens travel live through world and cannot address another co
     expect(foreignSet.status).toBe(403);
     // An unregistered name never reaches the view store: the host's registration gate refuses it.
     expect((await open("selected-chat", "acme-unregistered")).status).toBe(404);
-    const response = await open("self");
+    const identity = { requestId: randomUUID(), ...shell.issuePlaceTicket() };
+    const response = await open("self", "families", identity);
     expect(response.status).toBe(200);
     // The host opens the Place itself and answers with it; the world names it for a window.
     const { place } = (await response.json()) as { place: { id: string; route: string } };
@@ -89,6 +96,12 @@ test("explicit Pea opens travel live through world and cannot address another co
       thread: "selected-chat",
       place: place.id,
     });
+    const same = await open("self", "families", identity);
+    expect(same.status).toBe(200);
+    expect(await same.json()).toEqual({ ok: true, place });
+    const conflict = await open("self", "families", { ...identity, facing: "tutorial" });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ reason: "open-conflict" });
     // A face travels beside the Place, never in it: a second open finds the same Place.
     const faced = await open("selected-chat", "families", { facing: "tutorial" });
     expect(faced.status).toBe(200);
@@ -128,6 +141,30 @@ test("explicit Pea opens travel live through world and cannot address another co
       await client.call("view.publish", { params, body: { ...body, mountEpoch } }),
     ).toMatchObject({ mountEpoch, revision: 1 });
     expect(await app.workspace.instances()).toMatchObject({ works: [] });
+    expect(shell.act({ kind: "close-place", reads: {}, id: place.id }).kind).toBe("place-closed");
+    const replay = await open("self", "families", identity);
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toMatchObject({
+      reason: "missing",
+      error: "This Place was closed.",
+    });
+    expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
+    const restarted = openShellState(stateTree(root));
+    const replacement = createPeRoutes({ ...options, shell: restarted });
+    const attempt = (hostStart?: string) =>
+      actAs({ kind: "pea", context: "test-context", thread: "selected-chat" }, () =>
+        replacement.fetch(
+          new Request("http://host/pe/route-view/families/open", {
+            method: "POST",
+            body: JSON.stringify({ thread: "self", ...identity, hostStart }),
+          }),
+        ),
+      );
+    expect((await attempt()).status).toBe(400);
+    const expired = await attempt(shell.hostStart);
+    expect(expired.status).toBe(409);
+    expect(await expired.json()).toMatchObject({ reason: "open-expired" });
+    expect(restarted.read().Places.outcome).toMatchObject({ value: { places: [] } });
   } finally {
     abort.abort();
     await rm(root, { recursive: true, force: true });

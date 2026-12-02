@@ -1,6 +1,7 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import { Link } from "#/route/address-link";
 import {
   createRouter as createTanStackRouter,
-  Link,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { EmptyState } from "@pe/kit/lang/empty";
@@ -9,7 +10,10 @@ import { Button } from "@pe/kit/lang/button";
 import { routeTree } from "./routeTree.gen";
 import { searchCodec } from "./route/address-transport";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
-import { createMemoryEntryHistory, createRouterEntryHistory } from "./shell/router-entry-history";
+import {
+  createMemoryEntryHistory,
+  createRouterEntryHistory,
+} from "@pe/web-kernel/shell/browser-address";
 const appRouteTree = routeTree;
 function NotFound() {
   return (
@@ -37,11 +41,10 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 }
 
 export function getRouter() {
-  if (import.meta.env.DEV && typeof window !== "undefined") restoreKnobsFromUrl();
+  if (import.meta.env.DEV && browserHasDocument()) restoreKnobsFromUrl();
   const router = createTanStackRouter({
     routeTree: appRouteTree,
-    history:
-      typeof window === "undefined" ? createMemoryEntryHistory() : createRouterEntryHistory(),
+    history: !browserHasDocument() ? createMemoryEntryHistory() : createRouterEntryHistory(),
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

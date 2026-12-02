@@ -5,6 +5,7 @@ import {
   canonicalPlace,
   documentFields,
   placeBinding,
+  placePolicy,
   type RegisteredPlace,
 } from "./route-address.ts";
 import type { PlaceAct, PlaceCommit, ShellActRefusal } from "./shell-state.ts";
@@ -33,6 +34,17 @@ const sameFields = (a: PlaceFields, b: PlaceFields) =>
   Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([name, value]) => samePlaceValue(value, b[name]));
 
+/** A saved row must already be canonical under the current declaration. */
+export function matchesPlaceDeclaration(place: Place, registered?: RegisteredPlace) {
+  const checked = canonicalPlace(
+    place.route,
+    place,
+    registered,
+    new Set(Object.keys(place.fields)),
+  );
+  return checked.ok && sameFields(place.fields, checked.fields);
+}
+
 const refuse = (reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">) =>
   ({ kind: "refused", reason }) as const satisfies ShellActRefusal;
 
@@ -59,6 +71,7 @@ export function applyPlaceIntent(
   /** The published roster's document keys, one per open. */
   roster: readonly string[] = [],
   admittedRoutes?: AdmittedRoutes,
+  now = () => new Date().toISOString(),
 ): Applied | ShellActRefusal {
   const registered = (route: string) => admittedRoutes?.().find(({ key }) => key === route);
   const unchanged = (place: Place): Applied => ({ kind: "place-saved", place, places });
@@ -69,51 +82,72 @@ export function applyPlaceIntent(
     if (places.length >= THREAD_TABS_MAX) return refuse("place-limit");
     return saved(place, [...places, place]);
   };
-  const canonical = (route: string, place: Pick<Place, "document" | "work" | "fields">) => {
-    const checked = canonicalPlace(route, place, registered(route));
+  const canonical = (
+    route: string,
+    place: Pick<Place, "document" | "work" | "fields">,
+    preserveDefaults?: ReadonlySet<string>,
+  ) => {
+    const checked = canonicalPlace(route, place, registered(route), preserveDefaults);
     return checked.ok
       ? ({ kind: "canonical", fields: checked.fields } as const)
       : ({ kind: "refused", reason: "invalid-place-link", error: checked.error } as const);
   };
 
   if (act.kind === "open-place") {
+    const { requestId: id, destination } = act;
+    if ("copyOf" in destination) {
+      const original = places.find((row) => row.id === destination.copyOf);
+      if (!original) return refuse("missing");
+      if (placePolicy(original.route) === "singleton") return refuse("singleton");
+      return added({ ...original, id, at: now() });
+    }
     // An opener names only a document the roster holds: no other key is ever stored.
-    const closed = act.document ? admit(roster, act.document) : undefined;
+    const closed = destination.document ? admit(roster, destination.document) : undefined;
     if (closed) return closed;
-    // The newest Place on this binding that holds every field the opener names, or a new one
-    // seeded with them: an opener never changes a Place that stands (PlaceStore.tla, HostApplies,
-    // whose one abstract value stands for the fields a link names).
-    const checked = canonical(act.route, { ...act, fields: act.fields ?? {} });
+    const { route, document, work } = destination;
+    const declaration = registered(route);
+    const opener = { document, work, fields: destination.fields ?? {} };
+    const binding = placeBinding(route, opener, declaration);
+    const found = places.findLast(
+      (row) => row.route === route && placeBinding(route, row, declaration) === binding,
+    );
+    if (found?.document === document && found.work === work && !Object.keys(opener.fields).length)
+      return unchanged(found);
+    const retained =
+      found?.document === document
+        ? found.fields
+        : Object.fromEntries(
+            Object.entries(found?.fields ?? {}).filter(
+              ([field]) => !documentFields(route, declaration).includes(field),
+            ),
+          );
+    // Keep explicit defaults through the merge. Canonical storage then removes them, so a round
+    // opener clears a rectangular Place's stored shape even though round itself takes no key.
+    const checked = canonical(
+      route,
+      { ...opener, fields: { ...retained, ...opener.fields } },
+      new Set(Object.keys(retained).filter((name) => !Object.hasOwn(opener.fields, name))),
+    );
     if (checked.kind === "refused") return checked;
-    const binding = placeBinding(act.route, { ...act, fields: checked.fields });
-    const found = [...places]
-      .reverse()
-      .find(
-        (row) =>
-          row.route === act.route &&
-          placeBinding(row.route, row) === binding &&
-          Object.entries(checked.fields).every(([name, value]) =>
-            samePlaceValue(row.fields[name], value),
-          ),
-      );
-    if (found) return unchanged(found);
-    const { id, route, document, work } = act;
-    return added({ id, route, document, work, fields: checked.fields, at: act.at });
+    if (!found) return added({ id, route, document, work, fields: checked.fields, at: now() });
+    if (
+      found.document === document &&
+      found.work === work &&
+      sameFields(found.fields, checked.fields)
+    )
+      return unchanged(found);
+    return saved({ ...found, document, work, fields: checked.fields, at: now() });
   }
 
   const index = places.findIndex(({ id }) => id === act.id);
   const current = places[index];
   if (act.kind === "close-place") {
-    if (!current) return { kind: "place-closed", next: null, places };
-    const rest = places.filter(({ id }) => id !== current.id);
     return {
       kind: "place-closed",
-      next: rest[Math.min(index, rest.length - 1)] ?? null,
-      places: rest,
+      places: current ? places.filter(({ id }) => id !== current.id) : places,
     };
   }
   if (!current) return refuse("missing");
-  if (act.kind === "duplicate-place") return added({ ...current, id: act.copy, at: act.at });
 
   if (act.kind === "retarget-place") {
     const closed = admit(roster, act.document);

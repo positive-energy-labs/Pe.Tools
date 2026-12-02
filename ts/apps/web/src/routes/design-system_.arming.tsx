@@ -1,3 +1,4 @@
+import { Link } from "#/route/address-link";
 /**
  * /design-system/arming — SATELLITE. What it stress-tests: **a lifecycle, not a specimen.**
  *
@@ -21,7 +22,7 @@
  * is, who armed it, which verb it arms — is a `GAP:` note, not a prop this page invented.
  */
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
 import { ArmingStrip } from "@pe/kit/lang/arming-strip";

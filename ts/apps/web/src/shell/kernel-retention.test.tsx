@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { module as rooms } from "@pe/rooms-web/routes/rooms";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, render, waitFor } from "@testing-library/react";

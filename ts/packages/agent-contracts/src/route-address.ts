@@ -156,7 +156,7 @@ export interface RouteAddress<R extends RouteKey> {
    * dropped. A key that is not a URL key is a type error, and a thrown one for an untyped caller;
    * nothing is read from the current location, so no draft or window key leaks.
    */
-  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
+  link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry, options?: { explicit?: boolean }): string;
   /**
    * The one transition rule, the same for a person and for Pea: `patch` (the keys the mover named)
    * over `current`. A named key that breaks the route's `conflict` rule is refused; a key it did
@@ -272,7 +272,7 @@ function build(route: RouteKey) {
     return { page, carry, problems };
   };
 
-  const link = (page: Page = {}, carry: Carry = {}) => {
+  const link = (page: Page = {}, carry: Carry = {}, { explicit = false } = {}) => {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(page)) {
       const field = fields[key];
@@ -284,7 +284,8 @@ function build(route: RouteKey) {
       }
       if (!field) throw Error(`${route} links carry no '${key}'`);
       if (field.share === false) continue;
-      const written = writeField(field, value);
+      const written =
+        explicit && value !== undefined ? field.codec.encode(value) : writeField(field, value);
       if (written !== undefined) params.set(key, written);
     }
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
@@ -427,6 +428,7 @@ const builtinTables = new Map<RouteKey, PlaceFieldTable>();
 export function placeFieldsOf(route: string, registered?: RegisteredPlace): PlaceFieldTable | null {
   const builtin = routeOf(route);
   if (!builtin) return registered?.place ?? null;
+  if (placePolicy(builtin) === "none") return null;
   let table = builtinTables.get(builtin);
   if (!table) {
     const fields: Fields = { ...threadListFields, ...routeAddresses[builtin].fields };
@@ -529,6 +531,7 @@ export function canonicalPlace(
   route: string,
   place: PlaceShape,
   registered?: RegisteredPlace,
+  preserveDefaults?: ReadonlySet<string>,
 ): { ok: true; fields: PlaceFields } | { ok: false; error: string } {
   const table = placeFieldsOf(route, registered);
   if (!table) return { ok: false, error: `${route} is not a registered route` };
@@ -552,7 +555,9 @@ export function canonicalPlace(
     page = moved.patch;
   }
   const kept = Object.fromEntries(
-    Object.entries(page).filter(([name, value]) => !isDefault(table[name]!, value)),
+    Object.entries(page).filter(
+      ([name, value]) => preserveDefaults?.has(name) || !isDefault(table[name]!, value),
+    ),
   );
   // A Place on no document holds nothing a document owns (`PlaceStore.tla`, the rows invariant).
   const owned = place.document === null && Object.keys(kept).find((name) => table[name]!.document);
@@ -562,13 +567,28 @@ export function canonicalPlace(
   return { ok: true, fields: checked.data };
 }
 
-/** Which Places an opener finds: the same route, document and Work, and a Page Place's Page. */
-export function placeBinding(route: string, place: PlaceShape): string {
+export function placePolicy(route: string) {
+  const key = routeOf(route);
+  const declaration = key ? routeAddresses[key] : undefined;
+  return declaration && "placePolicy" in declaration ? declaration.placePolicy : undefined;
+}
+
+/** Which Places an opener finds, as declared by the route. */
+export function placeBinding(
+  route: string,
+  place: PlaceShape,
+  registered?: RegisteredPlace,
+): string {
+  const policy = placePolicy(route);
+  if (policy === "singleton") return route;
+  const subject = typeof policy === "object" ? policy.subject : undefined;
   return JSON.stringify([
     route,
     place.document,
     place.work,
-    route === "page" ? (place.fields.page ?? null) : null,
+    subject
+      ? (place.fields[subject] ?? placeFieldsOf(route, registered)?.[subject]?.initial ?? null)
+      : null,
   ]);
 }
 

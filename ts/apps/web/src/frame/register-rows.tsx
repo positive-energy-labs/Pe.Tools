@@ -1,9 +1,11 @@
+import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/address-transport";
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { useCopy } from "@pe/kit/lib/use-copy";
+import { useRouter } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { sessionPorts } from "#/workbench/session-ports";
 import { useSession } from "#/workbench/session-reading";
@@ -14,10 +16,11 @@ import { groupedRuns, runTitle } from "#/shell/register";
 
 export function useOpenRegisterRow(afterOpen?: () => void) {
   const go = useDestination();
+  const capture = useAddressVisit();
   const desk = useDeskDoor();
-  return (row: RegisterRow) => {
-    if (row.refusal) return;
-    if (row.url && !go(row.url)) return;
+  return (row: RegisterRow, visit?: Visit) => {
+    if (row.refusal || (visit && !visit.current())) return;
+    if (row.url && !go(row.url, visit ?? capture())) return;
     void markSeen(row.key, row.revision).catch(console.error);
     if (row.url) afterOpen?.();
     else desk?.reveal(row.key);
@@ -77,7 +80,11 @@ export function RegisterRows({
                 </span>
               )}
               {resume ? (
-                <ResumeThread id={resume} title={runTitle(row)} onSent={() => open(row)} />
+                <ResumeThread
+                  id={resume}
+                  title={runTitle(row)}
+                  onSent={(visit) => open(row, visit)}
+                />
               ) : (
                 raw && (
                   <Button
@@ -96,7 +103,16 @@ export function RegisterRows({
   ));
 }
 
-function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent: () => void }) {
+function ResumeThread({
+  id,
+  title,
+  onSent,
+}: {
+  id: string;
+  title: string;
+  onSent: (visit: Visit) => void;
+}) {
+  const history = historyOf(useRouter());
   const session = SessionRef.make(id);
   const reading = useSession(session);
   const prompt =
@@ -111,6 +127,7 @@ function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent
       refusal={prompt ? null : "The last message is unavailable."}
       onPress={async () => {
         if (!prompt) return;
+        const visit = captureVisit(history);
         const { text, attachments, context } = prompt;
         const outcome = await sessionPorts.agent.send({
           session,
@@ -121,7 +138,7 @@ function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent
           context,
         });
         if (!outcome.ok) throw Error(outcome.detail);
-        onSent();
+        onSent(visit);
       }}
     />
   );

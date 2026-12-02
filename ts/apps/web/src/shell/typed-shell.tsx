@@ -1,7 +1,9 @@
+import { historyOf } from "#/route/address-transport";
 import {
   useContext,
   useEffect,
   useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -47,7 +49,7 @@ export function TypedRouteView({
   const address = useMemo(
     () =>
       supplied ??
-      (placeAddress && place ? placeAddress(place) : admittedRouterAddress(router.history)),
+      (placeAddress && place ? placeAddress(place) : admittedRouterAddress(historyOf(router))),
     [router, supplied, placeAddress, place],
   );
   const binding = useRouteAddress(module.spec.key, address);
@@ -157,6 +159,10 @@ function TypedPlace({
   );
   const [mounted, setMount] = useState<{ mount: TypedMount; input: PlaceInput } | null>(null);
   const mount = mounted?.input === input ? mounted.mount : null;
+  // A retained Place may have received new fields while its address subscription was inactive.
+  useLayoutEffect(() => {
+    if (visible) mount?.followAddress();
+  }, [mount, visible]);
   const [problem, setProblem] = useState<string | null>(null);
   // Saved Work may be available before the inventory establishes the Page's owner.
   const liveDocument = input.target?.kind === "document";

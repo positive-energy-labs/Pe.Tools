@@ -122,7 +122,9 @@ beforeEach(() => {
   listeners = new Set();
   window.chrome = {
     webview: {
-      postMessage,
+      postMessage(message: unknown) {
+        if (typeof message === "string") postMessage(message);
+      },
       addEventListener: (_event, receive) => void listeners.add(receive),
       removeEventListener: (_event, receive) => void listeners.delete(receive),
     },

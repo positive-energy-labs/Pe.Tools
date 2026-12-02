@@ -32,6 +32,7 @@ import {
   oneName,
   addressSchema,
   capabilityActRequestSchema,
+  placesReadingSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
   doCapabilityKindOf,
@@ -233,9 +234,11 @@ type LiveDocument = {
 };
 const CATALOGUE = peRoutes["capabilities.find"].path;
 const capabilityActPath = httpRoutes["capabilities.act"].path;
+const placesPath = httpRoutes["places.get"].path;
 type PageForward =
   | "/call"
   | typeof capabilityActPath
+  | typeof placesPath
   | `${typeof CATALOGUE}?${string}`
   | `/actions?${string}`;
 type PageCatalogScope = { documentKey?: DocumentKey; bridgeSessionId?: string };
@@ -1135,7 +1138,7 @@ export function createPagesHandler(
       const body = actBodySchema.safeParse(raw);
       if (!body.success)
         return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
-      const { input, mode, id, expectedDocument: expected } = body.data;
+      const { input, mode, id, opening, expectedDocument: expected } = body.data;
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
       if (chosen instanceof Response) return chosen;
@@ -1152,6 +1155,7 @@ export function createPagesHandler(
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
       const opens = kind === "tool" || kind === "page";
+      if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected)
         return await cross(
           request.signal,
@@ -1164,6 +1168,7 @@ export function createPagesHandler(
             input,
             surface,
             id,
+            opening,
             target: resolution.target,
           },
         );
@@ -1184,6 +1189,7 @@ export function createPagesHandler(
         target,
         mode,
         id,
+        opening,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
       return await cross(request.signal, page, at, capabilityActPath, {}, sent.data);
@@ -1369,6 +1375,12 @@ export function createPagesHandler(
       }
     }
     if (verb === "state" && request.method === "GET") {
+      if (url.searchParams.get("opening") === "1") {
+        const response = await live.forward(placesPath, {});
+        if (!response.ok) return problem(503, "The host can't prepare an open right now.");
+        const { hostStart, ticket } = placesReadingSchema.parse(await response.json());
+        return Response.json({ hostStart, ticket }, { headers: { "cache-control": "no-store" } });
+      }
       let agent = {};
       let agentError;
       try {

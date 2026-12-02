@@ -1,6 +1,8 @@
+import { Link } from "#/route/address-link";
+import { useAddressPress } from "#/route/address-transport";
 /** /design-system/list — every list kind on the one Row and the one collection (ix-list step c). */
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
@@ -126,7 +128,7 @@ function TreePanel({ say }: { say: (text: string) => void }) {
 
 function ListRoute() {
   const search = Route.useSearch();
-  const navigate = Route.useNavigate();
+  const navigate = useAddressPress();
   const [said, say] = useState<string | null>(null);
   return (
     <div className="min-h-screen">

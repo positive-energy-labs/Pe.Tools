@@ -1,4 +1,12 @@
-import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
+import {
+  documentLineageEventSchema,
+  matchesPlaceDeclaration,
+  placesFileSchema,
+  placePolicy,
+  routeOf,
+  type AdmittedRoutes,
+  type Place,
+} from "@pe/agent-contracts";
 import { isDeepStrictEqual } from "node:util";
 import {
   read,
@@ -10,7 +18,6 @@ import {
 } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { createShellState } from "./shell-state.ts";
-import type { AdmittedRoutes } from "@pe/agent-contracts";
 
 /** Places format 2 holds field values (ADR 0063 rule 1). */
 const PLACES_FORMAT = 2;
@@ -40,24 +47,62 @@ export const placesKind = stateKind({
   empty: emptyPlaces,
 });
 const incarnationKind = stateKind({
-  place: () => "Shell incarnation",
+  place: () => "Shell reading order",
   schema: z.int().nonnegative(),
   segments: () => ["shell-incarnation.json"],
 });
 
-export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes) {
+function prunePlaces(
+  places: readonly Place[],
+  admittedRoutes: AdmittedRoutes | undefined,
+  complete: boolean,
+) {
+  const declarations = admittedRoutes?.() ?? [];
+  return places.filter((place, index) => {
+    const declaration = declarations.find(({ key }) => key === place.route);
+    if (!routeOf(place.route) && !declaration) return !complete;
+    if (!matchesPlaceDeclaration(place, declaration)) return false;
+    return (
+      placePolicy(place.route) !== "singleton" ||
+      !places
+        .slice(index + 1)
+        .some((later) => later.route === place.route && matchesPlaceDeclaration(later, declaration))
+    );
+  });
+}
+
+export function openShellState(
+  root: StateRoot,
+  admittedRoutes?: AdmittedRoutes,
+  complete = admittedRoutes === undefined,
+) {
   const file = placesKind.in(root);
   const stamp = incarnationKind.in(root);
   let incarnation = Date.now();
   try {
     updateState(stamp, (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)));
   } catch {
-    // The in-memory clock still gives this boot an incarnation during a filesystem failure.
+    // The reading order is separate from the random in-memory open identity.
   }
-  const unpack = ({ places, format: _format, ...state } = emptyPlaces()) => ({
-    ...state,
-    places: { places },
-  });
+
+  const normalized = (stored: z.infer<typeof storedSchema>) => {
+    const places = prunePlaces(stored.places, admittedRoutes, complete);
+    return places.length === stored.places.length ? stored : { ...stored, places };
+  };
+
+  try {
+    updateState(file, (stored) => {
+      if (!stored?.places.length) return undefined;
+      return normalized(stored);
+    });
+  } catch {
+    // Reads still project the valid rows when the file cannot be rewritten.
+  }
+
+  const unpack = (stored = emptyPlaces()) => {
+    const { places, format: _format, ...state } = normalized(stored);
+    return { ...state, places: { places } };
+  };
   return createShellState({
     incarnation,
     admittedRoutes,

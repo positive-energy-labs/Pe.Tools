@@ -1,6 +1,6 @@
 import { prepareGeometry, type PreparationInput } from "./prepare-geometry";
 
-self.onmessage = ({ data }: MessageEvent<PreparationInput>) => {
+addEventListener("message", ({ data }: MessageEvent<PreparationInput>) => {
   try {
     const result = prepareGeometry(data);
     const buffers = [
@@ -10,8 +10,8 @@ self.onmessage = ({ data }: MessageEvent<PreparationInput>) => {
       result.field.data.buffer,
       ...result.edges.flatMap((edge) => (edge ? [edge.buffer] : [])),
     ];
-    self.postMessage({ result }, { transfer: buffers });
+    postMessage({ result }, { transfer: buffers });
   } catch (error) {
-    self.postMessage({ error: String(error) });
+    postMessage({ error: String(error) });
   }
-};
+});

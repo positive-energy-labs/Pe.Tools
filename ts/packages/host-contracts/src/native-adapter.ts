@@ -24,7 +24,6 @@ export const rendererMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("chrome-ready") }),
   z.strictObject({ type: z.literal("panel-pin"), pinned: z.boolean() }),
   z.strictObject({ type: z.literal("panel-hide"), unpinnedOnly: z.boolean() }),
-  z.strictObject({ type: z.literal("navigate-history"), direction: z.enum(["back", "forward"]) }),
   z.strictObject({ type: z.literal("open-window"), url: text }),
   z.strictObject({ type: z.literal("notice-card"), height: z.int().min(0).max(2147483647) }),
   z.strictObject({ type: z.literal("notice-hide") }),
@@ -32,11 +31,6 @@ export const rendererMessageSchema = z.discriminatedUnion("type", [
 ]);
 export const nativeMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("panel-state"), pinned: z.boolean() }),
-  z.strictObject({
-    type: z.literal("navigation-history"),
-    canGoBack: z.boolean(),
-    canGoForward: z.boolean(),
-  }),
   z.strictObject({ type: z.literal("navigation-request"), url: text }),
   z.strictObject({ type: z.literal("notice"), notice: z.null() }),
 ]);

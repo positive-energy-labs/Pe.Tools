@@ -21,6 +21,15 @@ import { LoadingContext } from "#/route/loading-context";
 import { HOST_READ_WAIT_S } from "#/route/waits";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useRouter } from "@tanstack/react-router";
+import {
+  browserAddress,
+  reloadSystemAddress,
+  captureVisit,
+  historyOf,
+  replaceStartupAddress,
+  correctAddress,
+  type Visit,
+} from "#/route/address-transport";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Access =
@@ -277,28 +286,37 @@ function PairingInvite({ pairing, remoteUrl }: { pairing: Pairing; remoteUrl: st
   );
 }
 
+const standalonePairing = {
+  get location() {
+    return browserAddress().href;
+  },
+};
+
 function DevicePairing({
   environmentId,
   connected,
 }: {
   environmentId: string;
-  connected: () => void;
+  connected: (visit: Visit) => void;
 }) {
-  const history = useRouter({ warn: false })?.history;
-  const [code, setCode] = useState(() => pairingCode(window.location.href));
+  const router = useRouter({ warn: false });
+  const history = router && historyOf(router);
+  const [code, setCode] = useState(() => pairingCode(browserAddress().href));
   const [label, setLabel] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   useEffect(() => {
-    const { pathname, search, hash } = history?.location ?? window.location;
-    if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
-
-    const cleanUrl = pathname + search;
-    if (history) history.replace(cleanUrl, history.location.state, { ignoreBlocker: true });
-    else window.history.replaceState(window.history.state, "", cleanUrl);
+    function withoutPair({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
+      if (new URLSearchParams(hash.slice(1)).has("pair")) return pathname + search;
+    }
+    if (history) correctAddress(history, withoutPair);
+    else {
+      const href = withoutPair(browserAddress());
+      if (href !== undefined) replaceStartupAddress(href);
+    }
   }, [history]);
-  const pair = () =>
+  const pair = (visit: Visit) =>
     startTransition(async () => {
       setError(null);
       try {
@@ -307,7 +325,7 @@ function DevicePairing({
         });
         setCode("");
         if (result.token) setToken(result.token);
-        else connected();
+        else if (visit.current()) connected(visit);
       } catch (error) {
         setError(message(error));
       }
@@ -352,7 +370,7 @@ function DevicePairing({
               ? "Enter the device name and pairing code."
               : null
         }
-        onClick={() => pair()}
+        onClick={() => pair(captureVisit(history ?? standalonePairing))}
       >
         Pair device
       </Button>
@@ -478,10 +496,7 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
     return (
       <>
         {guidance}
-        <DevicePairing
-          environmentId={state.environmentId}
-          connected={() => window.location.reload()}
-        />
+        <DevicePairing environmentId={state.environmentId} connected={reloadSystemAddress} />
       </>
     );
   return <HostAccess.Provider value={state}>{children}</HostAccess.Provider>;

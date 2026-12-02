@@ -68,7 +68,6 @@ export type ShellFrame = Readonly<{
   ready: boolean;
   error: string | null;
   cut: ShellCut | null;
-  focus: string | null;
 }>;
 
 export interface FrameHandle {
@@ -85,10 +84,13 @@ export interface RouteHandle extends AdmissionPort {
 }
 
 export interface RootHandle {
+  placeTicket(signal: AbortSignal): Promise<import("@pe/agent-contracts").PlaceOpenTicket>;
   offer(cut: ShellCut | null, fresh: boolean): void;
   reach(entry: string): void;
-  focus(id: string | null): void;
-  actPlace(act: PlaceAct): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
+  actPlace(
+    act: PlaceAct,
+    signal?: AbortSignal,
+  ): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
   attach(
     key: string,
     port: Pick<AdmissionPort, "entry" | "current">,
@@ -102,7 +104,8 @@ export interface RootHandle {
 }
 
 export function createShellKernel(options: {
-  sendPlace(act: PlaceAct): Promise<ShellActResult>;
+  sendPlace(act: PlaceAct, signal?: AbortSignal): Promise<ShellActResult>;
+  placeTicket?: RootHandle["placeTicket"];
   /** A fixture shell admits Work on the document its route admitted, outside the host roster. */
   fixtureDocuments?: boolean;
 }) {
@@ -117,10 +120,11 @@ export function createShellKernel(options: {
     for (const listener of routeListeners) listener();
   };
   let host: NativeBasis = { cut: null, fresh: false };
+  let fixtureTicket = 0;
+  const fixtureStart = crypto.randomUUID();
   let admissionBasis = {};
   let places: readonly Place[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
-  let focus: string | null = null;
   let ready = false;
   let error: string | null = null;
   let current: VersionedFrameView;
@@ -137,7 +141,6 @@ export function createShellKernel(options: {
         ready,
         error,
         cut: host.cut,
-        focus,
       }),
     );
     for (const listener of listeners) listener();
@@ -230,14 +233,17 @@ export function createShellKernel(options: {
             : null;
       publish();
     },
-    focus(id) {
-      if (focus === id) return;
-      focus = id;
-      publish();
-    },
-    async actPlace(act) {
-      if (!ready) throw Error("Places are not available from the host yet.");
-      const result = await options.sendPlace(act);
+    placeTicket:
+      options.placeTicket ??
+      (async () => ({
+        hostStart: host.cut?.Places.hostStart ?? fixtureStart,
+        ticket: ++fixtureTicket,
+      })),
+    async actPlace(act, signal) {
+      // An open with a host incarnation can replay while the stream catches up.
+      if (!ready && act.kind !== "open-place")
+        throw Error("Places are not available from the host yet.");
+      const result = await options.sendPlace(act, signal);
       if (result.kind === "committed") throw Error("The host did not return a Places receipt.");
       return result;
     },
