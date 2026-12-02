@@ -32,6 +32,7 @@
       "import": "./src/kinds.ts",
       "default": "./src/kinds.ts"
     },
+    "./outward-sends": "./src/outward-sends.ts",
     "./product-paths": {
       "types": "./src/product-paths.ts",
       "import": "./src/product-paths.ts",

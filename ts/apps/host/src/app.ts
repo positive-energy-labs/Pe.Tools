@@ -18,6 +18,7 @@ import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { createRouteRegistrations } from "@pe/mcps";
 import { type PeaRuntimeCapabilities } from "@pe/runtime";
+import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { Context, Deferred, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFileSync } from "node:fs";
@@ -47,6 +48,8 @@ import { prepareAgentDirectory } from "./agent-directory.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
+import { ChatBrowser } from "./chat-browser.ts";
+import { chatBrowserRoutes } from "./chat-browser-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
@@ -55,6 +58,7 @@ import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { createDevices, devicesKind, type Devices } from "./remote-device.ts";
 import { requestIdentityLayer } from "./request-identity.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
+import { logHttpResponse } from "./request-log.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { SdkDriverLive } from "./sdk-session.ts";
 import { instancesReadingsRoute } from "./session-route.ts";
@@ -212,6 +216,8 @@ export const hostInputGraph = <A, E, R, B, F, S>(
   recording: () => Layer.Layer<B, F, S>,
 ): Layer.Layer<A & B, E | F, R | S> => (inputs.lane.kind === "live" ? live() : recording());
 
+const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
+
 /**
  * Both source graphs stop listening and retire browser sockets before the platform's own
  * shutdown waits on them. The platform detaches its request handler when the serve scope closes,
@@ -233,6 +239,7 @@ const hostServerLayer = (server: Server, port: number) =>
         host: "127.0.0.1",
         port,
         disablePreemptiveShutdown: true,
+        websocket: { WebSocket: RevitBridgeSocket },
       }),
     ),
   );
@@ -419,6 +426,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         shareRoute(share),
         deviceRoutes(devices),
         mcpRoute(() => `http://127.0.0.1:${port()}`),
+        chatBrowserRoutes,
         capturesRoute,
         pagesRoute(undefined, undefined, frontendOrigin),
         historyRoutes(reads.history),
@@ -452,7 +460,11 @@ function liveHttpLive(options: HttpLiveOptions) {
       HttpRouter.serve(
         AppRoutes.pipe(Layer.provide(identity), nativeReadRoot(SdkDriverLive, options.inputs)),
         // T3 delegated session IDs exceed the router's default 100-character parameter limit.
-        { routerConfig: { maxParamLength: maxHeaderSize } },
+        {
+          routerConfig: { maxParamLength: maxHeaderSize },
+          disableLogger: true,
+          middleware: logHttpResponse,
+        },
       ).pipe(Layer.provideMerge(ServerLive)),
     ),
     Layer.provide(NodeHttpClient.layerUndici),
@@ -461,6 +473,9 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(composition.provider),
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
+    Layer.provide(
+      ChatBrowser.layer(() => [`http://127.0.0.1:${port()}`, share.current().url ?? ""]),
+    ),
     Layer.provide(RunRegistry.layer),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),

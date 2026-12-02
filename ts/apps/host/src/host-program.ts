@@ -14,6 +14,7 @@ import {
   type MachineShareAdapter,
 } from "./machine.ts";
 import { bindControl } from "./control.ts";
+import { addBrowserHandback } from "./chat-browser-route.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
@@ -25,7 +26,7 @@ import {
 } from "./pe-routes.ts";
 
 import { createHash } from "node:crypto";
-import { note, type StateDirectory } from "@pe/host-contracts/kinds";
+import { type StateDirectory } from "@pe/host-contracts/kinds";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { HostInputContext } from "./input-context.ts";
 import {
@@ -37,9 +38,8 @@ import { type HostInputLane } from "@pe/host-internal/input-recording";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
 import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { execFile, spawn } from "node:child_process";
+import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
 import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
@@ -145,23 +145,14 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
       "history",
     );
     const directory = storage.path;
-    // Automatic capture is ancillary to live input: a store that cannot open stops recording before
-    // its first taking, not the host. That now covers every writer error, so a `takings.jsonl` line
-    // torn by a crash (`recording.tamper`) no longer fails host start (ADR 0039: nothing stops the
-    // host). The bundle is never opened for writing and its bytes stay, so tamper stays strict as
-    // evidence; the stop is one notice, de-duplicated by the bundle's path. An explicit
-    // `--recording` read above still fails on the same problems, because that is what was asked for.
+    // Recording is ancillary to live input. A store that cannot open must leave the host usable.
     const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
       Effect.map((writer): HostInputLane => ({ kind: "live", captureStore: writer })),
       Effect.catch((error) =>
         Effect.sync((): HostInputLane => {
-          note(hostState(), {
-            class: "keep",
-            place: "Recording history",
-            path: directory,
-            sha256: null,
-            reason: `Recording is off for this build (${error.problem}): ${error.message}`,
-          });
+          console.warn(
+            `Recording is off for this build (${error.problem}) at ${directory}: ${error.message}`,
+          );
           return {
             kind: "live",
             captureSetup: {
@@ -212,16 +203,6 @@ export const hostProgram = (
         ),
         ReceiptExport,
       );
-      yield* Effect.promise(() =>
-        telemetry.record({
-          kind: "usage",
-          event: "app_boot",
-          counters:
-            inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? installedForeignAddins()
-              : {},
-        }),
-      );
       const open = process.argv.includes("--open");
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
@@ -232,20 +213,37 @@ export const hostProgram = (
         );
         if (open) await openWindow(incumbent.port);
         if (showTray)
-          await promisify(execFile)(
-            installedTrayExecutable(),
-            installedTrayArguments(incumbent, true),
-            {
-              windowsHide: true,
-              timeout: 10_000,
-            },
-          );
+          await execHostFile(installedTrayExecutable(), installedTrayArguments(incumbent, true), {
+            windowsHide: true,
+            timeout: 10_000,
+          });
       };
       // A historical launch never reuses or retires an incumbent with an unknown input graph.
       // It requests its own ephemeral listener; the existing service claim still refuses another owner.
+      let boundPort: number | null = null;
+      let updateShutdownId: string | null = null;
+      const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
+      const updateReader =
+        inputs.lane.kind === "live"
+          ? makeInstalledUpdateReader(
+              (fact) => recordUpdateFact(telemetry, fact),
+              (requestId, warningMs) =>
+                void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
+              () => boundPort,
+            )
+          : undefined;
+      const recovering = updateReader?.resumeHandoff();
       const binding =
         inputs.lane.kind === "live"
-          ? yield* Effect.promise(() => prepareHostBinding(open, resolveHostVersion()))
+          ? yield* Effect.promise(() =>
+              prepareHostBinding(
+                open,
+                resolveHostVersion(),
+                undefined,
+                undefined,
+                recovering?.port,
+              ),
+            )
           : 0;
       if (typeof binding !== "number") {
         yield* Effect.promise(() => reuse(binding));
@@ -255,23 +253,44 @@ export const hostProgram = (
 
       const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
+      yield* Effect.forkScoped(
+        Deferred.await(handle).pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: () =>
+                telemetry.record({
+                  kind: "usage",
+                  event: "app_boot",
+                  counters:
+                    inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                      ? installedForeignAddins()
+                      : {},
+                }),
+              catch: String,
+            }).pipe(
+              Effect.catch((error) => Effect.logWarning(`Could not record host startup: ${error}`)),
+            ),
+          ),
+        ),
+      );
       const webUrl =
         web && inputs.lane.kind === "live" ? yield* Deferred.make<string>() : undefined;
       // The update reader's handoff is a Promise-world callback: it only settles this signal, and
       // the fiber below sleeps and settles the latch, so the exit is owned by the launch scope.
-      const handoff = yield* Deferred.make<void>();
-      const updateReader =
-        inputs.lane.kind === "live"
-          ? makeInstalledUpdateReader(
-              (fact) => recordUpdateFact(telemetry, fact),
-              () => void Deferred.doneUnsafe(handoff, Effect.void),
-            )
-          : undefined;
       yield* Effect.forkScoped(
         Deferred.await(handoff).pipe(
-          // Let the POST/receipt frame flush before the launch scope tears the server down.
-          Effect.andThen(Effect.sleep("1 second")),
-          Effect.andThen(Deferred.succeed(latch, undefined)),
+          Effect.flatMap(({ requestId, warningMs }) =>
+            Effect.sleep(500 + warningMs).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  updateShutdownId = requestId;
+                  updateReader?.stopping();
+                }),
+              ),
+              Effect.andThen(Effect.sleep(500)),
+              Effect.andThen(Deferred.succeed(latch, undefined)),
+            ),
+          ),
         ),
       );
       const HttpLive = makeHttpLive({
@@ -282,9 +301,18 @@ export const hostProgram = (
         lifecycle: {
           latch,
           handle,
+          onBound: (port) => {
+            boundPort = port;
+          },
           startTray:
             inputs.lane.kind === "live" && hostOwnership.lane === "installed"
-              ? (handle) => startInstalledTray(handle, showTray)
+              ? (handle) =>
+                  startInstalledTray(
+                    handle,
+                    showTray,
+                    recovering?.requestId,
+                    () => updateShutdownId,
+                  )
               : undefined,
         },
         updateReader,
@@ -344,7 +372,11 @@ export const hostProgram = (
 const installedTrayExecutable = () =>
   join(dirname(hostOwnership.executablePath), "tray", "Pe.Host.Tray.exe");
 
-function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
+function installedTrayArguments(
+  file: ServiceFile,
+  show: boolean,
+  recoveryRequestId?: string,
+): string[] {
   return [
     ...trayOwnerArguments(hostOwnership),
     "--parent-pid",
@@ -353,6 +385,7 @@ function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
     file.processStartUtc,
     "--service-file",
     serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+    ...(recoveryRequestId ? ["--recover-update", recoveryRequestId] : []),
     ...(show ? ["--show"] : []),
   ];
 }
@@ -361,11 +394,13 @@ function installedTrayArguments(file: ServiceFile, show: boolean): string[] {
 async function startInstalledTray(
   handle: ServiceHostHandle,
   show = false,
+  recoveryRequestId?: string,
+  shutdownRequestId: () => string | null = () => null,
 ): Promise<() => Promise<void>> {
   let stopping = false;
   let retries = 0;
   let recovery: ReturnType<typeof setTimeout> | undefined;
-  let current: { child: ReturnType<typeof spawn>; exited: Promise<void> };
+  let current: { child: ReturnType<typeof spawnHostChild>; exited: Promise<void> };
   const recover = () => {
     if (stopping || recovery) return;
     if (retries >= 3) {
@@ -385,12 +420,12 @@ async function startInstalledTray(
     );
   };
   const launch = async () => {
-    const child = spawn(
+    const child = spawnHostChild(
+      "Tray",
       installedTrayExecutable(),
-      installedTrayArguments(handle.serviceFile, show),
+      installedTrayArguments(handle.serviceFile, show, recoveryRequestId),
       { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] },
     );
-    child.stdin?.on("error", (error) => console.warn(`pe-host tray pipe: ${String(error)}`));
     const exited = new Promise<void>((resolve) => {
       child.once("close", (code, signal) => {
         if (code !== 0) console.warn(`pe-host tray exited: ${code ?? signal}`);
@@ -416,7 +451,8 @@ async function startInstalledTray(
     stopping = true;
     if (recovery) clearTimeout(recovery);
     const { child, exited } = current;
-    child.stdin?.end();
+    const requestId = shutdownRequestId();
+    child.stdin?.end(requestId ? `update ${requestId}\n` : undefined);
     // A shim that does not dispose on EOF must not hold the host: the installer stub gives a
     // handed-off host 120 s to exit, and a successor's claim waits on this pid. Bounded, then killed.
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -540,25 +576,23 @@ export const peRoutesLayer = (
         plugins: plugins.fetch,
       };
       if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
-      yield* addPeHttpRoutes(
-        router,
-        handlers,
-        inputs,
-        routes.agentSettings,
-        engine && {
-          ...engine,
-          handle: {
-            ...engine.handle,
-            send: (input) =>
-              update.automaticPending()
-                ? Effect.succeed({
-                    ok: false,
-                    refusal: "unavailable",
-                    detail: "An automatic update is starting",
-                  } as const)
-                : send(engine, input),
-          },
+      const readyEngine = engine && {
+        ...engine,
+        handle: {
+          ...engine.handle,
+          send: (input: Parameters<typeof engine.handle.send>[0]) =>
+            update.handoffPending() || update.automaticPending()
+              ? Effect.succeed({
+                  ok: false,
+                  refusal: "unavailable",
+                  detail: update.handoffPending()
+                    ? "Pe.Tools is about to close for the update. Wait until it restarts to send a message."
+                    : "An automatic update is starting.",
+                } as const)
+              : send(engine, input),
         },
-      );
+      };
+      yield* addBrowserHandback(router, readyEngine?.handle.send);
+      yield* addPeHttpRoutes(router, handlers, inputs, routes.agentSettings, readyEngine);
     }),
   ).pipe(Layer.provide(httpProblems));

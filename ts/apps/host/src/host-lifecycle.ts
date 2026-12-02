@@ -1,11 +1,10 @@
 import { requireHostMount } from "./command-registry.ts";
-import { execFile } from "node:child_process";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
 import { Context, Deferred, Effect, Layer, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
@@ -72,13 +71,13 @@ function tcpListenerPids(stdout: string, port: number): number[] {
 async function readPortOccupants(appBase: string, port: number): Promise<PortOccupant[]> {
   // Get-NetTCPConnection requires CIM, which is unavailable even to SYSTEM in Windows Sandbox.
   // netstat reads the native TCP table; Get-Process/SDK discovery retain independent PID/path/start proof.
-  const tcp = await promisify(execFile)("netstat", ["-ano", "-p", "tcp"], {
+  const tcp = await execHostFile("netstat", ["-ano", "-p", "tcp"], {
     windowsHide: true,
     timeout: 5_000,
   });
   const pids = tcpListenerPids(tcp.stdout, port);
   if (pids.length === 0) return [];
-  const { stdout } = await promisify(execFile)(
+  const { stdout } = await execHostFile(
     "powershell",
     [
       "-NoProfile",
@@ -163,6 +162,7 @@ export async function prepareHostBinding(
   version: string,
   ownership: HostOwnership = hostOwnership,
   dependencies = bindingDependencies,
+  updatePort: number | null = null,
 ): Promise<number | ServiceFile> {
   const appBase = ownership.rootPath;
   let live =
@@ -246,6 +246,17 @@ export async function prepareHostBinding(
       await dependencies.sleep(1_000);
     }
   }
+  if (updatePort !== null) {
+    // The installer waits for the predecessor PID. Anything still listening here has a
+    // separate lifetime. Give it five seconds to leave without evicting a foreign listener.
+    for (let attempt = 0; attempt <= 10; attempt++) {
+      if (await dependencies.portAvailable(updatePort)) return updatePort;
+      if (attempt < 10) await dependencies.sleep(500);
+    }
+    console.warn(
+      `pe-host: update origin port ${updatePort} is still occupied; choosing a different address.`,
+    );
+  }
   if (await dependencies.portAvailable(installedPort)) return installedPort;
   let detail: string;
   try {
@@ -279,6 +290,7 @@ export class HostLifecycle extends Context.Service<
   {
     readonly latch: Deferred.Deferred<void>;
     readonly handle: Deferred.Deferred<ServiceHostHandle>;
+    readonly onBound?: (port: number) => void;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
   }
 >()("pe/HostLifecycle") {}
@@ -346,7 +358,7 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
 export const ServiceFileLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* HttpServer.HttpServer;
-    const { handle: handleDeferred, startTray } = yield* HostLifecycle;
+    const { handle: handleDeferred, startTray, onBound } = yield* HostLifecycle;
     const address = server.address;
     const port = address._tag === "UnixPathAddress" ? 0 : address.port;
     const appBase = hostOwnership.rootPath;
@@ -436,6 +448,7 @@ export const ServiceFileLive = Layer.effectDiscard(
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
+    onBound?.(port);
     if (hostOwnership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),
@@ -499,7 +512,7 @@ export async function openWindow(port: number): Promise<void> {
           "Pe.Host.Tray.exe",
         );
   if (!existsSync(executable)) throw Error("Native PWA launcher is not built for this runtime.");
-  await promisify(execFile)(
+  await execHostFile(
     executable,
     [...trayOwnerArguments(hostOwnership), "--launch-window", destination.href],
     {

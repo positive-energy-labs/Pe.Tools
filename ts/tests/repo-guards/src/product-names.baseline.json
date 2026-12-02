@@ -66,7 +66,6 @@
   "apps/host/tests/takeoff-snapshot-shared.test.ts",
   "apps/host/tests/work-inputs.test.ts",
   "apps/host/tests/work-lifetime.test.ts",
-  "apps/host/tests/work-set-aside.test.ts",
   "apps/host/tests/work-timeline-door.test.ts",
   "apps/web/route-module-hash.test.ts",
   "apps/web/scripts/fixture-census.ts",

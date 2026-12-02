@@ -202,6 +202,7 @@ const view = (
   items,
   children: [],
   background: [],
+  queued: [],
 });
 const card = (
   id: string,
@@ -408,6 +409,8 @@ async function journalOf(rows: object[]) {
       input,
       recovery: [],
       retirements: "none",
+      effects: [],
+      consumes: [],
       ...fields,
     });
     lines.push(

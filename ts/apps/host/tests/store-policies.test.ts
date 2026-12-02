@@ -1,27 +1,15 @@
 import { ObservationFiles } from "@pe/host-internal/observation-files";
-import { hostState } from "../src/host-ownership.ts";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
-import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
+import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-/**
- * ADR 0039 falsifiers, one seeded corrupt file per stored kind the host reads through `readStored`.
- * `keep`: the file is listed "can't read, kept" and its bytes are unchanged. `discard`: the corrupt
- * bytes are gone, with exactly one notice that a second read or start does not repeat. No reader
- * throws, so no stored file can stop the host.
- */
+/** ADR 0065. Rejected bytes stay on disk, and replay fences stay closed. */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { sha256Hex } from "@pe/host-contracts/kinds";
 import { hostInputs } from "../src/host-program.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { buildRuns } from "../src/runs.ts";
-import { createPackageLifecycle } from "../src/package-lifecycle.ts";
-import { listPackages } from "../src/packages.ts";
 import { createDevices, devicesKind } from "../src/remote-device.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
@@ -46,39 +34,16 @@ const seed = (path: string, bytes: string) => {
   writeFileSync(path, bytes);
   return path;
 };
-const posted = (path: string) =>
-  storedNotices(stateMachine(path)).filter((notice) => notice.path === path);
 const holds = (path: string, bytes: string) =>
   existsSync(path) && readFileSync(path, "utf8") === bytes;
-/** Whether the blob store holds these exact bytes under their hash (`state\\Blobs\\sha256\\<hash>`). */
-const rests = (bytes: string) => {
-  const blob = join(hostState().blobs, "sha256", sha256Hex(bytes));
-  const local = join(stateTree(root).blobs, "sha256", sha256Hex(bytes));
-  return [blob, local, join(stateMachine(root).blobs, "sha256", sha256Hex(bytes))].some(
-    (file) => existsSync(file) && readFileSync(file, "utf8") === bytes,
-  );
-};
-
 /** A discard-class kind: `read` meets the seeded file the way the host does, and must not throw. */
 type Kind = { name: string; place: string; file: () => string; read: (path: string) => unknown };
 const kinds: Kind[] = [
-  {
-    name: "paired devices",
-    place: "Paired devices",
-    file: () => devicesKind.in(stateTree(root), "devices").path,
-    read: () => createDevices(devicesKind.in(stateTree(root), "devices")).list(),
-  },
   {
     name: "share intent",
     place: "Sharing",
     file: () => shareKind.in(stateTree(root)).path,
     read: () => shareIntentFile(stateTree(root)).load(),
-  },
-  {
-    name: "update admission",
-    place: "Update status",
-    file: () => join(root, "update.json"),
-    read: (path) => updates(path).refresh(false),
   },
   {
     name: "a retained schedule reading",
@@ -103,63 +68,34 @@ const captures = () =>
     () => "2026-11-11T00:00:00Z",
   );
 
-describe("discard: the corrupt bytes are gone, with one notice that does not repeat", () => {
+describe("corrupt saved files read as empty", () => {
   test.each(kinds)("$name", async ({ place, file, read }) => {
     const path = seed(file(), CORRUPT);
     await read(path);
-    expect(holds(path, CORRUPT), "the corrupt bytes are gone").toBe(false);
-    expect(posted(path)).toMatchObject([{ class: "discard", place }]);
-    // The update admission holds authority, so its bytes rest in the blob store before they go.
-    if (place === "Update status") {
-      expect(posted(path)[0]!.sha256).toBe(sha256Hex(CORRUPT));
-      expect(rests(CORRUPT)).toBe(true);
-    }
+    expect(holds(path, CORRUPT), "the corrupt bytes stay in place").toBe(true);
     // A second read, and a second start over the same store, post nothing new.
     await read(path);
     await read(path);
-    expect(posted(path)).toHaveLength(1);
     // The same holds for a file that is JSON of the wrong shape: a second, different loss.
     if (place === "Captures") return; // `unknown` accepts any JSON; a stale reading is refused typed.
     seed(path, WRONG_SHAPE);
     await read(path);
-    expect(holds(path, WRONG_SHAPE)).toBe(false);
-    expect(posted(path)).toHaveLength(2);
+    expect(holds(path, WRONG_SHAPE)).toBe(true);
   });
 
-  test("Work: the addressed read discards; the listing reports and never mutates", async () => {
+  test("Work listing and its addressed read both skip malformed records", async () => {
     const dir = join(root, "Work");
     const store = fileRouteDocumentStore(stateFixture(dir));
-    const name = (route: string, targetKey: string) =>
-      `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
-    const read = seed(join(dir, name("duct-systems", "doc-a")), CORRUPT);
+    const filename = (route: string, key: string) =>
+      createHash("sha256")
+        .update(route + ":" + key)
+        .digest("hex") + ".json";
+    const addressed = seed(join(dir, filename("duct-systems", "doc-a")), CORRUPT);
+    const listed = seed(join(dir, filename("fans", "doc-b")), WRONG_SHAPE);
     expect(await store.getState({ route: "duct-systems", targetKey: "doc-a" })).toBeNull();
-    expect(existsSync(read)).toBe(false);
-    expect(posted(read)).toMatchObject([
-      { class: "discard", place: "Work for duct-systems (doc-a)" },
-    ]);
-    expect(await store.getState({ route: "duct-systems", targetKey: "doc-a" })).toBeNull();
-    expect(posted(read)).toHaveLength(1);
-
-    const listed = seed(join(dir, name("fans", "doc-b")), CORRUPT);
-    const misplaced = seed(
-      join(dir, name("fans", "doc-c")),
-      JSON.stringify({
-        format: "route-state-record-v2",
-        targetKey: "other",
-        route: "fans",
-        value: 1,
-      }),
-    );
-    // Discovery is read-only (commit 556652bc): it counts both files and touches neither.
-    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 2, unindexed: 0 });
-    expect(holds(listed, CORRUPT)).toBe(true);
-    expect(existsSync(misplaced)).toBe(true);
-    expect([listed, misplaced].map((path) => posted(path).length)).toEqual([0, 0]);
-    // The read door at the misplaced file's own address is where it is discarded, once.
-    expect(await store.getState({ route: "fans", targetKey: "doc-c" })).toBeNull();
-    expect(existsSync(misplaced)).toBe(false);
-    expect(posted(misplaced)).toMatchObject([{ class: "discard", place: "Work for fans (doc-c)" }]);
-    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 1, unindexed: 0 });
+    expect(await store.listState!()).toMatchObject({ records: [], unreadable: 0 });
+    expect(readFileSync(addressed, "utf8")).toBe(CORRUPT);
+    expect(readFileSync(listed, "utf8")).toBe(WRONG_SHAPE);
   });
 
   test.each([
@@ -167,94 +103,40 @@ describe("discard: the corrupt bytes are gone, with one notice that does not rep
     ["a corrupt line", `{"version":8}\n${CORRUPT}\n{"mapping":["k","${crypto.randomUUID()}"]}\n`],
     ["a line of the wrong shape", `{"version":8}\n${WRONG_SHAPE}\n\n`],
     ["another epoch, which used to be a silent console.warn", `{"version":7}\n{"old":"row"}\n`],
-  ])("the action journal with %s is discarded and the journal still works", async (_, bytes) => {
+  ])("the action journal with %s retains its replay cutoff and still works", async (_, bytes) => {
     const path = seed(join(root, "journal", "journal.jsonl"), bytes);
     const journal = journalAt(path, Date.now);
     expect(await journal.list()).toEqual([]);
-    expect(posted(path)).toMatchObject([
-      { class: "discard", place: "Action journal", sha256: sha256Hex(bytes) },
-    ]);
-    // Nothing is lost: the discarded bytes rest in the blob store under the hash the notice names.
-    expect(rests(bytes)).toBe(true);
-    // The discard rides the fresh journal's own header, written at the discard: the replay guard
-    // reads nothing else, so a lost notice file cannot reopen a replay.
-    const header = readFileSync(path, "utf8").split("\n")[0]!;
-    expect(JSON.parse(header)).toEqual({ version: 8, discarded: expect.any(String) });
-    // Before this, the throw was cached and every later journal write rejected.
+    expect(readFileSync(path, "utf8")).toBe(bytes);
     const join_ = await journal.actionJoin("first-action");
-    expect(readFileSync(path, "utf8").split("\n")[0]).toBe(header);
-    // A second start over the journal it left reads it, and posts nothing.
+    const saved = readFileSync(path, "utf8");
+    expect(JSON.parse(saved.split("\n")[0]!)).toMatchObject({ version: 8 });
+    if (!bytes.includes('"mapping"'))
+      expect(JSON.parse(saved.split("\n")[0]!)).toHaveProperty("discarded", expect.any(String));
     expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
-    expect(posted(path)).toHaveLength(1);
-    // Every rewrite carries the flag: a torn tail makes the next start compact the file.
     writeFileSync(path, '{"torn', { flag: "a" });
     expect(await journalAt(path, Date.now).list()).toEqual([]);
-    const rewritten = readFileSync(path, "utf8");
-    expect(rewritten).not.toContain('{"torn');
-    expect(rewritten.split("\n")[0]).toBe(header);
+    const held = readFileSync(path, "utf8");
+    expect(held).toBe(saved + '{"torn');
+    expect(JSON.parse(held.split("\n")[0]!)).toMatchObject({ version: 8 });
+    expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
   });
 
-  test("captures read by id: a corrupt one is discarded, then reads as missing", async () => {
+  test("captures read by id: a corrupt one reads as missing on each read", async () => {
     const store = captures();
     const family = seed(join(root, "captures", "family", `${HEX}.json`), CORRUPT);
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(family)).toBe(false);
-    expect(posted(family)).toMatchObject([{ class: "discard", place: "Captures" }]);
+    expect(readFileSync(family, "utf8")).toBe(CORRUPT);
 
     const families = seed(join(root, "captures", "families", `${HEX}.json`), WRONG_SHAPE);
     await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(families)).toBe(false);
-    expect(posted(families)).toHaveLength(1);
+    expect(readFileSync(families, "utf8")).toBe(WRONG_SHAPE);
 
     const progress = seed(join(root, "captures", "families", "progress", `${HEX}.json`), CORRUPT);
     await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(existsSync(progress)).toBe(false);
-    expect(posted(progress)).toHaveLength(1);
+    expect(readFileSync(progress, "utf8")).toBe(CORRUPT);
   });
-});
-
-describe("keep: a person's file is listed \"can't read, kept\", its bytes never change, and no write lands over it", () => {
-  const lifecycle = (decisionsPath: string) =>
-    createPackageLifecycle({
-      packages: () => listPackages({ podsRoots: join(root, "Pods") }),
-      machine: stateMachine(storedParent(decisionsPath)),
-    });
-  const kinds = [
-    {
-      name: "Pod on and off choices",
-      file: () => stateMachine(root).pluginDecisions,
-      read: (path: string) => lifecycle(path).ready,
-      // `product:skills` is always installed, so this write reaches the file's own door.
-      write: async (path: string) => {
-        const owner = lifecycle(path);
-        await owner.ready;
-        return owner.setEnabled("product:skills", false);
-      },
-    },
-  ];
-  test.each(kinds.flatMap((kind) => [CORRUPT, WRONG_SHAPE].map((bytes) => ({ ...kind, bytes }))))(
-    "$name holding $bytes",
-    async ({ name, file, read, write, bytes }) => {
-      const path = seed(file(), bytes);
-      await read(path);
-      await read(path);
-      expect(readFileSync(path, "utf8")).toBe(bytes);
-      const notices = posted(path);
-      expect(notices).toMatchObject([{ class: "keep", place: name }]);
-      // The feed lists it, once, in those words.
-      const rows = buildRuns(
-        { threads: [], receipts: [], works: [], machine: null, stored: notices },
-        Date.now(),
-      );
-      expect(rows).toMatchObject([{ group: "failed", verb: "kept", what: name, detail: path }]);
-      expect(rows[0]!.says).toMatch(/^Can't read, kept: .+/);
-      // A write is refused with the reason, so the kept bytes are never rewritten.
-      await expect(write(path)).rejects.toThrow(/can't be read, so the file is kept/);
-      expect(readFileSync(path, "utf8")).toBe(bytes);
-      expect(posted(path)).toHaveLength(1);
-    },
-  );
 });
 
 test("host start throws 0 times over corrupt devices, a torn journal, a torn update admission and a torn recording", async () => {
@@ -276,7 +158,6 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
     (entry) => entry.isFile() && entry.name === "manifest.json",
   )!.parentPath;
   writeFileSync(join(bundle, "takings.jsonl"), '{"torn', { flag: "a" });
-  const torn = readFileSync(join(bundle, "takings.jsonl"));
 
   let thrown = 0;
   // What `host-program.ts`, `app.ts` and `pe-routes.ts` read while the host starts, in their order.
@@ -294,59 +175,26 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
       thrown++;
     }
   expect(thrown).toBe(0);
-  // The host runs on fresh machine state, with recording off and the torn bundle untouched.
-  expect(JSON.parse(readFileSync(devices, "utf8"))).toMatchObject({ sessions: [] });
-  // Each discard leaves only its own record in the fresh file, for the replay guards.
-  expect(JSON.parse(readFileSync(journal, "utf8"))).toEqual({
-    version: 8,
-    discarded: expect.any(String),
-  });
-  expect(JSON.parse(readFileSync(update, "utf8"))).toEqual({ discardedAtUtc: expect.any(String) });
-  expect(posted(update)).toMatchObject([{ class: "discard", place: "Update status" }]);
-  expect(posted(update)).toHaveLength(1);
-  expect(posted(update)[0]!.sha256).toBe(sha256Hex(TORN_UPDATE));
-  expect([rests(CORRUPT), rests(TORN_UPDATE)]).toEqual([true, true]);
-  // Starting the update reader again keeps the prior bytes and does not repeat the notice.
+  // Pairing credentials remain intact. Unavailable pairings cannot authorize use.
+  expect(readFileSync(devices, "utf8")).toBe(CORRUPT);
+  expect(readFileSync(journal, "utf8")).toBe(CORRUPT);
+  expect(readFileSync(update, "utf8")).toBe(TORN_UPDATE);
+  // A second reader derives the same closed replay policy.
   await expect(updates(update).refresh(false)).resolves.toBeDefined();
-  expect(posted(update)).toHaveLength(1);
-  expect(rests(TORN_UPDATE)).toBe(true);
-  expect(inputs!.source).toMatchObject({
-    kind: "live",
-    capturing: false,
-    truncated: { reason: "setup" },
-  });
-  expect(readFileSync(join(bundle, "takings.jsonl"))).toEqual(torn);
-  expect(posted(bundle)).toMatchObject([{ class: "keep", place: "Recording history" }]);
-  expect(posted(bundle)[0]!.reason).toContain("recording.tamper");
-  // A second start stops recording again and posts nothing new.
-  expect((await record()).source).toMatchObject({ capturing: false });
-  expect(posted(bundle)).toHaveLength(1);
+  expect(inputs!.source).toMatchObject({ kind: "live", capturing: true });
+  expect(readFileSync(join(bundle, "takings.jsonl"), "utf8")).toBe('{"torn');
+  expect((await record()).source).toMatchObject({ capturing: true });
 });
 
-test("a discard is a feed row for a week, and its card can raise only once", () => {
-  const notice = {
-    class: "discard" as const,
-    place: "Work for ducts (doc-a)",
-    path: join(root, "work.json"),
-    sha256: HEX,
-    reason: "Unexpected token",
-    at: "2026-11-11T00:00:00.000Z",
-  };
-  const rows = (now: string) =>
-    buildRuns(
-      { threads: [], receipts: [], works: [], machine: null, stored: [notice] },
-      Date.parse(now),
-    );
-  expect(rows("2026-11-12T00:00:00Z")).toMatchObject([
-    {
-      key: `stored:${notice.path}:${HEX}`,
-      group: "failed",
-      revision: 0,
-      verb: "discarded",
-      what: "Work for ducts (doc-a)",
-      says: "Could not be read, so it was discarded: Unexpected token",
-      url: null,
-    },
-  ]);
-  expect(rows("2026-11-19T00:00:01Z")).toEqual([]);
+test("a journal owner retries a failed load on the same instance", async () => {
+  const path = join(root, "journal", "unavailable.json");
+  mkdirSync(path, { recursive: true });
+  const journal = journalAt(path, Date.now);
+  await expect(journal.list()).rejects.toThrow("Saved state is unavailable");
+  rmSync(path, { recursive: true, force: true });
+  writeFileSync(path, '{"version":8}\n');
+  expect(await journal.list()).toEqual([]);
+  expect(await journal.actionJoin("after-read-failure")).toMatchObject({
+    requestId: expect.any(String),
+  });
 });

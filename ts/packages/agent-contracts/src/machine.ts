@@ -110,6 +110,86 @@ export const machineSessionSchema = z
     holdingsLeg: machineLegSchema,
   })
   .readonly();
+export const updateSurfaceSchema = z.enum(["web", "pwa", "tray", "revit-pane", "revit-strip"]);
+export const updateSourceSchema = z.union([updateSurfaceSchema, z.enum(["automatic", "command"])]);
+export type UpdateSource = z.infer<typeof updateSourceSchema>;
+
+const updateAttempt = z.object({
+  requestId: z.string(),
+  version: z.string().nullable(),
+  startedAtUtc: z.string(),
+  source: updateSourceSchema,
+});
+const progress = updateAttempt.extend({ revitWindows: z.number().int().nonnegative() });
+const wait = progress.extend({
+  state: z.enum(["preparing", "host-starting"]),
+  dialog: z.enum(["blocking", "dismissible", "dismissed"]),
+  deadlineAtUtc: z.string(),
+});
+const handoff = progress.strict().extend({ state: z.enum(["handing-off", "host-stopping"]) });
+export const updateVerdictSchema = z.enum([
+  "succeeded",
+  "failed",
+  "not-confirmed",
+  "not-attempted",
+]);
+export type UpdateVerdict = z.infer<typeof updateVerdictSchema>;
+const resultContext = z.strictObject({
+  closure: z.array(z.object({ session: z.string(), verdict: updateVerdictSchema })),
+  reason: z.string().nullable(),
+});
+const updateEvidence = z.discriminatedUnion("kind", [
+  resultContext.extend({ kind: z.literal("up-to-date") }),
+  resultContext.extend({ kind: z.literal("not-attempted") }),
+  resultContext.extend({
+    kind: z.literal("attempted"),
+    installation: updateVerdictSchema.exclude(["not-attempted"]),
+    revitStart: updateVerdictSchema,
+    reopening: z.discriminatedUnion("verdict", [
+      z.strictObject({ verdict: z.literal("failed"), documents: z.array(z.string()).min(1) }),
+      z.strictObject({ verdict: updateVerdictSchema.exclude(["failed"]) }),
+    ]),
+    restart: z.union([updateVerdictSchema, z.literal("not-ready")]),
+  }),
+]);
+const waitingOutcome = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), evidence: updateEvidence.nullable() }),
+  z.object({ status: z.literal("handoff"), evidence: updateEvidence }),
+]);
+const failureEvidence = z.intersection(updateEvidence, z.object({ reason: z.string() }));
+const finalOutcome = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    evidence: z.intersection(updateEvidence, z.object({ reason: z.null() })),
+  }),
+  z.object({ status: z.literal("failed"), evidence: failureEvidence }),
+  z.object({ status: z.literal("refused"), evidence: failureEvidence }),
+]);
+const updateOutcome = z.union([waitingOutcome, finalOutcome]);
+export type UpdateOutcome = z.infer<typeof updateOutcome>;
+export type UpdateEvidence = z.infer<typeof updateEvidence>;
+export type FinalUpdateOutcome = z.infer<typeof finalOutcome>;
+const updateResult = updateAttempt.extend({
+  state: z.literal("result"),
+  finishedAtUtc: z.string(),
+  outcome: finalOutcome,
+});
+const updateLifecycleSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("idle") }),
+  z.object({ state: z.literal("unavailable"), reason: z.string() }),
+  wait.extend({ outcome: waitingOutcome }),
+  handoff.extend({ outcome: waitingOutcome }),
+  updateResult,
+]);
+export type UpdateLifecycle = z.infer<typeof updateLifecycleSchema>;
+export type UpdateProgress = Extract<UpdateLifecycle, { revitWindows: number }>;
+export type UpdateResult = z.infer<typeof updateResult>;
+export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgress =>
+  state.state === "preparing" ||
+  state.state === "host-starting" ||
+  state.state === "handing-off" ||
+  state.state === "host-stopping";
+
 export const machineUpdateSchema = z
   .object({
     plan: sdkSchema("UpdatePlan").nullable(),
@@ -119,6 +199,11 @@ export const machineUpdateSchema = z
     planLeg: machineLegSchema,
     receiptLeg: machineLegSchema,
     automatic: z.boolean(),
+    lifecycle: updateLifecycleSchema,
+    showUpdateResult: z.boolean(),
+    applyRefusal: z.string().nullable().optional(),
+    pausedVersion: z.string().nullable().optional(),
+    previousResults: z.array(z.object({ result: updateResult, abandoned: z.boolean() })).optional(),
   })
   .readonly();
 /** Desired sharing intent never proves an active mapping. */
@@ -166,6 +251,21 @@ export type MachineAttachmentDocument = z.infer<typeof machineAttachmentDocument
 export type MachineAttachment = z.infer<typeof machineAttachmentSchema>;
 export type MachineSession = z.infer<typeof machineSessionSchema>;
 export type MachineUpdate = z.infer<typeof machineUpdateSchema>;
+const durationMs = z.number().int().nonnegative();
+export const updateTimingSchema = z.object({
+  phase: z.string(),
+  status: z.enum(["measured", "failed", "skipped", "unobserved"]),
+  observedAtUtc: z.string().nullable(),
+  durationMs: durationMs.nullable(),
+  detail: z.string().nullable(),
+  fileCount: durationMs.nullable(),
+});
+export const updateTimingReportSchema = z.object({
+  requestId: z.uuid(),
+  timings: z.array(updateTimingSchema),
+  installerActions: z.array(z.object({ name: z.string(), durationMs })),
+});
+export type UpdateTimingReport = z.infer<typeof updateTimingReportSchema>;
 export type MachineShare = z.infer<typeof machineShareSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
@@ -218,17 +318,27 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
 /* What waits on the person in the Machine, in words: the notice feed's machine rows (host) and the
    Settings body (web) say the same sentences. */
 
-const SETTLED = new Set(["ok", "failed", "refused"]);
-export const receiptRunning = (machine: Machine) =>
-  machine.update.receipt !== null && !SETTLED.has(machine.update.receipt.state);
+/** The SDK only offers a release when it has a version to install. */
+export type OfferedUpdatePlan = UpdatePlan & { available: true; latest: string };
+export function isOfferedUpdate(plan: UpdatePlan): plan is OfferedUpdatePlan {
+  return plan.available && !!plan.latest;
+}
+
+export const INSTALL_FAILED = "The installer could not install the update.";
+export function updateFailure(outcome: UpdateOutcome): string | null {
+  return outcome.status === "failed" || outcome.status === "refused"
+    ? outcome.evidence.reason
+    : null;
+}
 
 /** A plan that waits on this person: available, not yet admitted, nothing applying. */
-export const planWaits = (machine: Machine): UpdatePlan | null => {
+export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
   const plan = machine.update.plan;
-  return plan?.available &&
-    plan.latest &&
+  return plan &&
+    isOfferedUpdate(plan) &&
     machine.update.admittedPlanId !== plan.planId &&
-    !receiptRunning(machine)
+    !updateInProgress(machine.update.lifecycle) &&
+    machine.update.lifecycle.state !== "unavailable"
     ? plan
     : null;
 };
@@ -262,10 +372,10 @@ export function attention(machine: Machine): string[] {
   if (plan && plan.blockers.length) out.push(`Update ${plan.latest} blocked by ${blockedBy(plan)}`);
   else if (plan) out.push(`Update ${plan.latest} waits for you`);
   else if (
-    machine.update.receipt?.state === "failed" ||
-    machine.update.receipt?.state === "refused"
+    machine.update.lifecycle.state === "result" &&
+    updateFailure(machine.update.lifecycle.outcome)
   )
-    out.push(`Update ${machine.update.receipt.state}`);
+    out.push("Update failed");
   for (const session of machine.revit.sessions ?? [])
     if (session.row.case === "controlled-active" && session.row.dialogs)
       out.push(`Revit ${session.row.year} shows a dialog`);

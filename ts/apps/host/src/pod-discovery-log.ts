@@ -1,4 +1,5 @@
 import { appendLinesBounded, stateLog, type StoredLog } from "@pe/host-contracts/kinds";
+import { getSystemErrorMap } from "node:util";
 import { z } from "zod";
 
 const packageScanLogLineLimit = 1_000;
@@ -9,6 +10,75 @@ export const packageScanLog = stateLog({
 });
 let scanLog = (_message: string) => {};
 export const logPackageDiscovery = (message: string) => scanLog(message);
+
+type Operation = "root-check" | "list-children" | "read-manifest" | "read-member";
+const operations = new WeakMap<AbortSignal, Operation>();
+const errnoCodes = new Set(Array.from(getSystemErrorMap().values(), ([code]) => code));
+
+export function notePodOperation(signal: AbortSignal | undefined, operation?: Operation) {
+  if (!signal) return;
+  if (operation) operations.set(signal, operation);
+  else operations.delete(signal);
+}
+
+export const podOperation = (signal?: AbortSignal) => signal && operations.get(signal);
+
+export function logPodDiagnostic(
+  event: "failure" | "more-failures" | "deadline" | "refusal",
+  fields: Record<string, string | number | readonly string[] | undefined>,
+) {
+  try {
+    logPackageDiscovery(`Pod discovery ${event} ${JSON.stringify(fields)}`);
+  } catch {} // Diagnostics must not prevent an existing refusal or abort.
+}
+
+export function logPodRefusal(request: string, reason: string, root?: string | readonly string[]) {
+  logPodDiagnostic("refusal", {
+    request,
+    reason,
+    ...(typeof root === "string" ? { root } : { roots: root }),
+  });
+}
+
+export function logPodFailure(
+  root: string,
+  scan: "metadata" | "capture",
+  child: string | undefined,
+  operation: Operation | undefined,
+  error: unknown,
+  started: number,
+) {
+  const code =
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    errnoCodes.has(error.code)
+      ? error.code
+      : "other";
+  logPodDiagnostic("failure", {
+    root,
+    scan,
+    child,
+    operation,
+    code,
+    elapsedMs: Math.round(performance.now() - started),
+  });
+}
+
+const childFailureLimit = 32;
+export function podChildFailures(root: string, scan: "metadata" | "capture") {
+  let count = 0;
+  return {
+    failure(child: string, operation: Operation | undefined, error: unknown, started: number) {
+      if (++count <= childFailureLimit) logPodFailure(root, scan, child, operation, error, started);
+    },
+    flush() {
+      if (count > childFailureLimit)
+        logPodDiagnostic("more-failures", { root, scan, count: count - childFailureLimit });
+      return count;
+    },
+  };
+}
 
 /** Scan diagnostics reach both the host logger and a bounded, asynchronously written tail. */
 export function bindPackageScanLogger(log: (message: string) => void, file?: StoredLog<string>) {
@@ -29,8 +99,13 @@ export function bindPackageScanLogger(log: (message: string) => void, file?: Sto
     }
   };
   scanLog = (message) => {
-    // Only actual scan boundaries persist; a slow disk cannot grow the in-memory queue either.
-    if (file && /^Pod folder (?:metadata )?scan (?:start|end) /.test(message)) {
+    // Persist only scan diagnostics. A slow disk cannot grow the in-memory queue either.
+    if (
+      file &&
+      /^Pod (?:folder (?:metadata )?scan (?:start|end)|discovery (?:failure|more-failures|deadline|refusal)) /.test(
+        message,
+      )
+    ) {
       queued.push(`${new Date().toISOString()} ${message}`);
       queued = queued.slice(-packageScanLogLineLimit);
       if (!writing) void flush();

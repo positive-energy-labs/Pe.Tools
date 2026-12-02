@@ -23,6 +23,7 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly CancellationTokenSource _stop = new();
     private bool _ready;
     private bool _rendererReady;
+    private bool _rendererObservationWritten;
     private bool _hasPage;
     private bool _navigating;
     private bool _checking;
@@ -45,7 +46,7 @@ internal sealed class TrayContext : ApplicationContext {
         _service = service;
         _parent = parent;
         // No route asked for: a predecessor tray that went away with its host left where the person was.
-        var resumed = launch.Route is null ? TrayResume.Take(ResumePath, DateTimeOffset.UtcNow) : null;
+        var resumed = TrayResume.Take(ResumePath, DateTimeOffset.UtcNow, launch.RecoveryRequestId);
         _pendingPath = (launch.Route ?? resumed) is { } route ? TrayPath(route) : null;
         _window.Controls.Add(_web);
         _noticeWindow.Controls.Add(_noticeWeb);
@@ -97,9 +98,7 @@ internal sealed class TrayContext : ApplicationContext {
         try {
             await _parent.WaitForExitAsync(_stop.Token);
             // An update replaces the host and its tray: leave the route the window was showing for the successor.
-            try {
-                if (!_closing) _window.BeginInvoke(() => { RememberWhereTheWindowWas(); ExitThread(); });
-            } catch (InvalidOperationException) { }
+            ExitOnUiThread(remember: true);
         } catch (OperationCanceledException) { }
     }
 
@@ -107,10 +106,10 @@ internal sealed class TrayContext : ApplicationContext {
 
     private string ResumePath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-resume-{_launch.ProfileKey}.json");
 
-    private void RememberWhereTheWindowWas() {
+    private void RememberWhereTheWindowWas(Guid? updateRequestId) {
         if (_quitRequested || !_ready || !_window.Visible || _window.WindowState == FormWindowState.Minimized
             || _web.Source is not { } source || !IsViewUrl(source.AbsoluteUri)) return;
-        TrayResume.Save(ResumePath, TrayResume.RouteOf(source), DateTimeOffset.UtcNow);
+        TrayResume.Save(ResumePath, TrayResume.RouteOf(source), DateTimeOffset.UtcNow, updateRequestId);
     }
 
     private static string TrayPath(string route) {
@@ -179,15 +178,21 @@ internal sealed class TrayContext : ApplicationContext {
     private async Task WatchDisposalAsync() {
         // Host disposal closes stdin; parent death is independently watched even if that pipe is wedged.
         try {
-            await Console.In.ReadLineAsync(_stop.Token);
-            ExitOnUiThread();
+            var command = await Console.In.ReadLineAsync(_stop.Token);
+            Guid? requestId = command is not null && command.StartsWith("update ", StringComparison.Ordinal)
+                && Guid.TryParseExact(command[7..], "D", out var request) ? request : null;
+            ExitOnUiThread(remember: requestId is not null, updateRequestId: requestId);
         } catch (OperationCanceledException) { }
         catch (IOException) { ExitOnUiThread(); }
     }
 
-    private void ExitOnUiThread() {
+    private void ExitOnUiThread(bool remember = false, Guid? updateRequestId = null) {
         try {
-            if (!_closing) _window.BeginInvoke(ExitThread);
+            if (!_closing) _window.BeginInvoke(() => {
+                if (_closing) return;
+                if (remember) RememberWhereTheWindowWas(updateRequestId);
+                ExitThread();
+            });
         } catch (InvalidOperationException) { }
     }
 
@@ -271,6 +276,7 @@ internal sealed class TrayContext : ApplicationContext {
                         && payload.TryGetProperty("type", out var readyType) && readyType.ValueKind == JsonValueKind.String
                         && readyType.GetString() == "chrome-ready") {
                         _rendererReady = true;
+                        if (_hasPage) RecordFirstRenderer("ready");
                         PostPanelState(); PostNavigationHistory(); return;
                     }
                     if (TryReadHistoryCommand(payload, _web.CoreWebView2.CanGoBack, _web.CoreWebView2.CanGoForward, out var back)) {
@@ -296,7 +302,10 @@ internal sealed class TrayContext : ApplicationContext {
                 _recordDev |= e.IsSuccess;
                 if (e.IsSuccess) _pendingPath = null;
                 if (!e.IsSuccess) _connected = false;
-                if (e.IsSuccess) { PostPanelState(); PostNavigationHistory(); }
+                if (e.IsSuccess) {
+                    if (_rendererReady) RecordFirstRenderer("ready");
+                    PostPanelState(); PostNavigationHistory();
+                }
                 await ShowConnectionAsync();
                 if (_launch.IsDev && e.IsSuccess) await RecordDevStateAsync();
             };
@@ -312,6 +321,7 @@ internal sealed class TrayContext : ApplicationContext {
             _ready = false;
             _icon.Text = "Pe.Tools: WebView2 unavailable";
             LogWebStartupFailure(stage, error);
+            RecordFirstRenderer("failed", $"WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}).");
         }
     }
 
@@ -366,6 +376,22 @@ internal sealed class TrayContext : ApplicationContext {
             File.AppendAllText(Path.Combine(directory, "tray.log.txt"),
                 $"{DateTimeOffset.UtcNow:O} WebView2 startup failed at {stage} (HRESULT 0x{error.HResult:X8}){Environment.NewLine}{error}{Environment.NewLine}");
         } catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void RecordFirstRenderer(string status, string? detail = null) {
+        if (_launch.IsDev || _rendererObservationWritten) return;
+        var path = _launch.ServiceFile + "." + _service.InstanceId + ".renderer.json";
+        var observation = new { instanceId = _service.InstanceId, status, detail,
+            timestamp = Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        _rendererObservationWritten = true;
+        _ = Task.Run(async () => {
+            var temp = path + "." + Environment.ProcessId + ".tmp";
+            try {
+                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(observation)).ConfigureAwait(false);
+                File.Move(temp, path, overwrite: true);
+            } catch (Exception) { }
+            finally { try { File.Delete(temp); } catch (Exception) { } }
+        });
     }
 
     private void PostPanelState() => PostNativeMessage(new { type = "panel-state", pinned = _window.TopMost });
@@ -739,7 +765,7 @@ internal static class TrayPin {
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }
     internal static void Save(string path, bool pinned) {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(pinned));
+        try { TrayState.Save(path, pinned); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

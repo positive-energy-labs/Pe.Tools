@@ -26,6 +26,7 @@ test("the transcript sends ordered updates and opens long chats within the frame
     items: [entry("initial")],
     children: [],
     background: [],
+    queued: [],
   };
   const request = { kind: "agent-session", session } satisfies ReadingRequest;
   const url = new URL("http://host/pe/resources");

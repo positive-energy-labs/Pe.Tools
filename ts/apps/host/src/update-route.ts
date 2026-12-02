@@ -1,29 +1,48 @@
 import { requireHostMount } from "./command-registry.ts";
-import { spawn } from "node:child_process";
+import { spawnHostChild } from "@pe/host-internal/host-child";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { updateFailure, updateSurfaceSchema } from "@pe/agent-contracts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
   createUpdateReader,
   updateAdmissionKind,
   isUpdatePlanId,
   UpdateReader,
+  UpdateLaunchFailure,
+  UpdateAbandoned,
+  UpdateResponseRefusal,
   type UpdateFact,
   type UpdateRunner,
 } from "./update-reader.ts";
 
 /** Detached apply must outlive this host's libuv kill-on-close job. */
 export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
-  const launch = peRevitLauncher();
   return new Promise((resolve, reject) => {
-    const child = spawn(launch.cmd, [...launch.args, ...verbArgs], {
-      cwd: launch.cwd,
-      detached,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let launch: ReturnType<typeof peRevitLauncher>;
+    let child: ReturnType<typeof spawnHostChild>;
+    try {
+      launch = peRevitLauncher();
+      child = spawnHostChild(
+        "Revit SDK updater",
+        launch.cmd,
+        [...launch.args, ...verbArgs],
+        {
+          cwd: launch.cwd,
+          env: launch.env,
+          detached,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+        (cause) => reject(new UpdateLaunchFailure("Tools lost a pipe to the updater.", { cause })),
+      );
+    } catch (cause) {
+      reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -37,7 +56,8 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
         if (!detached) reject(error);
       }
     };
-    child.stdout.on("data", (chunk) => {
+    const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
+    child.stdout!.on("data", (chunk) => {
       stdout += chunk;
       // A detached apply hands off to the installer stub, which inherits this pipe and then waits for
       // THIS host to exit (`--wait-pid`). Waiting for the pipe to close here deadlocks both until the
@@ -45,11 +65,14 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       // envelope the CLI prints at handoff; the pipe closes whenever the stub finishes.
       if (detached) settle(() => parsePeRevitEnvelope(stdout, verbArgs, launch));
     });
-    child.stderr.on("data", (chunk) => {
+    child.stderr!.on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4096);
     });
-    child.on("error", reject);
-    child.on("close", () => {
+    child.on("error", (error) => {
+      reject(new UpdateLaunchFailure("Tools could not start the updater.", { cause: error }));
+    });
+    child.on(detached ? "exit" : "close", () => {
+      clearTimeout(readTimeout);
       if (settled) return;
       try {
         settled = true;
@@ -63,7 +86,8 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
 
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
-  handoff?: () => void,
+  handoff?: (requestId: string, warningMs: number) => void,
+  boundPort?: () => number | null,
 ) =>
   createUpdateReader({
     handoff,
@@ -73,21 +97,28 @@ export const makeInstalledUpdateReader = (
     run: updateVerb,
     installed: hostOwnership.lane === "installed",
     pid: process.pid,
+    boundPort,
     manifest: join(hostOwnership.rootPath, "product.payloads.json"),
+    serviceFile: serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
   });
 
 export const updateRoutes = Layer.mergeAll(
   HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
+      const query = new URL(request.url, "http://host").searchParams;
+      if (query.has("timings")) {
+        const updateTimings = yield* Effect.promise(() => reader.timings());
+        return Response.jsonUnsafe({ updateTimings });
+      }
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
       const current = reader.current();
-      return Response.jsonUnsafe(
-        !new URL(request.url, "http://host").searchParams.has("recheck") &&
-          current.planLeg.attemptedAtUtc
+      const status =
+        !query.has("recheck") && current.planLeg.attemptedAtUtc
           ? current
-          : yield* Effect.promise(() => reader.refresh()),
-      );
+          : yield* Effect.promise(() => reader.refresh());
+      const updateTimings = yield* Effect.promise(() => reader.timings());
+      return Response.jsonUnsafe({ ...status, updateTimings });
     }),
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update/automatic", "Act").address, (request) =>
@@ -107,42 +138,107 @@ export const updateRoutes = Layer.mergeAll(
   ),
   HttpRouter.add(...requireHostMount("POST", "/host/update", "Command").address, (request) =>
     Effect.gen(function* () {
-      if (hostOwnership.lane !== "installed")
-        return Response.jsonUnsafe(
-          { error: "Only the installed app updates itself." },
-          { status: 409 },
+      const body = (yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))) as {
+        planId?: unknown;
+        surface?: unknown;
+        requestId?: unknown;
+        action?: unknown;
+        version?: unknown;
+      } | null;
+      const reader = yield* UpdateReader;
+      if (body?.action === "resume" && typeof body.version === "string") {
+        const version = body.version;
+        return yield* Effect.tryPromise({
+          try: () => reader.resumeAutomatic(version),
+          catch: (error) => error,
+        }).pipe(
+          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
+          Effect.catch((error) =>
+            Effect.succeed(
+              Response.jsonUnsafe(
+                {
+                  error:
+                    error instanceof UpdateResponseRefusal
+                      ? error.message
+                      : "Pe.Tools could not save the update response.",
+                },
+                { status: 409 },
+              ),
+            ),
+          ),
         );
-      const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
-      const planId = (body as { planId?: unknown } | null)?.planId;
+      }
+      if (
+        (body?.action === "dismiss" || body?.action === "abandon" || body?.action === "shown") &&
+        isUpdatePlanId(body.requestId)
+      ) {
+        const { requestId, action } = body;
+        return yield* Effect.tryPromise({
+          try: () => reader.respond(requestId, action),
+          catch: (error) => error,
+        }).pipe(
+          Effect.map(() => Response.jsonUnsafe({ accepted: true })),
+          Effect.catch((error) =>
+            Effect.succeed(
+              Response.jsonUnsafe(
+                {
+                  error:
+                    error instanceof UpdateResponseRefusal
+                      ? error.message
+                      : "Pe.Tools could not save the update response.",
+                },
+                { status: 409 },
+              ),
+            ),
+          ),
+        );
+      }
+      const planId = body?.planId;
       if (!isUpdatePlanId(planId))
         return Response.jsonUnsafe(
           { error: "An update planId must be a canonical UUID." },
           { status: 400 },
         );
-      const reader = yield* UpdateReader;
+      const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
+      if (!surface.success)
+        return Response.jsonUnsafe({ error: "Unknown update surface." }, { status: 400 });
       // The refusal's own words reach the caller: a kept admission names its file and reason.
       const outcome = yield* Effect.tryPromise({
-        try: () => reader.apply(planId),
+        try: () => reader.apply(planId, surface.data ?? "command"),
         catch: (error) => error,
-      }).pipe(Effect.catch((error) => Effect.succeed({ error: String(error) })));
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            error instanceof UpdateAbandoned
+              ? {
+                  accepted: false,
+                  status: "abandoned",
+                  requestId: error.requestId,
+                  planId,
+                  error: error.message,
+                }
+              : reader.refuseApply(error),
+          ),
+        ),
+      );
+
       if ("error" in outcome) return Response.jsonUnsafe(outcome, { status: 409 });
       const receipt = outcome.receipt;
-      const refused = receipt?.state === "refused" || receipt?.state === "failed";
-      // No receipt means the acknowledgement was lost: the request exists (requestId) and its
-      // outcome is unknown. Recovery and the exit handoff belong to the reader, never to this reply.
+      const decision = "outcome" in outcome.lifecycle ? outcome.lifecycle.outcome : null;
+      const error = decision ? updateFailure(decision) : null;
+      const status = decision?.status ?? "pending";
+      const accepted = status !== "failed" && status !== "refused";
       return Response.jsonUnsafe(
         {
-          accepted: receipt !== null && !refused,
-          status: receipt?.state ?? "unknown",
+          accepted,
+          status,
           requestId: outcome.requestId,
           planId,
           receiptPath: receipt?.receiptPath ?? null,
           receipt,
-          error:
-            outcome.receiptLeg.error ??
-            (refused ? (receipt?.legs.at(-1)?.detail ?? `Update ${receipt?.state}.`) : null),
+          error,
         },
-        { status: refused ? 409 : 202 },
+        { status: accepted ? 202 : 409 },
       );
     }),
   ),

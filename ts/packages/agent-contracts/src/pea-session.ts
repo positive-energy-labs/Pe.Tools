@@ -68,7 +68,6 @@ export const SessionRow = Schema.Struct({
   snoozedUntil: optional(DateTime),
   autoSettle: Schema.Boolean,
   archiveBlocked: optional(Schema.Boolean),
-  regeneratingTitle: optional(Schema.Boolean),
 });
 export type SessionRow = typeof SessionRow.Type;
 
@@ -120,7 +119,7 @@ export const MessageDraft = Schema.Struct({
 export type MessageDraft = typeof MessageDraft.Type;
 export const Delivery = Schema.Union([
   Schema.Struct({ busy: Schema.Literal(false) }),
-  Schema.Struct({ busy: Schema.Literal(true), run: RunRef }),
+  Schema.Struct({ busy: Schema.Literal(true), run: RunRef, attempt: optional(Schema.String) }),
 ]);
 export type Delivery = typeof Delivery.Type;
 
@@ -366,6 +365,10 @@ export const SessionView = Schema.Struct({
     }),
   ),
   delivery: Delivery,
+  resumeQueue: optional(Schema.Boolean),
+  queued: Schema.Array(
+    Schema.Struct({ ...MessageDraft.fields, run: RunRef, held: Schema.Boolean }),
+  ),
   items: Schema.Array(Item),
   olderItems: optional(Schema.Int),
   children: Schema.Array(
@@ -405,11 +408,40 @@ const sendFields = {
   attachments: Schema.Array(AssetRef),
   context: PeContext,
 };
-export const SendInput = Schema.Union([
-  Schema.Struct({ ...sendFields, session: SessionRef, model: optional(Schema.Never) }),
-  Schema.Struct({ ...sendFields, session: optional(Schema.Never), model: LaneChoice }),
+const StartDelivery = Schema.Struct({ kind: Schema.Literal("send") });
+export const RunningAttempt = Schema.Struct({
+  run: RunRef,
+  attempt: Schema.NonEmptyString,
+});
+export type RunningAttempt = typeof RunningAttempt.Type;
+export const SendDelivery = Schema.Union([
+  StartDelivery,
+  Schema.Struct({ kind: Schema.Literal("queue") }),
+  Schema.Struct({ kind: Schema.Literal("interrupt"), ...RunningAttempt.fields }),
 ]);
-export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
+export type SendDelivery = typeof SendDelivery.Type;
+export const SendInput = Schema.Union([
+  Schema.Struct({
+    ...sendFields,
+    session: SessionRef,
+    model: optional(Schema.Never),
+    delivery: SendDelivery,
+  }),
+  Schema.Struct({
+    ...sendFields,
+    session: optional(Schema.Never),
+    model: LaneChoice,
+    delivery: StartDelivery,
+  }),
+]);
+export const CancelInput = Schema.Union([
+  Schema.Struct({
+    session: SessionRef,
+    target: optional(RunningAttempt),
+    queued: optional(Schema.Never),
+  }),
+  Schema.Struct({ session: SessionRef, target: optional(Schema.Never), queued: RunRef }),
+]);
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
 export const SetModelInput = Schema.Union([
   Schema.Struct({
@@ -421,12 +453,16 @@ export const SetModelInput = Schema.Union([
   Schema.Struct({ ...LaneChoice.fields, session: optional(Schema.Never) }),
 ]);
 export const SetModelOutcome = Outcome(LaneChoice);
-export const SendOutcome = Outcome(
+export const SendOutcome = Schema.Union([
   Schema.Struct({
-    session: SessionRef,
-    run: optional(RunRef),
+    ok: Schema.Literal(false),
+    refusal: Schema.Literal("missing"),
+    detail: Schema.String,
+    missingAttachments: Schema.Array(AssetRef),
   }),
-);
+  ...Outcome(Schema.Struct({ session: SessionRef, run: optional(RunRef) })).members,
+]);
+export type SendOutcome = typeof SendOutcome.Type;
 export const RosterAct = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("pin") }),
   Schema.Struct({ kind: Schema.Literal("unpin") }),
@@ -438,7 +474,7 @@ export const RosterAct = Schema.Union([
     kind: Schema.Literal("rename"),
     title: Schema.Trimmed.check(Schema.isMinLength(1)),
   }),
-  Schema.Struct({ kind: Schema.Literal("regenerateTitle") }),
+  Schema.Struct({ kind: Schema.Literal("resumeQueue") }),
   Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("archive") }),
   Schema.Struct({ kind: Schema.Literal("restore") }),

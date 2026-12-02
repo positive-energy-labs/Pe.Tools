@@ -34,6 +34,10 @@ const FAKE_CLOCK: { toFake: ("setTimeout" | "clearTimeout" | "Date")[] } = {
   toFake: ["setTimeout", "clearTimeout", "Date"],
 };
 const sdkRun = vi.hoisted(() => vi.fn<(args: readonly string[]) => Promise<string>>());
+vi.mock("../src/host-ownership.ts", async (original) => ({
+  ...(await original<typeof import("../src/host-ownership.ts")>()),
+  hostRevitState: { kind: "machine" },
+}));
 vi.mock("../src/session-route.ts", async (original) => {
   const real = await original<typeof import("../src/session-route.ts")>();
   const { Effect } = await import("effect");
@@ -116,7 +120,10 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+    lifecycle: { state: "idle" as const },
+    showUpdateResult: false,
     automatic: true,
+    pausedVersion: null,
   };
   const sources: PromiseMachineSources = {
     actions: vi.fn(async (): Promise<readonly ActionReceipt[]> => []),
@@ -142,6 +149,9 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     years: vi.fn(async () => [2025]),
     update: {
       automaticPending: () => false,
+      timings: async () => null,
+      observe: () => () => {},
+      stopping: () => {},
       announce: vi.fn(),
       setAutomatic: vi.fn(),
       current: () => update,
@@ -366,7 +376,7 @@ test("automatic update requires two continuous Revit-free minutes and waits for 
   const machine = machineOwner(f.sources, {
     automaticUpdates: { peaActive: () => busy },
   });
-  const plan = { planId: "idle-plan", available: true, blockers: [], revits: [] };
+  const plan = { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] };
   Object.assign(f.sources.update.current(), { plan });
   vi.mocked(f.sources.sessions).mockResolvedValue([]);
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
@@ -385,7 +395,7 @@ test("automatic update requires two continuous Revit-free minutes and waits for 
     expect(f.sources.update.apply).not.toHaveBeenCalled();
     busy = false;
     await machine.refresh();
-    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", true);
+    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", "automatic");
   } finally {
     vi.useRealTimers();
   }
@@ -399,7 +409,7 @@ test("failed absence observations reset the automatic wait and a Pea turn starti
     automaticUpdates: { peaActive: () => busy },
   });
   Object.assign(f.sources.update.current(), {
-    plan: { planId: "idle-plan", available: true, blockers: [], revits: [] },
+    plan: { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] },
   });
   vi.mocked(f.sources.sessions).mockResolvedValue([]);
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
@@ -654,7 +664,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
       related: [],
     });
   Object.assign(f.sources.update.current(), {
-    plan: { planId: "idle-plan", available: true, blockers: [], revits: [] },
+    plan: { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] },
   });
   vi.mocked(f.sources.attachments).mockResolvedValue([]);
   sdkRun.mockResolvedValue(census());
@@ -675,7 +685,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
     expect(f.sources.update.apply).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     await machine.refresh();
-    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", true);
+    expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", "automatic");
   } finally {
     sdkRun.mockReset();
     vi.useRealTimers();

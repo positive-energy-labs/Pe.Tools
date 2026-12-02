@@ -91,6 +91,7 @@ const chatOn = (started: SessionLane, extra: Partial<SessionView> = {}): Session
   items: [],
   children: [],
   background: [],
+  queued: [],
   ...extra,
 });
 

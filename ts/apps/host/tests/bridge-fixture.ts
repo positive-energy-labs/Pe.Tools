@@ -25,7 +25,7 @@ export const selectedAct = {
   key: fixtureDocumentKey("C:/model.rvt"),
   fence: fixtureFence({ openId: "selected-open" }),
 };
-export const connectTestBridge = (
+export const registerTestBridge = (
   processId = 42,
   ownership: Record<string, unknown> = {},
   state: Partial<BridgeStateSnapshot> = {},
@@ -107,8 +107,14 @@ export const connectTestBridge = (
         },
       }),
     );
-    const ack = yield* Queue.take(outgoing);
+    return { bridge, incoming, outgoing, connection, openDocuments };
+  });
+
+export const connectTestBridge = (...args: Parameters<typeof registerTestBridge>) =>
+  Effect.gen(function* () {
+    const registration = yield* registerTestBridge(...args);
+    const ack = yield* Queue.take(registration.outgoing);
     // The selected fixture document: its session, and the exact act (key and fence) on it.
     const target = { session: ack.registrationAck!.sessionId!, ...selectedAct };
-    return { bridge, incoming, outgoing, connection, target, ack, openDocuments };
+    return { ...registration, target, ack };
   });

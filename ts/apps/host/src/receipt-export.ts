@@ -5,13 +5,17 @@ import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
 import {
   read as readStoredFile,
-  keptStateKind,
+  updateState,
+  appendLine,
+  appendStateLine,
+  readLines,
+  readState,
+  stateKind,
+  stateLog,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import {
@@ -334,7 +338,7 @@ function stamped(
 export type AgentReportContext = { turnId: string | null; provider: string; model: string | null };
 
 const feedbackSchema = peRoutes["feedback.submit"].body;
-const savedFeedbackKind = keptStateKind({
+const savedFeedbackKind = stateKind({
   schema: z.object({ feedback: feedbackSchema }),
   place: (_id: string) => "Saved feedback",
   segments: (id: string) => ["feedback", `${id}.json`],
@@ -355,6 +359,16 @@ const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   harnessModel: z.string().nullable(),
 });
 type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
+const agentFeedbackKind = stateLog({
+  schema: agentFeedbackRowSchema,
+  place: () => "Agent feedback",
+  segments: () => ["agent-feedback.jsonl"],
+});
+const deliveryKind = stateKind({
+  schema: z.unknown(),
+  place: () => "Agent feedback delivery",
+  segments: () => ["agent-feedback.delivered"],
+});
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
 
 const DEADLINE_MS = 2000;
@@ -500,13 +514,11 @@ export function createReceiptExport(options: {
     if (!r || r.body.kind !== "feedback") return null;
     let event: ExportEvent | null;
     try {
-      // A person's words (ADR 0039 keep): a note that does not decode is refused and its bytes stay.
       const file = savedFeedbackKind.in(options.root, id);
       if (file.path !== r.body.localRef.path)
         throw Error("Saved feedback identity does not match its address");
       const saved = readStoredFile(file);
-      if (saved.kind !== "ok")
-        throw Error(saved.kind === "missing" ? "The saved feedback is missing" : saved.reason);
+      if (saved.kind !== "ok") throw Error("The saved feedback is missing");
       const { component: ui_component, ...content } = saved.value.feedback;
       event = projectReceipt(r, { ...content, ui_component });
       if (!event || !send)
@@ -515,7 +527,7 @@ export function createReceiptExport(options: {
       return {
         feedbackId: id,
         delivery: "failed",
-        error: "The host kept the feedback. Delivery failed; try deliver again.",
+        error: "The host could not prepare this feedback for delivery.",
       };
     }
     try {
@@ -548,8 +560,8 @@ export function createReceiptExport(options: {
   // Agent feedback is kept in its JSONL first; a delivered id is appended beside it only after
   // PostHog took the event. Every undelivered row is replayed at the next start under its
   // feedbackId as the event uuid, so a resend is the same event.
-  const agentFeedbackLog = join(options.root.path, "agent-feedback.jsonl");
-  const deliveredLog = join(options.root.path, "agent-feedback.delivered");
+  const agentFeedbackLog = agentFeedbackKind.in(options.root);
+  const deliveredLog = deliveryKind.in(options.root).path;
   const exportAgentFeedback = (row: AgentFeedbackRow) => {
     const host = stamps.host;
     if (!host || !send) return;
@@ -577,26 +589,30 @@ export function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          appendFileSync(deliveredLog, `${row.feedbackId}\n`),
+          appendStateLine(deliveredLog, row.feedbackId),
         );
       })(),
     );
   };
-  if (stamps.host && send && existsSync(agentFeedbackLog)) {
-    const delivered = new Set(
-      existsSync(deliveredLog) ? readFileSync(deliveredLog, "utf8").split("\n") : [],
-    );
-    for (const line of readFileSync(agentFeedbackLog, "utf8").split("\n")) {
-      // A torn or foreign line stays in the file for inspection and is not replayed.
-      let value: unknown;
-      try {
-        value = JSON.parse(line);
-      } catch {
-        continue;
+  if (stamps.host && send) {
+    const delivered = readState(deliveredLog, (bytes) => {
+      const ids = new Set<string>();
+      const id = z.uuid();
+      let invalid = false;
+      for (const line of bytes.toString("utf8").split("\n")) {
+        if (!line.trim()) continue;
+        const decoded = id.safeParse(line.trim());
+        if (decoded.success) ids.add(decoded.data);
+        else invalid = true;
       }
-      const row = agentFeedbackRowSchema.safeParse(value);
-      if (row.success && !delivered.has(row.data.feedbackId)) exportAgentFeedback(row.data);
-    }
+      if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
+      return ids;
+    });
+    const feedback = readLines(agentFeedbackLog);
+    if (feedback.kind === "ok" && delivered.kind !== "unavailable")
+      for (const row of feedback.values)
+        if (!(delivered.kind === "ok" && delivered.value.has(row.feedbackId)))
+          exportAgentFeedback(row);
   }
   return {
     journal,
@@ -606,9 +622,12 @@ export function createReceiptExport(options: {
     record,
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      const path = savedFeedbackKind.in(options.root, id).path;
-      mkdirSync(join(options.root.path, "feedback"), { recursive: true });
-      writeFileSync(path, JSON.stringify({ feedback }), { flag: "wx" });
+      const file = savedFeedbackKind.in(options.root, id);
+      const { path } = file;
+      updateState(file, (current) => {
+        if (current) throw Error("Feedback ID is already in use");
+        return { feedback };
+      });
       await record(
         { kind: "feedback", explicitHumanSubmit: true, localRef: { feedbackId: id, path } },
         undefined,
@@ -642,8 +661,7 @@ export function createReceiptExport(options: {
         harnessProvider: context?.provider ?? null,
         harnessModel: context?.model ?? null,
       };
-      mkdirSync(options.root.path, { recursive: true });
-      appendFileSync(agentFeedbackLog, `${JSON.stringify(row)}\n`);
+      appendLine(agentFeedbackLog, row);
       exportAgentFeedback(row);
       return { feedbackId };
     },
@@ -875,9 +893,7 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
                 ...(fact.version ? { candidateVersion: fact.version } : {}),
                 outcome: fact.state === "ok" ? "succeeded" : fact.state,
                 ...(fact.state === "failed" ? { faultCode: "update.failed" as const } : {}),
-                ...(fact.automatic === null
-                  ? {}
-                  : { mode: fact.automatic ? "automatic" : "manual" }),
+                mode: fact.automatic ? "automatic" : "manual",
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
               },

@@ -1,5 +1,6 @@
 import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import { savedPlace } from "./saved-place.ts";
+import type { CancelInput, SendInput } from "../../packages/agent-contracts/src/pea-session.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -39,6 +41,204 @@ type Network = {
   build?: string;
   at: number;
 };
+
+test("chat delivery queues, resumes and interrupts with fresh Pea authority", async () => {
+  const {
+    CONVERSATION_WORK_ARTIFACT_DIR: dir,
+    WEB_BASE_URL: base,
+    CDP_PORT,
+    CDP_TARGET,
+  } = process.env;
+  if (!dir || !base || !CDP_PORT || !CDP_TARGET)
+    throw Error("Use the owned conversation-work launcher");
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const message = 'textarea[aria-label="Message"]';
+  const transcript = () => p.textOf("[data-chat-transcript]");
+  const header = '[data-pane-id="chat"] [data-slot="pane-actions"]';
+  const subject = () => p.textOf(`${header} [data-slot="pane-subject"]`);
+  const running = async () => (await p.textOf(`${header} [role="status"]`)) === "running";
+  const queue = '[aria-label="Queued messages"]';
+  const editorFocused = () =>
+    p.read<boolean>(
+      `document.activeElement === document.querySelector(${JSON.stringify(message)})`,
+    );
+
+  const type = async (prompt: string) => {
+    await p.clickAt(message);
+    await p.type(prompt);
+  };
+  const sessionAct = (
+    act: "send" | "cancel",
+    input: typeof SendInput.Type | typeof CancelInput.Type,
+  ) =>
+    p.read<{ ok: boolean; refusal?: string }>(`(async () => {
+      const { hostFetch } = await import(${JSON.stringify(hostRuntimeUrl)});
+      const response = await hostFetch("/pe/agent-sessions/${act}", ${JSON.stringify({
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      })});
+      return await response.json();
+    })()`);
+  let interrupt: typeof SendInput.Type | undefined;
+  p.onEvent(({ method, params }) => {
+    if (
+      method !== "Network.requestWillBeSent" ||
+      !params.request.url.endsWith("/pe/agent-sessions/send") ||
+      !params.request.postData
+    )
+      return;
+    const input: typeof SendInput.Type = JSON.parse(params.request.postData);
+    if (input.delivery.kind === "interrupt") interrupt = input;
+  });
+  try {
+    await p.open(new URL(seed.workUrl, base).href);
+    await p.until(
+      async () => (await p.count(message)) > 0 || (await p.has(/^Expand pea$/i)),
+      "the browser loads Pea",
+      60_000,
+    );
+    if (!(await p.count(message))) await p.click(/^Expand pea$/i);
+    await p.click(/^Expand chat$/i, undefined, async () => (await p.count(message)) > 0);
+    await type("Keep running until released");
+    await p.click(/^Send$/);
+    await p.until(
+      async () => (await transcript()).includes("Keep running until released") && p.has(/^Stop$/),
+      "the first turn starts and stays active",
+    );
+    await type("Send this after the first turn");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Send this after the first turn"),
+      "Ctrl+Enter puts the message in the visible queue",
+      8_000,
+    );
+    expect(await subject()).toBe("Keep running until released");
+    expect(await transcript()).not.toContain("Send this after the first turn");
+    await p.dump(dir, "chat-typed-title-and-queue");
+
+    await type("Cancel this queued message");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Cancel this queued message"),
+      "the second message queues",
+    );
+    await p.click(/^Cancel queued message: Cancel this queued message$/, queue);
+    await p.until(
+      async () => !(await p.textOf(queue)).includes("Cancel this queued message"),
+      "the cancelled message leaves the queue",
+    );
+    await p.until(editorFocused, "cancelling returns focus to the editor");
+    await writeFile(join(seed.productHome, "send-fixture-release"), "");
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("Send this after the first turn") &&
+        (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 2
+      );
+    }, "the first turn completes before the queued message is answered");
+    const delivered = await transcript();
+    expect(delivered.indexOf("PEA_FIXTURE")).toBeLessThan(
+      delivered.indexOf("Send this after the first turn"),
+    );
+    expect(delivered).not.toContain("Cancel this queued message");
+    await p.dump(dir, "chat-queue-delivered");
+
+    await type("Keep running until stopped");
+    await p.press("Enter");
+    await p.until(running, "the turn to stop is running");
+    await type("Send this after resume");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Send this after resume"),
+      "the follow-up queues",
+    );
+    await p.click(/^Stop$/);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Paused") && !(await running()),
+      "Stop pauses the queue",
+    );
+    await p.dump(dir, "chat-queue-paused");
+    await p.click(/^Resume queue$/);
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("Send this after resume") && (text.match(/PEA_FIXTURE/g)?.length ?? 0) === 3
+      );
+    }, "Resume delivers the paused message");
+    await p.until(editorFocused, "resuming returns focus to the editor");
+
+    await type("Keep running until interrupted");
+    await p.press("Enter");
+    await p.until(
+      async () => (await transcript()).includes("Keep running until interrupted") && running(),
+      "another turn starts and stays active",
+    );
+    await type("fixture-pea-after-interrupt");
+    await p.until(() => p.has(/^Interrupt and send$/), "the composer shows interrupt and send");
+    await p.press("Enter");
+    await p.until(async () => {
+      const text = await transcript();
+      return (
+        text.includes("fixture-pea-after-interrupt") &&
+        text.includes("PEA_TOOL_OK") &&
+        (await running())
+      );
+    }, "the replacement calls a Pea tool and stays active");
+    if (!interrupt || !interrupt.session) throw Error("The interrupt request was not captured");
+    expect(await sessionAct("send", { ...interrupt, delivery: { kind: "queue" } })).toMatchObject({
+      ok: true,
+    });
+    expect((await transcript()).match(/fixture-pea-after-interrupt/g)).toHaveLength(1);
+    expect(await p.textOf(queue)).not.toContain("fixture-pea-after-interrupt");
+    const staleOutcome = await sessionAct("send", {
+      ...interrupt,
+      text: "Stale window",
+      draftRevision: crypto.randomUUID(),
+    });
+    expect(staleOutcome).toMatchObject({ ok: false, refusal: "stale" });
+    if (interrupt.delivery.kind !== "interrupt") throw Error("No observed attempt");
+    expect(
+      await sessionAct("cancel", {
+        session: interrupt.session,
+        target: { run: interrupt.delivery.run, attempt: interrupt.delivery.attempt },
+      }),
+    ).toMatchObject({ ok: false, refusal: "stale" });
+    expect(await running()).toBe(true);
+    expect(await transcript()).not.toContain("Stale window");
+    expect(await subject()).toBe("Keep running until released");
+    await p.dump(dir, "chat-interrupt-and-send");
+    await writeFile(join(seed.productHome, "interrupt-fixture-release"), "");
+    await p.until(() => p.has(/^Send$/), "the replacement settles");
+    await type("fixture-quota");
+    await p.press("Enter");
+    await p.until(running, "the quota fixture begins");
+    await type("Queue after quota");
+    await p.press("Enter", CTRL);
+    await p.until(
+      async () => (await p.textOf(queue)).includes("Queue after quota"),
+      "the quota follow-up queues",
+    );
+    await writeFile(join(seed.productHome, "quota-fixture-release"), "");
+    await p.until(() => p.has(/^Resume queue$/), "the failed turn offers Resume queue");
+    await p.dump(dir, "chat-quota-paused");
+    await p.click(/^Resume queue$/);
+    await p.until(
+      async () =>
+        !(await p.textOf(queue)).includes("Queue after quota") &&
+        (await transcript()).includes("Queue after quota"),
+      "the queue delivers after continuation",
+      30_000,
+    );
+    await p.dump(dir, "chat-quota-resumed");
+  } catch (error) {
+    await p.dump(dir, "chat-delivery-failure");
+    throw error;
+  } finally {
+    p.close();
+  }
+}, 180_000);
 
 async function pickerJourney() {
   const {
@@ -1615,3 +1815,34 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 });
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
+
+test("Pea admits a local chat turn to its browser tools", async () => {
+  const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;
+  const base = process.env.WEB_BASE_URL!;
+  const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
+  const chat = await connect();
+  const field = 'textarea[aria-label="Message"],input[aria-label="Message"]';
+  try {
+    await chat.open(new URL(seed.workUrl, base).href);
+    await chat.until(
+      async () =>
+        (await chat.count(field)) > 0 ||
+        (await chat.has(/^Expand chat$/i)) ||
+        (await chat.has(/^Expand pea$/i)),
+      "the composer is available",
+      60_000,
+    );
+    if (!(await chat.count(field)) && (await chat.has(/^Expand pea$/i)))
+      await chat.click(/^Expand pea$/i);
+    if (!(await chat.count(field)))
+      await chat.click(/^Expand chat$/i, undefined, async () => (await chat.count(field)) > 0);
+    await chat.clickAt(field);
+    await chat.press("a", CTRL);
+    await chat.send("Input.insertText", { text: "fixture-browser snapshot" });
+    await chat.click(/^send$/i);
+    await chat.waitText("Open Pea's browser first", 60_000);
+    await chat.dump(dir, "browser-local-admission");
+  } finally {
+    await chat.close();
+  }
+});

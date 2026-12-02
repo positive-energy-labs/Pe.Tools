@@ -37,6 +37,8 @@ const update = {
   admittedPlanId: null,
   planLeg: unreadLeg(),
   receiptLeg: unreadLeg(),
+  lifecycle: { state: "idle" as const },
+  showUpdateResult: false,
   automatic: false,
 };
 const sources = (census: { failing: boolean }): PromiseMachineSources => ({
@@ -57,6 +59,9 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
   years: async () => [2026],
   update: {
     automaticPending: () => false,
+    timings: async () => null,
+    observe: () => () => {},
+    stopping: () => {},
     announce: () => {},
     setAutomatic: async () => update,
     current: () => update,
@@ -152,7 +157,7 @@ effectTest(
             }
             // Projecting Register rows is pure.
             project.mockClear();
-            buildRuns({ threads: [], works: [], receipts: [], machine: null, stored: [] }, 0);
+            buildRuns({ threads: [], works: [], receipts: [], machine: null }, 0);
             expect(project).not.toHaveBeenCalled();
             const before = shell.read();
             vi.mocked(buildRuns).mockClear();

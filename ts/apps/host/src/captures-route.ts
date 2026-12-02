@@ -10,7 +10,7 @@
  */
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
@@ -18,6 +18,8 @@ import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/agent
 import {
   appendLine,
   readLines,
+  readState,
+  stateValue,
   stateKind,
   stateLog,
   type StateDirectory,
@@ -142,21 +144,22 @@ export class PictureCaptures {
     return sha;
   }
 
-  /**
-   * Every receipt, newest first. The log decodes per line (MAP decision log, 2026-11-11): a line
-   * that is not a receipt is left out with one notice, the file is never rewritten, and every
-   * other receipt stays listed. Before this, one bad line failed every listing with a 500.
-   */
+  /** Every current receipt, newest first. */
   async list(): Promise<CaptureReceipt[]> {
     const read = readLines(receiptsKind.in(this.storage));
+    if (read.kind === "unavailable") throw read.error;
     return read.kind === "ok" ? read.values.reverse() : [];
   }
 
   async blob(sha: string): Promise<Buffer | null> {
-    return readFile(this.blobPath(sha)).catch((error: unknown) => {
-      if (isMissing(error)) return null;
-      throw error;
-    });
+    return (
+      stateValue(
+        readState(pictureKind.in(this.storage, sha).path, (bytes) => {
+          if (sha256Hex(bytes) !== sha) throw Error("Capture hash does not match its address");
+          return bytes;
+        }),
+      ) ?? null
+    );
   }
 }
 

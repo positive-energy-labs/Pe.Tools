@@ -1,24 +1,23 @@
-import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
 import { t3Payload } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "../host-ownership.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
+import { stageDisabledEngineBrowser } from "./browser-policy.ts";
 
 const t3Version = basename(t3Payload.source!);
 const loopback = "127.0.0.1";
-const exec = promisify(execFile);
 const decodeBearer = Schema.decodeUnknownEffect(
   Schema.NonEmptyString.check(Schema.isPattern(/^\S+$/)),
 );
 
 class SidecarFailure extends Schema.TaggedError<SidecarFailure>()("SidecarFailure", {
-  operation: Schema.Literals(["launch", "ready", "authenticate", "stop"]),
+  operation: Schema.Literals(["policy", "launch", "ready", "authenticate", "stop"]),
   cause: Schema.Unknown,
 }) {}
 
@@ -36,6 +35,10 @@ function freePort(): Promise<number> {
   });
 }
 
+export function sidecarEngineHomes(baseDir: string) {
+  return { codex: join(baseDir, "codex"), claude: join(baseDir, "claude") };
+}
+
 function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   const executable = hostOwnership.installedRoot
     ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
@@ -46,11 +49,12 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       ([key]) => !/^(T3(?:CODE_|_SERVICE_)|PE_T3_|CODEX_|CLAUDE_|OPENAI_|ANTHROPIC_)/i.test(key),
     ),
   );
+  const homes = sidecarEngineHomes(baseDir);
   Object.assign(
     env,
     {
-      CODEX_HOME: join(baseDir, "codex"),
-      CLAUDE_CONFIG_DIR: join(baseDir, "claude"),
+      CODEX_HOME: homes.codex,
+      CLAUDE_CONFIG_DIR: homes.claude,
     },
     extraEnv,
     {
@@ -62,7 +66,8 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   );
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.
-  const child = spawn(
+  const child = spawnHostChild(
+    "T3 sidecar",
     executable,
     ["serve", "--base-dir", baseDir, "--host", loopback, "--port", String(port)],
     {
@@ -116,7 +121,7 @@ async function stop({ child, finished }: SidecarProcess) {
   }
   if (exited(child)) return;
   if (process.platform === "win32") {
-    await exec("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+    await execHostFile("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
       timeout: 4_000,
       windowsHide: true,
     });
@@ -164,7 +169,13 @@ async function ready(origin: string, process: SidecarProcess, signal: AbortSigna
 }
 
 export const startSidecar = Effect.fn("T3Sidecar.start")(
-  function* (baseDir: string, extraEnv: NodeJS.ProcessEnv = {}) {
+  function* (baseDir: string, extraEnv: NodeJS.ProcessEnv = {}, policy?: "disable-browser") {
+    if (policy === "disable-browser")
+      yield* Effect.tryPromise({
+        try: () => stageDisabledEngineBrowser(baseDir),
+        catch: () =>
+          new SidecarFailure({ operation: "policy", cause: "Could not stage browser policy." }),
+      });
     const port = yield* Effect.tryPromise({
       try: freePort,
       catch: (cause) => new SidecarFailure({ operation: "launch", cause }),
@@ -204,7 +215,7 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(
     }).pipe(Effect.timeout("120 seconds"));
     const bearer = yield* Effect.tryPromise({
       try: async (signal) => {
-        const { stdout } = await exec(
+        const { stdout } = await execHostFile(
           process.child.spawnfile,
           [
             "auth",

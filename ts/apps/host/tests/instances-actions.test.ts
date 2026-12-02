@@ -25,6 +25,7 @@ import { crossingOf, contextHeaders } from "./callers.ts";
 import { serveRoutes } from "./real-server.ts";
 import { acquisitionSessionId, foldAcquisitions } from "../src/acquisition.ts";
 import { runSemanticAction } from "../../../packages/mcps/src/shared/action-client.ts";
+import { hostRevitState } from "../src/host-ownership.ts";
 // Instances owns its SDK transport. These HTTP witnesses expose no bridge attachment or dispatch.
 const sdkOnlyBridge = detachedBridge();
 vi.mock("../src/acquisition.ts", async (original) => {
@@ -344,6 +345,8 @@ async function setup(
     admittedPlanId: null,
     planLeg: unreadLeg(),
     receiptLeg: unreadLeg(),
+    lifecycle: { state: "idle" as const },
+    showUpdateResult: false,
     automatic: true,
   };
   const machine = machineOwner({
@@ -359,6 +362,9 @@ async function setup(
       refresh: async () => update,
       apply: async () => update,
       automaticPending: () => false,
+      timings: async () => null,
+      observe: () => () => {},
+      stopping: () => {},
       announce: () => {},
       setAutomatic: async () => update,
     },
@@ -459,6 +465,37 @@ async function setup(
   return { calls, owner, deps, admit, invoke, dir, peaWork, file, census, machine };
 }
 const into = (id = "dev") => ({ session: { id } });
+
+test("opening a home recent title pins the resolved path before the controlled SDK open", async () => {
+  if (hostRevitState.kind !== "isolated") throw Error("The test requires an isolated home");
+  const recentsFile = hostRevitState.recentsFile;
+  const source = join(dirname(recentsFile), "Fixture Tower.rvt");
+  await mkdir(dirname(recentsFile), { recursive: true });
+  await writeFile(source, "fixture model");
+  await writeFile(
+    recentsFile,
+    JSON.stringify([
+      {
+        title: "Fixture Tower",
+        path: source,
+        rank: 1,
+        year: 2025,
+        savedYear: 2025,
+        isCloud: false,
+        region: null,
+        projectGuid: null,
+        modelGuid: null,
+      },
+    ]),
+  );
+  cleanup.push(() => rm(recentsFile, { force: true }));
+  const f = await setup(() => ({ result: { state: "ok" } }));
+  const receipt = await f.admit("instances.open", { source: "recent:fixture tower", into: into() });
+  expect(receipt.state).toBe("succeeded");
+  expect(f.calls.find((args) => args[0] === "doc" && args[1] === "open")).toEqual(
+    expect.arrayContaining([source, "--id", "dev", "--expect-session", receiptPath]),
+  );
+});
 const newRevit = (over: Record<string, unknown> = {}) => ({
   start: { year: "2025", owner: "you", addins: "on", ...over },
 });
@@ -1738,7 +1775,6 @@ test("a quarantined launch refused through /actions reads refused in the feed an
       threads: [],
       works: [],
       machine: null,
-      stored: [],
       receipts: [{ revision: 1, action: receipt }],
     },
     Date.now(),
@@ -1754,7 +1790,6 @@ test("a quarantined launch refused through /actions reads refused in the feed an
       threads: [],
       works: [],
       machine: null,
-      stored: [],
       receipts: [{ revision: 1, action: bare }],
     },
     Date.now(),
@@ -1835,7 +1870,6 @@ test.each([false, true])(
           threads: [],
           works: [],
           machine: null,
-          stored: [],
           receipts: [{ revision: 1, action: receipt }],
         },
         Date.now(),

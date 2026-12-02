@@ -9,7 +9,6 @@ const directorySchema = z
     path: z.string(),
     machine: z.object({
       state: z.string(),
-      notices: z.string(),
       blobs: z.string(),
       derived: z.string(),
     }),
@@ -24,7 +23,6 @@ const directorySchema = z
       under.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
       isAbsolute(under) ||
       machine.state !== input.machine.state ||
-      machine.notices !== input.machine.notices ||
       machine.blobs !== input.machine.blobs ||
       machine.derived !== input.machine.derived
     ) {
@@ -56,6 +54,8 @@ const keeperConfigSchema = z.object({
       args: z.array(z.string()).optional(),
       timeoutMs: z.number().positive().optional(),
       lifetime: z.enum(["caller", "session"]).optional(),
+      privateControl: z.boolean().optional(),
+      restrictedContent: z.boolean().optional(),
     })
     .optional(),
   attach: z

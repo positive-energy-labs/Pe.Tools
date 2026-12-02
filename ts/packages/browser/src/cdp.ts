@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { Scope } from "effect";
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js";
-import WebSocket from "ws";
+import { observedNodeWebSocket, type WebSocketFrame } from "@pe/runtime/node-websocket";
 import { BrowserError } from "./errors.ts";
 import { evaluator, type Evaluation } from "./evaluate.ts";
 
@@ -53,6 +53,8 @@ export interface CdpClient extends Evaluation {
 
 const DEFAULT_TIMEOUT = 30_000;
 const MAX_FRAME = 256 * 1024 * 1024;
+const BrowserCdpSocket = observedNodeWebSocket("Browser CDP");
+const PageCdpSocket = observedNodeWebSocket("Page CDP");
 
 function deadline(value = DEFAULT_TIMEOUT): number {
   if (!Number.isFinite(value) || value <= 0 || value > 2_147_483_647) {
@@ -402,12 +404,15 @@ async function acquireClient(
       if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) {
         throw new Error("Expected a ws:// or wss:// CDP URL without credentials");
       }
-      const socket = new WebSocket(url, {
+      const CdpSocket = url.pathname.startsWith("/devtools/page/")
+        ? PageCdpSocket
+        : BrowserCdpSocket;
+      const socket = new CdpSocket(url, {
         handshakeTimeout: timeoutMs,
         maxPayload: MAX_FRAME,
         perMessageDeflate: false,
       });
-      const onMessage = (data: WebSocket.RawData, binary: boolean) => {
+      const onMessage = (data: WebSocketFrame, binary: boolean) => {
         if (binary)
           return shutdown(
             new BrowserError("InvalidResponse", "CDP WebSocket frame must be text", {

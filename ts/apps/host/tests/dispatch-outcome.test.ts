@@ -1,7 +1,7 @@
 ﻿import { Effect, Queue } from "effect";
 import { expect, test } from "vite-plus/test";
 import { bindActionDispatch, type DispatchRefusal } from "../src/action-dispatch.ts";
-import { RevitBridgeLive } from "../src/bridge.ts";
+import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { connectTestBridge } from "./bridge-fixture.ts";
 
 for (const checkpoint of ["validate", "refusal"] as const) {
