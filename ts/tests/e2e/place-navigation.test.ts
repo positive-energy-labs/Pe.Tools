@@ -4,7 +4,7 @@ import { expect, test } from "vite-plus/test";
 import { readingKey } from "@pe/agent-contracts";
 import { connect, CTRL, type Page } from "./cdp.ts";
 import {
-  priorPlacesIncarnation,
+  priorPlaceHostStart,
   unknownField,
   withdrawn,
 } from "../journey-fixtures/places.fixture.ts";
@@ -201,10 +201,10 @@ test("a committed open times out when Places updates stall and retries the same 
       window.fetch = async (input, init) => {
         const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
           ? JSON.parse(init.body) : null;
-        if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture")
+        if (act?.kind === "open-place" && act.destination?.fields?.lane === "held-place-stream-fixture")
           window.openRequests.push(act.requestId);
         const response = await nativeFetch(input, init);
-        if (act?.kind === "open-place" && act.fields?.lane === "held-place-stream-fixture"
+        if (act?.kind === "open-place" && act.destination?.fields?.lane === "held-place-stream-fixture"
           && window.openRequests.length === 1) return new Promise(() => {});
         return response;
       };
@@ -414,11 +414,11 @@ test("an expired browser open renews once without showing a refusal", async () =
         if (act?.kind !== "open-place") return nativeFetch(input, init);
         if (window.expireCount > 0) {
           window.expireCount--;
-          act.incarnation = ${priorPlacesIncarnation};
+          act.hostStart = ${JSON.stringify(priorPlaceHostStart)};
         }
         const response = await nativeFetch(input, { ...init, body: JSON.stringify(act) });
         const answer = await response.clone().json();
-        window.openAttempts.push({ requestId: act.requestId, incarnation: act.incarnation, kind: answer.kind, reason: answer.reason });
+        window.openAttempts.push({ requestId: act.requestId, hostStart: act.hostStart, kind: answer.kind, reason: answer.reason });
         return response;
       };
     }`,
@@ -429,19 +429,19 @@ test("an expired browser open renews once without showing a refusal", async () =
     const attempts = await p.read<
       {
         requestId: string;
-        incarnation: number;
+        hostStart: string;
         kind: string;
         reason?: string;
       }[]
     >("window.openAttempts");
     expect(attempts).toHaveLength(2);
     expect(attempts[0]).toMatchObject({
-      incarnation: priorPlacesIncarnation,
+      hostStart: priorPlaceHostStart,
       kind: "refused",
       reason: "open-expired",
     });
     expect(attempts[1]).toMatchObject({ kind: "place-saved" });
-    expect(attempts[1]!.incarnation).toBeGreaterThan(priorPlacesIncarnation);
+    expect(attempts[1]!.hostStart).not.toBe(priorPlaceHostStart);
     expect(attempts[1]!.requestId).not.toBe(attempts[0]!.requestId);
     expect(await p.read("window.openFailuresDrawn")).toEqual([]);
     expect((await savedRows()).filter(({ route }) => route === "settings")).toMatchObject([
@@ -467,6 +467,58 @@ test("an expired browser open renews once without showing a refusal", async () =
     );
   } catch (error) {
     await p.dump(evidence, "expired-open-failure");
+    throw error;
+  } finally {
+    await p.send("Page.removeScriptToEvaluateOnNewDocument", instrument);
+    await p.close();
+  }
+});
+
+test("an abandoned open is not renewed after Back", async () => {
+  const p = await connect();
+  const evidence = dirname(process.env.E2E_RESULT_PATH!);
+  const instrument = await p.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `{
+      window.opsRequests = 0;
+      const nativeFetch = fetch;
+      window.fetch = async (input, init) => {
+        const act = init?.method === "PUT" && new URL(input, location.href).pathname === "/pe/places"
+          ? JSON.parse(init.body) : null;
+        if (act?.kind !== "open-place" || act.destination?.route !== "ops") return nativeFetch(input, init);
+        if (++window.opsRequests !== 1) return nativeFetch(input, init);
+        act.hostStart = ${JSON.stringify(priorPlaceHostStart)};
+        const response = await nativeFetch(input, { ...init, body: JSON.stringify(act) });
+        window.opsRefusal = (await response.clone().json()).reason;
+        await new Promise(resolve => { window.releaseOpsReply = resolve; });
+        return response;
+      };
+    }`,
+  });
+  try {
+    await start(p);
+    const settings = await address(p, "/settings");
+    await find(p, "/ops");
+    await p.until(
+      () => p.read("typeof window.releaseOpsReply === 'function'"),
+      "the host's stale reply is held",
+    );
+    expect(await p.read("window.opsRefusal")).toBe("open-expired");
+    await history(p, -1);
+    await at(p, settings);
+    await p.evaluate(() => {
+      (window as unknown as { releaseOpsReply(): void }).releaseOpsReply();
+      return new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await p.read("window.opsRequests")).toBe(1);
+    expect((await savedRows()).filter(({ route }) => route === "ops")).toEqual([]);
+    await at(p, settings);
+    await p.dump(evidence, "abandoned-open");
+    await writeFile(
+      process.env.E2E_RESULT_PATH!,
+      JSON.stringify({ result: "PROVEN_BROWSER_SOURCE" }),
+    );
+  } catch (error) {
+    await p.dump(evidence, "abandoned-open-failure");
     throw error;
   } finally {
     await p.send("Page.removeScriptToEvaluateOnNewDocument", instrument);

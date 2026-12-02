@@ -72,11 +72,13 @@ const open = (shell: ShellState, fields?: Record<string, JsonValue>, id = P, doc
   act(shell, {
     kind: "open-place",
     requestId: id,
-    incarnation: 1,
-    route: "space",
-    document,
-    work: null,
-    fields,
+    hostStart: shell.hostStart,
+    destination: {
+      route: "space",
+      document,
+      work: null,
+      fields,
+    },
   });
 const patch = (
   shell: ShellState,
@@ -107,7 +109,14 @@ test("an opener stores fields by name, never a link, and finds its Place again",
     [P, { hidden: system("S2") }],
   ]);
   const copy = "44444444-4444-4444-8444-444444444444";
-  expect(act(shell, { kind: "duplicate-place", id: P, copy, at })).toMatchObject({
+  expect(
+    act(shell, {
+      kind: "open-place",
+      requestId: copy,
+      hostStart: shell.hostStart,
+      destination: { copyOf: P },
+    }),
+  ).toMatchObject({
     place: { id: copy },
   });
   expect(open(shell, undefined, "55555555-5555-4555-8555-555555555555", B)).toMatchObject({
@@ -119,15 +128,27 @@ test("an explicit default retargets the newest Place and a lost receipt cannot o
   const { shell } = host();
   const opener = {
     kind: "open-place",
-    route: "duct-loss",
-    document: null,
-    work: null,
-    incarnation: 1,
+    hostStart: shell.hostStart,
+    destination: {
+      route: "duct-loss",
+      document: null,
+      work: null,
+    },
   } as const;
-  expect(act(shell, { ...opener, requestId: P, fields: { shape: "rect" } })).toMatchObject({
+  expect(
+    act(shell, {
+      ...opener,
+      requestId: P,
+      destination: { ...opener.destination, fields: { shape: "rect" } },
+    }),
+  ).toMatchObject({
     place: { fields: { shape: "rect" } },
   });
-  const round = { ...opener, requestId: Q, fields: { shape: "round" } };
+  const round = {
+    ...opener,
+    requestId: Q,
+    destination: { ...opener.destination, fields: { shape: "round" } },
+  };
   const saved = act(shell, round);
   expect(saved).toMatchObject({ place: { id: P, fields: {} } });
   act(shell, { kind: "close-place", id: P });
@@ -135,20 +156,62 @@ test("an explicit default retargets the newest Place and a lost receipt cannot o
   expect(rows(shell)).toEqual([]);
 });
 
+test("Duplicate cannot recreate a closed copy even after its receipt is evicted", async () => {
+  const { shell } = host();
+  await shell.ingest(roster([A]));
+  open(shell);
+  const duplicate = {
+    kind: "open-place",
+    requestId: Q,
+    hostStart: shell.hostStart,
+    destination: { copyOf: P },
+  } as const;
+  const first = act(shell, duplicate);
+  expect(first).toMatchObject({ kind: "place-saved", place: { id: Q } });
+  expect(act(shell, duplicate)).toEqual(first);
+  act(shell, { kind: "close-place", id: Q });
+  expect(act(shell, duplicate)).toEqual({ kind: "refused", reason: "missing" });
+  for (let i = 0; i < 512; i++) {
+    // The open completes with the original Place, filling the receipt queue without saving rows.
+    open(shell, undefined, crypto.randomUUID());
+  }
+  expect(act(shell, duplicate)).toEqual({ kind: "refused", reason: "open-forgotten" });
+  expect(rows(shell).map(({ id }) => id)).toEqual([P]);
+});
+
 test("Settings retargets one Place and refuses explicit copies", () => {
   const { shell } = host();
   const opener = {
     kind: "open-place",
-    route: "settings",
-    document: null,
-    work: null,
-    incarnation: 1,
+    hostStart: shell.hostStart,
+    destination: {
+      route: "settings",
+      document: null,
+      work: null,
+    },
   } as const;
-  act(shell, { ...opener, requestId: P, fields: { section: "pea" } });
-  expect(act(shell, { ...opener, requestId: Q, fields: { section: "update" } })).toMatchObject({
+  act(shell, {
+    ...opener,
+    requestId: P,
+    destination: { ...opener.destination, fields: { section: "pea" } },
+  });
+  expect(
+    act(shell, {
+      ...opener,
+      requestId: Q,
+      destination: { ...opener.destination, fields: { section: "update" } },
+    }),
+  ).toMatchObject({
     place: { id: P, fields: { section: "update" } },
   });
-  expect(act(shell, { kind: "duplicate-place", id: P, copy: Q, at })).toEqual({
+  expect(
+    act(shell, {
+      kind: "open-place",
+      requestId: crypto.randomUUID(),
+      hostStart: shell.hostStart,
+      destination: { copyOf: P },
+    }),
+  ).toEqual({
     kind: "refused",
     reason: "singleton",
   });
@@ -161,10 +224,12 @@ test.each(["home", "chat"])("%s opens outside the saved tab store", (route) => {
     act(shell, {
       kind: "open-place",
       requestId: P,
-      incarnation: 1,
-      route,
-      document: null,
-      work: null,
+      hostStart: shell.hostStart,
+      destination: {
+        route,
+        document: null,
+        work: null,
+      },
     }),
   ).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(rows(shell)).toEqual([]);
@@ -190,11 +255,13 @@ test("a Place on no document holds nothing a document owns", async () => {
     act(shell, {
       kind: "open-place",
       requestId: id,
-      incarnation: 1,
-      route: "space",
-      document: null,
-      work: null,
-      fields,
+      hostStart: shell.hostStart,
+      destination: {
+        route: "space",
+        document: null,
+        work: null,
+        fields,
+      },
     });
   expect(onNone({ hidden: system("S1"), mode: "top" }, Q)).toMatchObject({
     kind: "refused",
@@ -217,11 +284,13 @@ test("a values-only row: a number is stored as a number, an enum as its bare tex
   act(shell, {
     kind: "open-place",
     requestId: P,
-    incarnation: 1,
-    route: "plans",
-    document: A,
-    work: null,
-    fields: { zoom: 15, face: "section" },
+    hostStart: shell.hostStart,
+    destination: {
+      route: "plans",
+      document: A,
+      work: null,
+      fields: { zoom: 15, face: "section" },
+    },
   });
   expect(rows(shell)[0]!.fields).toEqual({ zoom: 15, face: "section" });
   // Link text is no value: a quoted number is refused where it is stored.
@@ -236,11 +305,13 @@ test("item 4: a Pod's document-owned fields reset on a move, as a builtin's do",
   act(shell, {
     kind: "open-place",
     requestId: P,
-    incarnation: 1,
-    route: "plans",
-    document: A,
-    work: null,
-    fields: { pick: "door-7", zoom: 3 },
+    hostStart: shell.hostStart,
+    destination: {
+      route: "plans",
+      document: A,
+      work: null,
+      fields: { pick: "door-7", zoom: 3 },
+    },
   });
   expect(rows(shell)[0]!.fields).toEqual({ pick: "door-7", zoom: 3 });
   act(shell, { kind: "retarget-place", id: P, document: B, at });
@@ -296,7 +367,14 @@ test("review 3 finding 10: Duplicate copies the row as the host holds it", async
   await shell.ingest(roster([A, B]));
   open(shell, { hidden: system("S1") });
   act(shell, { kind: "retarget-place", id: P, document: B, at });
-  expect(act(shell, { kind: "duplicate-place", id: P, copy: Q, at })).toMatchObject({
+  expect(
+    act(shell, {
+      kind: "open-place",
+      requestId: crypto.randomUUID(),
+      hostStart: shell.hostStart,
+      destination: { copyOf: P },
+    }),
+  ).toMatchObject({
     place: { id: Q, document: B },
   });
 });
@@ -377,10 +455,12 @@ test("review 3 finding 1: a commit the stored schema would reject is refused and
     act(shell, {
       kind: "open-place",
       requestId: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
-      incarnation: 1,
-      route: "plans",
-      document: null,
-      work: `w${n}`,
+      hostStart: shell.hostStart,
+      destination: {
+        route: "plans",
+        document: null,
+        work: `w${n}`,
+      },
     });
   expect(rows(shell)).toHaveLength(12);
   expect(persisted() - before).toBe(12);

@@ -164,7 +164,7 @@ const pageGlyphs = () => {
     assets: Object.fromEntries([...names].map((name) => [name, lucideSvg(name, 16)])),
   });
 };
-const servedPe = (incarnation?: number) => {
+const servedPe = (hostStart?: string) => {
   const source = asset("pe.js");
   if (!source.includes(RUNTIME_SLOT)) throw Error(`pe.js must hold one \`${RUNTIME_SLOT}\` slot`);
   const rendered = source
@@ -176,7 +176,7 @@ const servedPe = (incarnation?: number) => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
-        incarnation,
+        hostStart,
         load: { header: PAGE_LOAD_HEADER, query: PAGE_LOAD_QUERY },
       }),
     );
@@ -1256,7 +1256,7 @@ export function createPagesHandler(
                 .forward(placesPath, {})
                 .then(async (response) =>
                   response.ok
-                    ? placesReadingSchema.safeParse(await response.json()).data?.incarnation
+                    ? placesReadingSchema.safeParse(await response.json()).data?.hostStart
                     : undefined,
                 )
                 .catch(() => undefined),

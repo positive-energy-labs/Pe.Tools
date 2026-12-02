@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { notices, read, rested } from "@pe/host-contracts/kinds";
 import { openShellState, placesKind } from "../src/places.ts";
@@ -37,9 +37,7 @@ const open = {
   kind: "open-place",
   reads: {},
   requestId: places[0]!.id,
-  route: "fans",
-  document: null,
-  work: null,
+  destination: { route: "fans", document: null, work: null },
 } as const;
 
 const current = {
@@ -91,9 +89,7 @@ test.each([
 
   writeFileSync(file.path, bytes);
   expect(read(file).kind).toBe("set-aside");
-  expect(shell.act({ ...open, incarnation: shell.read().Places.basis.incarnation }).kind).toBe(
-    "place-saved",
-  );
+  expect(shell.act({ ...open, hostStart: shell.hostStart }).kind).toBe("place-saved");
   expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
     ...current,
     places: [{ ...places[0], at: expect.any(String) }],
@@ -200,8 +196,8 @@ test("an incomplete registry preserves a Place until its route registers", () =>
   expect(
     shell.act({
       ...open,
-      incarnation: shell.read().Places.basis.incarnation,
-      route: later.route,
+      hostStart: shell.hostStart,
+      destination: { ...open.destination, route: later.route },
       requestId: "00000000-0000-4000-8000-000000000002",
     }),
   ).toMatchObject({ kind: "place-saved", place: later });
@@ -216,19 +212,28 @@ test("malformed incarnation JSON is replaced with the new incarnation", () => {
   expect(JSON.parse(readFileSync(stamp, "utf8"))).toBe(shell.read().Places.basis.incarnation);
 });
 
-test("a read-only shell start stamp keeps the host available", () => {
+test("fixed and backward clocks cannot repeat a host start, even with a read-only reading order", () => {
   const root = machine();
   mkdirSync(root.state);
   const stamp = join(root.state, "shell-incarnation.json");
   writeFileSync(stamp, "14");
   chmodSync(stamp, 0o444);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
   try {
     const shell = openShellState(root);
-    const incarnation = shell.read().Places.basis.incarnation;
-    expect(incarnation).toBeGreaterThan(14);
-    if (process.platform === "win32") expect(readFileSync(stamp, "utf8")).toBe("14");
-    expect(shell.act({ ...open, incarnation }).kind).toBe("place-saved");
+    const request = { ...open, hostStart: shell.hostStart };
+    expect(shell.act(request).kind).toBe("place-saved");
+    shell.act({ kind: "close-place", reads: {}, id: open.requestId });
+    const second = openShellState(root);
+    clock.mockReturnValue(20);
+    const third = openShellState(root);
+    expect(new Set([shell.hostStart, second.hostStart, third.hostStart]).size).toBe(3);
+    for (const restarted of [second, third]) {
+      expect(restarted.act(request)).toEqual({ kind: "refused", reason: "open-expired" });
+      expect(restarted.read().Places.outcome).toMatchObject({ value: { places: [] } });
+    }
   } finally {
+    clock.mockRestore();
     chmodSync(stamp, 0o666);
   }
 });
@@ -280,7 +285,7 @@ test("the Register persists delivery and opening separately across host restarts
 test("undecodable Places bytes are kept once", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act({ ...open, incarnation: shell.read().Places.basis.incarnation });
+  shell.act({ ...open, hostStart: shell.hostStart });
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);

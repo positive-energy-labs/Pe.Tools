@@ -15,6 +15,7 @@ export function hostList() {
     },
   } as typeof peClient;
   return {
+    hostStart: local.hostStart,
     client,
     stream: local.stream,
     readings: shellReadings(local.stream),

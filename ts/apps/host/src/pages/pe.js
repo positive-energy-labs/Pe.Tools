@@ -437,7 +437,7 @@
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
     const id = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
-    const opening = opens ? { requestId: id, incarnation: RUNTIME.incarnation } : undefined;
+    const opening = opens ? { requestId: id, hostStart: RUNTIME.hostStart } : undefined;
     const outcome = await json(
       await sendAct(() =>
         client.response("page.act", doorInput({ key, input, expectedDocument, mode, id, opening })),

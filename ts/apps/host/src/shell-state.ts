@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   DocumentActTarget,
   DocumentKey,
@@ -11,6 +12,7 @@ import {
   shellActReads,
   shellDomains,
   type ShellAct,
+  type OpenPlaceAct,
   type ShellActRefusal,
   type ShellActResult,
   type ShellRuns,
@@ -83,6 +85,11 @@ const refuse = (
   kind: "refused",
   reason,
 });
+type ShownPlace = (
+  route: string,
+  show: { thread: string; facing?: "tutorial" | "settings" },
+  id: string,
+) => void;
 const entries = <T>(read: (domain: ShellDomain) => T) => ({
   Machine: read("Machine"),
   Inventory: read("Inventory"),
@@ -107,8 +114,15 @@ function makeFrame<D extends ShellDomain>(
   domain: D,
   vector: ShellVector,
   outcome: Required<Update>[D],
+  hostStart: string,
 ): HostFrame<D> {
-  return immutable({ domain, basis: vector[domain], vector, outcome });
+  return immutable({
+    domain,
+    basis: vector[domain],
+    vector,
+    outcome,
+    ...(domain === "Places" && { hostStart }),
+  });
 }
 
 function value<T>(outcome: ReadingOutcome<T, string>): T {
@@ -138,6 +152,7 @@ type Subscriber = {
 };
 
 export function createShellState({ incarnation, initial, persist, admittedRoutes, now }: Options) {
+  const hostStart = randomUUID();
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -159,7 +174,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     }),
     Threads: ok({ directory: [], selected: shared.selected }),
   };
-  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
+  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain], hostStart));
   const subscribers = new Set<Subscriber>();
   const trace = {};
   const lineageTrace = (outcome: ShellLineageOutcome) =>
@@ -235,7 +250,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
       : bases;
     const nextCut = cutOf((domain) =>
       changed.includes(domain)
-        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome)
+        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome, hostStart)
         : cut[domain],
     );
     if (next !== shared) {
@@ -270,16 +285,24 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
   const opened = new Map<
     string,
     {
-      request: Extract<ShellAct, { kind: "open-place" }>;
+      request: OpenPlaceAct;
       result: ShellActResult;
     }
   >();
-  function act(request: ShellAct) {
+  // Keep 512 full receipts. A fixed-size Bloom filter rejects evicted IDs, including false
+  // positives, so forgetting a receipt never grants another write.
+  const retired = new Uint8Array(128 * 1024);
+  const positions = (id: string) => {
+    const hash = createHash("sha256").update(id).digest();
+    return [0, 4, 8, 12].map((offset) => hash.readUInt32LE(offset) % (retired.length * 8));
+  };
+  function act(request: ShellAct, showPlace?: ShownPlace) {
+    let bits: number[] | undefined;
     if (request.kind === "open-place") {
-      if (request.incarnation !== incarnation) return refuse("open-expired");
+      if (request.hostStart !== hostStart) return refuse("open-expired");
       const previous = opened.get(request.requestId);
       if (previous) {
-        if (!isDeepStrictEqual(previous.request, request)) return refuse("stale-basis");
+        if (!isDeepStrictEqual(previous.request, request)) return refuse("open-conflict");
         const result = previous.result;
         if (
           result.kind === "place-saved" &&
@@ -288,15 +311,31 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
           return refuse("missing");
         return result;
       }
+      bits = positions(request.requestId);
+      if (bits.every((bit) => (retired[bit >>> 3]! & (1 << (bit & 7))) !== 0))
+        return refuse("open-forgotten");
     }
     const before = bases;
     const result = apply(request);
     if (result.kind !== "held") {
-      if (request.kind === "open-place")
+      if (request.kind === "open-place") {
         opened.set(request.requestId, {
           request: immutable(structuredClone(request)),
           result: immutable(result),
         });
+        if (opened.size > 512) {
+          const oldest = opened.keys().next().value!;
+          for (const bit of positions(oldest))
+            retired[bit >>> 3] = retired[bit >>> 3]! | (1 << (bit & 7));
+          opened.delete(oldest);
+        }
+        if (
+          result.kind === "place-saved" &&
+          "show" in request.destination &&
+          request.destination.show
+        )
+          showPlace?.(request.destination.route, request.destination.show, result.place.id);
+      }
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
     }
     return result;
@@ -335,7 +374,6 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     if (applyingLineage) return HELD;
     switch (act.kind) {
       case "open-place":
-      case "duplicate-place":
       case "retarget-place":
       case "patch-place":
       case "close-place": {
@@ -391,6 +429,7 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
     }
   }
   return {
+    hostStart,
     full,
     read: () => cut,
     /** The stored Place `id`, or undefined. */
@@ -555,10 +594,10 @@ export function createShellState({ incarnation, initial, persist, admittedRoutes
      * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
      * window never retries, and an edit is never dropped by a Save As.
      */
-    async answer(request: ShellAct): Promise<ShellActResult> {
+    async answer(request: ShellAct, showPlace?: ShownPlace): Promise<ShellActResult> {
       for (;;) {
         const ends = lineageEnds;
-        const result = act(request);
+        const result = act(request, showPlace);
         if (result.kind !== "held") return result;
         await ends;
       }

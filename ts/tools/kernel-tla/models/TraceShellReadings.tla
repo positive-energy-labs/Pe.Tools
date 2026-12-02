@@ -91,7 +91,7 @@ InventoryLow(i) ==
         changed == {j \in 2..Len(history) : InventoryIdentityChanged(history[j - 1], history[j])}
         last == CHOOSE j \in changed \cup {1} : \A k \in changed : k <= j
     IN history[last].basis
-PlaceActs == {"open-place", "patch-place", "duplicate-place", "retarget-place", "close-place"}
+PlaceActs == {"open-place", "patch-place", "retarget-place", "close-place"}
 ActReads(kind) ==
     CASE kind \in PlaceActs -> {}
       [] kind = "select-thread" -> {"Threads"}
@@ -140,13 +140,15 @@ PlaceMatches(input, result, old, after) ==
                    k == WithId(rows, saved.id)
                IN /\ Places(after) = IF k = 0 THEN Append(rows, saved) ELSE [rows EXCEPT ![k] = saved]
                   /\ CASE input.kind = "open-place" ->
-                            /\ saved.route = input.route
-                            /\ (k = 0 => /\ saved.id = input.requestId
-                                         /\ saved.document = input.document /\ saved.work = input.work)
-                            /\ (input.document # JsonNull => TargetRefusal(old, input.document, <<>>) = "")
-                       [] input.kind = "duplicate-place" ->
-                            /\ j # 0 /\ k = 0
-                            /\ saved = [rows[j] EXCEPT !.id = input.copy, !.at = input.at]
+                            LET dest == input.destination
+                            IN IF "copyOf" \in DOMAIN dest
+                               THEN LET original == WithId(rows, dest.copyOf)
+                                    IN /\ original # 0 /\ k = 0
+                                       /\ saved = [rows[original] EXCEPT !.id = input.requestId, !.at = saved.at]
+                               ELSE /\ saved.route = dest.route
+                                    /\ (k = 0 => /\ saved.id = input.requestId
+                                                 /\ saved.document = dest.document /\ saved.work = dest.work)
+                                    /\ (dest.document # JsonNull => TargetRefusal(old, dest.document, <<>>) = "")
                        [] input.kind = "retarget-place" ->
                             /\ j # 0 /\ k = j
                             /\ TargetRefusal(old, input.document, <<>>) = ""

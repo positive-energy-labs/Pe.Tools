@@ -99,7 +99,7 @@ internal static class CapabilityCatalogClient {
             var places = await SendAsync(reading, ct).ConfigureAwait(false);
             body["opening"] = new JObject {
                 ["requestId"] = id.ToString(),
-                ["incarnation"] = places.Value<long>("incarnation")
+                ["hostStart"] = places.Value<string>("hostStart")
             };
         }
         using var request = Request(HttpMethod.Post, new(host, "/pe/do"), target);
@@ -111,7 +111,7 @@ internal static class CapabilityCatalogClient {
             return outcome with { Host = host };
         } catch (Exception ex) when (!ct.IsCancellationRequested &&
                                      ex is HttpRequestException or OperationCanceledException or JsonException) {
-            throw new InvalidOperationException($"The host did not confirm action {id}. Check its receipt before retrying.", ex);
+            throw new InvalidOperationException("The host did not confirm the action. Check the action history before trying again.", ex);
         }
     }
 

@@ -162,6 +162,7 @@ class Refused extends Error {
 }
 
 class RenewalRefused extends Refused {}
+class OpenAbandoned extends Error {}
 
 const refusalOf = (error: unknown) => {
   if (error instanceof Refused) return error.code;
@@ -306,7 +307,8 @@ function useNavigationInput() {
   /** The window reads Places only from the stream; a host answer is "committed at" or "refused". */
   const stream = () => {
     const latest = frame.read(frame.view());
-    return { rows: latest?.places ?? [], basis: latest?.cut?.Places.basis };
+    const places = latest?.cut?.Places;
+    return { rows: latest?.places ?? [], basis: places?.basis, hostStart: places?.hostStart };
   };
   const rowOf = (id: string) => stream().rows.find((row) => row.id === id) ?? null;
   /** Settles once the stream's Places basis reaches `basis`. */
@@ -387,19 +389,25 @@ function useNavigationInput() {
     opener: Opener,
     retry?: OpenRetry,
   ): Promise<{ row: Place | null; places: Basis }> => {
-    if (retry && "revision" in retry) return readOpened(retry);
     const { document, work, fields } = opening(route, opener);
-    const incarnation = retry?.incarnation ?? stream().basis?.incarnation;
-    if (incarnation === undefined) throw new PlaceTimeout();
+    return openDestination(
+      { route, document, work, ...(Object.keys(fields).length && { fields }) },
+      retry,
+    );
+  };
+  const openDestination = async (destination: OpenAct["destination"], retry?: OpenRetry) => {
+    if (retry && "revision" in retry) return readOpened(retry);
+    const visit = router.history.location;
+    const current = () =>
+      router.history.location === visit && keyOf(router.state.location) === entryKey;
+    const hostStart = retry?.hostStart ?? stream().hostStart;
+    if (hostStart === undefined) throw new PlaceTimeout();
     const act: OpenAct = retry ?? {
       kind: "open-place",
       reads: {},
       requestId: crypto.randomUUID(),
-      route,
-      document,
-      work,
-      incarnation,
-      ...(Object.keys(fields).length ? { fields } : {}),
+      destination,
+      hostStart,
     };
     const send = (request: OpenAct) =>
       commit(request).catch((error: unknown) => {
@@ -408,6 +416,7 @@ function useNavigationInput() {
       });
     const result = await send(act).catch(async (error: unknown) => {
       if (!(error instanceof Refused) || error.code !== "open-expired") throw error;
+      if (!current()) throw new OpenAbandoned();
       // The Places stream may still carry the old host. Ask the host that just refused the open.
       const signal = AbortSignal.timeout(READING_DEADLINE_MS);
       const latest = await beforeDeadline(
@@ -416,10 +425,11 @@ function useNavigationInput() {
       ).catch(() => {
         throw new PlaceTimeout();
       });
+      if (!current()) throw new OpenAbandoned();
       return send({
         ...act,
         requestId: crypto.randomUUID(),
-        incarnation: latest.incarnation,
+        hostStart: latest.hostStart,
       }).catch((error: unknown) => {
         if (error instanceof Refused) throw new RenewalRefused(error.message, error.code);
         throw error;
@@ -542,6 +552,7 @@ function useNavigationInput() {
         });
       })
       .catch((error: unknown) => {
+        if (error instanceof OpenAbandoned) return;
         if (entered.current !== key || keyOf(router.state.location) !== key) return;
         show({ kind: "none" });
         receipt(source, route, "none", null, refusalOf(error));
@@ -852,6 +863,7 @@ function useNavigationInput() {
       }, !!retry);
       return await landing;
     } catch (error) {
+      if (error instanceof OpenAbandoned) return { kind: "stayed", reason: "superseded" };
       receipt(source, targetRoute, "none", null, refusalOf(error));
       if (error instanceof PlaceTimeout || error instanceof RenewalRefused) {
         fail(error, entryKey, () => {
@@ -977,6 +989,24 @@ function useNavigationInput() {
   useHostEvents(realThread && remote, onOpen);
 
   // The shown Place names the document this window works on.
+  const duplicate = async (id: string, retry?: OpenRetry): Promise<Landing> => {
+    try {
+      const { row, places } = await serial(() => openDestination({ copyOf: id }, retry), !!retry);
+      if (!row) throw new Refused(CLOSED);
+      return await navigate(row, { places, source: "duplicate" }).landing;
+    } catch (error) {
+      if (error instanceof OpenAbandoned) return { kind: "stayed", reason: "superseded" };
+      if (error instanceof PlaceTimeout || error instanceof RenewalRefused) {
+        fail(
+          error,
+          entryKey,
+          () => void duplicate(id, error instanceof PlaceTimeout ? error.retry : undefined),
+        );
+        return { kind: "stayed", reason: "failed", message: error.message };
+      }
+      return stayed(error);
+    }
+  };
   const targeted = useKernelRouteTarget(
     { needs: "document" },
     appAtomRegistry,
@@ -1162,22 +1192,9 @@ function useNavigationInput() {
         return stayed(error);
       }
     },
-    duplicate: async (): Promise<Landing> => {
-      if (!shownRow) return { kind: "stayed", reason: "unchanged" };
-      const id = shownRow.id;
-      try {
-        const { row, places } = await serial(async () => {
-          // The host copies the row as it holds it.
-          const copy = crypto.randomUUID();
-          const result = await commit({ kind: "duplicate-place", reads: {}, id, copy, at: now() });
-          await streamReaches(result.bases.Places);
-          return { row: rowOf(copy), places: result.bases.Places };
-        });
-        if (!row) throw new Refused(CLOSED);
-        return await navigate(row, { places, source: "duplicate" }).landing;
-      } catch (error) {
-        return stayed(error);
-      }
-    },
+    duplicate: () =>
+      shownRow
+        ? duplicate(shownRow.id)
+        : Promise.resolve<Landing>({ kind: "stayed", reason: "unchanged" }),
   };
 }

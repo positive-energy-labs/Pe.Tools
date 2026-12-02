@@ -531,6 +531,7 @@ export function canonicalPlace(
   route: string,
   place: PlaceShape,
   registered?: RegisteredPlace,
+  preserveDefaults?: ReadonlySet<string>,
 ): { ok: true; fields: PlaceFields } | { ok: false; error: string } {
   const table = placeFieldsOf(route, registered);
   if (!table) return { ok: false, error: `${route} is not a registered route` };
@@ -554,7 +555,9 @@ export function canonicalPlace(
     page = moved.patch;
   }
   const kept = Object.fromEntries(
-    Object.entries(page).filter(([name, value]) => !isDefault(table[name]!, value)),
+    Object.entries(page).filter(
+      ([name, value]) => preserveDefaults?.has(name) || !isDefault(table[name]!, value),
+    ),
   );
   // A Place on no document holds nothing a document owns (`PlaceStore.tla`, the rows invariant).
   const owned = place.document === null && Object.keys(kept).find((name) => table[name]!.document);

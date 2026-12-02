@@ -311,7 +311,6 @@ function useLineValue(compact: boolean) {
     select: (tab: Place) => arrive(() => nav?.select(tab)),
     closePlace: (tab: Place) => nav?.close(tab),
     /** Move a Place onto another open document; the fields that document owned reset. */
-    retarget: (tab: Place, key: string) => nav?.retarget(tab, key),
     duplicate: () => void nav?.duplicate(),
     canDuplicate: nav?.canDuplicate,
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */

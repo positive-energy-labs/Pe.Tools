@@ -101,7 +101,7 @@ async function openToolPlace(
     params: { route },
     body: {
       requestId: crypto.randomUUID(),
-      incarnation: (await client.call("places.get", {})).incarnation,
+      hostStart: (await client.call("places.get", {})).hostStart,
       thread,
       ...(target ? { target: target.key } : {}),
       ...(subject ? { subject } : {}),
@@ -341,7 +341,7 @@ export const peDo = createTool({
         ...(capabilityOpensPlace(key) && {
           opening: {
             requestId: id,
-            incarnation: (await client.call("places.get", {})).incarnation,
+            hostStart: (await client.call("places.get", {})).hostStart,
           },
         }),
         target: documentKey

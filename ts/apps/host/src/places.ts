@@ -28,10 +28,29 @@ export const placesKind = stateKind({
   segments: () => ["places.json"],
 });
 const incarnationKind = stateKind({
-  place: () => "Shell incarnation",
+  place: () => "Shell reading order",
   schema: z.int().nonnegative(),
   segments: () => ["shell-incarnation.json"],
 });
+
+function prunePlaces(
+  places: readonly import("@pe/agent-contracts").Place[],
+  admittedRoutes: AdmittedRoutes | undefined,
+  complete: boolean,
+) {
+  const declarations = admittedRoutes?.() ?? [];
+  return places.filter((place, index) => {
+    const declaration = declarations.find(({ key }) => key === place.route);
+    if (!routeOf(place.route) && !declaration) return !complete;
+    if (!matchesPlaceDeclaration(place, declaration)) return false;
+    return (
+      placePolicy(place.route) !== "singleton" ||
+      !places
+        .slice(index + 1)
+        .some((later) => later.route === place.route && matchesPlaceDeclaration(later, declaration))
+    );
+  });
+}
 
 export function openShellState(
   root: StateRoot,
@@ -43,12 +62,12 @@ export function openShellState(
   const stamp = incarnationKind.in(root);
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
-  // A stamp kept by the store uses the wall clock for this boot and skips the write.
+  // The ordered reading basis survives host starts. The open identity is a separate in-memory UUID.
   if (previous.kind !== "kept") {
     try {
       writeState(stamp, JSON.stringify(incarnation));
     } catch {
-      console.warn("Could not save the shell start stamp. Using it in memory for this run.");
+      console.warn("Could not save the shell reading order.");
     }
   }
   // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
@@ -68,18 +87,7 @@ export function openShellState(
         lineageThrough: {},
         saveAs: [],
       };
-  const declarations = admittedRoutes?.() ?? [];
-  const current = places.filter((place, index) => {
-    const declaration = declarations.find(({ key }) => key === place.route);
-    if (!routeOf(place.route) && !declaration) return !complete;
-    if (!matchesPlaceDeclaration(place, declaration)) return false;
-    return (
-      placePolicy(place.route) !== "singleton" ||
-      !places
-        .slice(index + 1)
-        .some((later) => later.route === place.route && matchesPlaceDeclaration(later, declaration))
-    );
-  });
+  const current = prunePlaces(places, admittedRoutes, complete);
   const persist = (
     state: Parameters<NonNullable<Parameters<typeof createShellState>[0]["persist"]>>[0],
   ) =>

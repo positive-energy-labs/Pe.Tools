@@ -74,7 +74,10 @@ const keys = {
   tool: "route:settings.open",
   revit: "revit:ID_LINE",
 } as const;
-const openIdentity = () => ({ requestId: randomUUID(), incarnation: 1 });
+const openIdentity = (shell: ReturnType<typeof createShellState>) => ({
+  requestId: randomUUID(),
+  hostStart: shell.hostStart,
+});
 const key = fixtureDocumentKey("opening");
 const fence = fixtureFence({ incarnationId: "S1", openId: "A" });
 const target = { kind: "document" as const, key, fence, session: "S1" };
@@ -180,7 +183,7 @@ function host(
 }
 
 test("the five HTTP keys resolve once and a tool opens without a surface", async () => {
-  const { post } = host();
+  const { post, shell } = host();
   const act = async (body: object) => (await post(body)).json();
   expect(await act({ key: keys.op, target })).toMatchObject({
     kind: "executed",
@@ -196,20 +199,22 @@ test("the five HTTP keys resolve once and a tool opens without a surface", async
       },
     },
   });
-  expect(await act({ key: keys.page, opening: openIdentity(), surface: "web" })).toMatchObject({
-    kind: "opened",
-    place: { route: "page" },
-    href: expect.stringMatching(/^\/page\?place=/),
-  });
+  expect(await act({ key: keys.page, opening: openIdentity(shell), surface: "web" })).toMatchObject(
+    {
+      kind: "opened",
+      place: { route: "page" },
+      href: expect.stringMatching(/^\/page\?place=/),
+    },
+  );
   expect(
-    await act({ key: keys.tool, opening: openIdentity(), surface: "revit-palette" }),
+    await act({ key: keys.tool, opening: openIdentity(shell), surface: "revit-palette" }),
   ).toMatchObject({
     kind: "opened",
     place: { route: "settings" },
     href: expect.stringMatching(/^\/settings\?place=/),
   });
   expect(await act({ key: keys.revit, target })).toEqual({ kind: "posted", commandId: "ID_LINE" });
-  expect(await act({ key: keys.tool, opening: openIdentity() })).toMatchObject({
+  expect(await act({ key: keys.tool, opening: openIdentity(shell) })).toMatchObject({
     kind: "opened",
   });
   expect(dispatch).toHaveBeenCalledTimes(2);
@@ -217,7 +222,7 @@ test("the five HTTP keys resolve once and a tool opens without a surface", async
 });
 
 test("an operation read projects its call response or typed refusal", async () => {
-  const { post } = host();
+  const { post, shell } = host();
   const call = (reply: unknown) =>
     dispatch.mockImplementationOnce(async (_operation, _input, context: AdmissionContext) => {
       await context.resolveTarget?.({ door: "call", needs: "document", mutates: false });
@@ -487,7 +492,7 @@ test("Pea sends the same five keys and publishes the Place to its conversation",
 });
 
 test("the Page door forwards all five keys with its minted identity and its load's document", async () => {
-  const { post } = host();
+  const { post, shell } = host();
   const directory = await mkdtemp(join(tmpdir(), "toolbar-act-"));
   const root = join(directory, "Pages");
   await mkdir(join(root, "todo"), { recursive: true });
@@ -544,7 +549,7 @@ test("the Page door forwards all five keys with its minted identity and its load
         await pagePost(
           "/pages/todo/act",
           "POST",
-          { key: actKey, opening: openIdentity() },
+          { key: actKey, opening: openIdentity(shell) },
           loaded(null),
         )
       ).json(),
@@ -557,7 +562,7 @@ test("the Page door forwards all five keys with its minted identity and its load
       await pagePost(
         "/pages/todo/act",
         "POST",
-        { key: actKey, opening: openIdentity() },
+        { key: actKey, opening: openIdentity(shell) },
         loaded(key),
       )
     ).json();
@@ -613,7 +618,7 @@ test("pe_do opens the Page on its load's document and reuses the saved Place", a
 });
 
 test("strip-pane-open commits the Page on the strip's document and returns its pane href", async () => {
-  const { post } = host();
+  const { post, shell } = host();
   const caller = {
     ...page,
     load: {
@@ -624,7 +629,7 @@ test("strip-pane-open commits the Page on the strip's document and returns its p
   };
   const result = capabilityActOutcomeSchema.parse(
     await (
-      await post({ key: keys.page, opening: openIdentity(), surface: "revit-strip" }, caller)
+      await post({ key: keys.page, opening: openIdentity(shell), surface: "revit-strip" }, caller)
     ).json(),
   );
   expect(result.kind).toBe("opened");
@@ -664,7 +669,7 @@ test.each(["named target", "Page load"])(
       pages(
         new Request(`http://127.0.0.1:9/pages/todo/act${named ? `?target=${closed}` : ""}`, {
           method: "POST",
-          body: JSON.stringify({ key: keys.tool, opening: openIdentity() }),
+          body: JSON.stringify({ key: keys.tool, opening: openIdentity(shell) }),
         }),
       ),
     );

@@ -46,8 +46,8 @@ test("a second client on the host stream sees a Place added by the first", async
       kind: "open-place",
       reads: {},
       requestId: id,
-      incarnation: 1,
-      ...place,
+      hostStart: host.hostStart,
+      destination: place,
     });
     expect(result.kind).toBe("place-saved");
     await waitFor(() => expect(b.read().places).toEqual(host.read()));

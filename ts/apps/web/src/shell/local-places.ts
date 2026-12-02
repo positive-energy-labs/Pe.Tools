@@ -16,6 +16,7 @@ import type { Readings } from "#/host/resource-stream";
  * vanish with the window. Tests seed it like a host.
  */
 export function localPlaces(options: { documents?: () => readonly DocumentKey[] } = {}) {
+  const hostStart = crypto.randomUUID();
   let places: readonly Place[] = [];
   let sequence = 0;
   let threadIds: readonly string[] = [];
@@ -34,6 +35,7 @@ export function localPlaces(options: { documents?: () => readonly DocumentKey[] 
       sequence,
       frames: shellDomains.map((domain) => ({
         domain,
+        ...(domain === "Places" && { hostStart }),
         basis: vector[domain],
         vector,
         outcome: {
@@ -76,6 +78,7 @@ export function localPlaces(options: { documents?: () => readonly DocumentKey[] 
     return { ...receipt, bases: bases() };
   };
   return {
+    hostStart,
     stream,
     sendPlace,
     read: () => places,

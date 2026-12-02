@@ -32,16 +32,27 @@ const placeId = placeSchema.shape.id;
 const at = placeSchema.shape.at;
 export const placeOpenIdentitySchema = z.strictObject({
   requestId: placeId,
-  incarnation: counter,
+  hostStart: z.uuid(),
 });
 export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
 export const openPlaceActSchema = placeOpenIdentitySchema.extend({
   kind: z.literal("open-place"),
   reads: placeReads,
-  route: placeSchema.shape.route,
-  document: placeSchema.shape.document,
-  work: placeSchema.shape.work,
-  fields: placeSchema.shape.fields.optional(),
+  destination: z.union([
+    z.strictObject({ copyOf: placeId }),
+    z.strictObject({
+      route: placeSchema.shape.route,
+      document: placeSchema.shape.document,
+      work: placeSchema.shape.work,
+      fields: placeSchema.shape.fields.optional(),
+      show: z
+        .strictObject({
+          thread: z.string().min(1),
+          facing: z.enum(["tutorial", "settings"]).optional(),
+        })
+        .optional(),
+    }),
+  ]),
 });
 export type OpenPlaceAct = z.infer<typeof openPlaceActSchema>;
 /**
@@ -57,14 +68,6 @@ const placeActSchemas = [
    * Replays return the recorded outcome within the named host start. A named document must be open.
    */
   openPlaceActSchema,
-  /** A copy of Place `id`'s row as the host holds it, as a new Place `copy`. */
-  z.strictObject({
-    kind: z.literal("duplicate-place"),
-    reads: placeReads,
-    id: placeId,
-    copy: placeId,
-    at,
-  }),
   /**
    * Place `id` is now on `document`. The fields its old document owned reset to their defaults;
    * nothing is remembered per document.
@@ -112,7 +115,6 @@ export type ShellAct = z.infer<typeof shellActSchema>;
 
 export const shellActReads = {
   "open-place": [],
-  "duplicate-place": [],
   "retarget-place": [],
   "patch-place": [],
   "close-place": [],
@@ -145,6 +147,8 @@ export const shellRefusalCodes = [
   "place-limit",
   "singleton",
   "open-expired",
+  "open-conflict",
+  "open-forgotten",
   "moved",
 ] as const;
 
@@ -176,6 +180,8 @@ const refusalText = {
   "place-limit": `This machine keeps ${THREAD_TABS_MAX} Places. Close one first.`,
   singleton: "This tool can only have one Place open.",
   "open-expired": "The host restarted before this tool opened.",
+  "open-conflict": "That open request already named a different tool or view.",
+  "open-forgotten": "That open request is too old. Open the tool again if you still need it.",
   moved: "This Place moved to another document before your change was saved.",
   "invalid-place-link": "This tool link contains values the tool cannot use.",
 } satisfies Record<ShellActRefusal["reason"], string>;
@@ -189,6 +195,7 @@ export const shellOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export const shellFrameSchema = z.strictObject({
   domain,
+  hostStart: z.uuid().optional(),
   basis: shellBasisSchema,
   vector: shellVectorSchema,
   outcome: shellOutcomeSchema,

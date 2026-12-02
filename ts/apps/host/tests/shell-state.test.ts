@@ -65,9 +65,9 @@ const tab = {
 const openRequest = (shell: ShellState, { id, at: _, ...place }: Place = tab) => ({
   kind: "open-place" as const,
   reads: {},
-  incarnation: shell.read().Places.basis.incarnation,
+  hostStart: shell.hostStart,
   requestId: id,
-  ...place,
+  destination: place,
 });
 const open = (shell: ShellState, place: Place = tab) => shell.act(openRequest(shell, place));
 const patch = (on: DocumentKey | null, value: string) => ({
@@ -564,9 +564,9 @@ test("the HTTP door rejects old list replacements and returns the opened Place",
   const put = placeEndpoint(shell);
   expect((await put({ places: [] })).status).toBe(400);
   const before = shell.read().Places.basis;
-  const { incarnation, ...unstamped } = openRequest(shell);
+  const { hostStart: _, ...unstamped } = openRequest(shell);
   expect((await put(unstamped)).status).toBe(400);
-  const expired = await put({ ...unstamped, incarnation: incarnation - 1 });
+  const expired = await put({ ...unstamped, hostStart: crypto.randomUUID() });
   expect(await expired.json()).toEqual({ kind: "refused", reason: "open-expired" });
   expect(places(shell).places).toEqual([]);
   const response = await put(openRequest(shell));
@@ -595,7 +595,7 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   const invalid = await put({
     ...open,
     requestId: crypto.randomUUID(),
-    fields: { facing: "settings" },
+    destination: { ...open.destination, fields: { facing: "settings" } },
   });
   expect(invalid.status).toBe(200);
   expect(await invalid.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });

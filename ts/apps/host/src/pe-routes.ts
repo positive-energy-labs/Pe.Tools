@@ -268,17 +268,24 @@ export function createPeRoutes(options: PeRoutesOptions) {
     document: DocumentKey | null,
     fields: Record<string, JsonValue> | undefined,
     source: "page" | "pea" | "typed",
+    show?: { thread: string; facing?: "tutorial" | "settings" },
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
-    const result = await shell.answer({
-      kind: "open-place",
-      reads: {},
-      ...identity,
-      route,
-      document,
-      work: null,
-      ...(fields ? { fields } : {}),
-    });
+    const result = await shell.answer(
+      {
+        kind: "open-place",
+        reads: {},
+        ...identity,
+        destination: {
+          route,
+          document,
+          work: null,
+          ...(fields && { fields }),
+          ...(show && { show }),
+        },
+      },
+      (route, { thread, facing }, place) => views.opened(route, thread, place, facing),
+    );
     options.navigationLog?.(
       {
         source,
@@ -452,10 +459,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (declared.id === "places.get") {
       if (!shell) return json({ error: "Shell state unavailable" }, 503);
-      const { outcome, basis } = shell.read().Places;
+      const { outcome } = shell.read().Places;
       return outcome.kind === "success"
         ? Response.json(
-            { ...outcome.value, incarnation: basis.incarnation },
+            { ...outcome.value, hostStart: shell.hostStart },
             {
               headers: { "cache-control": "no-store" },
             },
@@ -613,11 +620,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
               document,
               fields,
               principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
+              principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
             );
             if (!result.ok)
               return actRefusal(result.reason ?? "capability.open-failed", result.error);
-            if (principal.kind === "pea")
-              views.opened(route, principal.thread, result.place.id, facing);
             return {
               kind: "opened",
               place: result.place,
@@ -816,19 +822,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
         if (document === undefined)
           return json({ ok: false, error: `not a document key: ${parsed.data.target}` }, 400);
-        const { requestId, incarnation } = parsed.data;
+        const { requestId, hostStart } = parsed.data;
         const result = await openPlace(
-          { requestId, incarnation },
+          { requestId, hostStart },
           route,
           document,
           fields.fields,
           caller.kind === "pea" ? "pea" : "typed",
+          { thread, facing: parsed.data.facing },
         );
         if (!result.ok) {
           const { status, ...refusal } = result;
           return json(refusal, status);
         }
-        views.opened(route, thread, result.place.id, parsed.data.facing);
         return json({ ok: true, place: result.place });
       }
       if (declared.id === "view.mount") {
