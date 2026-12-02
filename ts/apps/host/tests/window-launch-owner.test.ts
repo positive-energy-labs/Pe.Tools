@@ -31,13 +31,18 @@ const { owner, spawn } = vi.hoisted(() => ({
   spawn: vi.fn(),
 }));
 vi.mock("../src/host-ownership.ts", () => ({ hostOwnership: owner }));
-vi.mock("node:child_process", async (original) => ({
-  ...(await original<typeof import("node:child_process")>()),
-  execFile: (...args: unknown[]) => {
-    spawn(...args.slice(0, -1));
-    (args.at(-1) as (...result: unknown[]) => void)(null, "", "");
-  },
-}));
+vi.mock("node:child_process", async (original) => {
+  const { fakeExecChild, promisifiableExecFile } = await import("./exec-file-fixture.ts");
+  const real = await original<typeof import("node:child_process")>();
+  return {
+    ...real,
+    execFile: promisifiableExecFile((file, args, options, done) => {
+      spawn(file, args, options);
+      done(null, "", "");
+      return fakeExecChild(real.ChildProcess);
+    }),
+  };
+});
 vi.mock("node:fs", async (original) => ({
   ...(await original<typeof import("node:fs")>()),
   existsSync: () => true,

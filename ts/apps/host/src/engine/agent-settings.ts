@@ -5,7 +5,6 @@ import {
   agentSettingsSpecSchema,
   type AgentSettingsAct,
   type AgentSettingsField,
-  type AgentSettingsSnapshot,
   type AgentSettingsValue,
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";

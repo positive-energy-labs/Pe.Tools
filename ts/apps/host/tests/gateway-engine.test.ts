@@ -19,7 +19,7 @@ import {
 } from "@pe/host-contracts/credential-read";
 import { LocalBrowserSend } from "../src/run-registry.ts";
 import type { EngineOptions } from "../src/engine/engine.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";

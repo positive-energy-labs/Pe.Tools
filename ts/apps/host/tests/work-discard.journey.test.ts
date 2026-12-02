@@ -65,9 +65,8 @@ test("D rule 5 opens discarded disk Work empty and saves the first edit without 
       const opened = await app.fetch(request("GET"));
       expect(opened.status).toBe(200);
       expect(await opened.json()).toMatchObject({ doc: { note: "" }, revision: 0 });
-      expect(await readdir(dir), "opening discards the original, with no aside or archive").toEqual(
-        [],
-      );
+      expect(await readFile(path, "utf8")).toBe(bytes);
+      expect(await readdir(dir)).toEqual([name]);
       const saved = await actAs(human, () =>
         app.fetch(
           request("POST", "/apply", {

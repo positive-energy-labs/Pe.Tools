@@ -189,10 +189,9 @@ test("administration doors refuse every principal except a human", async () => {
       },
     );
     expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
-    // The engine fixture stays in startup. Settings shows that state to the admitted caller.
-    const settings = await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal));
-    expect(settings.status).toBe(200);
-    expect(JSON.parse(settings.text)).toMatchObject({ startup: "checking" });
+    const checking = await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal));
+    expect(checking.status, checking.text).toBe(200);
+    expect(JSON.parse(checking.text)).toMatchObject({ startup: "checking", instances: [] });
   } finally {
     await host.close();
   }
