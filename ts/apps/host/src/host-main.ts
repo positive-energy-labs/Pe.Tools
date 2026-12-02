@@ -9,7 +9,6 @@ import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostRedirectionTrust, relaunchOutOfGuard } from "./redirection-trust.ts";
 import { currentReceiptExport, fatalReceipt } from "./receipt-export.ts";
-import { setSendAuditSink } from "./engine/diagnostic.ts";
 import {
   diagnosticStdioCapture,
   redactDiagnosticLines,
@@ -28,8 +27,6 @@ if (hostOwnership.lane === "installed") {
   }
   const file = join(dir, productPathNames.hostLogFileName);
   const appendLog = (line: string) => appendConsoleLog(file, `${new Date().toISOString()} ${line}`);
-  // The send recorder uses the same file and gets the write result before dispatch.
-  setSendAuditSink((line) => appendLog(`${line}\n`));
   for (const stream of [process.stdout, process.stderr] as const) {
     const write = stream.write.bind(stream);
     const append = (capture: () => void) => {

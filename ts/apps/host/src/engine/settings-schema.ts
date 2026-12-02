@@ -1,3 +1,4 @@
+import type { GatewayDisplay } from "@pe/agent-contracts/gateway";
 import type { AgentSettingsField, AgentSettingsValue } from "@pe/agent-contracts/agent-settings";
 import { Option, Schema } from "effect";
 
@@ -48,12 +49,17 @@ export function admits(field: AgentSettingsField, value: AgentSettingsValue) {
 }
 
 const decodeValue = Schema.decodeUnknownOption(Schema.Json);
-export function projectValues(fields: readonly AgentSettingsField[], values: unknown) {
+export function projectValues(
+  fields: readonly AgentSettingsField[],
+  values: unknown,
+  throughGateway = false,
+) {
   return Object.fromEntries(
     fields.flatMap((field) => {
       if (field.hidden) return [];
       const value = field.path.reduce(objectValue, values);
       const key = field.path.join(".");
+      if (key === "inferenceGateway" || (throughGateway && key === "launchArgs")) return [];
       if (field.secret) return [[key, value !== undefined && value !== null && value !== ""]];
       const parsed = decodeValue(value);
       return Option.isSome(parsed) && admits(field, parsed.value) ? [[key, parsed.value]] : [];
@@ -74,3 +80,6 @@ export const gatewayField: AgentSettingsField = {
   hidden: false,
   placeholder: "https://aperture.example.ts.net",
 };
+
+export const publicGatewayField = (firm?: GatewayDisplay): AgentSettingsField =>
+  firm ? { ...gatewayField, placeholder: firm } : gatewayField;

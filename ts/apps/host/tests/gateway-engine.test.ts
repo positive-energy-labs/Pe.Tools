@@ -1,4 +1,14 @@
 import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { payerRecordsKind, payerRecordSink } from "../src/engine/payer-records.ts";
+import { stateMachine } from "../../../tests/isolated-home/storage.ts";
+import {
   readCredential,
   reveal as revealCredential,
   type Secret,
@@ -104,6 +114,7 @@ const engineFixture = (
   createProject?: Mock,
   fence?: Mock,
   browserSend?: EngineOptions["browserSend"],
+  payerRecord?: EngineOptions["payerRecord"],
 ) =>
   Effect.gen(function* () {
     const reading = gatewayCatalog ? yield* gatewayCatalog.read : undefined;
@@ -243,9 +254,11 @@ const engineFixture = (
     };
     const connection = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(fake));
     yield* Effect.addFinalizer(() => Effect.sync(() => connection.mockRestore()));
+    const baseDir = mkdtempSync(join(tmpdir(), "pe-gateway-engine-"));
     const engine = yield* openEngineOnSidecar(
       {
-        baseDir: mkdtempSync(join(tmpdir(), "pe-gateway-engine-")),
+        baseDir,
+        payerRecord,
         workspaceRoot,
         lanes,
         browserSend,
@@ -263,7 +276,7 @@ const engineFixture = (
         environment: "fixture-env",
       },
     );
-    return { engine, dispatch, get, launch, projection, thread };
+    return { engine, dispatch, get, launch, projection, thread, baseDir };
   });
 
 for (const finishes of [true, false]) {
@@ -705,35 +718,66 @@ for (const settle of ["timeout", "scope closed", "authorization error"] as const
   });
 }
 
-effectTest("a failed send audit write refuses without launching and the draft can be retried", () =>
-  Effect.gen(function* () {
-    const touched: string[] = [];
-    setSendAuditSink((line) => {
-      touched.push(JSON.parse(line.slice(4)).phase);
-      throw Error("Fixture log failure");
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => setSendAuditSink(undefined)));
-    const { engine, launch } = yield* engineFixture();
-    yield* firstCatalog(engine);
-    const draft = {
-      model: choice(original, false),
-      draftRevision: "audit-write-failure",
-      delivery: { kind: "send" as const },
-      text: "Fixture",
-      attachments: [],
-      context: {},
-    };
-    expect(yield* engine.handle.send(draft)).toMatchObject({
-      ok: false,
-      refusal: "unavailable",
-      detail: expect.stringContaining("could not write the payer record"),
-    });
-    expect(launch).not.toHaveBeenCalled();
-    expect(touched).toEqual(["attempt"]);
-    setSendAuditSink(undefined);
-    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: true });
-    expect(launch).toHaveBeenCalledOnce();
-  }),
+effectTest(
+  "a read-only payer record leaves no pending receipt and a torn tail cannot swallow the retry",
+  () =>
+    Effect.gen(function* () {
+      const { engine, launch, baseDir } = yield* engineFixture();
+      yield* firstCatalog(engine);
+      const machine = stateMachine(baseDir);
+      const path = payerRecordsKind.in(machine).path;
+      mkdirSync(machine.state, { recursive: true });
+      writeFileSync(path, "{torn");
+      chmodSync(path, 0o444);
+      const receipts = join(baseDir, "delivery-receipts");
+      const sink = payerRecordSink(machine);
+      const lockedReceipts: string[] = [];
+      let blockAudit = true;
+      setSendAuditSink((line) => {
+        if (blockAudit && existsSync(receipts)) {
+          for (const name of readdirSync(receipts)) {
+            const file = join(receipts, name);
+            chmodSync(file, 0o444);
+            lockedReceipts.push(file);
+          }
+        }
+        sink(line);
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          chmodSync(path, 0o666);
+          setSendAuditSink(undefined);
+          for (const file of lockedReceipts) chmodSync(file, 0o666);
+        }),
+      );
+      const draft = {
+        model: choice(original, false),
+        draftRevision: "audit-write-failure",
+        delivery: { kind: "send" as const },
+        text: "Fixture",
+        attachments: [],
+        context: {},
+      };
+      expect(yield* engine.handle.send(draft)).toMatchObject({
+        ok: false,
+        refusal: "unavailable",
+        detail: expect.stringContaining("could not write the payer record"),
+      });
+      expect(launch).not.toHaveBeenCalled();
+      expect(lockedReceipts).toEqual([]);
+      expect(existsSync(receipts)).toBe(false);
+      chmodSync(path, 0o666);
+      blockAudit = false;
+      const launchImpl = launch.getMockImplementation();
+      launch.mockImplementationOnce((input) => {
+        expect(JSON.parse(readFileSync(path, "utf8").split("\n")[1] ?? "")).toMatchObject({
+          phase: "attempt",
+        });
+        return launchImpl?.(input);
+      });
+      expect(yield* engine.handle.send(draft)).toMatchObject({ ok: true });
+      expect(launch).toHaveBeenCalledOnce();
+    }),
 );
 
 effectTest(
@@ -1421,7 +1465,15 @@ effectTest("a refresh reply stays checking while a partial stream catches up", (
 
 effectTest("the shared installation ignores a same-stamp replay and accepts a clock rollback", () =>
   Effect.gen(function* () {
-    const firm = laneRoute("codex", { gateway: "", credential: "firm-key" }, "fixture-key");
+    const firm = laneRoute(
+      "codex",
+      { gateway: "", credential: "firm-key" },
+      inferenceDerivations(Buffer.alloc(32)).firmSetup(
+        "codex",
+        "C:/fake",
+        readCredential("fixture:gateway-key-replay", () => "fixture-key"),
+      ),
+    );
     const routes = [directCodex, firm];
     const ready = routes.map(({ instanceId }, index) => ({
       instanceId,

@@ -1,73 +1,24 @@
-import type { T3SettingsClient } from "./agent-settings.ts";
-import { gatewayModelConfig } from "./gateway-models.ts";
 import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";
-import { LaneChoice, LaneIdentity } from "@pe/agent-contracts/pea-session";
+import { LaneIdentity } from "@pe/agent-contracts/pea-session";
 import { join } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schema, Stream } from "effect";
 import { z } from "zod";
-import { minimumInferenceKeyLength, resolveKey } from "@pe/host-contracts/shared-keys";
-import { read, stateKind, stateValue, updateState, type StateRoot } from "@pe/host-contracts/kinds";
-import { gatewayOverrideKind, normalizeGateway, readGatewaySettings } from "./gateway-settings.ts";
+import {
+  keyForRole,
+  minimumInferenceKeyLength,
+  sharedKeysAsync,
+} from "@pe/host-contracts/shared-keys";
+import { firmHome } from "@pe/host-contracts/product-paths";
+import { read, stateKind, stateValue, type StateRoot } from "@pe/host-contracts/kinds";
 import { codexLaneArgs, laneKeyName } from "../t3-provider-homes.ts";
-import { isKeyedSetup, PersonalRevision, type LaneRoute } from "./lanes.ts";
-import { AgentSettingsRefusal } from "./agent-settings-fields.ts";
+import { isKeyedSetup, type LaneRoute } from "./lanes.ts";
 import { safeKeyFingerprint, unknownEvidence, type SavedSetupEvidence } from "./diagnostic.ts";
 import { gatewayHostForAudit, projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import type { openKeyFingerprint } from "./inference-secrets.ts";
-
-export const providerSettings = Schema.Struct({
-  providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
-  projectSettingsOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.JsonObject)),
-});
-
-export const defaultLaneKind = stateKind({
-  schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
-  place: () => "Default for new chats",
-  segments: () => ["agent-default-lane.json"],
-});
-
-export class InferencePolicyFailure extends Schema.TaggedError<InferencePolicyFailure>()(
-  "InferencePolicyFailure",
-  { operation: Schema.Literals(["read", "write"]) },
-) {}
-
-export const inferencePolicy = (machine: StateRoot) => ({
-  gateway: () =>
-    Effect.try({
-      try: () => readGatewaySettings(machine),
-      catch: () => new InferencePolicyFailure({ operation: "read" }),
-    }),
-  setGateway: Effect.fn("InferencePolicy.setGateway")(function* (input: string) {
-    const value = input.trim();
-    const gateway = value === "direct" || value === "" ? value : normalizeGateway(value);
-    if (gateway === undefined) return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
-    yield* Effect.try({
-      try: () => updateState(gatewayOverrideKind.in(machine), () => ({ gateway })),
-      catch: () => new InferencePolicyFailure({ operation: "write" }),
-    });
-  }),
-});
-
-export const personalLanesKind = stateKind({
-  schema: z.object({
-    codex: z
-      .string()
-      .uuid()
-      .transform((value) => PersonalRevision.make(value))
-      .optional(),
-    claude: z
-      .string()
-      .uuid()
-      .transform((value) => PersonalRevision.make(value))
-      .optional(),
-  }),
-  place: () => "Personal inference key references",
-  segments: () => ["agent-personal-lanes.json"],
-  onInvalid: "keep",
-});
+import { providerSettings } from "./provider-setup.ts";
 
 const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
-export const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
+const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
 export const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
 const maxIdentityBytes = 4 * 1024 * 1024;
 export const usesSeed = ({ pays, via }: LaneIdentity) =>
@@ -85,11 +36,6 @@ const decodeIdentity = Schema.decodeUnknownEffect(
     }),
   ),
 );
-export const identityKind = stateKind<LaneIdentity, [string]>({
-  schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
-  place: () => "Chat engine history",
-  segments: (id: string) => ["t3", "provider-identities", id],
-});
 export const instanceEnvironment = Schema.decodeUnknownOption(
   Schema.Array(
     Schema.Struct({
@@ -183,10 +129,11 @@ export function makeInferenceEvidence(
         releaseCredential(slot, key);
       }
       if (pays === "firm-key") {
-        const current = resolveKey(
-          undefined,
+        const firmRoot = firmHome().root;
+        const keys = yield* Effect.promise((signal) => sharedKeysAsync(machine, firmRoot, signal));
+        const current = keyForRole(
+          keys,
           engine === "codex" ? "openai.api-key" : "anthropic.api-key",
-          machine,
         );
         if ("value" in current && fingerprint.digest(current.value) === digest)
           return digest.slice(0, 16);
@@ -202,6 +149,7 @@ export function makeInferenceEvidence(
     },
     (effect) =>
       effect.pipe(
+        Effect.timeout("2 seconds"),
         Effect.orElseSucceed(() => undefined),
         Effect.catchDefect(() => Effect.succeed(undefined)),
       ),
@@ -260,98 +208,3 @@ export function makeInferenceEvidence(
     );
   return { keyFingerprint, savedKey, savedSetupEvidence };
 }
-
-export function inferenceProviderConfig(
-  entry: LaneRoute,
-  saved: Schema.Json | undefined,
-  homes: {
-    codexHome: string;
-    binaryPath: string;
-    claudeHome: string;
-    claudeLaunchArgs: (gateway: string) => string;
-  },
-) {
-  const { lane, route } = entry;
-  const { codexHome, binaryPath, claudeHome } = homes;
-  const isCodex = lane.engine === "codex";
-  return gatewayModelConfig(
-    {
-      ...asObject(saved),
-      ...(isCodex
-        ? {
-            setupMode: "existing",
-            homePath: codexHome,
-            binaryPath,
-            launchArgs: codexLaneArgs(route),
-          }
-        : { homePath: claudeHome, launchArgs: homes.claudeLaunchArgs(route.gateway) }),
-    },
-    entry.gatewayRoute,
-    entry.reading,
-  );
-}
-
-export function inferenceProviderEnvironment(entry: LaneRoute, sqliteHome: string) {
-  const { lane, route } = entry;
-  const isCodex = lane.engine === "codex";
-  return {
-    ...(isCodex ? { CODEX_SQLITE_HOME: sqliteHome } : {}),
-    ...(!isCodex && route.gateway ? { ANTHROPIC_BASE_URL: route.gateway } : {}),
-    ...(!isCodex && lane.pays === "gateway-key"
-      ? {
-          ANTHROPIC_AUTH_TOKEN: "x",
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        }
-      : {}),
-  };
-}
-
-// The pin evaluates per-project settings after the global instance switch. Pe owns both.
-export const disableUnmanaged = Effect.fn("InferencePolicy.disableUnmanaged")(function* (
-  settings: T3SettingsClient,
-  providerInstances: typeof providerSettings.Type.providerInstances,
-  projectSettingsOverrides: typeof providerSettings.Type.projectSettingsOverrides,
-  accepted: ReadonlySet<string>,
-) {
-  for (const [id, instance] of Object.entries<Schema.JsonObject>({
-    codex: { driver: "codex" },
-    claudeAgent: { driver: "claudeAgent" },
-    ...providerInstances,
-  })) {
-    if (!accepted.has(id) && instance.enabled !== false && typeof instance.driver === "string")
-      yield* settings.updateSettings({
-        patch: {},
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: id,
-          instance: { ...instance, driver: instance.driver, enabled: false },
-        },
-      });
-  }
-  const disabledOverrides = Object.fromEntries(
-    Object.entries(projectSettingsOverrides ?? {}).flatMap(([projectId, project]) => {
-      const overrides = asObject(project.providerInstances);
-      const disabled = Object.entries(overrides).flatMap(([id, value]) => {
-        const override = asObject(value);
-        return !accepted.has(id) && override.enabled === true
-          ? [[id, { ...override, enabled: false }]]
-          : [];
-      });
-      return disabled.length
-        ? [
-            [
-              projectId,
-              {
-                ...project,
-                providerInstances: { ...overrides, ...Object.fromEntries(disabled) },
-              },
-            ],
-          ]
-        : [];
-    }),
-  );
-  if (Object.keys(disabledOverrides).length)
-    yield* settings.updateSettings({
-      patch: { projectSettingsOverrides: disabledOverrides },
-    });
-});

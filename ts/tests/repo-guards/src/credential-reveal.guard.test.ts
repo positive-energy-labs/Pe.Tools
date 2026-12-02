@@ -13,6 +13,7 @@ const allow = new Set([
   "apps/host/src/engine/agent-settings.ts",
   "apps/host/src/engine/inference-secrets.ts",
   "apps/host/src/engine/production.ts",
+  "apps/host/src/engine/provider-setup.ts",
   "apps/host/src/engine/rpc.ts",
   "apps/host/src/engine/run-binding.ts",
   "apps/host/src/host-lifecycle.ts",

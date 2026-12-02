@@ -46,6 +46,10 @@ export type DiagnosticReason =
   | "launch"
   | "missing"
   | "missing-instance"
+  | "missing-program"
+  | "promotion-unavailable"
+  | "waiting-timeout"
+  | "saving-timeout"
   | "model-required"
   | "model-unavailable"
   | "off"
@@ -93,7 +97,9 @@ type DiagnosticFields = {
   gatewayRef?: string;
   engine?: LaneIdentity["engine"];
   payer?: LaneIdentity["pays"];
+  programState?: "missing" | "checking" | "unchecked" | "installed";
   route?: LaneIdentity["via"]["kind"];
+  source?: "fixture";
   host?: GatewayHost;
   model?: AuditedModel;
   from?: Lane["state"]["is"];
@@ -111,7 +117,11 @@ type DiagnosticFields = {
     | "removed"
     | "spawn-failed"
     | "exited"
+    | "promotion-unavailable"
+    | "registry-rejected"
+    | "registry-unavailable"
     | "ready";
+  durationMs?: number;
   stage?: "read-back" | "apply";
   pid?: number;
   exitCode?: number | null;
@@ -123,6 +133,8 @@ type DiagnosticFields = {
   failureClass?: string | null;
   failureCode?: string | null;
   version?: string | null;
+  path?: string;
+  value?: string;
   signal?: NodeJS.Signals | null;
 };
 type DiagnosticEvent =
@@ -130,6 +142,9 @@ type DiagnosticEvent =
   | "settings-debug"
   | "send-watch-abandoned"
   | "settings-act"
+  | "engine-installation"
+  | "engine-path"
+  | "engine-discovery"
   | "setup-state"
   | "provider-diagnostic"
   | "turn-failed"
@@ -210,6 +225,7 @@ const typedEventFields = new Set([
   "billingScope",
   "engine",
   "payer",
+  "programState",
   "route",
   "routeKind",
   "host",
@@ -230,7 +246,7 @@ export type ProjectedDiagnostic<Kind extends "event" | "frame"> = string &
   Brand.Brand<`ProjectedDiagnostic:${Kind}`>;
 const projectedEvent = Brand.nominal<ProjectedDiagnostic<"event">>();
 const projectedFrame = Brand.nominal<ProjectedDiagnostic<"frame">>();
-type SendSink = (line: ProjectedDiagnostic<"event">) => void;
+export type SendSink = (line: ProjectedDiagnostic<"event">) => void;
 export type FrameSink = (line: ProjectedDiagnostic<"frame">) => void;
 let sendSink: SendSink | undefined;
 export const setSendAuditSink = (sink: SendSink | undefined) => {
@@ -352,8 +368,9 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
   const send = Effect.fn("EngineDiagnostics.send")(function* (record: SendAudit) {
     const line = project("event", { event: "send", ...record });
     const write = sink ?? sendSink;
-    if (!write) return yield* logDiagnostic(line).pipe(Effect.as(true));
+    if (record.phase === "local" || !write) return yield* logDiagnostic(line).pipe(Effect.as(true));
     return yield* Effect.try(() => write(line)).pipe(
+      Effect.tap(() => logDiagnostic(line)),
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );

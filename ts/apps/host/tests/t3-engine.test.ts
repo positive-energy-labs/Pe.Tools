@@ -1427,7 +1427,7 @@ effectTest(
         const machineState = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         const firmHome = vi
           .spyOn(ProductPaths, "firmHome")
-          .mockReturnValue({ root: null, looked: [] });
+          .mockReturnValue({ root, looked: [root] });
         const firmKey = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockImplementation(async () =>
@@ -2162,7 +2162,7 @@ effectTest(
         const machine = stateTree(stateRoot("dev", root, root));
         const ownership = vi.spyOn(Ownership, "hostState").mockReturnValue(machine);
         yield* seedFixtureT3(join(machine.state, "t3"));
-        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root: null, looked: [] });
+        const firm = vi.spyOn(ProductPaths, "firmHome").mockReturnValue({ root, looked: [root] });
         const key = vi
           .spyOn(SharedKeys, "sharedKeysAsync")
           .mockResolvedValue({ keys: { "anthropic.api-key": "fixture-firm-only" } });

@@ -1,7 +1,7 @@
 import { LaneIdentity, type LaneId } from "@pe/agent-contracts/pea-session";
 import { join } from "node:path";
 import { Effect, FileSystem, Option, Schema } from "effect";
-import { readState, stateValue, updateState, type StoredFile } from "@pe/host-contracts/kinds";
+import { updateState, type StoredFile } from "@pe/host-contracts/kinds";
 import { codexLaneArgs, laneKeyName, type registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import type { openEngine } from "./engine.ts";
@@ -22,25 +22,6 @@ export function binaryPathOf(config: unknown) {
   const path = asObject(config).binaryPath;
   return typeof path === "string" ? path : undefined;
 }
-export const loadProviderIdentities = Effect.fn("InferencePolicy.loadProviderIdentities")(
-  function* (root: string, identify: (id: string) => StoredFile<LaneIdentity, "state">) {
-    const fs = yield* FileSystem.FileSystem;
-    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(LaneIdentity));
-    return (yield* fs.readDirectory(root))
-      .filter((id) => /^pea-[a-f0-9]{60}$/.test(id))
-      .flatMap((id) => {
-        const record = stateValue(
-          readState(identify(id).path, (bytes) => {
-            const identity = decode(bytes.toString("utf8"));
-            if (identity.id !== id) throw Error("Engine setup identity does not match its address");
-            return identity;
-          }),
-        );
-        return record ? [record] : [];
-      });
-  },
-);
-
 export const driverFor = { codex: "codex", claude: "claudeAgent" } as const;
 
 export const makeSetupWriter = Effect.fn("InferencePolicy.makeSetupWriter")(function* ({

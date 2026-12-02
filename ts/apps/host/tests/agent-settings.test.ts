@@ -479,11 +479,11 @@ test("the settings HTTP door projects gateway origins and maps invalid input and
               override: gateway,
               firm: `https://fake-user-info@firm-gateway.test/${marker}`,
             }),
+          gatewayReading: () => Effect.succeed({ gateway, models: [] }),
           setGateway: () => Effect.void,
           setKey: () => Effect.void,
         },
       }),
-      () => Effect.succeed({ gateway, models: [] }),
     ),
   );
   const app = HttpRouter.toWebHandler(

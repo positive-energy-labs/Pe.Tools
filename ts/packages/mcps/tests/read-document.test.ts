@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -295,6 +295,8 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
     expect(llama.text).toContain("parsed by LlamaParse (agentic_plus, markdown)");
     expect(llama.text).not.toContain(secret);
     expect(llama.images).toEqual([]);
+    const outward = outwardSendsKind.in(stateTree(runtimeRoot())).path;
+    appendFileSync(outward, "{torn");
     rejectUpload = true;
     await expect(read({ path: file, pages: "2", parser: "llamaparse" })).rejects.toThrow(/401/);
     expect(attemptsAtUpload).toBe(2);
@@ -302,12 +304,14 @@ test("parser llamaparse sends directly, posts one notice and reuses the kept res
       { pages: "1", payer: "personal-key" },
       { pages: "2", payer: "personal-key" },
     ]);
-    const outward = outwardSendsKind.in(stateTree(runtimeRoot())).path;
-    rmSync(outward);
-    mkdirSync(outward);
-    await expect(read({ path: file, pages: "3", parser: "llamaparse" })).rejects.toThrow(
-      /could not write the payer record/i,
-    );
+    chmodSync(outward, 0o444);
+    try {
+      await expect(read({ path: file, pages: "3", parser: "llamaparse" })).rejects.toThrow(
+        /could not write the payer record/i,
+      );
+    } finally {
+      chmodSync(outward, 0o644);
+    }
     expect(uploads()).toHaveLength(2);
   } finally {
     rmSync(dir, { recursive: true, force: true });

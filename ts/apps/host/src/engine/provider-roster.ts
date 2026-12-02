@@ -6,6 +6,7 @@ import type { inferenceDerivations } from "./inference-secrets.ts";
 import { laneKeyName } from "../t3-provider-homes.ts";
 import type { GatewayReading } from "./gateway-models.ts";
 import { blockedGatewayLane, laneRoute, type LaneRoute, type PersonalRevision } from "./lanes.ts";
+import { usesSeed } from "./inference-evidence.ts";
 
 const instanceEnvironment = Schema.decodeUnknownOption(
   Schema.Array(
@@ -28,6 +29,7 @@ export function planProviderSetups({
   readings,
   gatewayCatalogs,
   prior,
+  history,
   privateHomes,
   sharedKeys,
   personal,
@@ -46,6 +48,7 @@ export function planProviderSetups({
     { current: GatewayReading | undefined; lastGood: GatewayReading | undefined }
   >;
   prior: readonly LaneRoute[];
+  history: readonly LaneIdentity[];
   privateHomes: readonly string[];
   sharedKeys: Awaited<ReturnType<typeof sharedKeysAsync>>;
   personal: Partial<Record<Lane["engine"], PersonalRevision>>;
@@ -137,7 +140,7 @@ export function planProviderSetups({
         { gateway: "", credential: "firm-key" },
         value && seed && firmRoot ? seed.firmSetup(kind, firmRoot, value) : undefined,
       );
-      if (!seed && value) return [{ ...entry, unavailable: "saved-secret-unreadable" as const }];
+      if (!seed) return [{ ...entry, unavailable: "saved-secret-unreadable" as const }];
       if (value) firmKeys.set(entry.instanceId, value);
       return [entry];
     }),
@@ -150,5 +153,41 @@ export function planProviderSetups({
         }
       : entry,
   );
+  if (!seed) {
+    // The seed being unavailable does not change the address of an existing setup.
+    const existing = new Map(history.map((identity) => [identity.id, identity]));
+    for (const { lane } of prior) existing.set(lane.id, lane);
+    const kept = [...existing.values()].filter(
+      (lane) =>
+        usesSeed(lane) &&
+        (Object.hasOwn(providerInstances, lane.id) ||
+          prior.some(({ instanceId }) => instanceId === lane.id)),
+    );
+    const keepIds = new Set(kept.map(({ id }) => id));
+    for (const identity of kept) {
+      const placeholder = wanted.findIndex(
+        ({ lane }) =>
+          lane.engine === identity.engine && lane.pays === "firm-key" && !keepIds.has(lane.id),
+      );
+      if (identity.pays === "firm-key" && placeholder !== -1) wanted.splice(placeholder, 1);
+      const previous = prior.find(({ instanceId }) => instanceId === identity.id);
+      const fallback =
+        identity.via.kind === "gateway"
+          ? blockedGatewayLane(identity.engine, {
+              gateway: preferred || firm || "https://unavailable.invalid",
+              credential: identity.pays === "gateway-key" ? "gateway-key" : "subscription",
+            })
+          : laneRoute(identity.engine, { gateway: "", credential: "firm-key" });
+      const blocked = {
+        ...(previous ?? fallback),
+        instanceId: identity.id,
+        lane: identity,
+        unavailable: "saved-secret-unreadable" as const,
+      };
+      const index = wanted.findIndex(({ instanceId }) => instanceId === identity.id);
+      if (index === -1) wanted.push(blocked);
+      else wanted[index] = blocked;
+    }
+  }
   return { wanted, firmKeys, gatewayChanged };
 }

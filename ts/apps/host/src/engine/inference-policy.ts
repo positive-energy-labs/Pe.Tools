@@ -42,8 +42,16 @@ export const programBindingsKind = stateKind({
 });
 export const personalLanesKind = stateKind({
   schema: z.object({
-    codex: z.string().uuid().transform(PersonalRevision.make).optional(),
-    claude: z.string().uuid().transform(PersonalRevision.make).optional(),
+    codex: z
+      .string()
+      .uuid()
+      .transform((value) => PersonalRevision.make(value))
+      .optional(),
+    claude: z
+      .string()
+      .uuid()
+      .transform((value) => PersonalRevision.make(value))
+      .optional(),
   }),
   place: () => "Personal inference key references",
   segments: () => ["agent-personal-lanes.json"],

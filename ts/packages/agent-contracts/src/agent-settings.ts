@@ -129,6 +129,7 @@ export const providerReading = Schema.Struct({
   ),
   home: optional(Schema.String),
   keyFingerprint: optional(Schema.String),
+  binaryPath: optional(Schema.NullOr(Schema.String)),
   canSignIn: Schema.Boolean,
   canSignOut: Schema.Boolean,
   canInstall: Schema.Boolean,

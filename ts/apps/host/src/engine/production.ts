@@ -54,10 +54,15 @@ import {
   type Secret,
 } from "@pe/host-contracts/credential-read";
 import { minimumInferenceKeyLength } from "@pe/host-contracts/shared-keys";
-import { registerDiagnosticSecrets } from "@pe/agent-contracts/diagnostic-redaction";
+import {
+  isCredentialName,
+  registerDiagnosticSecrets,
+} from "@pe/agent-contracts/diagnostic-redaction";
+import { payerRecordSink } from "./payer-records.ts";
 import { openKeyFingerprint } from "./inference-secrets.ts";
 import {
   fingerprintKind,
+  instanceEnvironment,
   loadInferenceHistory,
   makeInferenceEvidence,
   usesSeed,
@@ -95,10 +100,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const exchangeSecret = readCredential(exchangeSlot, () => randomBytes(32).toString("base64url"));
   const diagnosticSecrets = new Set<string>();
   const unregister = registerDiagnosticSecrets(() => diagnosticSecrets);
+  const providerSlots = new Set<string>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       unregister();
       releaseCredential(exchangeSlot, exchangeSecret);
+      for (const slot of providerSlots) releaseCredential(slot);
     }),
   );
   yield* Effect.forEach([identityRoot, managedRoot], (path) =>
@@ -153,6 +160,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const defaultLane = defaultLaneKind.in(machine);
   const personalLanes = personalLanesKind.in(machine);
   const readSeed = openKeyFingerprint(machine).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
@@ -166,6 +174,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   );
   const engine = yield* openEngine({
     savedSetupEvidence,
+    payerRecord: payerRecordSink(machine),
     browserPolicy: "disable-browser",
     browserSend: runs,
     baseDir,
@@ -240,6 +249,28 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     if (gateway._tag === "Failure") return;
     const { override, firm } = gateway.success;
     const { providerInstances, projectSettingsOverrides } = yield* readSettings();
+    const currentSlots = new Set<string>();
+    for (const [id, instance] of Object.entries(providerInstances)) {
+      if (!managedInstance(id)) continue;
+      for (const row of Option.getOrUndefined(instanceEnvironment(instance.environment)) ?? []) {
+        if (
+          !isCredentialName(row.name) ||
+          row.name.toUpperCase() === "OPENAI_API_KEY" ||
+          row.name.toUpperCase() === "ANTHROPIC_API_KEY" ||
+          !row.value
+        )
+          continue;
+        const slot = `provider:environment:${id}:${row.name}`;
+        currentSlots.add(slot);
+        readCredential(slot, () => row.value);
+      }
+    }
+    for (const slot of providerSlots) {
+      if (!slot.startsWith("provider:environment:") || currentSlots.has(slot)) continue;
+      releaseCredential(slot);
+      providerSlots.delete(slot);
+    }
+    for (const slot of currentSlots) providerSlots.add(slot);
     const preferred = override === "direct" ? "" : override || firm;
     const gateways = [...new Set([preferred, firm].filter(Boolean))];
     const readings = yield* Effect.forEach(gateways, readGatewayModels, { concurrency: 2 });
@@ -255,6 +286,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       readings,
       gatewayCatalogs,
       prior,
+      history: descriptions,
       privateHomes,
       sharedKeys,
       personal,
@@ -269,12 +301,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       const kind = entry.lane.engine;
       const stored = yield* savedKey(entry.instanceId, laneKeyName[kind]).pipe(Effect.option);
       if (Option.isNone(stored)) entry.unavailable = "saved-key-unreadable";
-      else readCredential(`provider:personal:${kind}`, () => stored.value);
-    }
-    if (!fingerprint) {
-      for (const entry of prior)
-        if (!wanted.some(({ instanceId }) => instanceId === entry.instanceId))
-          wanted.push({ ...entry, unavailable: "saved-secret-unreadable" });
+      else {
+        const slot = `provider:personal:${kind}`;
+        providerSlots.add(slot);
+        readCredential(slot, () => stored.value);
+      }
     }
     const { next, accepted: changed } = yield* programs.accept(scanned, install);
     const installed =
@@ -286,6 +317,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     const commit = Effect.gen(function* () {
       if (install) yield* programs.activate(install, next[install.name]);
       const accepted = new Set<string>(wanted.map(({ instanceId }) => instanceId));
+      if (!fingerprint)
+        for (const id of Object.keys(providerInstances)) if (managedInstance(id)) accepted.add(id);
       const kept = prior.filter(({ instanceId }) => accepted.has(instanceId));
       if (kept.length !== prior.length) engine.replaceLanes(kept);
 
@@ -515,7 +548,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       try: () => updateState(personalLanes, (current) => ({ ...current, [kind]: revision })),
       catch: () => new InferencePolicyFailure({ operation: "write" }),
     });
-    readCredential(`provider:personal:${kind}`, () => value && reveal(value));
+    const slot = `provider:personal:${kind}`;
+    providerSlots.add(slot);
+    readCredential(slot, () => value && reveal(value));
     yield* reconcileLanes(replacement?.instanceId);
   });
 

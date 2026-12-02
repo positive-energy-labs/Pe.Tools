@@ -440,3 +440,16 @@ test("the log masks a longer multiline credential before its shorter prefix", ()
     releaseCredential("fixture:overlap-long");
   }
 });
+
+test("a registered JSON number is masked as a string across log writes", () => {
+  readCredential("fixture:log-number", () => "719284657");
+  const output: string[] = [];
+  const writer = diagnosticLineWriter((line) => output.push(line));
+  try {
+    writer.push('{"number":719');
+    writer.push('284657,"status":"ok"}\n');
+    expect(JSON.parse(output.join(""))).toEqual({ number: "[redacted]", status: "ok" });
+  } finally {
+    releaseCredential("fixture:log-number");
+  }
+});

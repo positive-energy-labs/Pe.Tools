@@ -158,8 +158,11 @@ export const makeManagedCodex = Effect.fn("CodexSetup.managedPackage")(function*
         .event("engine-installation", {
           engine: "codex",
           outcome: "promotion-unavailable",
-          cause: error._tag === "PlatformError" ? error.reason._tag : error._tag,
-          operation: error._tag === "PlatformError" ? error.reason.method : undefined,
+          cause: "promotion-unavailable",
+          diagnostic:
+            error._tag === "PlatformError"
+              ? `${error.reason._tag}: ${error.reason.method}`
+              : error._tag,
         })
         .pipe(Effect.as(undefined)),
     ),

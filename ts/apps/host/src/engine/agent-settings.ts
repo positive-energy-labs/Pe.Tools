@@ -352,7 +352,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
               values: {
                 ...snapshot.values,
                 inferenceGateway:
-                  !gateway.override || gateway.override === "direct"
+                  gateway.override === "" || gateway.override === "direct"
                     ? gateway.override
                     : projectGatewayOrigin(gateway.override),
               },

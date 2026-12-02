@@ -142,6 +142,20 @@ const orderedSecrets = (values: Iterable<string>) =>
     .filter((value) => value.length >= minimumKnownCredentialLength)
     .sort((left, right) => right.length - left.length);
 
+export const maskKnownSecretsInText = (text: string) =>
+  maskLiterals(text, orderedSecrets(currentDiagnosticSecrets()));
+
+function maskLogRecord(text: string, known: readonly string[]) {
+  const projected = text.replace(
+    /"(?:\\.|[^"\\])*"|([\[,:]\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}\]])/g,
+    (literal, prefix: string | undefined, number: string | undefined) =>
+      prefix !== undefined && number !== undefined && known.includes(number)
+        ? prefix + JSON.stringify(redacted)
+        : literal,
+  );
+  return maskLiterals(projected, known);
+}
+
 function maskLiterals(text: string, known: readonly string[]) {
   for (const value of known) text = text.replaceAll(value, redacted);
   return text;
@@ -278,7 +292,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
         return;
       }
     }
-    write(redactDiagnosticText(line, known) + ending);
+    write(redactDiagnosticText(maskLogRecord(line, orderedSecrets(known)), known) + ending);
   };
   const enqueue = (text: string, known: Iterable<string>) => {
     let offset = 0;
@@ -315,10 +329,19 @@ export function diagnosticLineWriter(write: (line: string) => void) {
       }
       held = text.slice(end);
       heldSecrets = held ? [...known] : [];
-      enqueue(maskLiterals(text.slice(0, end), orderedSecrets(known)), known);
+      enqueue(
+        maskLiterals(
+          text.slice(0, end),
+          orderedSecrets([...known].filter((value) => value.includes("\n"))),
+        ),
+        known,
+      );
     },
     flush(ending = "\n") {
-      enqueue(maskLiterals(held, orderedSecrets(heldSecrets)), heldSecrets);
+      enqueue(
+        maskLiterals(held, orderedSecrets(heldSecrets.filter((value) => value.includes("\n")))),
+        heldSecrets,
+      );
       held = "";
       heldSecrets = [];
       if (pending) finish(ending);

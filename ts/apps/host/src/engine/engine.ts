@@ -11,6 +11,7 @@ import {
   Exit,
   Fiber,
   FiberSet,
+  Option,
   Result,
   Schedule,
   Schema,
@@ -62,6 +63,7 @@ import {
   type DiagnosticReason,
   type FrameSink,
   type SavedSetupEvidence,
+  type SendSink,
 } from "./diagnostic.ts";
 import type { GatewayReading } from "./gateway-models.ts";
 import { connectT3 } from "./rpc.ts";
@@ -94,6 +96,7 @@ export interface EngineOptions {
   readonly diagnosticSecrets?: () => Iterable<string>;
   readonly savedSetupEvidence?: (entry: LaneRoute) => Effect.Effect<SavedSetupEvidence>;
   readonly recordFrame?: FrameSink;
+  readonly payerRecord?: SendSink;
   readonly closeBrowser?: (thread: string) => Effect.Effect<boolean, unknown>;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -159,20 +162,23 @@ type PreDispatchRefusal =
       outcome: Outcome<never>;
     }
   | { kind: "setup-unavailable" }
-  | { kind: "browser-grant-refused" }
-  | { kind: "payer-record-unavailable" };
+  | { kind: "browser-grant-refused" };
 const receiptDisposition = {
   "target-busy": "clear",
   "target-changed": "clear",
   "target-not-interruptible": "clear",
   "setup-unavailable": "clear",
   "browser-grant-refused": "clear",
-  "payer-record-unavailable": "clear",
 } satisfies Record<PreDispatchRefusal["kind"], "clear" | "keep">;
 type TargetRefusal = Extract<PreDispatchRefusal, { outcome: Outcome<never> }>;
 
 class BrowserGrantRefused extends Schema.TaggedError<BrowserGrantRefused>()(
   "BrowserGrantRefused",
+  {},
+) {}
+
+class PreDispatchStopped extends Schema.TaggedError<PreDispatchStopped>()(
+  "PreDispatchStopped",
   {},
 ) {}
 
@@ -230,7 +236,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   options: EngineOptions,
   sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
 ) {
-  const diagnostics = makeEngineDiagnostics(() => [...(options.diagnosticSecrets?.() ?? [])]);
+  const diagnostics = makeEngineDiagnostics(
+    () => [...(options.diagnosticSecrets?.() ?? [])],
+    options.payerRecord,
+  );
   const rpc = yield* connectT3(sidecar, options.recordFrame, diagnostics);
   const engineScope = yield* Effect.scope;
   const observers = yield* FiberSet.make();
@@ -1578,6 +1587,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     messageId: string;
     delivery: SendFacts["delivery"] | "resume";
     onAttempt?: () => void;
+    beforeDispatch?: Effect.Effect<void, unknown>;
   };
   const dispatchTurn = (command: Schema.Json, evidence: TurnEvidence) =>
     recordTurn(evidence, () =>
@@ -1591,7 +1601,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       rpc["orchestration.launchThread"](input).pipe(Effect.timeout("20 seconds")),
     );
   const recordTurn = <A, E>(
-    { entry, model, sessionId, messageId, delivery, onAttempt }: TurnEvidence,
+    { entry, model, sessionId, messageId, delivery, onAttempt, beforeDispatch }: TurnEvidence,
     send: () => Effect.Effect<A, E>,
   ) =>
     Effect.uninterruptibleMask((restore) =>
@@ -1619,14 +1629,21 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         });
         onAttempt?.();
         if (!recorded) return yield* new PayerRecordUnavailable();
-        return yield* restore(Effect.suspend(send)).pipe(
+        return yield* restore(
+          (beforeDispatch ?? Effect.void).pipe(Effect.andThen(Effect.suspend(send))),
+        ).pipe(
           Effect.onExit((exit) =>
             Effect.gen(function* () {
               yield* diagnostics.send({
                 phase: "outcome",
                 attemptId,
                 observedAt: yield* Clock.currentTimeMillis,
-                outcome: Exit.isSuccess(exit) ? "accepted" : "unknown",
+                outcome: Exit.isSuccess(exit)
+                  ? "accepted"
+                  : Option.getOrUndefined(Cause.findErrorOption(exit.cause)) instanceof
+                      PreDispatchStopped
+                    ? "refused"
+                    : "unknown",
               });
             }),
           ),
@@ -1879,7 +1896,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       let refused: PreDispatchRefusal | undefined;
       let stopWatching: Effect.Effect<void> = Effect.void;
       const clear = receipts.write(entries, messageId);
-      return Effect.gen(function* () {
+      let declined: Outcome<never> | undefined;
+      const beforeDispatch = Effect.gen(function* () {
         yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -1891,7 +1909,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         const changed = yield* checkTarget();
         if (changed) {
           refused = changed;
-          return changed.outcome;
+          declined = changed.outcome;
+          return yield* new PreDispatchStopped();
         }
         // Follow the message ID before issuing the command. The stream can
         // reveal an accepted run while its command reply is still in flight.
@@ -1906,25 +1925,23 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         const final = yield* stillReady;
         if (final.problem) {
           refused = { kind: "setup-unavailable" };
-          return decline("refused", final.problem, final.cause);
+          declined = decline("refused", final.problem, final.cause);
+          return yield* new PreDispatchStopped();
         }
-        // Grant first so a failed grant never creates an attempt. Leave the raw dispatch
-        // failure inside both wrappers for audit classification and authority revocation.
+      });
+      return Effect.gen(function* () {
         const result = yield* sendWithBrowserAuthority(
           Effect.suspend(() =>
             operation({
               entry,
-              model: catalogModelForAudit(
-                choice.model,
-                final.model ? [final.model] : [],
-                options.diagnosticSecrets?.(),
-              ),
+              model: facts.model,
               sessionId: session,
               messageId,
               delivery: facts.delivery,
               onAttempt: () => {
                 facts.attempted = true;
               },
+              beforeDispatch,
             }),
           ),
           (reason) => {
@@ -1932,8 +1949,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           },
         ).pipe(Effect.result);
         if (Result.isFailure(result)) {
+          if (declined) return declined;
           if (result.failure instanceof PayerRecordUnavailable) {
-            refused = { kind: "payer-record-unavailable" };
             return decline("unavailable", payerRecordRefusal, "unclassified");
           }
           if (result.failure instanceof BrowserGrantRefused)
