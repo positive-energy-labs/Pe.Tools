@@ -56,6 +56,9 @@ export const claudeProviderPolicy = {
   env: {
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     CLAUDE_CODE_DISABLE_CRON: "1",
+    // Owner ruling 2026-12-02: compact at a 400k window for every model, not 1M. Long contexts cost
+    // too much on pricey models (Fable). Env outranks every other window setting in Claude Code.
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
   },
 } as const;
 
