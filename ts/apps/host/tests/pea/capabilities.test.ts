@@ -378,9 +378,12 @@ test.each(["http", "stdio"])(
         );
       }
       const { tools } = await client.listTools();
-      expect(tools.find(({ name }) => name === "capture_view")?.inputSchema.required).toContain(
-        "documentKey",
-      );
+      expect(
+        tools.find(({ name }) => name === "capture_view")?.inputSchema.properties,
+      ).toMatchObject({
+        documentKey: expect.any(Object),
+        revitWindow: expect.any(Object),
+      });
       const call = (name: string, args: Record<string, unknown>) =>
         client.callTool({ name, arguments: args });
       const read = await call("pe_read", {

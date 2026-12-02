@@ -30,6 +30,7 @@ import { RevitBridgeLive } from "./bridge.ts";
 import { contentHomesFound } from "./content-roots.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
+import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { Refused } from "@pe/host-internal/refused";
 
 import { demoRoutes } from "./demo-owner.ts";
@@ -428,6 +429,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         mcpRoute(() => `http://127.0.0.1:${port()}`),
         chatBrowserRoutes,
         capturesRoute,
+        ...(revit && options.inputs.lane.kind === "live" ? [revitWindowCaptureRoute] : []),
         pagesRoute(undefined, undefined, frontendOrigin),
         historyRoutes(reads.history),
         adminShutdownRoute,
