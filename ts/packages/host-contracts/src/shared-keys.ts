@@ -6,7 +6,13 @@
 import { z } from "zod";
 import { firmHome, noFirmHomeText } from "./product-paths.ts";
 import { homeKind, read, type StateRoot } from "./kinds.ts";
-import { readCredential, releaseCredential, reveal, type Secret } from "./credential-read.ts";
+import {
+  minimumKnownCredentialLength,
+  readCredential,
+  releaseCredential,
+  reveal,
+  type Secret,
+} from "./credential-read.ts";
 
 /** Frozen: these are the names a firm writes into `keys.json` (homes freeze shape 9). */
 export const keyRoles = ["openai.api-key", "anthropic.api-key", "llamaparse.api-key"] as const;
@@ -19,7 +25,7 @@ export const harnessKeyRole = {
 } as const satisfies Record<string, KeyRole>;
 
 // Eight characters excludes placeholders and is a lower bound, not a provider format check.
-export const minimumInferenceKeyLength = 8;
+export const minimumInferenceKeyLength = minimumKnownCredentialLength;
 export type KeyRefusal = "no-shared-root" | "no-shared-key" | "keys-unreadable" | "key-too-short";
 export type ResolvedKey = { value: Secret; from: "user" | "shared" } | { refused: KeyRefusal };
 

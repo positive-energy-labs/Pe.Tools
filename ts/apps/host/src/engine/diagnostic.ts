@@ -8,7 +8,7 @@ import {
   currentDiagnosticSecrets,
   isCredentialName,
   redactDiagnosticText,
-  redactTranscriptText,
+  redactSignInOutput,
   redacted,
 } from "@pe/agent-contracts/diagnostic-redaction";
 import {
@@ -173,7 +173,8 @@ type SendAudit =
       dispatchAt: number;
       sessionId: string;
       messageId: string;
-      delivery?: SendDelivery["kind"];
+      delivery?: SendDelivery["kind"] | "resume";
+      billingScope: "whole-turn";
       requested: {
         setupId: LaneIdentity["id"];
         model: AuditedModel;
@@ -206,6 +207,7 @@ const typedEventFields = new Set([
   "act",
   "phase",
   "delivery",
+  "billingScope",
   "engine",
   "payer",
   "route",
@@ -286,8 +288,6 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
     Array.from(new Set([...currentDiagnosticSecrets(), ...secrets()]))
       .filter((value) => value.length >= minimumKnownCredentialLength)
       .sort((a, b) => b.length - a.length);
-  const redact = (text: string) =>
-    redactTranscriptText(stripVTControlCharacters(text), knownSecrets());
   const projectText = (text: string, secrets: readonly string[]) =>
     redactDiagnosticText(stripVTControlCharacters(boundDiagnosticText(text)), secrets).replace(
       urlDetails,
@@ -362,7 +362,8 @@ export function makeEngineDiagnostics(secrets: () => Iterable<string> = () => []
   const event = (event: DiagnosticEvent | "send", fields: DiagnosticFields) =>
     logDiagnostic(project("event", { event, ...fields }));
   return {
-    redact,
+    signInOutput: (text: string) =>
+      redactSignInOutput(stripVTControlCharacters(text), knownSecrets()),
     publicText,
     recordFrame,
     send,

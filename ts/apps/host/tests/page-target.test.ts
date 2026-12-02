@@ -1,3 +1,4 @@
+import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
 import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
@@ -71,7 +72,10 @@ const inventory = (doc: Open, key = doc.key): LiveSession => ({
 /** What pe.js sends for an act: the opening it read (pe.documentAct), never a target. */
 const actOn = (doc: Open) => ({ expectedDocument: { key: doc.key, fence: fenceOf(doc) } });
 
-async function fixture(sessions = [inventory(first), inventory(second)]) {
+async function fixture(
+  sessions = [inventory(first), inventory(second)],
+  beforeReply?: () => Promise<void>,
+) {
   const root = await mkdtemp(join(tmpdir(), "pe-page-target-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const pageDir = join(root, "Pages", "probe");
@@ -84,6 +88,7 @@ async function fixture(sessions = [inventory(first), inventory(second)]) {
     sessions: async () => sessions,
     forward: async (path, headers, body) => {
       forwarded.push({ path, headers, body });
+      if (beforeReply) await beforeReply();
       const identity = callerOf({ kind: "local" }, headers);
       if ("refusal" in identity) throw Error(identity.refusal.detail);
       const { caller } = identity;
@@ -393,4 +398,34 @@ test("a Page declares what it needs; a misspelt need asks for a document", async
     none: "none",
     typo: "document",
   });
+});
+
+test("aborting a Page request releases its credential before its forward settles", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const f = await fixture(undefined, () => {
+    entered.resolve();
+    return release.promise;
+  });
+  const abort = new AbortController();
+  const before = currentDiagnosticSecrets().size;
+  const pending = asCaller(
+    loadedOn(first),
+    f.handle,
+  )(
+    new Request("http://host/pages/probe/call", {
+      method: "POST",
+      body: JSON.stringify({ key: "revit.context.lens" }),
+      signal: abort.signal,
+    }),
+  );
+  try {
+    await entered.promise;
+    expect(currentDiagnosticSecrets().size).toBe(before + 1);
+    abort.abort();
+    expect(currentDiagnosticSecrets().size).toBe(before);
+  } finally {
+    release.resolve();
+    await pending.catch(() => undefined);
+  }
 });

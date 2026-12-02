@@ -63,15 +63,8 @@ function Test-CredentialPath([string]$path) {
 
 function Remember-Credential([string]$value, [string]$source) {
   if ([string]::IsNullOrWhiteSpace($value)) { return }
-  $frequency = @{}
-  foreach ($ch in $value.ToCharArray()) { $frequency[$ch]++ }
-  $entropy = 0.0
-  foreach ($count in $frequency.Values) {
-    $fraction = $count / $value.Length
-    $entropy -= $fraction * [Math]::Log($fraction, 2)
-  }
-  if ($value.Length -lt 12 -or $entropy -lt 2.9 -or $value -ceq '<redacted>') {
-    $null = $inventoryNotes.Add("Skipped a short or low-entropy value from $source.")
+  if ($value.Length -lt [PeDiagnostics.ExactSecrets]::MinimumLength -or $value -ceq '<redacted>') {
+    $null = $inventoryNotes.Add("Skipped a short or previously masked value from $source.")
     return
   }
   $null = $knownValues.Add($value)
@@ -117,7 +110,7 @@ function Repair-Unknown([string]$text, [bool]$opaque = $false) {
 }
 
 function Protect-ExportText([string]$text, [switch]$Opaque) {
-  $masked = if ($Opaque) { $text } else { Redact $text }
+  $masked = if ($Opaque) { Mask-Known $text } else { Redact $text }
   $safe = Repair-Unknown $masked $Opaque
   if ($safe -cne $masked) { $null = $privacyRepairs.Add('Privacy check repaired a pattern miss before staging.') }
   $safe

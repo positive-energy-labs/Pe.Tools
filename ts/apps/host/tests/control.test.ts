@@ -4,7 +4,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,13 +17,20 @@ import {
   callerOf,
   admitScript,
   mintPageDoor,
+  mintPageLoad,
+  pageLoadOf,
+  mintBrowserContext,
   consentedRead,
   readsOnly,
   validateFootprintCaller,
   writeTerminalContext,
 } from "../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_RUNTIME_SERVICE_HEADER,
+  productPathNames,
+} from "@pe/host-contracts/contracts";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "../src/host-ownership.ts";
 
@@ -213,4 +220,43 @@ test("retiring one thousand Page requests releases their credentials", () => {
     request.retire();
   }
   expect(currentDiagnosticSecrets().size).toBe(before);
+});
+
+test("browser navigations without a presented cookie leave no registered credentials", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_100; i++) mintBrowserContext({ kind: "local" });
+  expect(currentDiagnosticSecrets().size).toBe(before);
+});
+
+test("a presented browser cookie masks only until its context expires", () => {
+  vi.useFakeTimers();
+  try {
+    const principal = { kind: "local" } as const;
+    const [cookie] = mintBrowserContext(principal).split(";", 1);
+    if (!cookie) throw new Error("Missing fixture cookie");
+    const value = cookie.slice(cookie.indexOf("=") + 1);
+    const headers = {
+      cookie,
+      "sec-fetch-site": "same-origin",
+      referer: "http://fixture/pea",
+      [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+    };
+    expect(currentDiagnosticSecrets().has(value)).toBe(false);
+    expect(callerOf(principal, headers)).toEqual({ caller: { kind: "human", via: "local" } });
+    expect(currentDiagnosticSecrets().has(value)).toBe(true);
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+    expect(currentDiagnosticSecrets().has(value)).toBe(false);
+    expect(callerOf(principal, headers)).toEqual({ caller: { kind: "anonymous" } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an expired Page load releases its credential as well as its authority", () => {
+  const now = Date.now();
+  const token = mintPageLoad("page:@pages/fixture", null, now);
+  const value = reveal(token);
+  expect(currentDiagnosticSecrets().has(value)).toBe(true);
+  expect(pageLoadOf(token, now + 24 * 60 * 60_000)).toBeNull();
+  expect(currentDiagnosticSecrets().has(value)).toBe(false);
 });

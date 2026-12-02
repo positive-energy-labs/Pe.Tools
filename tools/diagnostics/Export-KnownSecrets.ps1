@@ -427,6 +427,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PeDiagnostics {
     public static class ExactSecrets {
+        public const int MinimumLength = 8;
         // Keep only chunks necessary to render pixels. In particular, PNG text metadata is not evidence.
         public static byte[] PngImage(byte[] input) {
             byte[] signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
@@ -525,7 +526,7 @@ namespace PeDiagnostics {
 
         static bool ContainsKnown(string text, string[] known) {
             foreach (string secret in known)
-                if (text.IndexOf(secret, StringComparison.Ordinal) >= 0) return true;
+                if (secret.Length >= MinimumLength && text.IndexOf(secret, StringComparison.Ordinal) >= 0) return true;
             return false;
         }
 
@@ -562,7 +563,7 @@ namespace PeDiagnostics {
             }
             Action<View, string[]> search = (view, needles) => {
                 foreach (string needle in needles) {
-                    if (needle.Length == 0) continue;
+                    if (needle.Length < MinimumLength) continue;
                     int start = 0;
                     while ((start = view.Text.IndexOf(needle, start, StringComparison.Ordinal)) >= 0) {
                         hits.Add(view.Span(start, start + needle.Length));
@@ -580,7 +581,7 @@ namespace PeDiagnostics {
             string[] stripped = Array.ConvertAll(known, value => Regex.Replace(value, @"\s+", ""));
             search(compact, stripped);
             int minimum = int.MaxValue;
-            foreach (string value in known) minimum = Math.Min(minimum, value.Length);
+            foreach (string value in known) if (value.Length >= MinimumLength) minimum = Math.Min(minimum, value.Length);
             var unfolded = FindUnfolded(twice.Text, known, minimum);
             foreach (var hit in unfolded) hits.Add(twice.Span(hit.Start, hit.End));
             // Run the folded detector on a view that already masks exact hits. A neighboring

@@ -1,5 +1,5 @@
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";
 import { readServiceFile, serviceFilePath } from "@pe/host-contracts/pe-service";
 import { Effect, References } from "effect";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -24,6 +24,8 @@ import {
   type FrameSink,
 } from "../src/engine/diagnostic.ts";
 import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
+import { readingKey } from "@pe/agent-contracts";
+import { resourceResponse } from "@pe/runtime";
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { captureLogs, effectTest } from "./effect-test.ts";
 
@@ -216,6 +218,7 @@ effectTest("each diagnostic writer projects credentials out before writing", () 
     const model = catalogModelForAudit(urlModel, [{ model: urlModel }]);
     yield* diagnostics.send({
       phase: "attempt",
+      billingScope: "whole-turn",
       attemptId: guid,
       sessionId: fakeId,
       messageId: hash,
@@ -301,7 +304,7 @@ effectTest("each diagnostic writer projects credentials out before writing", () 
       ],
     });
     const transcript = JSON.stringify({ key: null, documentKey: "demo-document", hash });
-    expect(diagnostics.redact(transcript)).toBe(transcript);
+    expect(diagnostics.signInOutput(transcript)).toBe(transcript);
   }).pipe(Effect.provide(logs.layer));
 });
 
@@ -341,15 +344,17 @@ test("reading a service file masks its shutdown credential in an unlabeled diagn
 });
 import { currentDiagnosticSecrets } from "@pe/host-contracts/credential-read";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
-test("rotating the local provider key releases the previous credential", () => {
+test("rotating the local provider key keeps masking it and revokes the old handle", () => {
   const state = stateTree(join(tmpdir(), "fixture-provider-key"));
   const previous = "fixture-old-provider-rotation";
   const next = "fixture-new-provider-rotation";
-  expect(resolveKey(previous, "openai.api-key", state)).toHaveProperty("value");
+  const old = resolveKey(previous, "openai.api-key", state);
+  if ("refused" in old) throw new Error("The fixture key was refused");
   expect(currentDiagnosticSecrets().has(previous)).toBe(true);
   expect(resolveKey(next, "openai.api-key", state)).toHaveProperty("value");
   const current = currentDiagnosticSecrets();
-  expect(current.has(previous)).toBe(false);
+  expect(current.has(previous)).toBe(true);
+  expect(() => reveal(old.value)).toThrow(TypeError);
   expect(current.has(next)).toBe(true);
 });
 
@@ -359,3 +364,62 @@ test("a nine-character admitted provider key is masked in unlabelled text", () =
   expect(resolveKey(key, "openai.api-key", state)).toHaveProperty("value");
   expect(redactDiagnosticText(`provider returned ${key}`)).toBe("provider returned [redacted]");
 });
+
+test("serialized web and log output mask the same registered value in every display field", async () => {
+  const secret = "V4q9mT2sx";
+  const unregistered = "sk-fixture-unregistered-case";
+  readCredential("fixture:output-frame", () => secret);
+  readCredential("fixture:escape-boundary", () => "n9v3mZ7qx");
+  const request = { kind: "machine" } as const;
+  const value = {
+    title: secret,
+    assistant: { text: secret },
+    tool: { title: secret, output: secret },
+    plan: { steps: [secret] },
+    unregistered,
+  };
+  const safe = "\n9v3mZ7qx";
+  const url = new URL("http://fixture/pe/resources");
+  url.searchParams.set("keys", JSON.stringify([request]));
+  const response = resourceResponse(new Request(url), (_request, publish) => {
+    publish({ kind: "snapshot", key: readingKey(request), value: { ...value, safe } });
+    return () => {};
+  });
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Expected a reading stream");
+  const output: string[] = [];
+  const writer = diagnosticLineWriter((line) => output.push(line));
+  try {
+    const frame = new TextDecoder().decode((await reader.read()).value);
+    writer.push(JSON.stringify(value));
+    releaseCredential("fixture:output-frame");
+    writer.flush();
+    expect(frame).not.toContain(secret);
+    expect(frame).not.toContain(unregistered);
+    expect(frame.match(/\[redacted\]/g)).toHaveLength(6);
+    expect(JSON.parse(frame.slice("data: ".length))).toMatchObject({ value: { safe } });
+    expect(output.join("")).not.toContain(secret);
+    expect(output.join("")).not.toContain(unregistered);
+    expect(output.join("").match(/\[redacted\]/g)).toHaveLength(6);
+  } finally {
+    releaseCredential("fixture:output-frame");
+    releaseCredential("fixture:escape-boundary");
+    await reader.cancel();
+  }
+});
+
+test.each([false, true])(
+  "the log writer masks a multiline credential with split writes = %s",
+  (split) => {
+    const value = "fixture-line-a\nfixture-line-b";
+    readCredential("fixture:multiline", () => value);
+    const output: string[] = [];
+    const writer = diagnosticLineWriter((line) => output.push(line));
+    if (split) writer.push("provider returned fixture-line-a\n");
+    else writer.push(`provider returned ${value}`);
+    releaseCredential("fixture:multiline");
+    if (split) writer.push("fixture-line-b");
+    writer.flush();
+    expect(output.join("")).toBe("provider returned [redacted]\n");
+  },
+);

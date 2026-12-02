@@ -2,30 +2,41 @@ const sources = new Set<() => Iterable<string>>();
 const construction = Symbol("registered credential");
 export const minimumKnownCredentialLength = 8;
 const slots = new Map<string, Secret>();
-const credentials = new Map<string, { secret: Secret; owners: Set<string> }>();
+const credentials = new Map<string, Set<Secret>>();
+const rotated = new Set<string>();
 
 class Secret {
+  readonly #slot: string;
   readonly #value: string;
 
-  private constructor(value: string, authority: symbol) {
+  private constructor(slot: string, value: string, authority: symbol) {
     if (authority !== construction) throw new TypeError("Expected a registered credential");
+    this.#slot = slot;
     this.#value = value;
   }
 
   static register(slot: string, value: string): Secret {
-    const known = credentials.get(value);
-    if (known?.owners.has(slot)) return known.secret;
+    const previous = slots.get(slot);
+    if (previous && previous.#value === value) return previous;
+    if (previous && previous.#value.length >= minimumKnownCredentialLength)
+      rotated.add(previous.#value);
     releaseCredential(slot);
-    const entry = known ?? { secret: new Secret(value, construction), owners: new Set<string>() };
-    entry.owners.add(slot);
-    credentials.set(value, entry);
-    slots.set(slot, entry.secret);
-    return entry.secret;
+    const secret = new Secret(slot, value, construction);
+    const handles = credentials.get(value) ?? new Set<Secret>();
+    handles.add(secret);
+    credentials.set(value, handles);
+    slots.set(slot, secret);
+    return secret;
   }
 
   static unwrap(value: unknown): string {
-    if (typeof value !== "object" || value === null || !(#value in value))
-      throw new TypeError("Expected a registered credential");
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !(#value in value) ||
+      slots.get(value.#slot) !== value
+    )
+      throw new TypeError("Expected a live registered credential");
     return value.#value;
   }
 }
@@ -51,16 +62,16 @@ export function readCredential(slot: string, read: () => string | null | undefin
 
 /** Resolve a presented value without adding it to the redaction inventory. */
 export const findCredential = (value: string | null | undefined) =>
-  typeof value === "string" ? credentials.get(value)?.secret : undefined;
+  typeof value === "string" ? credentials.get(value)?.values().next().value : undefined;
 
 /** An old scope cannot release a replacement published in the same slot. */
 export function releaseCredential(slot: string, expected?: Secret): void {
   const secret = slots.get(slot);
   if (!secret || (expected && secret !== expected)) return;
-  slots.delete(slot);
   const value = Secret.unwrap(secret);
-  const entry = credentials.get(value);
-  if (entry && entry.owners.delete(slot) && !entry.owners.size) credentials.delete(value);
+  slots.delete(slot);
+  const handles = credentials.get(value);
+  if (handles && handles.delete(secret) && !handles.size) credentials.delete(value);
 }
 
 /** Only credential sinks may turn a registered value back into transport bytes. */
@@ -75,6 +86,7 @@ export function registerDiagnosticSecrets(source: () => Iterable<string>) {
 
 export const currentDiagnosticSecrets = () =>
   new Set([
+    ...rotated,
     ...Array.from(credentials.keys()).filter(
       (value) => value.length >= minimumKnownCredentialLength,
     ),

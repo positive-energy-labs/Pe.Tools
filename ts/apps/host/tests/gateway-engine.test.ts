@@ -28,6 +28,7 @@ import { captureLogs, effectTest } from "./effect-test.ts";
 import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
 import { setSendAuditSink, unrecordedSendCount } from "../src/engine/diagnostic.ts";
 import { getHostStatus } from "../src/local-ops.ts";
+import { deliveryReceipts } from "../src/engine/delivery-receipts.ts";
 
 const gateway = "https://gateway.test";
 effectTest("an unavailable engine logs other for a model received without a catalog", () => {
@@ -427,6 +428,80 @@ const firstCatalog = (engine: SessionEngine) =>
     }),
   );
 
+effectTest("resuming a usage-limited turn writes one payer attempt for the continuation", () => {
+  const logs = captureLogs();
+  return Effect.gen(function* () {
+    const { engine, dispatch, get, projection } = yield* engineFixture();
+    yield* firstCatalog(engine);
+    dispatch.mockReturnValue(Effect.succeed({ sequence: 1 }));
+    const failed = {
+      id: "failed-run",
+      ordinal: 1,
+      status: "failed" as const,
+      queueHeld: false,
+      userMessageId: "failed-message",
+      startedAt: updatedAt,
+      completedAt: updatedAt,
+      providerThreadId: null,
+      activeAttemptId: null,
+      rootNodeId: null,
+    };
+    const held = {
+      ...failed,
+      id: "held-run",
+      ordinal: 2,
+      status: "queued" as const,
+      queueHeld: true,
+      userMessageId: "held-message",
+      startedAt: null,
+      completedAt: null,
+    };
+    const error = {
+      id: "usage-limit",
+      ordinal: 1,
+      threadId: session,
+      runId: failed.id,
+      type: "error",
+      status: "failed" as const,
+      title: null,
+      nativeItemRef: null,
+      failure: { class: "usage_limit", message: "Fixture usage limit" },
+    };
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        runs: [failed, held],
+        turnItems: [error],
+        visibleTurnItems: [{ position: 0, visibility: "local" as const, item: error }],
+        messages: [
+          {
+            id: held.userMessageId,
+            runId: held.id,
+            role: "user" as const,
+            createdBy: "user" as const,
+            text: "Held fixture message",
+            attachments: [],
+          },
+        ],
+      }),
+    );
+
+    expect(yield* engine.handle.organize({ session, act: { kind: "resumeQueue" } })).toMatchObject({
+      ok: true,
+    });
+    expect(dispatch.mock.calls).toMatchObject([
+      [{ type: "message.dispatch", manualContinuationOfRunId: failed.id }],
+      [{ type: "queue.resume" }],
+    ]);
+    const attempts = logs.lines
+      .flatMap(({ message }) => (Array.isArray(message) ? message : [message]))
+      .filter((line) => typeof line === "string" && line.includes('"phase":"attempt"'));
+    expect(attempts).toEqual([
+      expect.stringMatching(/"delivery":"resume".*"billingScope":"whole-turn"/),
+    ]);
+  }).pipe(Effect.provide(logs.layer));
+});
+
 effectTest("a failed browser grant leaves the same draft revision retryable", () => {
   const logs = captureLogs();
   return Effect.gen(function* () {
@@ -478,7 +553,7 @@ effectTest("a failed browser grant leaves the same draft revision retryable", ()
 
 effectTest("a dispatch error keeps the revision unconfirmed and cannot dispatch it twice", () =>
   Effect.gen(function* () {
-    const { engine, dispatch } = yield* engineFixture();
+    const { engine, dispatch, get } = yield* engineFixture();
     yield* firstCatalog(engine);
     dispatch
       .mockReturnValueOnce(Effect.fail({ _tag: "OrchestrationV2DispatchCommandError" }))
@@ -492,12 +567,35 @@ effectTest("a dispatch error keeps the revision unconfirmed and cannot dispatch 
       context: {},
     };
     expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false });
+    get.mockReturnValueOnce(Effect.fail(new Error("fixture retry projection failed")));
     expect(yield* engine.handle.send(draft)).toMatchObject({
       ok: false,
       refusal: "unavailable",
       detail: expect.stringContaining("could not confirm"),
     });
     expect(dispatch).toHaveBeenCalledTimes(1);
+  }),
+);
+
+effectTest("the delivery receipt cap counts resolved sends only", () =>
+  Effect.gen(function* () {
+    const receipts = deliveryReceipts(mkdtempSync(join(tmpdir(), "pe-receipts-")), "fixture");
+    const pending = { id: "pending", digest: "fixture-digest", accepted: false };
+    const accepted = Array.from({ length: 256 }, (_, index) => ({
+      ...pending,
+      id: `resolved-${index}`,
+      accepted: true,
+    }));
+    const last = { ...pending, id: "resolved-last", accepted: true };
+    yield* receipts.write([pending, ...accepted], last.id, last);
+    const saved = yield* receipts.read();
+    expect(saved).toHaveLength(257);
+    expect(saved).toContainEqual(pending);
+    expect(saved.at(-1)).toEqual(last);
+    expect(saved).not.toContainEqual(accepted[0]);
+    const newer = { ...pending, id: "pending-later" };
+    yield* receipts.write(saved, newer.id, newer);
+    expect((yield* receipts.read()).at(-1)).toEqual(newer);
   }),
 );
 

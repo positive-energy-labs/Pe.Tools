@@ -282,7 +282,12 @@ effectTest(
     const wire = { providerInstances: { [codexLane]: { driver: "codex", enabled: true } } };
     const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(() => Effect.succeed(wire));
     const forgetSend = vi.fn<(lane: typeof codexLane) => void>();
-    const setKey = vi.fn((_entry: unknown, _key?: Secret) => Effect.void);
+    let savedKey: string | undefined;
+    const setKey = vi.fn((_entry: unknown, key?: Secret) =>
+      Effect.sync(() => {
+        savedKey = key && reveal(key);
+      }),
+    );
     const refresh = vi.fn(() => Effect.void);
     const port = {
       ...baseRuntime,
@@ -332,9 +337,9 @@ effectTest(
       value: "personal-fixture",
       secret: false,
     });
-    const [entry, key] = setKey.mock.calls[0] ?? [];
+    const [entry] = setKey.mock.calls[0] ?? [];
     expect(entry).toEqual(fixtureLanes[0]);
-    expect(key && reveal(key)).toBe("personal-fixture");
+    expect(savedKey).toBe("personal-fixture");
     expect(updateSettings).not.toHaveBeenCalled();
     expect(forgetSend.mock.calls).toEqual([[codexLane]]);
     yield* door.act({ kind: "check-again", instanceId: claudeLane });

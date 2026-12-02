@@ -254,18 +254,26 @@ New-Item -ItemType Junction -Path $junction -Target $outside | Out-Null
 $knownKeyPath = Join-Path $state 'keys.json'
 $short = 'xqz'
 $lowEntropy = 'aaaaaaaaaabaaaaaa'
+$displaySecret = 'V4q9mT2sx'
 $marker = '<redacted>'
 $guaranteed = @($probes.Values)
 Put $knownKeyPath (@{ 'openai.api-key' = $storeKey; testOutput = $probes.username; exception = $probes.stderr
-  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker } | ConvertTo-Json)
+  cutoff = $probes.cutoff; short = $short; low = $lowEntropy; marker = $marker; display = $displaySecret } | ConvertTo-Json)
 $foldedBlob = (Encoded ('abc' + $probes['t3-key'] + [char]1)).TrimEnd('=').Replace('+','-').Replace('/','_')
 $encodedUrl = (Encoded ('prefix:' + $probes['aps-token'] + '/~?')).TrimEnd('=').Replace('+','-').Replace('/','_')
 $folded = [regex]::Replace($foldedBlob, '.{10}(?=.)', ('$0' + " `t"))
 $shortEncoded = (Encoded $short).TrimEnd('=').Replace('+','-').Replace('/','_')
 $plainProbes = (($probes.Keys | Where-Object { $_ -ne 'cookie-db' } | ForEach-Object { "[$_] $($probes[$_])" }) -join "`r`n")
+$displayFields = @{
+  title = $displaySecret
+  assistant = @{ text = $displaySecret }
+  tool = @{ title = $displaySecret; output = $displaySecret }
+  plan = @{ steps = @($displaySecret) }
+} | ConvertTo-Json -Depth 4 -Compress
 Put (Join-Path $product ('logs\host-' + $probes.username + '.log')) @"
 Inventory values:
 ! $plainProbes
+Display fields: $displayFields
 Horizontal folding: $folded | folded complete.
 URL-safe unpadded: $encodedUrl
 password: $short
@@ -418,7 +426,11 @@ if ($safeLog -notmatch [regex]::Escape("ordinary detail $short and $shortEncoded
     $safeLog -notmatch '\| folded complete\.' -or $safeLog -match $lowEntropy) {
   throw 'The short-value or numeric field fixture failed.'
 }
-if (!($export -match 'Skipped a short or low-entropy value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
+if (!($export -match 'Skipped a short or previously masked value from Pea keys')) { throw 'The fixture did not see the credential inventory notice.' }
+$displayLine = ($safeLog -split '\r?\n' | Where-Object { $_.StartsWith('Display fields: ') })
+if ([regex]::Matches($displayLine, '<redacted>').Count -ne 5 -or $displayLine.Contains($displaySecret)) {
+  throw 'The exported display fields did not all mask the registered credential.'
+}
 $configFiles = Get-ChildItem -LiteralPath (Join-Path $expanded 'config') -File
 $shapes = @($configFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json })
 $claudeShape = $shapes | Where-Object { $_.fields.permissions } | Select-Object -First 1

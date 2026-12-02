@@ -119,15 +119,35 @@ function redactTokens(text: string) {
   return text;
 }
 
-/** Transcript text can contain JSON produced for the person. Keep its field names and hashes. */
-export function redactTranscriptText(text: string, knownValues: readonly string[]): string {
-  text = redactKnownValues(text, knownValues).replace(pair, (match, name, quote) =>
-    !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
-      ? redacted
-      : match,
-  );
-  return redactTokens(text);
+/** Mask a complete JSON envelope without truncating the protocol frame. */
+export function maskSerializedSecrets(json: string): string {
+  const known = [...currentDiagnosticSecrets()]
+    .filter((value) => value.length >= minimumKnownCredentialLength)
+    .filter((value) => json.includes(JSON.stringify(value).slice(1, -1)))
+    .sort((left, right) => right.length - left.length);
+  // Match complete JSON strings so a replacement cannot cut an escape sequence in half.
+  return json.replace(/"(?:\\.|[^"\\])*"/g, (literal) => {
+    const decoded: unknown = literal.includes("\\") ? JSON.parse(literal) : literal.slice(1, -1);
+    if (typeof decoded !== "string") return literal;
+    let text = decoded;
+    for (const value of known) text = text.replaceAll(value, redacted);
+    text = redactOutputPatterns(text);
+    return text === decoded ? literal : JSON.stringify(text);
+  });
 }
+
+const redactOutputPatterns = (text: string) =>
+  redactTokens(
+    text.replace(pair, (match, name, quote) =>
+      !quote && name && /^(?:[\w-]*(?:key|token|secret|password)|credential)$/i.test(name)
+        ? redacted
+        : match,
+    ),
+  );
+
+/** Terminal sign-in output crosses a separate HTTP response and can contain a sign-in URL. */
+export const redactSignInOutput = (text: string, knownValues: readonly string[]) =>
+  redactOutputPatterns(redactKnownValues(text, knownValues));
 
 function redactValues(text: string, knownValues: Iterable<string>) {
   text = redactTokens(redactKnownValues(text, knownValues, true));
@@ -183,6 +203,9 @@ export const redactDiagnosticLines = (text: string) => {
 /** A stdio write can end in the middle of a credential. Commit only complete, bounded lines. */
 export function diagnosticLineWriter(write: (line: string) => void) {
   let pending = "";
+  let pendingSecrets = new Set<string>();
+  let held = "";
+  let heldSecrets: readonly string[] = [];
   let tail = "";
   let scanned = 0;
   let opening: { index: number; end: string } | undefined;
@@ -210,6 +233,8 @@ export function diagnosticLineWriter(write: (line: string) => void) {
   };
   const finish = (ending: string) => {
     const line = pending;
+    const known = pendingSecrets;
+    pendingSecrets = new Set();
     const open = opening;
     const hasEnd = closed;
     pending = "";
@@ -234,7 +259,7 @@ export function diagnosticLineWriter(write: (line: string) => void) {
           end: open.end,
           masked:
             boundDiagnosticText(
-              redactDiagnosticText(line.slice(0, open.index)),
+              redactDiagnosticText(line.slice(0, open.index), known),
               fieldLimit - redacted.length,
             ) + redacted,
           lines: 1,
@@ -242,24 +267,53 @@ export function diagnosticLineWriter(write: (line: string) => void) {
         return;
       }
     }
-    write(redactDiagnosticText(line) + ending);
+    write(redactDiagnosticText(line, known) + ending);
+  };
+  const enqueue = (text: string, known: Iterable<string>) => {
+    let offset = 0;
+    while (offset < text.length) {
+      for (const value of known) pendingSecrets.add(value);
+      const newline = text.indexOf("\n", offset);
+      const end = newline === -1 ? text.length : newline;
+      // Marker scanning keeps its own small tail and sees bytes beyond the text cap.
+      scanMarkers(text.slice(offset, end));
+      // Retain one character beyond the limit so the redactor can identify a cut token.
+      pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
+      if (newline === -1) return;
+      finish("\n");
+      offset = newline + 1;
+    }
   };
   return {
-    push(text: string) {
-      let offset = 0;
-      while (offset < text.length) {
-        const newline = text.indexOf("\n", offset);
-        const end = newline === -1 ? text.length : newline;
-        // Marker scanning keeps its own small tail and sees bytes beyond the text cap.
-        scanMarkers(text.slice(offset, end));
-        // Retain one character beyond the limit so the redactor can identify a cut token.
-        pending += text.slice(offset, Math.min(end, offset + fieldLimit + 1 - pending.length));
-        if (newline === -1) return;
-        finish("\n");
-        offset = newline + 1;
+    push(chunk: string) {
+      const known = currentDiagnosticSecrets();
+      for (const value of heldSecrets) known.add(value);
+      // Check exact literals before separating lines. Retain only a possible split match.
+      let text = held + chunk;
+      for (const value of [...known].sort((left, right) => right.length - left.length))
+        if (value.length >= minimumKnownCredentialLength) text = text.replaceAll(value, redacted);
+      let end = text.length;
+      const candidates: string[] = [];
+      for (const value of known) {
+        if (value.length < minimumKnownCredentialLength || !value.includes("\n")) continue;
+        const first = value.charAt(0);
+        let start = text.indexOf(first, Math.max(0, text.length - value.length + 1));
+        while (start !== -1 && !value.startsWith(text.slice(start))) {
+          start = text.indexOf(first, start + 1);
+        }
+        if (start !== -1) {
+          candidates.push(value);
+          end = Math.min(end, start);
+        }
       }
+      held = text.slice(end);
+      heldSecrets = candidates;
+      enqueue(text.slice(0, end), known);
     },
     flush(ending = "\n") {
+      enqueue(held, heldSecrets);
+      held = "";
+      heldSecrets = [];
       if (pending) finish(ending);
       if (privateKey?.masked) write(privateKey.masked + ending);
       privateKey = undefined;

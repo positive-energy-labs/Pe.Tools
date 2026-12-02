@@ -189,7 +189,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       const snapshot = project(current);
       const port = runtime?.();
       if (!port) return snapshot;
-      const { redact, publicText, log } = port.diagnostics ?? engineDiagnostics;
+      const { signInOutput, publicText, log } = port.diagnostics ?? engineDiagnostics;
       const gateway = yield* (
         port.inference?.gateway().pipe(Effect.mapError(settingsFailure("read"))) ??
           Effect.succeed(undefined)
@@ -340,7 +340,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
                         ? {
                             interaction: {
                               ...signIn.interaction,
-                              output: redact(signIn.interaction.output),
+                              output: signInOutput(signIn.interaction.output),
                             },
                           }
                         : {}),

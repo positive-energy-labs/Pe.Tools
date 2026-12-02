@@ -110,6 +110,7 @@ effectTest("a one-character key cannot corrupt a typed send fingerprint or payer
     yield* diagnostics
       .send({
         phase: "attempt",
+        billingScope: "whole-turn",
         attemptId: "fixture",
         sessionId: "chat",
         messageId: "message",
@@ -131,8 +132,8 @@ effectTest("a one-character key cannot corrupt a typed send fingerprint or payer
       .pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => output.push(message))])));
     expect(JSON.stringify(output)).toContain("a000000000000000");
     expect(JSON.stringify(output)).toContain("personal-key");
-    expect(diagnostics.redact("data")).toBe("data");
-    expect(diagnostics.redact("api_key=a")).toBe("[redacted]");
+    expect(diagnostics.signInOutput("data")).toBe("data");
+    expect(diagnostics.signInOutput("api_key=a")).toBe("[redacted]");
   }),
 );
 
@@ -155,6 +156,7 @@ effectTest("send audit screens catalog models and decoded gateway hosts", () =>
     );
     yield* diagnostics.send({
       phase: "attempt",
+      billingScope: "whole-turn",
       attemptId: "attempt",
       dispatchAt: 1,
       sessionId: "session",
@@ -220,7 +222,9 @@ test("diagnostic logs redact a known credential in plain, JSON and URL form", ()
   const marker = ["test canary", "+", '"quoted"'].join("");
   const fields = [marker, JSON.stringify(marker).slice(1, -1), encodeURIComponent(marker)];
   const diagnostics = makeEngineDiagnostics(() => [marker]);
-  expect(fields.some((form) => diagnostics.redact(fields.join("\n")).includes(form))).toBe(false);
+  expect(fields.some((form) => diagnostics.signInOutput(fields.join("\n")).includes(form))).toBe(
+    false,
+  );
 });
 
 effectTest("structured engine diagnostics redact credentials and URL query values", () =>

@@ -859,6 +859,7 @@ export function createPagesHandler(
 
   /** One crossing as the page, under a context minted for this request and retired after it. */
   async function cross(
+    signal: AbortSignal,
     page: string,
     door: string,
     path: PageForward,
@@ -866,7 +867,9 @@ export function createPagesHandler(
     body?: unknown,
     catalogSession?: string,
   ) {
+    signal.throwIfAborted();
     const minted = mintPageDoor(page, door, catalogSession);
+    signal.addEventListener("abort", minted.retire, { once: true });
     try {
       return await live.forward(
         path,
@@ -874,6 +877,7 @@ export function createPagesHandler(
         body,
       );
     } finally {
+      signal.removeEventListener("abort", minted.retire);
       minted.retire();
     }
   }
@@ -936,6 +940,7 @@ export function createPagesHandler(
     page: string,
     url: URL,
     caller: Caller,
+    signal: AbortSignal,
   ) {
     const at = `/pages/${slug}/${verb}`;
     const host = verb === "find" ? CATALOGUE : "/actions";
@@ -957,7 +962,7 @@ export function createPagesHandler(
       const scope = await catalogScope(document, caller);
       if (scope.documentKey) query.set("target", scope.documentKey);
       if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
-      return cross(page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
+      return cross(signal, page, at, `${host}?${query}`, {}, undefined, caller.load.view?.session);
     }
     // So do its act outcomes (review 3): `/actions` reads the session scope's document, as the
     // call door sends it. On no document a Page acts on the host, so it sees only those acts.
@@ -970,6 +975,7 @@ export function createPagesHandler(
       }),
     );
     const response = await cross(
+      signal,
       page,
       at,
       `${host}?${outcomes}`,
@@ -1067,6 +1073,7 @@ export function createPagesHandler(
         const ref = lifetimeOf(resolution);
         if (expected && !sameAct(expected, ref)) return stalePageAct(at);
         const response = await cross(
+          request.signal,
           page,
           at,
           "/call",
@@ -1118,6 +1125,7 @@ export function createPagesHandler(
       const opens = kind === "tool" || kind === "page";
       if (opens && !expected)
         return await cross(
+          request.signal,
           page,
           at,
           capabilityActPath,
@@ -1149,7 +1157,7 @@ export function createPagesHandler(
         id,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
-      return await cross(page, at, capabilityActPath, {}, sent.data);
+      return await cross(request.signal, page, at, capabilityActPath, {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
@@ -1381,7 +1389,7 @@ export function createPagesHandler(
     if ((verb === "call" || verb === "act") && request.method === "POST")
       return door(verb, slug, where.key, request, caller);
     if ((verb === "find" || verb === "actions") && request.method === "GET")
-      return lookup(verb, slug, where.key, url, caller);
+      return lookup(verb, slug, where.key, url, caller, request.signal);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
