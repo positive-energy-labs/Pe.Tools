@@ -29,6 +29,8 @@ export interface OpenBrowserOptions {
   lifetime?: "caller" | "session";
   /** Caller-owned browser and keeper use inherited pipes exclusively. */
   privateControl?: boolean;
+  /** Private caller-owned browsing with device and document permissions reduced. */
+  restrictedContent?: boolean;
 }
 export interface AttachBrowserOptions {
   endpoint?: string | number;
@@ -201,6 +203,11 @@ async function start(
   }
 }
 export async function openBrowser(options: OpenBrowserOptions = {}): Promise<BrowserSession> {
+  if (options.restrictedContent && !options.privateControl)
+    throw new BrowserError(
+      "InvalidOptions",
+      "Restricted content requires private browser control.",
+    );
   if (options.privateControl && options.lifetime === "session")
     throw new BrowserError("InvalidOptions", "Private browser control requires a caller.");
   if (options.app !== undefined) {

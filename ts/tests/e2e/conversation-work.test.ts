@@ -1617,7 +1617,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
 
 test("picker keeps the saved default and locks the started chat's lane", pickerJourney);
 
-test("Pea refuses browser launch while isolation is unavailable", async () => {
+test("Pea admits a local chat turn to its browser tools", async () => {
   const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;
   const base = process.env.WEB_BASE_URL!;
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
@@ -1639,10 +1639,10 @@ test("Pea refuses browser launch while isolation is unavailable", async () => {
       await chat.click(/^Expand chat$/i, undefined, async () => (await chat.count(field)) > 0);
     await chat.clickAt(field);
     await chat.press("a", CTRL);
-    await chat.send("Input.insertText", { text: "fixture-browser http://127.0.0.1:9/" });
+    await chat.send("Input.insertText", { text: "fixture-browser snapshot" });
     await chat.click(/^send$/i);
-    await chat.waitText("until its network access can be restricted", 60_000);
-    await chat.dump(dir, "browser-isolation-unavailable");
+    await chat.waitText("Open Pea's browser first", 60_000);
+    await chat.dump(dir, "browser-local-admission");
   } finally {
     await chat.close();
   }

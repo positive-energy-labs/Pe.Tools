@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
+import { lstat, open, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Context, Effect, Layer } from "effect";
-import { gestures, type openBrowser, type BrowserPage, type BrowserSession } from "@pe/browser";
+import { gestures, type BrowserPage } from "@pe/browser";
 import {
   agentHasControl,
   handedBack,
@@ -16,6 +16,9 @@ import type { Origin } from "@pe/agent-contracts";
 import { z } from "zod";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
+import { openBrowserProxy, type BrowserProxy } from "./chat-browser-proxy.ts";
+import { launchContentBrowser } from "./chat-browser-launch.ts";
+import { readGatewaySettings } from "./engine/gateway-settings.ts";
 
 const closed = { state: "closed" } as const;
 const expired = { ...closed, reason: "expired" } as const;
@@ -37,7 +40,8 @@ type Control =
 type Window = {
   origin: Origin;
   thread: string;
-  browser: Promise<BrowserSession>;
+  startup: ReturnType<typeof launchContentBrowser>;
+  proxy: Promise<BrowserProxy>;
   control?: Control;
   targetId?: string;
   busy: boolean;
@@ -50,7 +54,7 @@ function makeChatBrowser(
   runs: RunRegistry["Service"],
   home: string,
   profile: string,
-  openWindow?: typeof openBrowser,
+  hostOrigins: () => readonly string[],
 ) {
   // The retained browser profile belongs to the local Windows coworker. Chromium leases its
   // profile exclusively, so a second chat receives a busy result until the first window closes.
@@ -61,12 +65,16 @@ function makeChatBrowser(
 
   function close(owned: Window) {
     if (owned.closing) return owned.closing;
-    owned.closing = owned.browser
+    owned.closing = owned.startup
       .then(
-        (browser) => browser.close(),
+        ({ browser }) => browser.close(),
         () => undefined,
       )
-      .finally(() => {
+      .finally(async () => {
+        await owned.proxy.then(
+          (proxy) => proxy.close(),
+          () => undefined,
+        );
         if (window === owned) window = undefined;
       });
     return owned.closing;
@@ -170,7 +178,8 @@ function makeChatBrowser(
       if (held.state === personHasControl) {
         owned.busy = true;
         try {
-          const lease = await (await owned.browser).page({ targetId: owned.targetId });
+          const { browser } = await owned.startup;
+          const lease = await browser.page({ targetId: owned.targetId });
           try {
             await lease.send("Page.bringToFront");
           } finally {
@@ -216,35 +225,31 @@ function makeChatBrowser(
       const { thread, turn } = run;
       let owned = window;
       if (command.kind === "open" && !owned) {
-        if (!openWindow)
-          return refuse("Pea’s browser is unavailable until its network access can be restricted.");
         if (signingOut) return refuse("Pea is signing out of its browser. Try again shortly.");
+        const proxy = openBrowserProxy(() => {
+          const { firm, override } = readGatewaySettings(hostState());
+          return [...hostOrigins(), firm, override];
+        });
         owned = {
           origin,
           thread,
           busy: true,
-          browser: openWindow({
-            mode: "visible",
-            lifetime: "caller",
-            home,
-            profile,
-            privateControl: true,
-          }),
+          proxy,
+          startup: proxy.then((relay) =>
+            launchContentBrowser(
+              relay,
+              { mode: "visible", home, profile },
+              join(dirname(profile), "pea-downloads"),
+            ),
+          ),
         };
         window = owned;
         try {
-          const browser = await owned.browser;
-          const downloadPath = join(dirname(profile), "pea-downloads");
-          await mkdir(downloadPath, { recursive: true });
-          await browser.sendRaw("Browser.setDownloadBehavior", { behavior: "allow", downloadPath });
-          const blank = (await browser.targets()).find(
-            ({ type, url }) => type === "page" && url === "about:blank",
-          );
-          const page = await browser.page(blank ? { targetId: blank.id } : undefined);
+          const { browser, page } = await owned.startup;
           if (owned.closing) return closed;
           owned.targetId = page.targetId;
           owned.control = { state: agentHasControl, page };
-          const result = await navigate(page, command.input.url);
+          const result = await navigate(page, command.input.url, await proxy);
           const { windowId } = (await browser.sendRaw("Browser.getWindowForTarget", {
             targetId: page.targetId,
           })) as { windowId: number };
@@ -283,7 +288,7 @@ function makeChatBrowser(
           return refuse("Resume the browser from the turn started by the handback.", control.state);
         owned.busy = true;
         try {
-          const browser = await owned.browser;
+          const { browser } = await owned.startup;
           const tab = (await browser.targets()).find(({ id }) => id === owned.targetId);
           if (!tab) throw Error("The original tab was closed.");
           const page = await browser.page({ targetId: tab.id });
@@ -314,9 +319,14 @@ function makeChatBrowser(
           case "resume":
             return refuse("The agent has control of this tab.", control.state);
           case "snapshot":
-            return { state: control.state, targetId: page.targetId, ...(await snapshot(page)) };
+            return {
+              state: control.state,
+              targetId: page.targetId,
+              ...(await snapshot(page)),
+              blockedRequest: (await owned.proxy).refusal(),
+            };
           case "act":
-            return { state: control.state, ...(await act(page, command.input)) };
+            return { state: control.state, ...(await act(page, command.input, await owned.proxy)) };
           case "takeover": {
             await page.send("Page.bringToFront");
             await page.release();
@@ -361,23 +371,29 @@ function makeChatBrowser(
 }
 
 async function tabStillOpen(owned: Window) {
-  return owned.browser
-    .then((browser) => browser.targets())
+  return owned.startup
+    .then(({ browser }) => browser.targets())
     .then(
       (targets) => targets.some(({ id }) => id === owned.targetId),
       () => false,
     );
 }
 
-async function navigate(page: BrowserPage, url: string) {
+async function navigate(page: BrowserPage, url: string, proxy: BrowserProxy) {
+  proxy.refusal();
   const result = await page.send("Page.navigate", { url });
-  return result.errorText
-    ? { isError: true, text: "The browser could not load that address." }
+  const blocked = proxy.refusal();
+  return result.errorText || blocked
+    ? { isError: true, text: blocked ?? "The browser could not load that address." }
     : { url: publicUrl(url) };
 }
 
-async function act(page: BrowserPage, input: Extract<BrowserCommand, { kind: "act" }>["input"]) {
-  if (input.action === "navigate") return navigate(page, input.url);
+async function act(
+  page: BrowserPage,
+  input: Extract<BrowserCommand, { kind: "act" }>["input"],
+  proxy: BrowserProxy,
+) {
+  if (input.action === "navigate") return navigate(page, input.url, proxy);
   const inputGestures = gestures(page, { protectCredentials: true });
   const result =
     input.action === "type"
@@ -434,24 +450,28 @@ function boundedVisibleText() {
 export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof makeChatBrowser>>()(
   "pe/ChatBrowser",
 ) {
-  static readonly layer = Layer.effect(
-    ChatBrowser,
-    Effect.gen(function* () {
-      const runs = yield* RunRegistry;
-      return yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          makeChatBrowser(
-            runs,
-            hostOwnership.rootPath,
-            hostState().directory("browser", "pea-profile").path,
-            // Enable launch only once the browser has enforced network and identity isolation.
+  static layer(hostOrigins: () => readonly string[]) {
+    return Layer.effect(
+      ChatBrowser,
+      Effect.gen(function* () {
+        const runs = yield* RunRegistry;
+        return yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            makeChatBrowser(
+              runs,
+              hostOwnership.rootPath,
+              hostState().directory("browser", "pea-profile").path,
+              hostOrigins,
+            ),
           ),
-        ),
-        (browser) =>
-          Effect.tryPromise(() => browser.shutdown()).pipe(
-            Effect.catch(() => Effect.logWarning("Pea could not confirm that its browser closed.")),
-          ),
-      );
-    }),
-  );
+          (browser) =>
+            Effect.tryPromise(() => browser.shutdown()).pipe(
+              Effect.catch(() =>
+                Effect.logWarning("Pea could not confirm that its browser closed."),
+              ),
+            ),
+        );
+      }),
+    );
+  }
 }

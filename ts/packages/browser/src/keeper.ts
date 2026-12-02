@@ -15,6 +15,7 @@ import { acquireAttachment, releaseAttachment, type AttachmentLock } from "./att
 import { guardianClient } from "./attached-guardian.ts";
 import { browserWorkerCommand } from "./worker.ts";
 import { BrowserError } from "./errors.ts";
+import { prepareContentProfile, restrictContentTargets } from "./content-settings.ts";
 import { launchApp, overlayFeature, uninstallApp } from "./app-window.ts";
 import {
   activeEndpoint,
@@ -316,6 +317,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             });
           }
           await writeFile(join(profile, ".pe-browser-owner"), config.id);
+          if (options.restrictedContent) await prepareContentProfile(profile);
           // Endpoint freshness is tied to this owned launch, never a stale prior file.
           await rm(join(profile, "DevToolsActivePort"), { force: true });
           let args = options.args ?? [];
@@ -442,6 +444,11 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           { timeoutMs: config.open?.timeoutMs ?? config.attach?.timeoutMs ?? 20000 },
         )) as { product: string };
         info.browserVersion = version.product;
+        if (config.open?.restrictedContent) {
+          await restrictContentTargets(cdp, () => {
+            void cdp?.send("Browser.close").catch(() => {});
+          });
+        }
         if (config.open) {
           const { targetInfos } = await cdp.send("Target.getTargets");
           const pages = targetInfos.filter((target) => target.type === "page");

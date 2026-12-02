@@ -47,6 +47,7 @@ import { HostLifecycle } from "./host-lifecycle.ts";
 import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { deviceCredential, DEVICE_COOKIE, type Devices } from "./remote-device.ts";
 import type { DeviceTransport } from "@pe/host-contracts/pe-api";
+import { browserProxyMarker } from "./chat-browser-proxy.ts";
 
 export type IdentityResult =
   | {
@@ -91,6 +92,10 @@ export async function readRequestIdentity(
   serviceAuthorized = false,
   peerAddress?: string,
 ): Promise<IdentityResult> {
+  if (headers[browserProxyMarker] !== undefined)
+    return {
+      refusal: { code: "identity.local-only", detail: "Pea’s browser proxy cannot use this host." },
+    };
   const expectedService = headers[HOST_RUNTIME_SERVICE_HEADER];
   let queryServices: string[];
   try {

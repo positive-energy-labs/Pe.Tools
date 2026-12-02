@@ -57,6 +57,7 @@ const keeperConfigSchema = z.object({
       timeoutMs: z.number().positive().optional(),
       lifetime: z.enum(["caller", "session"]).optional(),
       privateControl: z.boolean().optional(),
+      restrictedContent: z.boolean().optional(),
     })
     .optional(),
   attach: z

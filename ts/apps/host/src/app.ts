@@ -464,7 +464,9 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(composition.provider),
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
-    Layer.provide(ChatBrowser.layer),
+    Layer.provide(
+      ChatBrowser.layer(() => [`http://127.0.0.1:${port()}`, share.current().url ?? ""]),
+    ),
     Layer.provide(RunRegistry.layer),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),

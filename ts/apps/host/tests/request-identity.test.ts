@@ -6,6 +6,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import { expect } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
+import { browserProxyMarker } from "../src/chat-browser-proxy.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { mintContext, retireContext } from "../src/control.ts";
@@ -50,6 +51,17 @@ effectTest("EventSource query ownership carries its minted human into native adm
     );
     yield* Effect.promise(async () => {
       const base = `http://127.0.0.1:${port()}`;
+      const proxyNav = await fetch(base, {
+        headers: {
+          [browserProxyMarker]: "1",
+          accept: "text/html",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+        },
+      });
+      expect(proxyNav.status).toBe(403);
+      expect(proxyNav.headers.get("set-cookie")).toBeNull();
+      await proxyNav.body?.cancel();
       const nav = await fetch(base, {
         headers: {
           accept: "text/html",

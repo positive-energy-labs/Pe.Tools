@@ -1774,9 +1774,9 @@ effectTest(
           expect(claimed.status).toBe(200);
           const paired = claimed.headers.get("set-cookie")?.split(";", 1)[0];
           expect(paired).toBeTruthy();
-          const text = "fixture-browser http://127.0.0.1:9/";
+          const text = "fixture-browser snapshot";
           for (const [source, cookie, result] of [
-            ["local", local, "until its network access can be restricted"],
+            ["local", local, "Open Pea's browser first"],
             ["paired", paired, "requires a turn sent by the person at this computer"],
           ]) {
             const response = yield* request(

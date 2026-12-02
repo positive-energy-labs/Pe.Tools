@@ -131,8 +131,8 @@ async function connectPea() {
 async function browserFixture(threadId, turn, url) {
   const client = await (peaClient ??= connectPea());
   const result = await client.callTool({
-    name: "browser_open",
-    arguments: { url },
+    name: url === "snapshot" ? "browser_snapshot" : "browser_open",
+    arguments: url === "snapshot" ? {} : { url },
     _meta: { "x-codex-turn-metadata": { thread_id: threadId, turn_id: turn.id } },
   });
   return result.content.find(({ type }) => type === "text")?.text;
