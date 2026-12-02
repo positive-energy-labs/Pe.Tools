@@ -21,18 +21,23 @@ import {
   SendInput,
   SendOutcome,
   SessionItemsPage,
+  isActiveRun,
   SessionItemUpdate,
+  SessionPagesUpdate,
   SessionRow,
   SessionView,
+  type PageCard,
   SetModelInput,
   SetModelOutcome,
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEnginePort } from "./background.ts";
+import type { PageCardSource } from "../page-cards.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
 const encodeItem = Schema.encodeSync(SessionItemUpdate);
+const encodePages = Schema.encodeSync(SessionPagesUpdate);
 const encodeTranscriptItem = Schema.encodeSync(Item);
 const encodeItemsPage = Schema.encodeSync(SessionItemsPage);
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -68,9 +73,16 @@ const encodeLanes = Schema.encodeSync(Lanes);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
 
 export function observeEngine(
-  engine: SessionEnginePort | undefined,
+  engine:
+    | Pick<
+        SessionEnginePort,
+        "observeSession" | "observeRoster" | "observeLanes" | "observeCommands"
+      >
+    | undefined,
   request: ReadingRequest,
   publish: (frame: ReadingFrame) => void,
+  /** The action journal's Page cards: the transcript's only authority for them. */
+  pageCards?: PageCardSource,
 ) {
   if (
     request.kind !== "agent-sessions" &&
@@ -108,16 +120,73 @@ export function observeEngine(
           : { key, kind: "snapshot", value: encodeCommands(result) },
       ),
     );
-  return engine.observeSession(request.session, (result) => {
-    if ("error" in result) return publish({ key, kind: "failure", error: result.error });
-    if ("missing" in result) return publish({ key, kind: "snapshot", value: null });
-    if ("snapshot" in result)
-      return publish({ key, kind: "snapshot", value: sessionSnapshot(key, result.snapshot) });
-    const frame = { key, kind: "event", value: encodeItem(result) } as const;
-    return publish(
+  // A run's cards join the transcript once the transcript shows that run (an inherited fork row
+  // keeps its source run, so a fork shows the source's cards). A publication still open when its
+  // run is no longer active is one the journal never settled.
+  const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
+  let cards: readonly PageCard[] = [];
+  let runs = new Set<string>();
+  let active = new Set<string>();
+  let shown: string | undefined;
+  const pagesNow = () =>
+    cards
+      .filter((card) => runs.has(runKey(card.run)))
+      .map((card) =>
+        card.outcome.state === "publishing" && !active.has(runKey(card.run))
+          ? { ...card, outcome: { state: "unconfirmed" as const } }
+          : card,
+      );
+  const sendPages = () => {
+    if (shown === undefined) return;
+    const value = encodePages({ kind: "pages", pages: pagesNow() });
+    const text = JSON.stringify(value);
+    if (text === shown) return;
+    shown = text;
+    const frame = { key, kind: "event", value } as const;
+    publish(
       jsonBytes(frame) + 16 <= READING_MAX_FRAME_BYTES ? frame : { key, kind: "gap", dropped: 1 },
     );
+  };
+  const releaseCards = pageCards?.((next) => {
+    cards = next;
+    sendPages();
   });
+  const releaseSession = engine.observeSession(request.session, (result) => {
+    if ("error" in result) return publish({ key, kind: "failure", error: result.error });
+    if ("missing" in result) return publish({ key, kind: "snapshot", value: null });
+    if ("snapshot" in result) {
+      const { items, runs: viewRuns } = result.snapshot;
+      runs = new Set([
+        ...viewRuns.map(({ ref }) => runKey(ref)),
+        ...items.flatMap((item) => (item.run ? [runKey(item.run)] : [])),
+      ]);
+      active = new Set(
+        viewRuns
+          .filter(({ phase }) => phase === "queued" || isActiveRun(phase))
+          .map(({ ref }) => runKey(ref)),
+      );
+      const pages = pagesNow();
+      shown = JSON.stringify(encodePages({ kind: "pages", pages }));
+      return publish({
+        key,
+        kind: "snapshot",
+        value: sessionSnapshot(key, { ...result.snapshot, pages }),
+      });
+    }
+    const frame = { key, kind: "event", value: encodeItem(result) } as const;
+    publish(
+      jsonBytes(frame) + 16 <= READING_MAX_FRAME_BYTES ? frame : { key, kind: "gap", dropped: 1 },
+    );
+    const run = result.item.run && runKey(result.item.run);
+    if (run && !runs.has(run)) {
+      runs.add(run);
+      sendPages();
+    }
+  });
+  return () => {
+    releaseCards?.();
+    releaseSession();
+  };
 }
 
 const decodeBody = <A>(

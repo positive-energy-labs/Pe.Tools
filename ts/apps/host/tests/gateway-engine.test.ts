@@ -143,7 +143,6 @@ const engineFixture = (
       "orchestration.getArchivedShellSnapshot": () =>
         Effect.succeed({ snapshotSequence: 1, threads: [] }),
       "orchestration.getThreadProjection": get,
-      "orchestration.getTurnItem": unused,
       "orchestration.dispatchCommand": dispatch,
       "orchestration.launchThread": launch,
       "projects.mutate": createProject ?? unused,

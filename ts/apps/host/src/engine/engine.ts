@@ -447,30 +447,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       Effect.timeout("10 seconds"),
       Effect.mapError(readFailure),
     );
-  /**
-   * Read whole each row the stream withheld that the view needs (a Page publication's result),
-   * and hand each re-projected item to `adopted`. A row that cannot be read stays as streamed.
-   */
-  const readFullRows = (
-    ref: SessionRef,
-    state: ThreadView,
-    adopted: (change: ViewChange) => void = () => undefined,
-  ) =>
-    Effect.forEach(
-      state.takeWanted(),
-      (itemId) =>
-        rpc["orchestration.getTurnItem"]({ threadId: ref, itemId }).pipe(
-          Effect.timeout("10 seconds"),
-          Effect.map(({ item }) => item && adopted(state.adoptFullRow(item))),
-          Effect.ignore,
-        ),
-      { concurrency: 4, discard: true },
-    );
   const view = (ref: SessionRef) =>
-    projection(ref).pipe(
-      Effect.map((state) => new ThreadView(state, diagnostics)),
-      Effect.tap((state) => readFullRows(ref, state)),
-    );
+    projection(ref).pipe(Effect.map((state) => new ThreadView(state, diagnostics)));
   const stops = new Set<SessionRef>();
   const sends = new Set<SessionRef>();
   const stagedAssets = new Map<
@@ -619,11 +597,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.fnUntraced(function* (frame) {
             if (frame.kind === "synchronized") return;
             if (frame.kind === "snapshot") {
-              const state = new ThreadView(frame.projection, diagnostics);
-              current = state;
+              current = new ThreadView(frame.projection, diagnostics);
               afterSequence = frame.snapshotSequence;
-              yield* readFullRows(session, state);
-              publish(state);
+              publish(current);
               return;
             }
             if (afterSequence !== undefined && frame.sequence <= afterSequence) return;
@@ -635,10 +611,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             afterSequence = frame.sequence;
             if (change.kind === "item") emit(change);
             if (change.kind === "refresh") publish(current);
-            const state = current;
-            yield* readFullRows(session, state, (adopted) => {
-              if (current === state && adopted.kind === "item") emit(adopted);
-            });
           }),
         ),
       );

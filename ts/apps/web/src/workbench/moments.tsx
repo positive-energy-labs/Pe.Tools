@@ -76,9 +76,8 @@ function callRecords(call: ToolCall) {
   return {
     result,
     proposed,
-    action: proposed || call.page ? null : actionCall(call.title, call.args, result),
+    action: proposed ? null : actionCall(call.title, call.args, result),
     diagram: succeededDiagram(call),
-    page: call.page,
   };
 }
 
@@ -372,8 +371,8 @@ function RunStack({ run }: { run: RunPart[] }) {
  *  no call has either. */
 function RecordsStack({ parts }: { parts: CallPart[] }) {
   const shown = parts.filter((part) => {
-    const { proposed, action, diagram, page } = callRecords(part.call);
-    return proposed || action || diagram || page;
+    const { proposed, action, diagram } = callRecords(part.call);
+    return proposed || action || diagram;
   });
   // The images sit at the group's foot, below every later call's records, visible without opening
   // a call and while one still runs.
@@ -512,6 +511,8 @@ const Part = memo(
       case "image":
       case "file":
         return <Attachment part={part} />;
+      case "page":
+        return <PageLine card={part.card} laterId={part.laterId} />;
     }
   },
   (prev, next) => prev.subjects === next.subjects && deepEqual(prev.part, next.part),
@@ -604,7 +605,7 @@ const ToolCallPart = memo(
     const title = toolTitle(call.title);
     const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
-    const { result, proposed, action, diagram, page } = callRecords(call);
+    const { result, proposed, action, diagram } = callRecords(call);
     // The result names the resolved session and document. Older tool results carry their revision.
     const ran = readRecord(result);
     const ranTarget = readRecord(ran?.target);
@@ -684,7 +685,6 @@ const ToolCallPart = memo(
             )}
           </div>
         ) : null}
-        {recordsOnly && page ? <PageLine record={page} /> : null}
         {recordsOnly && proposed ? <ProposedLine record={proposed} /> : null}
         {recordsOnly && action ? <ActionLine call={action} told={failed} /> : null}
       </div>

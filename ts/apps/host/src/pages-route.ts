@@ -103,6 +103,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import { nativeViews } from "./page-native-view.ts";
+import { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { engineDiagnostics } from "./engine/diagnostic.ts";
 
 /**
@@ -1215,7 +1216,14 @@ export function createPagesHandler(
       if (caller.kind !== "human") return problem(403, "Only the person's frame reports a Page");
       const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
       if (!seen.success) return problem(400, seen.error.message);
-      Effect.runFork(engineDiagnostics.event("page", seen.data));
+      const { code, ...report } = seen.data;
+      const known = (pageSeenCodes as readonly string[]).includes(code ?? "");
+      Effect.runFork(
+        engineDiagnostics.event("page", {
+          ...report,
+          ...(code !== undefined && { code: known ? code : "other" }),
+        }),
+      );
       return json({ accepted: true });
     }
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {

@@ -79,6 +79,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schedule, Schema } from "effect";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
+import { observePageCards } from "./page-cards.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -109,6 +110,7 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
+  const pageCards = observePageCards(journal);
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
@@ -684,7 +686,7 @@ function* hostPeRoutes(
       return content.member(key, hash);
     },
     observeHostResource: (request, publish, after) =>
-      observeEngine(engine, request, publish) ??
+      observeEngine(engine, request, publish, pageCards) ??
       (request.kind === "thread-pointers"
         ? pointers.observe(request.thread, (value) =>
             publish(resourceSnapshot(readingKey(request), value)),

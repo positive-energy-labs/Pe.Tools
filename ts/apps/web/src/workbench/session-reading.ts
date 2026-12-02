@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import type { Reading } from "@pe/agent-contracts";
 import {
-  SessionItemUpdate,
+  SessionEvent,
   SessionRow,
   SessionView,
   type SessionRef,
@@ -15,7 +15,7 @@ import { peReadings } from "#/host/resource-stream";
 
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
-const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
+const decodeEvent = Schema.decodeUnknownOption(SessionEvent);
 
 export function useSessionRoster() {
   const { reading, remote } = useEnvironmentReading({ kind: "agent-sessions" });
@@ -91,9 +91,14 @@ const family = Atom.family((session: SessionRef) =>
         }
         case "event": {
           if (reading.state !== "ready") return;
-          const decoded = decodeItem(frame.value);
+          const decoded = decodeEvent(frame.value);
           if (decoded._tag === "None") {
             peReadings.dirty(request, "subject");
+            return;
+          }
+          if (decoded.value.kind === "pages") {
+            const { pages } = decoded.value;
+            publish({ state: "ready", observation: { ...reading.observation, pages } });
             return;
           }
           const { item, ordinal } = decoded.value;

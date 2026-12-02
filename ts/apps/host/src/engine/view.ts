@@ -8,15 +8,12 @@ import {
   type Delivery,
   type AssetRef,
   type Item,
-  type PagePublication,
   type RunRef,
   type SessionRef,
   type SessionRow,
   type SessionView,
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
-import { pagePublicationFailureSchema, pagePublishedTextSchema } from "@pe/host-contracts/pe-api";
-import { z } from "zod";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
@@ -233,7 +230,8 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
   if (!tools.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
-  const call = {
+  return {
+    kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
@@ -242,128 +240,7 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
-  } as const;
-  // Until the full row is read, a withheld result says nothing yet: no outcome is claimed.
-  const page = isPeDo(item)
-    ? pageOf(item.outputOmitted ? "running" : call.phase, input, output)
-    : undefined;
-  return page
-    ? {
-        kind: "page",
-        ...call,
-        // The capture is in the product's capture store; its PNG copy in the output is dropped.
-        ...(output !== undefined ? { output: withoutImages(output) } : {}),
-        ...page,
-      }
-    : { kind: "tool", ...call };
-}
-
-const isPeDo = (item: TurnItem) => /(?:^|[._])pe_do$/.test(item.toolName ?? "");
-/**
- * A settled `pe_do` row whose output T3 kept off the stream. Its publication is in that output,
- * and a long Page's arguments arrive cut to one line, so the host reads the full row once.
- */
-export const wantsFullRow = (item: TurnItem) =>
-  tools.has(item.type) && isPeDo(item) && !inProgress(item.status) && item.outputOmitted === true;
-
-/**
- * Which Page a `pe_do` row publishes and how it ended. The result names the Page (slug and title
- * travel in it, whole); the arguments only say a publish is under way, and only while they fit.
- */
-function pageOf(
-  phase: "running" | "done" | "failed",
-  input: unknown,
-  output: unknown,
-): { slug: string; pageTitle: string; publication: PagePublication } | undefined {
-  const asked = pagePublishInput.safeParse(input);
-  const reported = phase === "running" ? undefined : reportedPublication(phase, output);
-  if (reported) return reported;
-  if (!asked.success) return undefined;
-  return {
-    slug: asked.data.slug,
-    pageTitle: asked.data.title,
-    publication: pagePublicationOf(phase, output),
   };
-}
-
-/** The Page a `pe_do` call publishes, from its own arguments. */
-const pagePublishInput = z.object({ kind: z.literal("page"), slug: z.string(), title: z.string() });
-
-const isImage = (value: unknown) => (value as { type?: unknown } | null)?.type === "image";
-/** The output without its image blocks, at any depth: the capture already sits in the store. */
-function withoutImages<T>(output: T): T {
-  if (Array.isArray(output))
-    return output.filter((block) => !isImage(block)).map(withoutImages) as T;
-  if (output && typeof output === "object")
-    return Object.fromEntries(
-      Object.entries(output).map(([key, value]) => [key, withoutImages(value)]),
-    ) as T;
-  return output;
-}
-
-/**
- * The strings a tool output carries, however the engine wrapped it: content blocks, a bare
- * string, `{ content, structuredContent }`, or `{ error, result }`. Image bytes are skipped.
- */
-function outputTexts(output: unknown): string[] {
-  if (typeof output === "string") return [output];
-  if (Array.isArray(output)) return output.flatMap(outputTexts);
-  if (!output || typeof output !== "object" || isImage(output)) return [];
-  const record = output as Record<string, unknown>;
-  return ["error", "text", "content", "result", "structuredContent"].flatMap((key) =>
-    outputTexts(record[key]),
-  );
-}
-
-/** The publication a settled result reports, with the Page it names; none if it reports none. */
-function reportedPublication(phase: "done" | "failed", output: unknown) {
-  for (const value of outputValues(output)) {
-    const published = pagePublishedTextSchema.safeParse(value);
-    const failed = pagePublicationFailureSchema.safeParse(value);
-    const named = (phase === "done" && published.data) || failed.data;
-    if (named)
-      return {
-        slug: named.slug,
-        pageTitle: named.title,
-        publication: pagePublicationOf(phase, output),
-      };
-  }
-  return undefined;
-}
-
-const outputValues = (output: unknown) =>
-  outputTexts(output).flatMap((text) => {
-    try {
-      return [JSON.parse(text) as unknown];
-    } catch {
-      return [];
-    }
-  });
-
-/** How a publication ended, read from its own tool result and never from Pea's reply. */
-export function pagePublicationOf(
-  phase: "running" | "done" | "failed",
-  output: unknown,
-): PagePublication {
-  if (phase === "running") return { state: "publishing" };
-  const texts = outputTexts(output);
-  for (const value of outputValues(output)) {
-    const published = pagePublishedTextSchema.safeParse(value);
-    if (phase === "done" && published.success)
-      return {
-        state: "published",
-        key: published.data.key,
-        capture: {
-          sha256: published.data.capture.sha256,
-          width: published.data.capture.width,
-          height: published.data.capture.height,
-        },
-      };
-    const failed = pagePublicationFailureSchema.safeParse(value);
-    if (failed.success)
-      return { state: "failed", phase: failed.data.phase, reason: failed.data.error };
-  }
-  return { state: "failed", reason: texts.join("\n").trim() || "The engine gave no reason." };
 }
 
 export type ViewChange =
@@ -386,9 +263,6 @@ export class ThreadView {
   private readonly providerCreditErrors = new Map<string, string>();
   private readonly failures = new Map<string, NonNullable<TurnItem["failure"]>>();
   private readonly items = new Map<string, { order: number; item: Item }>();
-  /** Full rows read with `orchestration.getTurnItem`, by item id; the stream's row withheld them. */
-  private readonly fullRows = new Map<string, TurnItem>();
-  private readonly wanted = new Set<string>();
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
@@ -499,25 +373,7 @@ export class ThreadView {
     };
   }
 
-  /** The ids of rows to read whole, each handed out once. */
-  takeWanted() {
-    const ids = [...this.wanted];
-    this.wanted.clear();
-    return ids;
-  }
-
-  /** A full row read for one the stream withheld: it replaces that row's projection in place. */
-  adoptFullRow(item: TurnItem): ViewChange {
-    const at = this.items.get(item.id);
-    if (!at) return unchanged;
-    this.fullRows.set(item.id, item);
-    return this.putItem(item, at.order);
-  }
-
-  private putItem(streamed: TurnItem, order: number): ViewChange {
-    const full = this.fullRows.get(streamed.id);
-    const item = full && full.status === streamed.status ? full : streamed;
-    if (item === streamed && wantsFullRow(streamed)) this.wanted.add(streamed.id);
+  private putItem(item: TurnItem, order: number): ViewChange {
     const projected = transcriptItem(item, this.diagnostics);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });

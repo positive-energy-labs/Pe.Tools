@@ -68,9 +68,15 @@ export function PageFrame({
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
   const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
+  // One report per address this frame opens: an effect that runs again (development's double run,
+  // a hidden pane shown again) is not another open.
+  const opened = useRef<string | null>(null);
   useEffect(() => {
     setRefusal(null);
-    reportSeen(slug, surface, "opened");
+    if (opened.current !== src) {
+      opened.current = src;
+      reportSeen(slug, surface, "opened");
+    }
     const viewer = frame.current;
     const source = viewer?.contentWindow;
     let active = true;

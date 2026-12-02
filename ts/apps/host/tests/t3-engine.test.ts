@@ -198,7 +198,6 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
       "orchestration.getArchivedShellSnapshot": () =>
         Effect.succeed({ snapshotSequence: roster.snapshot.snapshotSequence, threads: [] }),
       "orchestration.getThreadProjection": get,
-      "orchestration.getTurnItem": unused,
       "orchestration.dispatchCommand": dispatch,
       "orchestration.launchThread": unused,
       "projects.mutate": unused,

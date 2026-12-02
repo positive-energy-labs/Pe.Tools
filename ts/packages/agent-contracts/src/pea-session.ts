@@ -75,38 +75,6 @@ export type SessionRow = typeof SessionRow.Type;
 const itemBase = { ref: ItemRef, run: RunRef };
 const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
 const ToolOutput = Schema.Json;
-const toolCall = {
-  ...itemBase,
-  call: CallRef,
-  name: Schema.String,
-  title: Schema.String,
-  phase: Schema.Literals(["running", "done", "failed"]),
-  input: optional(Schema.Unknown),
-  output: optional(ToolOutput),
-};
-/**
- * A Page publication as its own tool result reported it, never as the reply describes it. A
- * failure without a `phase` is one the publisher never reported (the call's arguments were
- * refused, or the run stopped): its reason is the engine's words.
- */
-export const PagePublication = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("publishing") }),
-  Schema.Struct({
-    state: Schema.Literal("published"),
-    key: Schema.NonEmptyString,
-    capture: Schema.Struct({
-      sha256: Schema.NonEmptyString,
-      width: Schema.Number,
-      height: Schema.Number,
-    }),
-  }),
-  Schema.Struct({
-    state: Schema.Literal("failed"),
-    phase: optional(Schema.Literals(["check", "capture", "save"])),
-    reason: Schema.String,
-  }),
-]);
-export type PagePublication = typeof PagePublication.Type;
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -118,14 +86,15 @@ export const Item = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("assistant"), ...streamingItem }),
   Schema.Struct({ kind: Schema.Literal("reasoning"), ...streamingItem }),
-  Schema.Struct({ kind: Schema.Literal("tool"), ...toolCall }),
-  /** A `pe_do` Page publication: its call, the Page it names, and how it ended. */
   Schema.Struct({
-    kind: Schema.Literal("page"),
-    ...toolCall,
-    slug: Schema.String,
-    pageTitle: Schema.String,
-    publication: PagePublication,
+    kind: Schema.Literal("tool"),
+    ...itemBase,
+    call: CallRef,
+    name: Schema.String,
+    title: Schema.String,
+    phase: Schema.Literals(["running", "done", "failed"]),
+    input: optional(Schema.Unknown),
+    output: optional(ToolOutput),
   }),
   Schema.Struct({
     kind: Schema.Literal("plan"),
@@ -307,6 +276,44 @@ export const ComposerCommands = Schema.Array(
 );
 export type ComposerCommands = typeof ComposerCommands.Type;
 
+/**
+ * How a Page publication stands, as the host's action journal recorded it: the card's only
+ * authority. `refused` and `stopped` ended before anything was written; `conflict` met another
+ * publish of the same Page; `failed` is a save the journal saw fail; `uncertain` is a write the
+ * journal cannot confirm either way; `unconfirmed` is a publish still open when its turn ended.
+ */
+export const PageOutcome = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("publishing") }),
+  Schema.Struct({
+    state: Schema.Literal("published"),
+    capture: Schema.Struct({
+      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("refused"),
+    phase: optional(Schema.Literals(["check", "capture"])),
+    detail: Schema.String,
+  }),
+  Schema.Struct({ state: Schema.Literal("conflict"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("failed"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("stopped") }),
+  Schema.Struct({ state: Schema.Literal("uncertain"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("unconfirmed") }),
+]);
+export type PageOutcome = typeof PageOutcome.Type;
+/** One Page publication in a turn: its journal row, the run it came from, and its outcome. */
+export const PageCard = Schema.Struct({
+  id: Schema.NonEmptyString,
+  run: RunRef,
+  slug: Schema.NonEmptyString,
+  title: Schema.String,
+  outcome: PageOutcome,
+});
+export type PageCard = typeof PageCard.Type;
+
 export const SessionItemsPage = Schema.Struct({
   items: Schema.Array(Item),
   olderItems: Schema.Int,
@@ -351,6 +358,12 @@ export const SessionView = Schema.Struct({
     Schema.Struct({ id: Schema.String, title: Schema.String, phase: RunPhase }),
   ),
   usage: optional(Schema.Struct({ used: Schema.Number, window: optional(Schema.Number) })),
+  /**
+   * Page publications of the runs this transcript shows, in journal order. The host's live reading
+   * joins them from its action journal; the engine never produces them, so a reading without that
+   * journal (another machine's) has none.
+   */
+  pages: optional(Schema.Array(PageCard)),
 });
 export type SessionView = typeof SessionView.Type;
 
@@ -434,6 +447,12 @@ export const SessionItemUpdate = Schema.Struct({
   ordinal: Schema.Int,
   item: Item,
 });
+/** The transcript's Page cards changed: the whole list, replacing the last one. */
+export const SessionPagesUpdate = Schema.Struct({
+  kind: Schema.Literal("pages"),
+  pages: Schema.Array(PageCard),
+});
+export const SessionEvent = Schema.Union([SessionItemUpdate, SessionPagesUpdate]);
 
 export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;

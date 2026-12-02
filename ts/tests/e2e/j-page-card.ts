@@ -87,7 +87,7 @@ async function startHost(run: number): Promise<Host> {
       300_000,
     );
     // Cold Vite compilation stays outside the browser's command deadline.
-    await fetch(new URL("/pea", web), { signal: AbortSignal.timeout(90_000) }).then((r) =>
+    await fetch(new URL("/pea", web), { signal: AbortSignal.timeout(300_000) }).then((r) =>
       r.text(),
     );
     return { child, token: service.token, port: service.port, web, log: () => log };
@@ -265,12 +265,14 @@ try {
   await send(p, publish("<!doctype html><script>const = ;</script>"));
   await p.until(
     async () =>
-      (await p.textOf(card("field-card", "failed"))).includes("its name or HTML was refused"),
+      (await p.textOf(card("field-card", "refused"))).includes(
+        "its name or HTML was refused. Nothing was changed.",
+      ),
     "the check refusal",
   );
   await send(p, publish("<!doctype html><p>x</p><script>throw new Error('boom')</script>"));
   await p.until(
-    async () => (await p.text()).includes("its preview did not render"),
+    async () => (await p.text()).includes("its preview did not render. Nothing was changed."),
     "the capture refusal",
   );
   await p.until(

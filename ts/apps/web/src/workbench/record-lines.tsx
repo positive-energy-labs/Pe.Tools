@@ -2,8 +2,10 @@
  * The transcript's record lines for Pea's route work. No verbs: `open ›` hosts the owning route
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
  */
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { captureUrl, type ActionReceipt } from "@pe/agent-contracts";
+import type { PageCard } from "@pe/agent-contracts/pea-session";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 
@@ -21,7 +23,6 @@ import {
 import { useShellNavigation } from "#/shell/kernel-root";
 import { NativeReadingReferences } from "#/revit/reading-references";
 import { Thumbnail } from "./thumbnail";
-import type { PageRecord } from "./transcript";
 
 const line = "flex min-w-0 items-baseline gap-2 t-small text-ink-2";
 
@@ -110,30 +111,44 @@ export function ActionLine({
   );
 }
 
-/** Where a publication stopped, and what Pea does next. The prior Page is unchanged in each. */
-const PAGE_PHASES = {
+/**
+ * Text Pea or a Page supplied, without the characters that hide or reorder what it shows: format
+ * and direction controls, other control characters (line breaks stay) and default-ignorables.
+ */
+export const visibleText = (text: string) =>
+  text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+
+/** Where a refused publication stopped. Each happens before this attempt writes anything. */
+const REFUSED = {
   check: {
     where: "its name or HTML was refused",
-    next: "Ask Pea to fix what is named here and publish again.",
+    next: "Ask Pea to fix what the details name and publish again.",
   },
   capture: {
     where: "its preview did not render",
-    next: "Ask Pea to fix the errors named here and publish again.",
-  },
-  save: {
-    where: "it could not be saved",
-    next: "Ask Pea to read the Page again and republish it.",
+    next: "Ask Pea to fix the errors the details name and publish again.",
   },
 } as const;
 
+/** The host's own words, the raw error and any stack, kept out of the card body until asked. */
+function Detail({ text }: { text: string }) {
+  return (
+    <details className="text-ink-2">
+      <summary className="cursor-pointer">Details</summary>
+      <pre className="whitespace-pre-wrap break-words t-small">{visibleText(text)}</pre>
+    </details>
+  );
+}
+
 /**
- * A Page publication, from its own tool result: `Pea published {title} · open ›` over its capture.
- * `open ›` is the Page opener every Page link uses, on this host run, whatever the reply says. A
- * republished Page keeps one card, its latest; a failure says where it stopped and what to do.
+ * A Page publication, from the host's action journal alone: `Pea published {title} · open ›` over
+ * its capture. `open ›` is the Page opener every Page link uses. Each sentence says only what the
+ * journal's row proves; a changed state is announced politely.
  */
-export function PageLine({ record }: { record: PageRecord }) {
+export function PageLine({ card, laterId }: { card: PageCard; laterId?: string }) {
   const navigation = useShellNavigation();
-  const { slug, title, publication, superseded } = record;
+  const { slug, outcome } = card;
+  const title = visibleText(card.title);
   const open = (
     <Button
       kind="quiet"
@@ -145,49 +160,107 @@ export function PageLine({ record }: { record: PageRecord }) {
       open ›
     </Button>
   );
-  if (publication.state === "publishing")
-    return (
-      <div className={line} data-page={slug} data-page-state="publishing">
-        <span className="truncate">Publishing Page {title}…</span>
-      </div>
-    );
-  if (publication.state === "failed") {
-    const phase = publication.phase ? PAGE_PHASES[publication.phase] : null;
-    return (
-      <div
-        className="flex min-w-0 flex-col gap-0.5 t-small"
-        data-page={slug}
-        data-page-state={superseded ? "superseded" : "failed"}
-      >
-        <span data-tone={superseded ? undefined : "caution"}>
-          Page {title} was not published{phase ? `: ${phase.where}` : ""}.
-          {superseded ? " A later publish succeeded." : ""}
-        </span>
-        {superseded ? null : (
-          <>
-            <span className="whitespace-pre-wrap text-ink-2">{publication.reason}</span>
-            <span className="text-ink-2">
-              {phase?.next ?? "Ask Pea to publish it again."} The Page as it was is unchanged.
-            </span>
-          </>
-        )}
-      </div>
-    );
-  }
-  if (superseded)
-    return (
-      <div className={line} data-page={slug} data-page-state="superseded">
-        <span className="truncate">Pea published Page {title} · published again below</span>
-      </div>
-    );
-  const src = captureUrl(publication.capture.sha256);
-  return (
-    <div className="flex min-w-0 flex-col gap-1" data-page={slug} data-page-state="published">
-      <div className={line}>
-        <span className="truncate">Pea published Page {title}</span>
-        {open}
-      </div>
-      <Thumbnail src={typeof window === "undefined" ? src : runtimeStreamUrl(src)} name={title} />
+  const shell = (state: string, children: ReactNode) => (
+    <div
+      role="status"
+      className="flex min-w-0 flex-col gap-0.5 t-small text-ink-2"
+      data-page={slug}
+      data-page-state={state}
+    >
+      {children}
     </div>
   );
+  const caution = (text: string) => <span data-tone="caution">{text}</span>;
+  switch (outcome.state) {
+    case "publishing":
+      return shell("publishing", <span>Publishing Page {title}…</span>);
+    case "unconfirmed":
+      return shell(
+        "unconfirmed",
+        <div className={line}>
+          {caution(`Couldn't confirm whether Page ${title} was published.`)}
+          {open}
+        </div>,
+      );
+    case "published": {
+      if (laterId)
+        return shell(
+          "superseded",
+          <>
+            <span>Pea published Page {title}, then published it again later in this chat.</span>
+            <Button
+              kind="quiet"
+              label={`Go to the latest publication of Page ${title}`}
+              onClick={() =>
+                document
+                  .querySelector(`[data-key="${CSS.escape(laterId)}"]`)
+                  ?.scrollIntoView({ block: "nearest" })
+              }
+            >
+              latest ›
+            </Button>
+          </>,
+        );
+      const src = captureUrl(outcome.capture.sha256);
+      return shell(
+        "published",
+        <>
+          <div className={line}>
+            <span>Pea published Page {title}</span>
+            {open}
+          </div>
+          <Thumbnail
+            src={typeof window === "undefined" ? src : runtimeStreamUrl(src)}
+            name={title}
+          />
+        </>,
+      );
+    }
+    case "refused": {
+      const phase = outcome.phase ? REFUSED[outcome.phase] : undefined;
+      return shell(
+        "refused",
+        <>
+          {caution(
+            `Page ${title} was not published: ${phase?.where ?? "it stopped before saving"}. Nothing was changed.`,
+          )}
+          <span>{phase?.next ?? "Ask Pea to publish it again."}</span>
+          <Detail text={outcome.detail} />
+        </>,
+      );
+    }
+    case "conflict":
+      return shell(
+        "conflict",
+        <>
+          {caution(`Page ${title} was not published: another publish changed it first.`)}
+          <span>Ask Pea to read the Page again and republish it.</span>
+          <Detail text={outcome.detail} />
+        </>,
+      );
+    case "failed":
+      return shell(
+        "failed",
+        <>
+          {caution(`Page ${title} could not be saved.`)}
+          <Detail text={outcome.detail} />
+        </>,
+      );
+    case "stopped":
+      return shell(
+        "stopped",
+        <span>Publishing Page {title} was stopped before it saved. Nothing was changed.</span>,
+      );
+    case "uncertain":
+      return shell(
+        "uncertain",
+        <>
+          <div className={line}>
+            {caution(`Page ${title} may or may not have been updated; open it to check.`)}
+            {open}
+          </div>
+          <Detail text={outcome.detail} />
+        </>,
+      );
+  }
 }

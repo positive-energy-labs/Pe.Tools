@@ -59,8 +59,8 @@ async function ordinaryPath(path: string) {
 }
 
 /**
- * A refusal before any file changed names the phase that refused it, so Pea's tool result can say
- * where publication stopped. Save is not tagged: the journal's own `prepared: ready` already says
+ * A refusal before any file changed names the phase that refused it, so the journal row (and the
+ * chat's Page card read from it) can say where publication stopped. Save is not tagged: the journal's own `prepared: ready` already says
  * capture finished, and a failed write is no refusal.
  */
 async function refusedIn<A>(phase: keyof typeof pageRefusalCodes, run: () => Promise<A>) {

@@ -1,5 +1,5 @@
 import type { Mention } from "@pe/agent-contracts";
-import type { Item, PagePublication, SessionView } from "@pe/agent-contracts/pea-session";
+import type { Item, PageCard, SessionView } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -20,17 +20,7 @@ export type ToolCall = {
   parentMessageId?: string;
   /** Images the call produced so far. */
   images: string[];
-  /** A Page publication's own record: the card the transcript draws for it. */
-  page?: PageRecord;
 } & ToolOutcome;
-
-export type PageRecord = {
-  slug: string;
-  title: string;
-  publication: PagePublication;
-  /** A later publication of the same Page succeeded; this one is history, not the Page. */
-  superseded: boolean;
-};
 
 export type ChatPart =
   | { type: "text"; text: string }
@@ -38,7 +28,9 @@ export type ChatPart =
   | { type: "plan"; steps: Extract<Item, { kind: "plan" }>["steps"] }
   | { type: "image"; image: string; name?: string }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
-  | { type: "tool-call"; call: ToolCall };
+  | { type: "tool-call"; call: ToolCall }
+  /** A Page publication from the host's journal; `laterId` names a later card that republished it. */
+  | { type: "page"; card: PageCard; laterId?: string };
 
 /** One row of the chat transcript. `system` is a quiet line the host wrote, never a speaker. */
 export interface ChatMessage {
@@ -61,18 +53,12 @@ export interface ChatMessage {
 export function sessionMessages(session: SessionView | undefined): ChatMessage[] {
   if (!session) return [];
   const runs = new Map(session.runs.map((run) => [run.ref.turn, run]));
-  // A republished Page has one current card: its latest publication. Earlier ones fold to a line.
-  const current = new Map<string, number>();
-  session.items.forEach((item, index) => {
-    if (item.kind === "page" && item.publication.state === "published")
-      current.set(item.slug, index);
-  });
-  return session.items.map((item, index) => {
+  const messages: ChatMessage[] = session.items.map((item) => {
     const run = item.run ? runs.get(item.run.turn) : undefined;
     return {
       id: item.ref,
       role: item.kind === "user" ? "user" : item.kind === "notice" ? "system" : "assistant",
-      parts: itemParts(item, item.kind === "page" && index < (current.get(item.slug) ?? -1)),
+      parts: itemParts(item),
       createdAt:
         item.kind === "user" && run?.startedAt ? DateTime.toDate(run.startedAt) : undefined,
       turnId: item.run?.turn,
@@ -83,12 +69,64 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
       }),
     };
   });
+  return withPageCards(session, messages);
 }
 
-function itemParts(item: Item, superseded: boolean): ChatPart[] {
+const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
+/** The id a card's own row registers under, so a folded earlier card can jump to it. */
+export const pageCardMessageId = (card: PageCard) => `page:${card.id}`;
+
+/**
+ * Each run's Page cards sit after that run's last tool row (after its last row while it has none),
+ * in journal order. The card is the journal's, not the row's: the engine passes Pea no per-call
+ * id on Codex, so a card belongs to its turn. An earlier publication of a Page that was published
+ * again folds to a line that points at the later card.
+ */
+function withPageCards(session: SessionView, messages: ChatMessage[]): ChatMessage[] {
+  const cards = session.pages ?? [];
+  if (cards.length === 0) return messages;
+  const after = new Map<number, PageCard[]>();
+  for (const [key, group] of Map.groupBy(cards, (card) => runKey(card.run))) {
+    const rows = session.items.flatMap((item, index) =>
+      item.run && runKey(item.run) === key ? [{ item, index }] : [],
+    );
+    const anchor = (rows.findLast(({ item }) => item.kind === "tool") ?? rows.at(-1))?.index;
+    if (anchor !== undefined) after.set(anchor, group);
+  }
+  // Only a card this transcript shows can be the later one an earlier card points at.
+  const latest = new Map<string, PageCard>();
+  for (const card of [...after.values()].flat().sort((a, b) => cards.indexOf(a) - cards.indexOf(b)))
+    if (card.outcome.state === "published") latest.set(card.slug, card);
+  return messages.flatMap((message, index) => {
+    const group = after.get(index);
+    if (!group) return [message];
+    return [
+      message,
+      ...group.map((card) => {
+        const later = latest.get(card.slug);
+        return {
+          id: pageCardMessageId(card),
+          role: "assistant" as const,
+          parts: [
+            {
+              type: "page" as const,
+              card,
+              ...(card.outcome.state === "published" &&
+                later &&
+                later.id !== card.id && { laterId: pageCardMessageId(later) }),
+            },
+          ],
+          turnId: card.run.turn,
+          running: false,
+        };
+      }),
+    ];
+  });
+}
+
+function itemParts(item: Item): ChatPart[] {
   switch (item.kind) {
-    case "tool":
-    case "page": {
+    case "tool": {
       const result = toolValue(item.output);
       const outcome: ToolOutcome =
         item.phase === "failed"
@@ -103,15 +141,7 @@ function itemParts(item: Item, superseded: boolean): ChatPart[] {
             caption: item.title,
             args: item.input,
             target: toolTarget(item.input),
-            images: item.kind === "page" ? [] : toolImages(result),
-            ...(item.kind === "page" && {
-              page: {
-                slug: item.slug,
-                title: item.pageTitle,
-                publication: item.publication,
-                superseded,
-              },
-            }),
+            images: toolImages(result),
             ...outcome,
           },
         },

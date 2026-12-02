@@ -3,12 +3,7 @@ import { callCatalogRoute } from "@pe/agent-contracts/pe-api";
 import { linkedCatalog } from "./product-catalog.generated.ts";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { peRoutes } from "./product-catalog.generated.ts";
-import {
-  pagePublicationSchema,
-  pagePublicationResultSchema,
-  pageRefusalCodes,
-  type PagePublishPhase,
-} from "@pe/host-contracts/pe-api";
+import { pagePublicationSchema, pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
 import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
@@ -302,24 +297,11 @@ export const peDo = createTool({
         },
         base(),
       );
-      if (row.state === "succeeded") return row.result;
-      const error = "error" in row && row.error ? row.error : row.state;
-      // Where it stopped, from the journal's own record: a typed refusal before the save, or a
-      // prepared publication whose save did not land. Anything else is not a publication outcome.
-      const refused =
-        "refusal" in row && row.refusal?.kind === "domain" ? row.refusal.code : undefined;
-      const phase: PagePublishPhase | undefined =
-        "prepared" in row && row.prepared.state === "ready"
-          ? "save"
-          : (Object.entries(pageRefusalCodes) as [PagePublishPhase, string][]).find(
-              ([, code]) => code === refused,
-            )?.[0];
-      if (!phase) throw Error(`Page publication did not complete: ${error}`);
-      const { slug, title } = pagePublicationSchema.parse(input);
-      return {
-        isError: true,
-        text: JSON.stringify({ ok: false, kind: "page", slug, title, phase, error }),
-      };
+      if (row.state !== "succeeded")
+        throw Error(
+          `Page publication did not complete: ${"error" in row && row.error ? row.error : row.state}`,
+        );
+      return row.result;
     }
     const parsed = runInputSchema.parse(input);
     const { key, documentKey, session, target } = parsed;
