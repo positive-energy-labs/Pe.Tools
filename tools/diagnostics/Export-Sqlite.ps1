@@ -113,8 +113,10 @@ namespace PeDiagnostics {
         if (Test-CredentialPath $row.Table) { continue }
         $cells = [ordered]@{}
         foreach ($cell in $row.Values.GetEnumerator()) {
-          if ($cell.Key -match ('^' + $credentialKey + '$') -or
-              ($cell.Key -eq 'value' -and $row.Values['key'] -match $credentialKey)) {
+          $fieldName = if ($cell.Key -eq 'value' -and $row.Values.ContainsKey('key')) {
+            $row.Values['key']
+          } else { $cell.Key }
+          if ($fieldName -match ('^' + $credentialKey + '$') -and (Test-SecretValue $fieldName $cell.Value $true)) {
             $cells[$cell.Key] = '<redacted>'
           } else {
             $cells[(Redact $cell.Key)] = if ($null -ne $cell.Value) { Redact $cell.Value } else { $null }

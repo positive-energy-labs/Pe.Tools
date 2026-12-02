@@ -1,8 +1,12 @@
 # The collector masks values. The publication check independently recognizes suspect fields.
 $credentialNames = '^(?:.*\.context|.*\.(?:pfx|p12|pem|key|kdbx)|id_(?:rsa|ed25519|ecdsa)|\.env(?:\..*)?|\.netrc|\.npmrc|\.git-credentials|\.?(?:auth|credentials?|tokens?|providers|keys|secrets?|access|credential[-_]?store|login[-_]?data)(?:\.(?:json|jsonl|toml|yaml|yml|db|sqlite|dat))?|aps-auth|keychains?|\.ssh|\.aws|\.azure|gcloud|secrets\.json\.bak)(?:[.~]\d+|\.bak)?$'
 $credentialKey = '[\w.-]*(?:secret|token|key|password|passwd|credential|auth(?!or(?!iz))|cookie|passphrase|host[_-]?context|pe[-_]context|pe[-_]page[-_]load|sharedaccesssignature)[\w.-]*'
+$exactSecretName = '^(?:password|passwd|secret|apikey|token|accesstoken|refreshtoken|sessiontoken|bearertoken|clientsecret|accountkey|secretaccesskey|authorization|cookie|setcookie|passphrase|hostcontext|pecontext|pepageload|sharedaccesssignature)$'
+$providerPrefix = '(?:sk-(?:ant-|proj-|svcacct-)?|llx-|phc_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|npm_|glpat-|pypi-)'
+$wrappedPrefix = '(?:' + $providerPrefix + '|AKIA|ASIA)'
 $credentialPatterns = @(
-  '(?i)(?:sk-(?:ant-|proj-|svcacct-)?|llx-|phc_|gh[pousr]_|github_pat_|xox[baprs]-|AIza|npm_|glpat-|pypi-)[a-z0-9_\-]{16,}',
+  ('(?im)' + $wrappedPrefix + '[a-z0-9_-]{0,15}[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*\r?$))*'),
+  ('(?im)' + $providerPrefix + '[a-z0-9_-]{16,}(?:[ \t]*\r?\n[ \t]+[a-z0-9_-]+(?=[ \t]*\r?$))*'),
   '(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])',
   '\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}',
   '(?s)-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY)-----.*?-----END (?:[A-Z0-9 ]*PRIVATE KEY)-----',
@@ -10,21 +14,27 @@ $credentialPatterns = @(
   '(?i)(?<=https?://)[^/\s:@]+:[^/\s@]+(?=@)',
   '(?i)(?<=\b(?:encodedcommand|encodedarguments|timinginput)[ \t]+["'']?)[A-Za-z0-9+/=]+'
 )
-$plainField = '(?i)(?<![\w.-])(?<prefix>' + $credentialKey + '[ \t]*[:=][ \t]*|--?' + $credentialKey + '[ \t]+)'
-$quotedField = '(?i)(?<![\w.-])(?<prefix>' + $credentialKey + '\\?["''][ \t]*[:=][ \t]*)'
-$redactedMarker = '(?:<redacted>|\\u003credacted\\u003e)'
-$credentialFields = @(
-  @{ Pattern = '(?:' + $plainField + '|' + $quotedField + ')(?<quote>\\?["''])(?!' + $redactedMarker + '\k<quote>)(?:\\.|(?!\k<quote>)[^\\\r\n])+\k<quote>'
-     Replacement = '${prefix}${quote}<redacted>${quote}' },
-  @{ Pattern = '(?i)(?<![\w.-])(?<prefix>(?:Set-Cookie|Cookie)[ \t]*:[ \t]*)(?!["''\\<\s])[^\r\n]+'
-     Replacement = '${prefix}<redacted>' },
-  @{ Pattern = $plainField + '(?!["''\\<])(?:(?:Basic|Bearer)[ \t]+)?[^\s"''<>,;}\]]+'
-     Replacement = '${prefix}<redacted>' }
-)
-# Audit scans field/value pairs independently of the masking regex.
-$auditPair = [regex]'(?i)(?<![\w.-])(?<name>[\w.-]+)(?<quote>["'']?)[ \t]*[:=][ \t]*(?<value>(?:"(?:\\.|[^"\\\r\n])*"|''[^''\r\n]*''|[^\s<>,;}\]]+))'
+$fieldStart = '(?i)(?<![\w.-])(?<prefix>(?:(?<name>' + $credentialKey + ')(?:\\?["''])?[ \t]*[:=][ \t]*|--?(?<name>' + $credentialKey + ')[ \t]+))'
+# Each quoted form has its own closing token. An escape inside embedded JSON takes three slashes.
+$collectFields = [regex]($fieldStart + '(?:(?<open>\\")(?<value>(?:\\{3}"|\\\\|[^"\\\r\n]|\\(?!"))*)(?<close>\\")|(?<open>")(?<value>(?:\\.|[^"\\\r\n])*)(?<close>")|(?<open>'')(?<value>[^''\r\n]*)(?<close>'')|(?![\[{])(?<value>(?:(?:Basic|Bearer)[ \t]+)?[^\s"''\\<>,;}\]]+))')
+$cookieHeader = [regex]'(?i)(?<![\w.-])(?<prefix>(?:Set-Cookie|Cookie)[ \t]*:[ \t]*)(?!["''\\<\s])[^\r\n]+'
+
+# The audit works on decoded, rejoined text and lexes fields and tokens separately from collection.
+$auditPair = [regex]'(?i)(?<![\w.-])(?:(?<name>[\w.-]+)(?<quotedName>["'']?)[ \t]*[:=][ \t]*|--?(?<name>[\w.-]+)[ \t]+)(?:"(?<quoted>(?:\\.|[^"\\\r\n])*)"|''(?<quoted>[^''\r\n]*)''|(?<value>[^\s"''<>,;}\]]+))'
 $auditSensitiveName = [regex]'(?i)secret|token|key|passw(?:or)?d|credential|auth(?!or(?!iz))|cookie|passphrase|hostcontext|pecontext|pepageload|sharedaccesssignature'
+$auditToken = [regex]'(?ix)(?:(?:sk(?:-ant|-proj|-svcacct)?-|(?:llx|glpat|pypi)-|(?:phc|npm|github_pat|gh[pousr])_|xox[baprs]-|AIza)[\w-]{12,}| (?:AKIA|ASIA)[A-Z0-9]{16}\b | eyJ[\w-]{6,}\.[\w-]{8,}\.[\w-]{8,} | https?://[^\s:/@<>]+:[^\s/@<>]+@ | \bBearer[ \t]+[\w.+/=-]{8,} | \b(?:encodedcommand|encodedarguments|timinginput)\s+["'']?[A-Za-z0-9+/=]+ | -----BEGIN [A-Z0-9 ]*PRIVATE\ KEY-----)'
 $entropyRun = [regex]'(?<![A-Za-z0-9_+/-])[A-Za-z0-9_+/-]{32,}(?![A-Za-z0-9_+/-])(?:={1,2}(?![A-Za-z0-9_+/-]))?(?!(?:\\?["''])?[ \t]*[:=])'
+$auditRun = [regex]'[A-Za-z0-9_+/-]{32,}'
+$fieldDelimiter = [regex]'\G["'']?[ \t]*(?::|=[ \t]*(?=[^=\s]))'
+
+function Test-SecretValue([string]$name, [string]$value, [bool]$quoted) {
+  if (!$value -or $value -match '^(?:<redacted>|\\u003credacted\\u003e)$') { return $false }
+  $exact = ($name -replace '[._-]', '') -match $exactSecretName
+  if ((!$quoted -or !$exact) -and $value -match '^(?:true|false|null|[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$') { return $false }
+  if ($exact) { return $true }
+  if ($value -match '^(?:[a-z]:)?[\w .()/\\-]+\.[a-z][a-z0-9]{0,7}$') { return $false }
+  return $value.Length -ge 16
+}
 
 function Test-HighEntropy([string]$value) {
   if ($value -match '^(?:[0-9a-f]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$') { return $false }
@@ -56,7 +66,13 @@ function Remember-Credential([string]$value) {
 function Redact([string]$text) {
   foreach ($value in $knownValues) { $text = $text.Replace($value, '<redacted>') }
   foreach ($pattern in $credentialPatterns) { $text = [regex]::Replace($text, $pattern, '<redacted>') }
-  foreach ($field in $credentialFields) { $text = [regex]::Replace($text, $field.Pattern, $field.Replacement) }
+  $text = $cookieHeader.Replace($text, '${prefix}<redacted>')
+  $text = $collectFields.Replace($text, [Text.RegularExpressions.MatchEvaluator]{
+    param($match)
+    $value = $match.Groups['value']
+    if (!(Test-SecretValue $match.Groups['name'].Value $value.Value $match.Groups['open'].Success)) { return $match.Value }
+    return $match.Groups['prefix'].Value + $match.Groups['open'].Value + '<redacted>' + $match.Groups['close'].Value
+  })
   $text = $entropyRun.Replace($text, [Text.RegularExpressions.MatchEvaluator]{
     param($match)
     if (Test-HighEntropy $match.Value) { '<redacted>' } else { $match.Value }
@@ -65,23 +81,28 @@ function Redact([string]$text) {
 }
 
 function Test-CredentialText([string]$text) {
-  # Decode escapes before auditing JSON embedded in transcripts.
-  $text = [regex]::Replace($text, '\\u([0-9a-fA-F]{4})|\\(["/])', [Text.RegularExpressions.MatchEvaluator]{
+  $raw = $text
+  $text = [regex]::Replace($text, '\\u([0-9a-fA-F]{4})|\\(["/\\rn])', [Text.RegularExpressions.MatchEvaluator]{
     param($match)
     if ($match.Groups[1].Success) { [string][char][Convert]::ToInt32($match.Groups[1].Value, 16) }
+    elseif ($match.Groups[2].Value -ceq 'n') { [string][char]10 }
+    elseif ($match.Groups[2].Value -ceq 'r') { [string][char]13 }
     else { $match.Groups[2].Value }
   })
-  foreach ($value in $knownValues) { if ($text.Contains($value)) { return $true } }
-  foreach ($pattern in $credentialPatterns) { if ([regex]::IsMatch($text, $pattern)) { return $true } }
-  foreach ($field in $credentialFields) { if ([regex]::IsMatch($text, $field.Pattern)) { return $true } }
+  $joined = $text -replace '\r?\n[ \t]+', ''
+  foreach ($value in $knownValues) { if ($raw.Contains($value) -or $text.Contains($value) -or $joined.Contains($value)) { return $true } }
+  if ($auditToken.IsMatch($raw) -or $auditToken.IsMatch($joined)) { return $true }
   foreach ($pair in $auditPair.Matches($text)) {
-    if (!$auditSensitiveName.IsMatch(($pair.Groups['name'].Value -replace '[._-]', ''))) { continue }
-    $value = $pair.Groups['value'].Value
-    if ($value -cin @('""', "''", '"<redacted>"', "'<redacted>'") -or
-        ($pair.Groups['quote'].Length -gt 0 -and $value -cmatch '^(?:[\[{]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$)')) { continue }
-    return $true
+    $name = $pair.Groups['name'].Value
+    if (!$auditSensitiveName.IsMatch(($name -replace '[._-]', ''))) { continue }
+    $quoted = $pair.Groups['quoted']
+    $value = if ($quoted.Success) { $quoted.Value } else { $pair.Groups['value'].Value }
+    if (!$quoted.Success -and $value -match '^[\[{]') { continue }
+    if (Test-SecretValue $name $value $quoted.Success) { return $true }
   }
-  foreach ($run in $entropyRun.Matches($text)) { if (Test-HighEntropy $run.Value) { return $true } }
+  foreach ($run in $auditRun.Matches($joined)) {
+    if (!$fieldDelimiter.IsMatch($joined, $run.Index + $run.Length) -and (Test-HighEntropy $run.Value)) { return $true }
+  }
   return $false
 }
 

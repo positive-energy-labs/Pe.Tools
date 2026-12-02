@@ -45,8 +45,14 @@ $guid = '72cf9ef1-c4e7-46f7-907d-e55609296a32'
 $hash = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
 $passwd = 'short-fixture-pass'
 $fieldName = 'FixtureRosette2086AlphaVariable27Output'
+$wrappedHead = 'sk-proj-Ab7Cd9'
+$wrappedTail = 'F6xV8nG4sH2tJ0qK3wL5yM7u'
+$prefixTail = 'a9T2qB6jF4mH1nR8vG3pS0xZ'
+$embeddedPassword = 'fixture\"quoted'
+$embedded = '{"event":"{\"password\":\"fixture\\\"quoted\",\"phase\":\"host-start\"}"}'
+$safeFields = '{"fileKey":"archived-layout-catalog.yaml","tokenCount":37,"authStatus":"ready","authRequired":false}'
 $seeds += @($aws,$azure,$github,$openai,$jwt,$basic,$cookie,$otherCookie,$entropy)
-$seeds += $passwd
+$seeds += @($passwd,$wrappedHead,$wrappedTail,$prefixTail,$embeddedPassword)
 Put (Join-Path $product 'logs\host.log.3') @"
 AWS_SECRET_ACCESS_KEY=$aws
 AZURE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=$azure;EndpointSuffix=core.windows.net
@@ -56,6 +62,14 @@ JWT $jwt
 Download https://$basic@fixture.example/path
 Cookie: SID=$cookie; mode=$otherCookie
 passwd: $passwd
+Wrapped example: $wrappedHead
+    $wrappedTail
+Prefix-only line: sk-proj-
+    $prefixTail
+Next event: observed
+$safeFields
+fileKey=layout.rvt tokenCount=18 authStatus=pending
+$embedded
 {"$fieldName":"keep this field"}
 $entropy
 correlation $guid sha256 $hash
@@ -139,6 +153,11 @@ foreach ($test in @(
   @{ path = 'product\logs\host.log.3'; text = 'AccountName=fixture;AccountKey=<redacted>;EndpointSuffix=core.windows.net' },
   @{ path = 'product\logs\host.log.3'; text = 'https://<redacted>@fixture.example/path' },
   @{ path = 'product\logs\host.log.3'; text = "$fieldName" },
+  @{ path = 'product\logs\host.log.3'; text = 'Wrapped example: <redacted>' },
+  @{ path = 'product\logs\host.log.3'; text = 'Prefix-only line: <redacted>' },
+  @{ path = 'product\logs\host.log.3'; text = 'Next event: observed' },
+  @{ path = 'product\logs\host.log.3'; text = $safeFields },
+  @{ path = 'product\logs\host.log.3'; text = 'fileKey=layout.rvt tokenCount=18 authStatus=pending' },
   @{ path = 'product\logs\host.log.3'; text = "correlation $guid sha256 $hash" },
   @{ path = 'user\claude-settings.json'; text = 'safe config detail' },
   @{ path = 'state\host\census.txt'; text = '--version' },
@@ -150,6 +169,11 @@ foreach ($test in @(
   if (!([IO.File]::ReadAllText((Join-Path $expanded $test.path)).Contains($test.text))) {
     throw "Expected diagnostic evidence was missing from $($test.path)."
   }
+}
+$rotated = Join-Path $expanded 'product\logs\host.log.3'
+$nested = ((Get-Content -LiteralPath $rotated | Where-Object { $_.StartsWith('{"event":') }) | ConvertFrom-Json).event | ConvertFrom-Json
+if ($nested.password -ne '<redacted>' -or $nested.phase -ne 'host-start') {
+  throw 'The escaped password mask changed a neighbouring event field.'
 }
 [IO.File]::WriteAllBytes((Join-Path $product 'logs\injected.bin'), [byte[]]@(0, 1, 0, 2) + [Text.Encoding]::ASCII.GetBytes($providerKey))
 $refused = Join-Path $Root 'refused'
@@ -180,4 +204,18 @@ $failed = $false
 try { Assert-CleanArchive $auditZip }
 catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
 if (!$failed) { throw 'The independent auditor missed an escaped credential field.' }
-Write-Output "Passed credential exclusion, value masking, independent ZIP audit, bounded logs, recorded host port, and offline SQLite. Evidence: $Root"
+$wrapped = $wrappedHead + [Environment]::NewLine + '    ' + $wrappedTail
+$escapedWrap = '{"text":"sk-pr\u006fj-Ab7Cd9\n    ' + $wrappedTail + '"}'
+$wrappedEntropy = $entropy.Insert(20, [Environment]::NewLine + '    ') + '=='
+$case = 0
+foreach ($auditText in $wrapped, $escapedWrap, $wrappedEntropy) {
+  Put (Join-Path $auditProbe 'embedded.json') $auditText
+  $wrappedZip = Join-Path $Root "audit-wrapped-$case.zip"
+  [IO.Compression.ZipFile]::CreateFromDirectory($auditProbe, $wrappedZip, 'Optimal', $false)
+  $failed = $false
+  try { Assert-CleanArchive $wrappedZip }
+  catch { $failed = $_.Exception.Message -like 'Diagnostics privacy check found credential material*' }
+  if (!$failed) { throw 'The independent auditor missed a wrapped secret.' }
+  $case++
+}
+Write-Output "Passed credential exclusion, wrapped key masking, field preservation, independent ZIP audit, bounded logs, recorded host port, and offline SQLite. Evidence: $Root"
