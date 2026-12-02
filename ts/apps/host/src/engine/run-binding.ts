@@ -43,7 +43,8 @@ export interface RunBindingFeed {
   subscribe(listener: (event: RunBindingEvent) => void): () => void;
 }
 
-const key = (ref: RunRef | CodexTurn) => JSON.stringify([ref.thread, ref.turn]);
+const key = (ref: RunRef | CodexTurn) =>
+  JSON.stringify([ref.thread, ref.turn, "attempt" in ref ? ref.attempt : undefined]);
 const closed: Partial<Record<RunPhase, "completed" | "failed" | "stopped">> = {
   completed: "completed",
   failed: "failed",
@@ -125,7 +126,9 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       return;
     }
     if (event.kind === "thread-lineage") {
-      lineage.set(event.thread, event.parent && { ...event.parent });
+      const existing = lineage.get(event.thread);
+      if (!existing?.attempt || event.parent?.attempt)
+        lineage.set(event.thread, event.parent && { ...event.parent });
       return;
     }
     if (event.kind === "claude-tool") {
@@ -145,6 +148,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       phases.set(id, phase);
       const ended = closed[phase];
       if (ended) registry.close(ref, ended);
+      if (ended === "stopped") registry.stop(ref);
       const active = activeRuns.get(ref.thread);
       if (ended || phase === "queued") {
         active?.delete(id);

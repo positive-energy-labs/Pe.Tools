@@ -15,6 +15,12 @@ export type HumanVia = z.infer<typeof humanViaSchema>;
  * together are the caller context ADR 0017 names (principal, thread, head revision, exact
  * destination, request id).
  */
+export const callerRunRefSchema = z.strictObject({
+  thread: z.string().min(1),
+  turn: z.string().min(1),
+  attempt: z.string().min(1).optional(),
+});
+
 export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("human"),
@@ -27,8 +33,8 @@ export const callerSchema = z.discriminatedUnion("kind", [
     kind: z.literal("pea"),
     context: z.string(),
     thread: z.string(),
-    run: z.strictObject({ thread: z.string(), turn: z.string() }).optional(),
-    root: z.strictObject({ thread: z.string(), turn: z.string() }).optional(),
+    run: callerRunRefSchema.optional(),
+    root: callerRunRefSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("external-mcp"),

@@ -123,7 +123,7 @@ export function Composer({
   refusal,
   pickers,
   attach,
-  fork,
+  actions,
   tools,
   send,
   onSend,
@@ -140,7 +140,7 @@ export function Composer({
   refusal?: string | null;
   pickers?: ReactNode;
   attach?: ReactNode;
-  fork?: ReactNode;
+  actions?: ReactNode;
   tools?: ReactNode;
   send: ReactNode;
   onSend: () => void;
@@ -178,7 +178,7 @@ export function Composer({
           </div>
         ) : null}
         <div data-composer-cluster="">
-          {fork}
+          {actions}
           <div data-composer-send="" className="contents">
             <ButtonOutcome value={refusal ? { kind: "refused", label: refusal } : null}>
               {send}
