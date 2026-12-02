@@ -154,6 +154,48 @@ test("a late handoff warns a surface after the shared dialog was dismissed", () 
   );
 });
 
+test("the ready app is usable while Revit recovery is still being checked", () => {
+  const machine = MACHINE_SEEDS.disconnected.previous;
+  const lifecycle = machine.update.lifecycle;
+  if (!updateInProgress(lifecycle)) throw Error("Expected an in-progress fixture");
+  render(
+    <InstallGate
+      fixture={false}
+      reading={{
+        state: "ready",
+        observation: {
+          ...machine,
+          update: {
+            ...machine.update,
+            lifecycle: {
+              ...lifecycle,
+              state: "host-starting",
+              dialog: "blocking",
+              deadlineAtUtc: "",
+              outcome: {
+                status: "pending",
+                evidence: {
+                  kind: "attempted",
+                  installation: "succeeded",
+                  revitStart: "not-confirmed",
+                  reopening: { verdict: "not-confirmed" },
+                  restart: "succeeded",
+                  reason: null,
+                  closure: [],
+                },
+              },
+            },
+          },
+        },
+      }}
+    />,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain(
+    "Pe.Tools is updated and ready. Checking Revit recovery.",
+  );
+});
+
 test.each(["succeeded", "failed"] as const)(
   "a fresh or reconnected surface sees %s installation evidence",
   async (installation) => {

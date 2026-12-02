@@ -1,6 +1,7 @@
 import { reloadSystemAddress } from "#/route/address-transport";
 import { useEffect, useState } from "react";
 import {
+  updateAppReady,
   updateInProgress,
   type Machine,
   type Reading,
@@ -86,6 +87,17 @@ export function InstallGate({
   const currentResult =
     lifecycle?.state === "result" && machine?.update.showUpdateResult ? lifecycle : null;
   const notice = currentResult ? { result: currentResult, abandoned: false } : results[0];
+  if (state && reading.state === "ready" && updateAppReady(state))
+    return (
+      <aside
+        role="status"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center"
+      >
+        <p data-surface="artifact" className="hairline-x hairline-y px-3 py-2">
+          {updateProgressWords(state)}
+        </p>
+      </aside>
+    );
   if (!blocked && notice && reading.state === "ready")
     return <ResultBanner key={notice.result.requestId} {...notice} />;
   return (

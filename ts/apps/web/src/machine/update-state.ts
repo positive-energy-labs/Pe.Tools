@@ -14,14 +14,14 @@ import {
   planWaits,
   updateFailure,
   updateInProgress,
-  type UpdateEvidence,
+  type FinalUpdateOutcome,
 } from "@pe/agent-contracts";
 import { updateProgressWords, type Said } from "./model";
 
 export type UpdateStatus =
   | { readonly state: "idle"; readonly current: string | null; readonly checkError: string | null }
   | { readonly state: "checking" }
-  | { readonly state: "result"; readonly evidence: UpdateEvidence }
+  | { readonly state: "result"; readonly outcome: FinalUpdateOutcome }
   | { readonly state: "available"; readonly plan: UpdatePlan }
   | { readonly state: "ready"; readonly plan: UpdatePlan }
   | { readonly state: "applying"; readonly label: string }
@@ -51,7 +51,7 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
     const message = updateFailure(lifecycle.outcome);
     return message
       ? { state: "failed", during: "apply", message }
-      : { state: "result", evidence: lifecycle.outcome.evidence };
+      : { state: "result", outcome: lifecycle.outcome };
   }
   if (!plan && planLeg.error) return { state: "failed", during: "check", message: planLeg.error };
   return { state: "idle", current: plan?.current ?? null, checkError: planLeg.error };
@@ -73,11 +73,15 @@ export function updateSaid(machine: Machine, checking = false): Said {
       return { text: `${status.plan.latest} · blocked`, tone: "caution" };
     case "ready":
       return { text: `${status.plan.latest} · waits for you`, tone: "caution" };
-    case "result":
-      if (status.evidence.kind === "up-to-date") return { text: "up to date" };
-      if (status.evidence.kind === "attempted" && status.evidence.installation === "succeeded")
+    case "result": {
+      const { evidence } = status.outcome;
+      if (status.outcome.status === "warning")
+        return { text: "Update recovery incomplete", tone: "caution" };
+      if (evidence.kind === "up-to-date") return { text: "up to date" };
+      if (evidence.kind === "attempted" && evidence.installation === "succeeded")
         return { text: "Update installed" };
       return { text: "Update result", tone: "caution" };
+    }
     case "idle":
       return status.current && !machine.update.plan?.available
         ? { text: `up to date ? ${status.current}` }

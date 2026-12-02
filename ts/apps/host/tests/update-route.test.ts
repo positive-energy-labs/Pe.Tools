@@ -463,7 +463,7 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
   }
 });
 
-test.each(["failed", "running"])(
+test.each(["failed", "ok"])(
   "a late banner waits for a window after a %s SDK reply with a successor step",
   async (state) => {
     const f = await fixture();
@@ -473,7 +473,7 @@ test.each(["failed", "running"])(
       const first = await f.reader.apply(plan.planId);
       const running = first.receipt!;
       const leg = running.legs[0]!;
-      f.confirm({
+      const completed = {
         ...running,
         state,
         legs: [
@@ -488,9 +488,17 @@ test.each(["failed", "running"])(
           { ...leg, name: "relaunch", status: "ok" },
           { ...leg, name: "reopen:C:/saved.rvt", status: "ok" },
           { ...leg, name: "successor", status: "ok" },
+          ...(state === "ok" ? [{ ...leg, name: "done", status: "ok" }] : []),
         ],
-      });
+      };
       const successor = f.make(f.run, { now: () => new Date(clock).toISOString() });
+      if (state === "ok") {
+        f.confirm({ ...completed, state: "running", legs: completed.legs.slice(0, -1) });
+        expect((await successor.refresh(false)).lifecycle).toMatchObject({
+          outcome: { status: "pending", evidence: { reopening: { verdict: "succeeded" } } },
+        });
+      }
+      f.confirm(completed);
       const result = await successor.refresh(false);
       expect(result).toMatchObject({
         showUpdateResult: true,
@@ -516,6 +524,95 @@ test.each(["failed", "running"])(
       expect(successor.current().showUpdateResult).toBe(false);
       const restarted = f.make(f.run, { now: () => new Date(clock).toISOString() });
       expect((await restarted.refresh(false)).showUpdateResult).toBe(false);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.each(["ok", "warning", "abandoned"] as const)(
+  "an early successor stays pending until the SDK reports %s",
+  async (completion) => {
+    const f = await fixture();
+    let clock = Date.now();
+    const now = () => new Date(clock).toISOString();
+    try {
+      const origin = f.make(f.run, { now });
+      await origin.refresh();
+      const initial = (await origin.apply(plan.planId, "automatic")).receipt!;
+      const leg = initial.legs[0]!;
+      const ready = {
+        ...initial,
+        legs: [
+          ...initial.legs,
+          { ...leg, name: "install", exitCode: 0 },
+          { ...leg, name: "successor" },
+        ],
+      };
+      f.confirm(ready);
+      const successor = f.make(f.run, { now });
+      expect(await successor.refresh(false)).toMatchObject({
+        showUpdateResult: false,
+        lifecycle: {
+          state: "host-starting",
+          dialog: "blocking",
+          outcome: {
+            status: "pending",
+            evidence: {
+              installation: "succeeded",
+              restart: "succeeded",
+              reopening: { verdict: "not-confirmed" },
+            },
+          },
+        },
+      });
+      expect(successor.automaticPending()).toBe(false);
+      clock += UPDATE_EVIDENCE_MS;
+      expect((await successor.refresh(false)).lifecycle).toMatchObject({
+        state: "host-starting",
+        dialog: "dismissible",
+        outcome: { status: "pending" },
+      });
+      expect(f.facts).toEqual([]);
+      const reopen = {
+        ...leg,
+        name: "reopen:C:/saved.rvt",
+        status: completion === "warning" ? "failed" : "ok",
+      };
+      if (completion !== "abandoned") {
+        f.confirm({ ...ready, legs: [...ready.legs, reopen] });
+        expect((await successor.refresh(false)).lifecycle).toMatchObject({
+          outcome: { status: "pending" },
+        });
+      }
+      f.confirm(
+        completion === "abandoned"
+          ? { ...ready, state: "abandoned" }
+          : {
+              ...ready,
+              state: "ok",
+              legs: [...ready.legs, reopen, { ...leg, name: "done", status: completion }],
+            },
+      );
+      const status = completion === "abandoned" ? "failed" : completion;
+      expect(await successor.refresh(false)).toMatchObject({
+        showUpdateResult: true,
+        lifecycle: {
+          state: "result",
+          outcome: {
+            status,
+            evidence: {
+              installation: "succeeded",
+              restart: "succeeded",
+              reopening:
+                completion === "warning"
+                  ? { verdict: "failed", documents: ["saved.rvt"] }
+                  : { verdict: completion === "ok" ? "succeeded" : "not-confirmed" },
+            },
+          },
+        },
+      });
+      expect(f.facts).toMatchObject([{ kind: "settled", state: status }]);
     } finally {
       await f.close();
     }
@@ -571,12 +668,13 @@ test("installer success retains both document reopen and app restart failures", 
     complete.legs.push(
       { ...done, name: "install", status: "ok" },
       { ...done, name: "successor", status: "failed" },
+      { ...done, name: "done", status: "warning" },
     );
     f.confirm(complete);
     expect((await f.make().refresh(false)).lifecycle).toMatchObject({
       state: "result",
       outcome: {
-        status: "ok",
+        status: "warning",
         evidence: {
           installation: "succeeded",
           reopening: { verdict: "failed", documents: ["Tower.rvt", "Cloud Tower"] },
@@ -1150,7 +1248,7 @@ test.each(["failed", "refused"] as const)(
   },
 );
 
-test("the restarted host settles a preparation failure recorded before the terminal reply", async () => {
+test("the restarted host waits for a terminal receipt after a preparation failure is recorded", async () => {
   const f = await fixture();
   const disconnected: UpdateRunner = async () => {
     throw Error("Updater exited before its terminal reply");
@@ -1159,12 +1257,18 @@ test("the restarted host settles a preparation failure recorded before the termi
     const initial = await f.make(disconnected).apply(plan.planId);
     expect(initial.lifecycle.state).toBe("preparing");
     const running = receipt(initial.requestId!);
-    f.confirm({
+    const preparationFailure = {
       ...running,
       stub: null,
       legs: [{ ...running.legs[0]!, name: "failure", status: "failed" }],
-    });
+    };
+    f.confirm(preparationFailure);
     const reader = f.make();
+    expect((await reader.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      outcome: { status: "pending" },
+    });
+    f.confirm({ ...preparationFailure, state: "failed" });
     const restarted = await reader.refresh(false);
     const reason = "Pe.Tools could not prepare the update.";
     expect(restarted.lifecycle).toMatchObject({
