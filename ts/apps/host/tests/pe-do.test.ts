@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createCapabilityCatalogSource } from "@pe/mcps";
@@ -80,6 +81,7 @@ function page(
     Response,
     Headers,
     Request,
+    MessageChannel,
     EventSource: class {
       listeners = new Map<string, () => void>();
       constructor(readonly url: string) {
@@ -95,7 +97,18 @@ function page(
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // `top` and `parent` are unforgeable in a window, so a framed Page sees them through its own `window`.
   const frame = {
-    postMessage: (message: unknown, origin: string) => parent.push({ message, origin }),
+    postMessage: (message: unknown, origin: string, [opening]: MessagePort[] = []) => {
+      if (!opening) {
+        parent.push({ message, origin });
+        return;
+      }
+      expect(message).toEqual({ pe: "page", kind: "begin-open" });
+      opening.on("message", (reply) => {
+        if (reply) parent.push({ message: reply, origin });
+        opening.close();
+      });
+      opening.postMessage("ready");
+    },
     get location(): never {
       throw Error("A sandboxed Page cannot navigate its parent");
     },
@@ -535,7 +548,7 @@ it("a framed Page asks its owner to open the Host-admitted destination", async (
   await until(() => parent.length === 1);
   expect(parent).toEqual([
     {
-      message: { pe: "page", kind: "show-place", place: place.id, revision },
+      message: { kind: "show-place", place: place.id, revision },
       origin: window.location.origin,
     },
   ]);

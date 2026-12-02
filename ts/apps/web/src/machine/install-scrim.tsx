@@ -15,6 +15,7 @@ import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { probeSuccessor, type SuccessorProbe } from "#/host/install";
+import { systemAddressWrite } from "#/route/address-transport";
 
 import { isAccepting, subscribeAccepting } from "./accepting";
 import { installing } from "./model";
@@ -58,7 +59,7 @@ export function InstallGate({
     const tick = async () => {
       const answer = await probe(version).catch((): SuccessorProbe => "down");
       if (!live) return;
-      if (answer === "successor") reload();
+      if (answer === "successor") systemAddressWrite(reload);
       else timer = setTimeout(() => void tick(), SUCCESSOR_POLL_MS);
     };
     void tick();
@@ -95,7 +96,7 @@ export function InstallGate({
           </span>
           {expired ? (
             <span className="flex items-center gap-2">
-              <Button label="reload" onClick={reload}>
+              <Button label="reload" onClick={() => systemAddressWrite(reload)}>
                 reload
               </Button>
               <Button kind="quiet" label="dismiss" onClick={() => setDismissed(true)}>

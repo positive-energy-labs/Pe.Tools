@@ -1,5 +1,6 @@
 import { windowKeys, type Address, type ExecutionTarget } from "@pe/agent-contracts";
 import type { RouterHistory } from "@tanstack/react-router";
+import { systemAddressWrite } from "#/route/address-transport";
 import type { AdmissionPort } from "./admission-port";
 
 /** A field move: each named field's codec text, or null to clear it. */
@@ -68,14 +69,18 @@ export function admittedRouterAddress(history: RouterHistory): AdmittedAddressPo
   return {
     read: search,
     patch: (fields) =>
-      history.replace(
-        admittedHref(history.location, patched(search(), fields)),
-        history.location.state,
+      systemAddressWrite(() =>
+        history.replace(
+          admittedHref(history.location, patched(search(), fields)),
+          history.location.state,
+        ),
       ),
     view: (next) =>
-      history.replace(
-        admittedHref(history.location, withView(search(), next)),
-        history.location.state,
+      systemAddressWrite(() =>
+        history.replace(
+          admittedHref(history.location, withView(search(), next)),
+          history.location.state,
+        ),
       ),
     subscribe: (listener) => history.subscribe(() => listener()),
   };

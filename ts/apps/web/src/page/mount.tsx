@@ -5,6 +5,8 @@ import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
+import { useRouter } from "@tanstack/react-router";
+import { captureVisit } from "#/route/address-transport";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -45,6 +47,7 @@ export function PageFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const navigation = useShellNavigation();
+  const { history } = useRouter();
   const showPlace = useRef(navigation?.showPlace);
   showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
@@ -54,15 +57,27 @@ export function PageFrame({
     setRefusal(null);
     const viewer = frame.current;
     const source = viewer?.contentWindow;
+    const openings = new Set<MessagePort>();
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
       if (!viewer || !source || event.source !== source || !current()) return;
       const { data } = event;
-      if (data?.pe === "page" && data.kind === "show-place" && typeof data.place === "string") {
-        const revision = shellBasisSchema.safeParse(data.revision);
-        if (revision.success) void showPlace.current?.(data.place, revision.data, current);
+      if (data?.pe === "page" && data.kind === "begin-open") {
+        const [port] = event.ports;
+        if (!port) return;
+        const visit = captureVisit(history);
+        openings.add(port);
+        port.onmessage = ({ data: reply }) => {
+          openings.delete(port);
+          port.close();
+          if (!current() || !visit.current() || reply?.kind !== "show-place") return;
+          const revision = shellBasisSchema.safeParse(reply.revision);
+          if (revision.success && typeof reply.place === "string")
+            void showPlace.current?.(visit, reply.place, revision.data, current);
+        };
+        port.postMessage("ready");
       }
       if (isFrameMessage(event.data)) setRefusal(event.data);
       if (
@@ -83,8 +98,9 @@ export function PageFrame({
     return () => {
       active = false;
       window.removeEventListener("message", hear);
+      for (const port of openings) port.close();
     };
-  }, [src, surface, slug, target]);
+  }, [src, surface, slug, target, history]);
   return (
     <>
       {refusal && (

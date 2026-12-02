@@ -433,55 +433,82 @@
       ),
     );
 
+  /** Reserve this request's visit with the frame owner before contacting the host. */
+  const beginFrameOpen = () => {
+    const { port1, port2 } = new MessageChannel();
+    const ready = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Error("The app did not answer this Page. Try again.")),
+        15000,
+      );
+      port1.onmessage = ({ data }) => {
+        if (data !== "ready") return;
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    window.parent.postMessage({ pe: "page", kind: "begin-open" }, location.origin, [port2]);
+    return {
+      ready,
+      finish(reply) {
+        port1.postMessage(reply);
+        port1.close();
+      },
+    };
+  };
+
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
     const requestId = crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
-    const opening = opens
-      ? {
-          requestId,
-          ...(await json(
-            await client.response("page.state", { ...pageInput(), query: { opening: 1 } }),
-          )),
-        }
-      : undefined;
-    const outcome = await json(
-      await sendAct(() =>
-        client.response(
-          "page.act",
-          doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
-        ),
-      ),
-    );
-    if (outcome.kind === "refused")
-      throw Object.assign(new Error(outcome.reason), { refusal: outcome });
-    if (outcome.kind === "opened") {
-      if (canOpen()) {
-        if (nativeSurface === "revit-strip" && window.top === window)
-          window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
-        else if (window.parent !== window)
-          window.parent.postMessage(
-            { pe: "page", kind: "show-place", place: outcome.place.id, revision: outcome.revision },
-            location.origin,
-          );
-      }
-      return { state: "succeeded", result: outcome };
-    }
-    if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
-    if (outcome.result.kind === "immediate")
-      return { state: "succeeded", result: outcome.result.data };
-    let row = outcome.result.receipt;
-    const id = row.id;
-    while (row.state === "running") {
-      await new Promise((ok) => setTimeout(ok, 250));
-      // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
-      [row = row] = await json(
-        await whenDiscovered(() =>
-          client.response("page.actions", { ...pageInput(), query: { id } }),
+    const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
+    let reply = null;
+    try {
+      if (frameOpen) await frameOpen.ready;
+      const opening = opens
+        ? {
+            requestId,
+            ...(await json(
+              await client.response("page.state", { ...pageInput(), query: { opening: 1 } }),
+            )),
+          }
+        : undefined;
+      const outcome = await json(
+        await sendAct(() =>
+          client.response(
+            "page.act",
+            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
+          ),
         ),
       );
+      if (outcome.kind === "refused")
+        throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+      if (outcome.kind === "opened") {
+        if (canOpen()) {
+          if (nativeSurface === "revit-strip" && window.top === window)
+            window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
+          else reply = { kind: "show-place", place: outcome.place.id, revision: outcome.revision };
+        }
+        return { state: "succeeded", result: outcome };
+      }
+      if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
+      if (outcome.result.kind === "immediate")
+        return { state: "succeeded", result: outcome.result.data };
+      let row = outcome.result.receipt;
+      const id = row.id;
+      while (row.state === "running") {
+        await new Promise((ok) => setTimeout(ok, 250));
+        // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
+        [row = row] = await json(
+          await whenDiscovered(() =>
+            client.response("page.actions", { ...pageInput(), query: { id } }),
+          ),
+        );
+      }
+      return row;
+    } finally {
+      frameOpen?.finish(reply);
     }
-    return row;
   };
 
   /**

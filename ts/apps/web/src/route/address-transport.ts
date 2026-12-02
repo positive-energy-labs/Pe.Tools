@@ -8,12 +8,19 @@ import {
 
 type AnyRouter = ReturnType<typeof useRouter>;
 
+/** A correction owned by browser or host state, independent of a person's action. */
+export function systemAddressWrite<T>(write: () => T): T {
+  return write();
+}
+
 export type Visit = (<T>(action: () => T) => T) & { current(): boolean };
 
 export class VisitEnded extends Error {}
 
 /** Capture before waiting or enqueueing. Back and Forward start new visits to existing entries. */
-export function captureVisit(history: RouterHistory): Visit {
+export function captureVisit(
+  history: Pick<RouterHistory, "location"> | { readonly location: string },
+): Visit {
   const origin = history.location;
   const current = () => history.location === origin;
   return Object.assign(
@@ -36,18 +43,34 @@ export function commitAddress(
   router: AnyRouter,
   pathname: string,
   query: URLSearchParams,
+  options?: CommitOptions,
+) {
+  return visit(() => commit(router, pathname, query, options));
+}
+
+export function commitSystemAddress(
+  router: AnyRouter,
+  pathname: string,
+  query: URLSearchParams,
+  options?: CommitOptions,
+) {
+  return systemAddressWrite(() => commit(router, pathname, query, options));
+}
+
+function commit(
+  router: AnyRouter,
+  pathname: string,
+  query: URLSearchParams,
   { state, replace = false, ignoreBlocker = false, hash = "" }: CommitOptions = {},
 ) {
   const href = addressHref(pathname, query, hash);
-  return visit(() =>
-    router.commitLocation({
-      href,
-      publicHref: href,
-      state: { ...state },
-      replace,
-      ignoreBlocker,
-    } as never),
-  );
+  return router.commitLocation({
+    href,
+    publicHref: href,
+    state: { ...state },
+    replace,
+    ignoreBlocker,
+  } as never);
 }
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {

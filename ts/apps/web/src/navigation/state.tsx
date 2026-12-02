@@ -1,6 +1,12 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { captureVisit, commitAddress, rawQuery } from "#/route/address-transport";
+import {
+  captureVisit,
+  commitAddress,
+  commitSystemAddress,
+  rawQuery,
+  type Visit,
+} from "#/route/address-transport";
 import { navigationSnapshotSchema, withoutWindowKeys } from "@pe/agent-contracts";
 import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
 import { useShellCut } from "./notice-feed";
@@ -43,8 +49,8 @@ export function useDestination() {
   const router = useRouter();
   const host = useSurfaceHost();
   return useCallback(
-    (destination: string, visit = captureVisit(router.history)) => {
-      if (!visit.current()) return false;
+    (destination: string, visit: Visit | "system" = captureVisit(router.history)) => {
+      if (visit !== "system" && !visit.current()) return false;
       const admitted = admittedDestination(destination, window.location.origin);
       if (!admitted) return false;
       const url = new URL(admitted, window.location.origin);
@@ -56,10 +62,12 @@ export function useDestination() {
       for (const key of ["thread", "work", "fixture"])
         if (!query.has(key) && current.has(key)) query.set(key, current.get(key)!);
       if (host.surface === "tray") query.set("shell", "tray");
-      void commitAddress(visit, router, url.pathname, query, {
+      const options = {
         state: { pePlaceSource: "link" },
         hash: url.hash,
-      });
+      };
+      if (visit === "system") void commitSystemAddress(router, url.pathname, query, options);
+      else void commitAddress(visit, router, url.pathname, query, options);
       return true;
     },
     [router, host],

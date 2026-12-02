@@ -20,7 +20,7 @@ import { ComposerDrawing } from "./composer";
 import { useComposer } from "#/workbench/use-composer";
 
 import { useSessionAddress } from "./session-address";
-import { captureVisit } from "#/route/address-transport";
+import { captureVisit, type Visit } from "#/route/address-transport";
 import { CurrentThreadViewOwner } from "#/workbench/thread-view";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -60,12 +60,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
         const reading = registry.get(sessionAtom(key.session));
         if (reading.state === "ready") return reading.observation;
       },
-      onCreating: () => {
-        const visit = captureVisit(router.history);
-        return (session) => {
-          if (!router.state.location.search.thread) openFrom(visit, session, true);
-        };
-      },
     }),
   );
   const reading = useSession(ref);
@@ -101,8 +95,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   const newChatHeld = controller.view(newDraft).pending
     ? "Waiting for the new chat to start"
     : undefined;
-  const newChat = async (choice?: LaneChoice) => {
-    const visit = captureVisit(router.history);
+  const newChat = async (visit: Visit, choice?: LaneChoice) => {
     const carried = await controller.dispatch({
       key,
       intent: {
@@ -116,9 +109,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   };
   const [pickerAsked, askPicker] = useState(0);
   const [forkError, setForkError] = useState<{ ref: SessionRef; message: string }>();
-  const fork = async () => {
+  const fork = async (visit: Visit) => {
     if (!ref || !remote) return;
-    const visit = captureVisit(router.history);
     setForkError(undefined);
     try {
       const outcome = await forkSession(ref);
@@ -181,7 +173,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       ? "Fork after the running turn ends"
                       : undefined
               }
-              onClick={() => void fork()}
+              onClick={() => void fork(captureVisit(router.history))}
             >
               Fork
             </Button>
@@ -217,7 +209,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                       <PeaGuidance
                         guidance={guidance}
                         started={session?.model.model}
-                        onNewChat={(choice) => void newChat(choice)}
+                        onNewChat={(choice) => void newChat(captureVisit(router.history), choice)}
                         onChooseModel={() => askPicker((asked) => asked + 1)}
                         {...(newChatHeld ? { newChatHeld } : {})}
                         onUse={(model) =>
@@ -247,6 +239,9 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
             held={heldSend(guidance)}
             pickerAsked={pickerAsked}
             openSession={open}
+            openCreated={(visit, session) => {
+              if (!router.state.location.search.thread) openFrom(visit, session, true);
+            }}
             prompt={typeof prompt === "string" ? prompt : undefined}
           />
         </div>

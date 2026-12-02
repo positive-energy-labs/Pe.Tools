@@ -61,7 +61,11 @@ function mountWindow(host: Host, sendPlace: Send, entry = "/duct-systems") {
   }
   const routeTree = createRootRoute({
     component: () => (
-      <ShellKernelRoot readings={readings} sendPlace={sendPlace}>
+      <ShellKernelRoot
+        readings={readings}
+        sendPlace={sendPlace}
+        placeTicket={async () => host.issuePlaceTicket()}
+      >
         <ShellNavigation>
           <Probe />
         </ShellNavigation>

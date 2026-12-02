@@ -21,6 +21,7 @@ import { LoadingContext } from "#/route/loading-context";
 import { HOST_READ_WAIT_S } from "#/route/waits";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useRouter } from "@tanstack/react-router";
+import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Access =
@@ -267,6 +268,12 @@ function PairingInvite({ pairing, remoteUrl }: { pairing: Pairing; remoteUrl: st
   );
 }
 
+const standalonePairing = {
+  get location() {
+    return window.location.href;
+  },
+};
+
 function DevicePairing({
   environmentId,
   connected,
@@ -285,10 +292,12 @@ function DevicePairing({
     if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
 
     const cleanUrl = pathname + search;
-    if (history) history.replace(cleanUrl, history.location.state, { ignoreBlocker: true });
-    else window.history.replaceState(window.history.state, "", cleanUrl);
+    systemAddressWrite(() => {
+      if (history) history.replace(cleanUrl, history.location.state, { ignoreBlocker: true });
+      else window.history.replaceState(window.history.state, "", cleanUrl);
+    });
   }, [history]);
-  const pair = () =>
+  const pair = (visit: Visit) =>
     startTransition(async () => {
       setError(null);
       try {
@@ -297,7 +306,7 @@ function DevicePairing({
         });
         setCode("");
         if (result.token) setToken(result.token);
-        else connected();
+        else if (visit.current()) visit(connected);
       } catch (error) {
         setError(message(error));
       }
@@ -342,7 +351,7 @@ function DevicePairing({
               ? "Enter the device name and pairing code."
               : null
         }
-        onClick={() => pair()}
+        onClick={() => pair(captureVisit(history ?? standalonePairing))}
       >
         Pair device
       </Button>

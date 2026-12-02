@@ -48,7 +48,7 @@ registerBuiltinContributions();
 import { RouteVisibility, useRouteCurrent } from "@pe/web-kernel/route/activity";
 import { AdmissionScope } from "#/shell/admission-port";
 import { patched } from "#/shell/typed-address";
-import { searchCodec } from "#/route/address-transport";
+import { captureVisit, searchCodec } from "#/route/address-transport";
 import { SHOWN, urlSettled } from "#/test-journey";
 import {
   ShellKernelRoot,
@@ -262,6 +262,8 @@ function FansProbe() {
   return <TypedShell module={route.typed} fingerprint={route.workFingerprint} />;
 }
 let commands: ReturnType<typeof useShellNavigation>;
+let fixtureHistory: ReturnType<typeof createMemoryEntryHistory>;
+const visit = () => captureVisit(fixtureHistory);
 let openSession: ReturnType<typeof useSessionAddress>["open"];
 function CommandsProbe() {
   commands = useShellNavigation();
@@ -309,6 +311,7 @@ async function mount(
     history: createMemoryEntryHistory({ initialEntries: [entry] }),
     ...searchCodec,
   });
+  fixtureHistory = router.history;
   await router.load();
   const tree = (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -414,7 +417,7 @@ test("a Place pick puts the tool up off the whole desk; a Work press restores it
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
   expect(deskReach()).toBe("whole");
   await act(() =>
-    shellCommands().work("T", "duct-systems", {
+    shellCommands().work(visit(), "T", "duct-systems", {
       key: { binding: "workspace", route: "duct-systems", target: null, work: "w1" },
       url: "/duct-systems?work=w1",
       reason: null,
@@ -445,7 +448,7 @@ const shown = (router: Awaited<ReturnType<typeof mount>>) => {
   };
 };
 const press = (resumed: ReturnType<typeof resume>) =>
-  act(() => shellCommands().work("T", "duct-systems", resumed));
+  act(() => shellCommands().work(visit(), "T", "duct-systems", resumed));
 
 test("two documents on one tool: each Work's match restores its own tab's Page and id", async () => {
   const router = await mount();
@@ -595,7 +598,7 @@ fansIntegration(
     );
     // The open promise settles when React draws the landing. Let act flush that render.
     await act(async () => {
-      void shellCommands().open("fans");
+      void shellCommands().open(visit(), "fans");
     });
     await held();
     // Tab switch away and back, then Back and Forward through history.
@@ -722,7 +725,7 @@ test("Back retires a document pick queued behind a Pea open", async () => {
   await settle();
 
   const target = fixtureDocumentKey(DOC_A);
-  const pick = shellCommands().retarget(null, target);
+  const pick = shellCommands().retarget(visit(), null, target);
   expect(search(router)).toEqual({ thread: "T" });
   await act(() => router.history.back());
   await waitFor(() => expect(search(router).thread).toBe("U"));
@@ -734,7 +737,7 @@ test("Back retires a document pick queued behind a Pea open", async () => {
   expect(router.history.location.href).toBe("/pea?thread=U");
 
   await act(async () => {
-    void shellCommands().retarget(null, target);
+    void shellCommands().retarget(visit(), null, target);
   });
   await waitFor(() => expect(search(router)).toEqual({ thread: "U", target }));
 });
@@ -780,7 +783,7 @@ test.each(["restart", "stale ticket"])(
       },
     });
     await act(async () => {
-      void shellCommands().duplicate();
+      void shellCommands().duplicate(visit());
     });
     if (caseOf === "restart")
       fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
@@ -848,6 +851,7 @@ test("the closed-Work band follows the Place a press opened, with no chat select
   const router = await mount("/pea");
   await act(() =>
     shellCommands().work(
+      visit(),
       "OTHER",
       "duct-systems",
       resume({ binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_A) }),
@@ -887,6 +891,7 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
   await settle();
   await act(() =>
     shellCommands().work(
+      visit(),
       "OTHER",
       "duct-systems",
       resume(
@@ -1294,7 +1299,7 @@ test.each([false, true])(
     const basis = nextPlacesRevision();
     if (!delayed) await act(async () => seedPlaces([...seeded, opened]));
     await act(async () => {
-      void shellCommands().showPlace(opened.id, basis, () => true);
+      void shellCommands().showPlace(visit(), opened.id, basis, () => true);
     });
     if (delayed) {
       expect(search(router).place).toBe(tabA.id);
@@ -1352,8 +1357,8 @@ test("show-place ignores an unknown id or a frame retired before the revision", 
   const router = await mount(`/duct-systems?place=${tabA.id}`);
   const revision = nextPlacesRevision();
   await act(async () => {
-    const unknown = shellCommands().showPlace("unknown", revision, () => true);
-    const retired = shellCommands().showPlace(tabB.id, revision, () => false);
+    const unknown = shellCommands().showPlace(visit(), "unknown", revision, () => true);
+    const retired = shellCommands().showPlace(visit(), tabB.id, revision, () => false);
     await seedPlaces([...seeded]);
     await Promise.all([unknown, retired]);
   });

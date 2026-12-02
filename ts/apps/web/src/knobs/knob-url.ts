@@ -1,4 +1,5 @@
 import { replayKnobs, serializeKnobs } from "@pe/web-kernel/knobs/knobs";
+import { systemAddressWrite } from "#/route/address-transport";
 
 const knobParam = "knobs";
 
@@ -24,5 +25,8 @@ export function restoreKnobsFromUrl() {
   const url = new URL(window.location.href);
   const encoded = url.searchParams.get(knobParam);
   replayKnobs(encoded);
-  if (encoded !== null) window.history.replaceState(window.history.state, "", withKnobSearch(url));
+  if (encoded !== null)
+    systemAddressWrite(() =>
+      window.history.replaceState(window.history.state, "", withKnobSearch(url)),
+    );
 }

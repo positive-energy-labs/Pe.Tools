@@ -12,7 +12,7 @@ import { placesFileSchema, type Place } from "@pe/agent-contracts";
 import { compareBasis } from "@pe/runtime/basis";
 import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
-import { searchCodec } from "#/route/address-transport";
+import { captureVisit, searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
 import { createMemoryEntryHistory } from "./router-entry-history";
 import type { Landing } from "./places-navigation";
@@ -103,6 +103,7 @@ function mountWindow(host: Host, entry: string) {
   return {
     log,
     router,
+    visit: () => captureVisit(history),
     read: () => nav!,
     settle,
     hold: () => {
@@ -126,7 +127,7 @@ test("a verb settles in the commit whose sibling layout effect first reads its a
   window.log.length = 0;
   let landing!: Landing;
   await act(async () => {
-    landing = await window.settle(window.read().select(other));
+    landing = await window.settle(window.read().select(window.visit(), other));
   });
   expect(landing).toMatchObject({ kind: "landed", href: fansHref });
   await waitFor(() => expect(window.log).toContain(`painted ${fansHref} [1,2]`));
@@ -165,10 +166,12 @@ test("two drawn selections each settle at their own address", async () => {
   let first!: Promise<Landing>;
   let second!: Promise<Landing>;
   await act(async () => {
-    first = window.read().select(tab);
-    second = window.read().select(other);
+    first = window.read().select(window.visit(), tab);
   });
   expect(await first).toMatchObject({ kind: "landed", href: "/duct-systems?place=" + tab.id });
+  await act(async () => {
+    second = window.read().select(window.visit(), other);
+  });
   expect(await second).toMatchObject({ kind: "landed", href: fansHref });
 });
 
@@ -181,8 +184,8 @@ test("an earlier selection settles superseded when a later address draws first",
     let first!: Promise<Landing>;
     let second!: Promise<Landing>;
     await act(async () => {
-      first = window.read().select(tab);
-      second = window.read().select(other);
+      first = window.read().select(window.visit(), tab);
+      second = window.read().select(window.visit(), other);
     });
     expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
     expect(await second).toMatchObject({ kind: "landed", href: fansHref });
@@ -191,11 +194,28 @@ test("an earlier selection settles superseded when a later address draws first",
   }
 });
 
+test("a second selection queued on the old visit cannot overwrite the first landing", async () => {
+  const window = mountWindow(owner([tab, other]), "/pea");
+  await waitFor(() => expect(window.read().ready).toBe(true));
+  let first!: Promise<Landing>;
+  let second!: Promise<Landing>;
+  await act(async () => {
+    const visit = window.visit();
+    first = window.read().select(visit, tab);
+    second = window.read().select(visit, other);
+  });
+  expect(await first).toMatchObject({ kind: "landed", href: "/duct-systems?place=" + tab.id });
+  expect(await second).toEqual({ kind: "stayed", reason: "superseded" });
+});
+
 test("an address already drawn resolves unchanged at once", async () => {
   const window = mountWindow(owner([tab, other]), "/pea");
   await waitFor(() => expect(window.read().ready).toBe(true));
-  await act(async () => void (await window.read().select(other)));
+  await act(async () => void (await window.read().select(window.visit(), other)));
   await act(async () => {
-    expect(await window.read().select(other)).toEqual({ kind: "stayed", reason: "unchanged" });
+    expect(await window.read().select(window.visit(), other)).toEqual({
+      kind: "stayed",
+      reason: "unchanged",
+    });
   });
 });

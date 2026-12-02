@@ -188,7 +188,7 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
       if (!targetURL) return;
       const admitted = admittedDestination(targetURL, window.location.origin);
       setLaunchRefusal(admitted ? null : "The launch destination is not a same-origin app URL.");
-      if (admitted) go(admitted);
+      if (admitted) go(admitted, "system");
     });
     return () => queue.setConsumer(() => {});
   }, [go]);

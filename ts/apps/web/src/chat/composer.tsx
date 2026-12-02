@@ -5,6 +5,8 @@
 // the composer's commands and the engine's; each composer command opens its control at its mark.
 import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
+import { useRouter } from "@tanstack/react-router";
+import { captureVisit, type Visit } from "#/route/address-transport";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
@@ -57,6 +59,7 @@ export function ComposerDrawing({
   pickerAsked,
   prompt,
   openSession,
+  openCreated,
 }: {
   composer: ReturnType<typeof useComposer>;
   handle: ChatReadingHandle;
@@ -70,9 +73,11 @@ export function ComposerDrawing({
   pickerAsked?: number;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
+  openCreated?: (visit: Visit, ref: SessionRef) => void;
 }) {
   const { editor } = view;
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const desk = useDeskDoor();
   const viewerKey = documentKeySchema.safeParse(
     new URLSearchParams(window.location.search).get("target"),
@@ -214,8 +219,12 @@ export function ComposerDrawing({
     const { pathname, search } = window.location;
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
+    const created = isNew && openCreated ? captureVisit(router.history) : undefined;
     dispatch({
       kind: "submit",
+      ...(created && openCreated
+        ? { onCreated: (session: SessionRef) => openCreated(created, session) }
+        : {}),
       model: models.defaultModel,
       context: {
         viewer: {

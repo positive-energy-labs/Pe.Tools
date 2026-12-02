@@ -18,6 +18,8 @@ import { Code } from "@pe/kit/lang/code";
 import { proseIds } from "@pe/kit/lang/subject-text";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
+import { useRouter } from "@tanstack/react-router";
+import { captureVisit } from "#/route/address-transport";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { pageLink } from "./page-link";
 
@@ -90,6 +92,7 @@ const MARKDOWN_COMPONENTS: Components = {
 
 function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & ExtraProps) {
   const shell = useShellNavigation();
+  const router = useRouter({ warn: false });
   const page = href && typeof window !== "undefined" ? pageLink(href, window.location.href) : null;
   return (
     <a
@@ -111,7 +114,7 @@ function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & 
         )
           return;
         event.preventDefault();
-        void shell.open("page", page.page, page.carry);
+        void shell.open(captureVisit(router.history), "page", page.page, page.carry);
       }}
     />
   );

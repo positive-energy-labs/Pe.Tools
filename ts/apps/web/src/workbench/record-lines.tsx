@@ -2,7 +2,8 @@
  * The transcript's record lines for Pea's route work. No verbs: `open ›` hosts the owning route
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
  */
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
+import { captureVisit } from "#/route/address-transport";
 import type { ActionReceipt } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
@@ -24,6 +25,7 @@ const line = "flex min-w-0 items-baseline gap-2 t-small text-ink-2";
 /** `Pea changed {n} cells in {Route} · {Subject}`: counts are the call's own, never live Work. */
 export function ProposedLine({ record }: { record: ProposedRecord }) {
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const place = record.place;
   return (
     <div className={line} data-proposed={record.route}>
@@ -36,7 +38,10 @@ export function ProposedLine({ record }: { record: ProposedRecord }) {
         kind="quiet"
         label="open ›"
         refusal={place.ok ? null : place.refusal}
-        onClick={() => place.ok && void navigation?.open(place.route, place.page, place.carry)}
+        onClick={() =>
+          place.ok &&
+          void navigation?.open(captureVisit(router.history), place.route, place.page, place.carry)
+        }
       >
         open ›
       </Button>
@@ -58,6 +63,7 @@ export function ActionLine({
   told: boolean;
 }) {
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const reading = useReading<ActionReceipt[]>({ kind: "receipts", id: call.id });
   const row = previousOf(reading)?.find((candidate) => candidate.id === call.id);
   // A control (`action.cancel`) names the original receipt; its key is the action's own.
@@ -88,7 +94,14 @@ export function ActionLine({
           <Button
             kind="quiet"
             label="open ›"
-            onClick={() => void navigation?.open(place.route, place.page, place.carry)}
+            onClick={() =>
+              void navigation?.open(
+                captureVisit(router.history),
+                place.route,
+                place.page,
+                place.carry,
+              )
+            }
           >
             open ›
           </Button>

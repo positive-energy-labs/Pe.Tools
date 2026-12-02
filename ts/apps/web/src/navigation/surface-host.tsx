@@ -25,6 +25,7 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
+import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
 type NativeWindow = Window & { chrome?: { webview?: NativeWebView } };
 
 export interface SurfaceHost {
@@ -121,7 +122,9 @@ function hidePanel(unpinnedOnly = false) {
 export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const shell = useRouterState({ select: (state) => state.location.search.shell });
-  const navigationRequest = useRef<(destination: string) => void>(() => {});
+  const navigationRequest = useRef<(destination: string, visit: Visit | "system") => void>(
+    () => {},
+  );
   const lastTrayLocation = useRef("/?shell=tray");
   const [navigationRefusal, setNavigationRefusal] = useState<string | null>(null);
   const [standalone, setStandalone] = useState(false);
@@ -137,7 +140,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success) return;
       if (parsed.data.type === "navigation-request") {
-        navigationRequest.current(parsed.data.url);
+        navigationRequest.current(parsed.data.url, "system");
         return;
       }
       const history = nativeNavigationHistory(data);
@@ -189,10 +192,11 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     );
     return opened;
   }, []);
-  navigationRequest.current = (destination) => {
+  navigationRequest.current = (destination, visit) => {
+    const write = visit === "system" ? systemAddressWrite : visit;
     const mode = surfaceDestination(surface, destination, window.location.origin);
     if (mode === "window") {
-      handoff(destination);
+      write(() => handoff(destination));
       return;
     }
     if (!mode) {
@@ -201,11 +205,13 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     }
     const url = new URL(destination, window.location.origin);
     const search = Object.fromEntries(url.searchParams);
-    void router.navigate({
-      to: url.pathname,
-      search: { ...search, shell: surface === "tray" ? "tray" : undefined },
-      hash: url.hash.slice(1),
-    });
+    void write(() =>
+      router.navigate({
+        to: url.pathname,
+        search: { ...search, shell: surface === "tray" ? "tray" : undefined },
+        hash: url.hash.slice(1),
+      }),
+    );
   };
   useEffect(() => {
     if (!local) return;
@@ -230,7 +236,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       const mode = decide(anchor.href);
       if (!mode) return;
       event.preventDefault();
-      navigationRequest.current(anchor.href);
+      navigationRequest.current(anchor.href, captureVisit(router.history));
     };
     document.addEventListener("click", click);
     return () => {
@@ -244,8 +250,10 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
       lastTrayLocation.current = localHref;
       return;
     }
-    navigationRequest.current(localHref);
-    void router.navigate({ href: lastTrayLocation.current, replace: true, ignoreBlocker: true });
+    navigationRequest.current(localHref, "system");
+    void systemAddressWrite(() =>
+      router.navigate({ href: lastTrayLocation.current, replace: true, ignoreBlocker: true }),
+    );
   }, [surface, local, localHref, router]);
   const value = useMemo<SurfaceHost>(
     () => ({

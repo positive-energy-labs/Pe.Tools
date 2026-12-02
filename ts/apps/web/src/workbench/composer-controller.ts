@@ -36,7 +36,12 @@ type Intent =
    *  while a send of its own is in flight; this draft clears only once `to` is durably written. */
   | { kind: "carry"; to: DraftKey; revision: string; model?: LaneChoice }
   | { kind: "stage"; files: readonly File[] }
-  | { kind: "submit"; context?: MessageDraft["context"]; model?: LaneChoice }
+  | {
+      kind: "submit";
+      context?: MessageDraft["context"];
+      model?: LaneChoice;
+      onCreated?: (session: SessionRef) => void;
+    }
   | { kind: "stop"; run: RunRef };
 
 const editor = (
@@ -61,7 +66,6 @@ export function createComposer(deps: {
   agent: PromisePort<AgentHandle, AgentActs>;
   assets: PromisePort<AssetPort, "stage">;
   storage?: Pick<Storage, "getItem" | "setItem">;
-  onCreating?(): (session: SessionRef) => void;
   onSent?(run: SessionView["runs"][number]["ref"] | undefined): void;
 }) {
   type Slot = {
@@ -259,7 +263,6 @@ export function createComposer(deps: {
         if (face.primary !== "send" || face.disabled) return;
         const { text, attachments, context, revision: draftRevision } = normal;
         const input = { text: text.trim(), attachments, context, draftRevision };
-        const created = "local" in key ? deps.onCreating?.() : undefined;
         return run(slot, "pending", async () => {
           const fields = { ...input, context: { ...context, ...intent.context } };
           const submission: typeof SendInput.Type | undefined =
@@ -293,7 +296,7 @@ export function createComposer(deps: {
               if (slot.draft.normal.revision === latest.revision)
                 write(key, slot, { normal: editor() });
             }
-            created?.(outcome.session);
+            intent.onCreated?.(outcome.session);
           }
         });
       }

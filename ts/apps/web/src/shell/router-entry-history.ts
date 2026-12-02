@@ -5,6 +5,7 @@ import {
   type HistoryLocation,
   type RouterHistory,
 } from "@tanstack/react-router";
+import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
 
 type EntryToken = Readonly<{
   id: string;
@@ -106,7 +107,7 @@ export function createRouterEntryHistory(
     peRouterEntry: token,
     ...(win.navigation ? {} : { peHistoryBranch: branch }),
   });
-  native.replaceState(nativeState(current, claim(current)), "");
+  systemAddressWrite(() => native.replaceState(nativeState(current, claim(current)), ""));
 
   type Blocker = Parameters<RouterHistory["block"]>[0];
   let blockers: Blocker[] = [];
@@ -235,7 +236,7 @@ export function createRouterEntryHistory(
     },
     onBlocked: () => emit("reject"),
     destroy() {
-      win.removeEventListener("popstate", pop);
+      win.removeEventListener("popstate", beginPop);
       win.removeEventListener("beforeunload", beforeUnload);
     },
   });
@@ -282,7 +283,10 @@ export function createRouterEntryHistory(
     },
   };
   placeHistories.set(history, owner);
-  async function pop() {
+  function beginPop() {
+    void pop(captureVisit(history));
+  }
+  async function pop(visit: Visit) {
     const pending = expected;
     expected = undefined;
     const generation = ++popGeneration;
@@ -315,7 +319,7 @@ export function createRouterEntryHistory(
         go: pending?.go ?? false,
         thread: pending?.thread,
       };
-      native.go(destination - nextIndex);
+      systemAddressWrite(() => native.go(destination - nextIndex));
       return;
     }
     if (!pending?.skip) {
@@ -325,10 +329,10 @@ export function createRouterEntryHistory(
           nextLocation: next,
           action: type,
         });
-        if (generation !== popGeneration) return;
+        if (generation !== popGeneration || !visit.current()) return;
         if (rejected && delta !== 0) {
           rollback = { index: index(), type };
-          native.go(-delta);
+          visit(() => native.go(-delta));
           return;
         }
       }
@@ -336,7 +340,7 @@ export function createRouterEntryHistory(
     const nextState: EntryState = next.state;
     const unstamped = !nextState.peRouterEntry;
     const token = claim(next);
-    if (unstamped) native.replaceState(nativeState(next, token), "");
+    if (unstamped) systemAddressWrite(() => native.replaceState(nativeState(next, token), ""));
     current = next;
     remember();
     emit(type);
@@ -352,7 +356,7 @@ export function createRouterEntryHistory(
     event.preventDefault();
     event.returnValue = "";
   }
-  win.addEventListener("popstate", pop);
+  win.addEventListener("popstate", beginPop);
   win.addEventListener("beforeunload", beforeUnload);
   emit("reach");
   return history;

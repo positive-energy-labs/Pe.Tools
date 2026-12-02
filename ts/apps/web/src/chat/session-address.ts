@@ -1,7 +1,7 @@
 import { useNavigate, useRouter, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { useCallback } from "react";
-import { captureVisit, type Visit } from "#/route/address-transport";
+import { captureVisit, systemAddressWrite, type Visit } from "#/route/address-transport";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -44,7 +44,10 @@ export function useSessionAddress() {
   const open = (session?: SessionRef, replace = false) =>
     openFrom(captureVisit(history), session, replace);
   const replaceMissing = useCallback(
-    () => void navigate({ ...sessionDestination(undefined, true), replace: true }),
+    () =>
+      void systemAddressWrite(() =>
+        navigate({ ...sessionDestination(undefined, true), replace: true }),
+      ),
     [navigate],
   );
   return {

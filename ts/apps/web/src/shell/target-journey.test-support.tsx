@@ -354,7 +354,7 @@ export async function targetJourney(
       const nav = navigation!;
       const tab = nav.tabs.find(({ id }) => id === nav.active?.id);
       if (!tab) throw Error("The active Place has no host row");
-      await act(() => navigation!.retarget(tab, pin(doc)));
+      await act(() => navigation!.retarget(captureVisit(history), tab, pin(doc)));
       expect(navigation!.failure).toBeNull();
     },
     /** An address somebody else wrote: Pea, a shared link, or a history entry. */
@@ -565,3 +565,4 @@ export async function backRestores(product: TargetProduct) {
     await j.close();
   }
 }
+import { captureVisit } from "#/route/address-transport";
