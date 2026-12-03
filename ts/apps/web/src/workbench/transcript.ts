@@ -1,6 +1,11 @@
 import { captureUrl, type Mention } from "@pe/agent-contracts";
 import { pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
-import type { Item, RunRef, SessionView } from "@pe/agent-contracts/pea-session";
+import {
+  PE_TOOL_SERVER,
+  type Item,
+  type RunRef,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
@@ -11,19 +16,41 @@ type ToolOutcome = { result?: unknown } & (
   | { status: "cancelled" }
 );
 
+declare const shownText: unique symbol;
+/** Text a person reads on a tool row, already capped. Only the two constructors below make it, each
+ *  at its one fixed cap, so an uncapped raw title, command or path cannot reach a label or caption. */
+export type Shown = string & { readonly [shownText]: true };
+/** The one check that makes text Shown: it is within the longest cap. */
+const within = (text: string): text is Shown => text.length <= 120;
+const cap = (text: string, max: number): Shown => {
+  const shown = text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+  if (!within(shown)) throw Error(`Tool text over its ${max}-character cap`);
+  return shown;
+};
+export const toolLabel = (text: string) => cap(text, 60);
+export const toolCaption = (text: string) => cap(text, 120);
+
 export type ToolCall = {
   id: string;
-  title: string;
+  /** The server that offered it; absent for the engine's own kinds. */
+  server?: string;
+  /** The tool's own name (`pe_do`, `diagram`); `peTool` compares it with the server. */
+  name: string;
+  /** What a person reads, from the host's one tool mapping. */
+  label: Shown;
   args: unknown;
   run?: RunRef;
   target?: string;
   /** Display caption from the session item. */
-  caption?: string;
+  caption?: Shown;
   parentMessageId?: string;
   /** Images the call produced so far. */
   images: ToolImage[];
 } & ToolOutcome;
 
+/** Pe's own tool name for a call Pe's server answered; null for any other server's call. */
+export const peTool = (call: Pick<ToolCall, "server" | "name">) =>
+  call.server === PE_TOOL_SERVER ? call.name : null;
 /**
  * An image a tool result may show, by where it came from, never by how its address looks: bytes the
  * result carried inline, or a capture the host issued for a published Page (its store serves it
@@ -87,15 +114,17 @@ function itemParts(item: Item): ChatPart[] {
       const result = toolValue(item.output);
       const outcome: ToolOutcome =
         item.phase === "failed"
-          ? { status: "failed", error: typeof result === "string" ? result : item.title, result }
+          ? { status: "failed", error: typeof result === "string" ? result : item.label, result }
           : { status: item.phase === "done" ? "completed" : "in_progress", result };
       return [
         {
           type: "tool-call",
           call: {
             id: item.call,
-            title: item.name,
-            caption: item.title,
+            ...(item.server ? { server: item.server } : {}),
+            name: item.name,
+            label: toolLabel(item.label),
+            ...(item.title ? { caption: toolCaption(item.title) } : {}),
             args: item.input,
             run: item.run,
             target: toolTarget(item.input),
@@ -117,7 +146,12 @@ function itemParts(item: Item): ChatPart[] {
 function toolValue(result: unknown): unknown {
   const record = readRecord(result);
   const content = record?.content ?? readRecord(record?.result)?.content;
-  const blocks = Array.isArray(content) ? content : result;
+  // Codex hands content blocks; Claude's adapter can hand the tool's text as `{ content: string }`.
+  const blocks = Array.isArray(content)
+    ? content
+    : typeof content === "string"
+      ? [{ type: "text", text: content }]
+      : result;
   if (Array.isArray(blocks) && blocks.length > 0) {
     const texts = blocks.map((block) => {
       const record = readRecord(block);
@@ -234,6 +268,11 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** A collapsed tool group's line: the host-made caption or label only, never the raw title,
+ *  command or path (those stay in the call's details). */
+export const groupSummary = (call: Pick<ToolCall, "label" | "caption">): Shown =>
+  call.caption ?? call.label;
 
 export function toolDetail(call: ToolCall): { text: string; emitted: boolean } | undefined {
   const caption = call.caption && /\s/.test(call.caption.trim()) ? call.caption : undefined;

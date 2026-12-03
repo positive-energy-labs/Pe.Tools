@@ -206,7 +206,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
-    machine: async () => machineAt(mode === "machine" ? samples : 0),
+    machine: () => machineAt(mode === "machine" ? samples : 0),
     content: async () => ({ packages: [], skills: [], diagnostics: [] }),
   });
   const observed: unknown[] = [];
@@ -285,7 +285,7 @@ test("a held capabilities Reading republishes after each settled catalog refresh
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
-    machine: async () => machineAt(0),
+    machine: () => machineAt(0),
     content: async () => ({ packages: [], skills: [], diagnostics: [] }),
   });
   const published: { kind: string; value?: unknown }[] = [];
@@ -369,7 +369,7 @@ test("an evicted cold scope rejoins its original flight and disconnect clears av
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
-    machine: async () => machineAt(0),
+    machine: () => machineAt(0),
   });
   const scope = { bridgeSessionId: "held", documentKey: fixtureDocumentKey("catalog") };
   const cold = catalog.read(scope);
@@ -441,7 +441,7 @@ test("a catalog read during startup settles current: other owners' content is no
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://recorded",
     registrations: [],
-    machine: async () => (samples >= 6 ? seed : machineFixture([])),
+    machine: () => (samples >= 6 ? seed : machineFixture([])),
     content: async () => ({
       packages: [],
       skills: [],

@@ -29,6 +29,7 @@ import { placesFileSchema } from "@pe/agent-contracts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { applyPlaceIntent, type AdmittedRoutes } from "@pe/agent-contracts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import * as unread from "./replies.ts";
 
 export type ShellRoster = Readonly<{
   documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
@@ -41,8 +42,9 @@ type Threads = {
 };
 type Shared = {
   places: PlacesFile;
-  delivered: ShellRuns["delivered"];
   seen: ShellRuns["seen"];
+  /** Each chat's highest read run (`replies.ts`). */
+  replies: unread.Replies;
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
@@ -163,6 +165,9 @@ export function createShellState({
 }: Options) {
   const hostStart = randomUUID();
   let shared = immutable(initial);
+  const book = unread.replyBook();
+  /** What the person has read, as the Runs reading carries it. */
+  const marks = (replies = shared.replies) => ({ seen: shared.seen, ...book.list(replies) });
   let sequence = 0;
   let applyingLineage = false;
   /** Settles when the Save As store move in flight ends, committed or aborted. */
@@ -175,12 +180,7 @@ export function createShellState({
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
     Work: { kind: "failure", error: "Work census has not published" },
-    Runs: ok({
-      rows: [],
-      delivered: shared.delivered,
-      seen: shared.seen,
-      delivery: { tray: false, looking: [] },
-    }),
+    Runs: ok({ rows: [], ...marks(), delivery: { tray: false, looking: [] } }),
     Threads: ok({ directory: [], selected: shared.selected }),
   };
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain], hostStart));
@@ -323,7 +323,7 @@ export function createShellState({
     commit({
       Places: ok(shared.places),
       Threads: ok({ ...value(cut.Threads.outcome), selected: shared.selected }),
-      Runs: ok({ ...value(cut.Runs.outcome), delivered: shared.delivered, seen: shared.seen }),
+      Runs: ok({ ...value(cut.Runs.outcome), ...marks() }),
     });
   };
 
@@ -444,18 +444,24 @@ export function createShellState({
       }
       case "see": {
         const runs = value(cut.Runs.outcome);
-        const records = new Map(Object.entries(shared[act.mark]));
+        const seen = { ...shared.seen };
         for (const { id, revision } of act.items) {
           if (!runs.rows.some((row) => row.key === id && row.revision === revision))
             return refuse("missing");
-          if ((records.get(id) ?? -1) >= revision) return refuse("stale-revision");
-          records.set(id, revision);
+          if ((seen[id] ?? -1) >= revision) return refuse("stale-revision");
+          seen[id] = revision;
         }
-        const mark = { [act.mark]: Object.fromEntries(records) };
         return {
           kind: "committed",
-          bases: commit({ Runs: ok({ ...runs, ...mark }) }, { ...shared, ...mark }),
+          bases: commit({ Runs: ok({ ...runs, seen }) }, { ...shared, seen }),
         };
+      }
+      case "read-replies": {
+        // Reading a reply is always right to record, whatever else moved: no basis to check.
+        const replies = book.read(shared.replies, act.thread, act.through);
+        const Runs = replies && ok({ ...value(cut.Runs.outcome), ...marks(replies) });
+        const next = Runs ? commit({ Runs }, { ...shared, replies }) : bases;
+        return { kind: "committed", bases: next };
       }
     }
   }
@@ -506,21 +512,19 @@ export function createShellState({
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
+        /** The whole chat roster, with each chat's runs (`replies.ts`); absent, chats stay as they are. */
+        chats?: readonly unread.ChatReplyView[];
       },
     ) {
       refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
-      commit({
-        Machine,
-        Work,
-        Threads: ok({ selected: shared.selected, directory }),
-        Runs: ok({
-          rows,
-          delivered: shared.delivered,
-          seen: shared.seen,
-          delivery,
-        }),
-      });
+      const replies = projection.chats
+        ? book.join(shared.replies, projection.chats)
+        : shared.replies;
+      const Threads = ok({ selected: shared.selected, directory });
+      const Runs = ok({ rows, ...marks(replies), delivery });
+      const next = replies === shared.replies ? shared : { ...shared, replies };
+      commit({ Machine, Work, Threads, Runs }, next);
     },
     async ingest(
       { documents, sessions, lineage }: ShellRoster,

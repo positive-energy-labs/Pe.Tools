@@ -252,8 +252,8 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         background: [],
         queued: [],
         runs: [
-          { ref: root, phase: "completed" },
-          { ref: later, phase: "running" },
+          { ref: root, ordinal: 1, phase: "completed" },
+          { ref: later, ordinal: 2, phase: "running" },
         ],
       });
       const threadId = await journal.opaqueId("thread", root.thread);

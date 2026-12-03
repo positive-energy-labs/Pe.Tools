@@ -269,7 +269,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
         places: { places: [] },
         lineage: {},
         selected: null,
-        delivered: {},
+        replies: {},
         seen: {},
       },
       persist: () => {},

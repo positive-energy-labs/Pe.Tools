@@ -14,28 +14,23 @@ import {
   DIAGRAM_TOOL_ID,
   diagramSpecSchema,
   toMermaid,
-  toolTitle,
   type DiagramSpec,
 } from "@pe/agent-contracts";
-import {
-  Check,
-  ChevronRight,
-  CircleAlert,
-  Copy,
-  LoaderCircle,
-  MessageSquarePlus,
-  Wrench,
-} from "lucide-react";
+import { Check, ChevronRight, Copy, MessageSquarePlus } from "lucide-react";
 import { useCurrentThreadView } from "./thread-view";
 import { BrowserHandoffControl, browserHandoffOf } from "./browser-handoff";
 import {
   readRecord,
   toolDetail,
+  groupSummary,
+  toolCaption,
   toolOutputForDisplay,
   type ChatMessage,
   type ChatPart,
   type ToolCall,
+  type Shown,
   formatBytes,
+  peTool,
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, ProposedLine } from "./record-lines";
@@ -73,11 +68,13 @@ type RegisterMoment = (id: string, el: HTMLElement | null) => void;
  *  record. Folding hides machinery, never these. */
 function callRecords(call: ToolCall) {
   const result = call.status === "failed" ? (call.result ?? call.error) : call.result;
-  const proposed = proposedRecord(call.title, call.args, result);
+  // Pe's cards are for Pe's own server only: another server's `pe_do` or `diagram` is plain.
+  const tool = peTool(call);
+  const proposed = tool ? proposedRecord(tool, call.args, result) : null;
   return {
     result,
     proposed,
-    action: proposed ? null : actionCall(call.title, call.args, result),
+    action: tool && !proposed ? actionCall(tool, call.args, result) : null,
     diagram: succeededDiagram(call),
   };
 }
@@ -214,6 +211,7 @@ function MomentSection({
       aria-label={`${role === "user" ? "User" : role === "system" ? "Tools" : "Assistant"} message`}
       data-key={id}
       data-role={role}
+      data-turn={message.turnId}
       {...annotation("moment")}
       ref={setRef}
       className="group/moment relative"
@@ -382,9 +380,11 @@ function RecordsStack({ parts }: { parts: CallPart[] }) {
   const images = parts.flatMap(({ call }) =>
     call.images.map((image, index) => ({
       image,
-      name: call.target
-        ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
-        : `${toolTitle(call.title)} image ${index + 1}`,
+      name: toolCaption(
+        call.target
+          ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
+          : `${call.label} image ${index + 1}`,
+      ),
     })),
   );
   if (shown.length === 0 && images.length === 0 && handoffs.length === 0) return null;
@@ -467,11 +467,10 @@ function ToolRunFold({
     const timer = setTimeout(() => setNewCall(false), 1400);
     return () => clearTimeout(timer);
   }, [latest.id]);
-  // One outcome, one voice: only the glyph is toned; the count says how many failed, and the label
-  // names the first failed call once the run settles (the latest while it works).
-  const Glyph = working ? LoaderCircle : failed ? CircleAlert : Wrench;
+  // One outcome, one voice: the shared run mark carries the state; the count says how many failed, and
+  // the label names the first failed call once the run settles (the latest while it works).
   const named = (!working && failures[0]) || latest;
-  const summary = toolDetail(named)?.text ?? toolTitle(named.title);
+  const summary = groupSummary(named);
   return (
     <details
       {...annotation("tool-run")}
@@ -481,12 +480,7 @@ function ToolRunFold({
       }}
     >
       <summary className="dl-tool-run-summary" data-new-call={newCall ? "" : undefined}>
-        <Glyph
-          size={13}
-          data-tone={failed ? "caution" : undefined}
-          aria-hidden="true"
-          className={working ? "animate-spin" : undefined}
-        />
+        <ToolStatus state={working ? "working" : failed ? "failed" : "done"} />
         <span className="face-mono">
           {calls.length} {calls.length === 1 ? "tool" : "tools"}
           {thoughts > 0 ? ` · ${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : ""}
@@ -495,7 +489,6 @@ function ToolRunFold({
         <TooltipHint content={summary}>
           <span className="dl-tool-run-latest">{summary}</span>
         </TooltipHint>
-        {working ? <span className="sr-only">Running</span> : null}
       </summary>
       {children}
     </details>
@@ -577,10 +570,61 @@ function ReasoningPart({ text }: { text: string }) {
 
 /** The spec a succeeded `diagram` call drew, or undefined for any other call. */
 function succeededDiagram(call: ToolCall): DiagramSpec | undefined {
-  if (call.title !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
+  if (peTool(call) !== DIAGRAM_TOOL_ID || call.status !== "completed") return undefined;
   if (readRecord(call.result)?.ok !== true) return undefined;
   const spec = diagramSpecSchema.safeParse(call.args);
   return spec.success ? spec.data : undefined;
+}
+
+/** Everything a closed tool row shows, capped: its props take only `Shown` text, so a raw title,
+ *  path or command cannot reach the row. Full values stay in the opened call's escaped I/O. */
+export type ClosedFace = {
+  label: Shown;
+  detail?: { text: Shown; mono: boolean };
+  note?: Shown;
+  revision?: number;
+  target?: Shown;
+};
+
+export function closedCallFace(call: ToolCall): ClosedFace {
+  const detail = toolDetail(call);
+  // The result names the resolved session and document. Older tool results carry their revision.
+  const ran = readRecord(call.result);
+  const ranTarget = readRecord(ran?.target);
+  const target = [ranTarget?.session, ranTarget?.document].filter(Boolean).join(" · ");
+  return {
+    label: call.label,
+    ...(detail ? { detail: { text: toolCaption(detail.text), mono: detail.emitted } } : {}),
+    ...(call.status === "cancelled" ? { note: toolCaption(" — cancelled") } : {}),
+    ...(typeof ran?.revision === "number" ? { revision: ran.revision } : {}),
+    ...(target ? { target: toolCaption(target) } : {}),
+  };
+}
+
+function ClosedCall({ face }: { face: ClosedFace }) {
+  // Every piece shrinks and ellipses at the row's edge; the caps bound the text, this bounds the row.
+  const fit = "min-w-0 truncate";
+  return (
+    <>
+      <span className={fit}>⌗ {face.label}</span>
+      {face.detail?.mono ? (
+        <code className={fit}>{face.detail.text}</code>
+      ) : face.detail ? (
+        <span className={fit}>{face.detail.text}</span>
+      ) : null}
+      {face.note ? <span className={fit}>{face.note}</span> : null}
+      {face.revision !== undefined ? (
+        <span className={`face-mono ${fit}`} data-testid="tool-revision">
+          r{face.revision}
+        </span>
+      ) : null}
+      {face.target ? (
+        <span className={fit} data-testid="tool-target">
+          {face.target}
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 const OPEN_TIP = "open this call's input and output";
@@ -598,16 +642,9 @@ const ToolCallPart = memo(
     const failed = call.status === "failed";
     // The runtime's cancel record rides the same record path: a word, no tag, nothing to press.
     const cancelled = call.status === "cancelled";
-    const record = cancelled ? " — cancelled" : null;
     // TODO: Manual D drive-7 verdict E (S9): "The Pea transcript shows its tool rows' paths" to raw-id tool-result files. Present inspectable names here.
-    const title = toolTitle(call.title);
-    const detail = toolDetail(call);
     const tone = failed ? "failed" : running ? "active" : "";
     const { result, proposed, action, diagram } = callRecords(call);
-    // The result names the resolved session and document. Older tool results carry their revision.
-    const ran = readRecord(result);
-    const ranTarget = readRecord(ran?.target);
-    const revision = typeof ran?.revision === "number" ? ran.revision : undefined;
     return (
       // An opened call is one object: its row is the head and its I/O the body, inside one artifact edge.
       <div
@@ -616,7 +653,7 @@ const ToolCallPart = memo(
         data-surface={!recordsOnly && open ? "artifact" : undefined}
       >
         {!recordsOnly ? (
-          <TooltipHint content={`${call.title} · ${open ? CLOSE_TIP : OPEN_TIP}`}>
+          <TooltipHint content={open ? CLOSE_TIP : OPEN_TIP}>
             <div
               {...annotation("tool-marker")}
               data-kind="tool"
@@ -632,25 +669,8 @@ const ToolCallPart = memo(
               }}
               className={tone}
             >
-              <span>⌗ {title}</span>
-              {detail?.emitted ? (
-                <code>{detail.text}</code>
-              ) : detail ? (
-                <span>{detail.text}</span>
-              ) : null}
-              {record ? <span>{record}</span> : null}
-              {revision !== undefined ? (
-                <span className="face-mono" data-testid="tool-revision">
-                  r{revision}
-                </span>
-              ) : null}
-              {ranTarget && (ranTarget.session || ranTarget.document) ? (
-                <span data-testid="tool-target">
-                  {[ranTarget.session, ranTarget.document].filter(Boolean).join(" · ")}
-                </span>
-              ) : null}
-
-              {record ? null : (
+              <ClosedCall face={closedCallFace(call)} />
+              {cancelled ? null : (
                 <ToolStatus state={failed ? "failed" : running ? "working" : "done"} />
               )}
             </div>

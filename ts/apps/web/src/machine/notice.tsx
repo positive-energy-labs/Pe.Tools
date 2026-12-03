@@ -26,8 +26,7 @@ import { useAction } from "#/actions/use-action";
 
 import { followBeat } from "#/host/resource-stream";
 import { peClient } from "#/host/pe-client";
-import { cardOf, followNotices } from "./notice-follow";
-import { markSeen } from "#/navigation/notice-feed";
+import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
 import { NoticePreview } from "./notice-preview";
 
@@ -45,7 +44,7 @@ const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
 const FIXTURE = "Replies are unavailable in this example.";
 export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fixture: boolean }) {
-  const [items, setItems] = useState<MachineNotice[]>([]);
+  const [items, setItems] = useState<Due[]>([]);
   const [at, setAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [held, setHeld] = useState(false);
@@ -68,10 +67,10 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   };
   useEffect(() => {
     const webview = window.chrome?.webview;
-    const take = (next: MachineNotice) => {
+    const take = (next: Due) => {
       const list = itemsRef.current;
-      const same = list.findIndex((item) => item.id === next.id);
-      if (same >= 0 && list[same]!.revision >= next.revision) return;
+      const same = list.findIndex((item) => item.notice.id === next.notice.id);
+      if (same >= 0 && list[same]!.notice.revision >= next.notice.revision) return;
       itemsRef.current =
         same < 0 ? [...list, next] : list.map((item, i) => (i === same ? next : item));
       setItems(itemsRef.current);
@@ -91,7 +90,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
         body: { thread: null, visible, focused: false },
       });
     const stopBeat = followBeat(() => send(true), 5_000);
-    const stop = followNotices("tray", (row) => take(cardOf(row)));
+    const stop = followNotices("tray", take);
     return () => {
       stop();
       stopBeat();
@@ -127,9 +126,10 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     return () => observer.disconnect();
   }, [live, previewHeight]);
 
-  const item = items[Math.min(at, items.length - 1)];
+  const due = items[Math.min(at, items.length - 1)];
+  const item: MachineNotice | undefined = due?.notice;
   useLayoutEffect(() => setPreviewHeight(0), [item?.id, item?.revision]);
-  if (!item) return null;
+  if (!due || !item) return null;
   const close = (message: TrayMessage) => {
     end();
     tray(message);
@@ -139,7 +139,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     setElapsed(0);
     setError(null);
   };
-  const see = () => void markSeen(item.id, item.revision).catch(console.error);
+  const see = () => void due.see().catch(console.error);
   const open = () => {
     see();
     close(
@@ -197,7 +197,15 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
           <span className="t-small face-mono text-ink-2">{`${at + 1}/${items.length}`}</span>
           <Button kind="nav" direction="back" label="previous" onClick={() => step(-1)} />
           <Button kind="nav" direction="forward" label="next" onClick={() => step(1)} />
-          <Button icon={X} label="dismiss" onClick={() => close({ type: "notice-hide" })} />
+          <Button
+            icon={X}
+            label="dismiss"
+            onClick={() => {
+              // Dismissing a reply reads that one reply; any other card stays unread in Activity.
+              if (act?.kind === "reply") see();
+              close({ type: "notice-hide" });
+            }}
+          />
         </div>
         {act?.kind === "reply" ? (
           <Reply

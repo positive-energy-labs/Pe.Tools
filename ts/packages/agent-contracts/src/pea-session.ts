@@ -53,7 +53,11 @@ export const PeContext = Schema.Struct({
 });
 export type PeContext = typeof PeContext.Type;
 
+/** The name Pe's own tool server is registered under in every engine; its calls alone get Pe's cards. */
+export const PE_TOOL_SERVER = "pea";
+
 const SessionKind = Schema.Literals(["thread", "fork", "delegated", "subagent"]);
+export const LaneEngine = Schema.Literals(["codex", "claude"]);
 
 export const SessionRow = Schema.Struct({
   ref: SessionRef,
@@ -63,6 +67,8 @@ export const SessionRow = Schema.Struct({
   kind: SessionKind,
   phase: Phase,
   updatedAt: DateTime,
+  /** The engine that runs the chat; absent when its setup is unknown to this host. */
+  engine: optional(LaneEngine),
   archived: Schema.Boolean,
   pinned: Schema.Boolean,
   shelf: Schema.Literals(["active", "snoozed", "settled"]),
@@ -90,7 +96,12 @@ export const Item = Schema.Union([
     kind: Schema.Literal("tool"),
     ...itemBase,
     call: CallRef,
+    /** The server that offered the tool (`pea` is Pe's own); absent for the engine's own kinds. */
+    server: optional(Schema.String),
+    /** The tool's own name. Code compares it only together with `server`. */
     name: Schema.String,
+    /** What a person reads for the call. The host's tool projection is its one source. */
+    label: Schema.String,
     title: Schema.String,
     phase: Schema.Literals(["running", "done", "failed"]),
     input: optional(Schema.Unknown),
@@ -166,7 +177,6 @@ export const LaneAct = Schema.Literals([
   "check-again",
 ]);
 export type LaneAct = typeof LaneAct.Type;
-export const LaneEngine = Schema.Literals(["codex", "claude"]);
 export const LaneNeed = Schema.Literals([
   "not-installed",
   "not-signed-in",
@@ -311,6 +321,8 @@ export const SessionView = Schema.Struct({
   runs: Schema.Array(
     Schema.Struct({
       ref: RunRef,
+      /** The engine's number for this run in its chat; later runs have higher numbers. */
+      ordinal: Schema.Int,
       phase: RunPhase,
       startedAt: optional(DateTime),
       endedAt: optional(DateTime),

@@ -803,7 +803,7 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     return Response.json({ result: { recents: [] } });
   });
   vi.stubGlobal("fetch", transport);
-  const machine = vi.fn(async () => machineFixture());
+  const machine = vi.fn(() => machineFixture());
   const source = createCapabilityCatalogSource({
     hostBaseUrl: "http://catalog.test",
     registrations: [],

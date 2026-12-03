@@ -24,8 +24,7 @@ const read = async (sourceDiagnostics?: { packages: string[]; skills: string[] }
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      machine: async () =>
-        ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
+      machine: () => ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
       content: content(sourceDiagnostics),
     });
     return (await source.read({})).sources;
@@ -54,4 +53,23 @@ test("a skill publication notice answers for skills and never for packages", asy
 test("no diagnostics read ok on both", async () => {
   const sources = await read();
   expect([sources.packages, sources.skills]).toEqual([{ state: "ready" }, { state: "ready" }]);
+});
+
+// Field fault (0.7.36): a census that could not refresh failed the tool list and raised the chat's
+// "list of tools" banner, and a pending one held the reply. The catalog reads the held census, which
+// never waits (`machine` is synchronous), and says nothing about its freshness: that is the Machine
+// reading's line.
+test("the tool list answers from the held census and carries no census status", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ operations: [] }));
+  try {
+    const source = createCapabilityCatalogSource({
+      hostBaseUrl: "http://fixture",
+      registrations: [],
+      machine: () => ({ legs: {}, revit: { sessions: [], unclassifiedAttachments: [] } }) as never,
+      content: content(),
+    });
+    expect(Object.keys((await source.read({})).sources)).not.toContain("census");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

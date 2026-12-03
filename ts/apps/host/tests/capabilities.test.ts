@@ -347,7 +347,7 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      machine: async () => machine,
+      machine: () => machine,
     });
     const routes = createPeRoutes({
       registrations: [],
@@ -407,7 +407,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://catalog.test",
     registrations: [],
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     content: content.read,
   });
   const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("withdrawal") };
@@ -613,7 +613,7 @@ test("a pending global Page rebuild publishes cached rows as unknown until admis
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     content: content.read,
   });
   const key = "page:@retained/pages/report";

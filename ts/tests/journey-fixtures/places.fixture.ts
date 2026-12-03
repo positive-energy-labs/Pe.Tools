@@ -17,8 +17,6 @@ export async function seedPlaces(home: string) {
         { ...base, id: withdrawn, route: "withdrawn-tool", fields: {} },
         { ...base, id: unknownField, route: "settings", fields: { removedSetting: true } },
       ],
-      delivered: {},
-      seen: {},
       selected: null,
       lineage: {},
       lineageThrough: {},

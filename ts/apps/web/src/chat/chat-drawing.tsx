@@ -10,6 +10,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { Work } from "@pe/kit/lang/work";
+import { RunMark, runState } from "@pe/kit/lang/outcome";
 import { PaneActions } from "#/shell/contributions";
 import { previousOf } from "#/host/resource-state";
 import { sessionMessages } from "#/workbench/transcript";
@@ -162,7 +163,11 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
               (session?.title ?? (ref ? "Reading thread" : null))
             )}
           </span>
-          {phase ? <span role="status">{phase}</span> : null}
+          {phase ? (
+            <span role="status" className="inline-flex">
+              <RunMark state={runState(phase)} />
+            </span>
+          ) : null}
           {reading.state === "stale" ? (
             <span role="status">Session reading disconnected</span>
           ) : null}

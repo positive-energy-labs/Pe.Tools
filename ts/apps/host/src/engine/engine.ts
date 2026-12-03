@@ -26,6 +26,7 @@ import {
   SessionRef,
   resolveLaneChoice,
   laneNeedAct,
+  sessionLaneEngine,
   type AgentHandle,
   type Lane,
   type LaneNeed,
@@ -332,7 +333,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let archiveSequence = -1;
   let rosterReady = false;
   let cancelWake: (() => void) | undefined;
-  const roster = () => sessionRows(threads, clock.currentTimeMillisUnsafe());
+  // Rows are read only once the handle is built, after `sessionLane` below is defined.
+  const roster = () =>
+    sessionRows(threads, clock.currentTimeMillisUnsafe(), (id) =>
+      sessionLaneEngine(sessionLane(id)),
+    );
   const broadcast = () => {
     for (const update of parentTitleObservers) update();
     cancelWake?.();

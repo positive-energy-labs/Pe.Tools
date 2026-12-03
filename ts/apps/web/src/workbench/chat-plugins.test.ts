@@ -13,7 +13,44 @@ import {
   catalogWorkSpecs,
 } from "@pe/agent-contracts";
 
+import { CallRef, ItemRef, SessionRef } from "@pe/agent-contracts/pea-session";
+import type { Schema } from "effect";
+import { CHAT_SEEDS } from "#/design-system/chat-examples";
 import {
+  groupSummary,
+  peTool,
+  sessionMessages,
+  toolCaption,
+  toolLabel,
+  type Shown,
+  type ToolCall,
+} from "./transcript";
+
+/** One finished tool item in a session, typed as the host sends it. */
+const toolSession = (tool: {
+  server?: string;
+  name: string;
+  label: string;
+  title: string;
+  input: Record<string, unknown>;
+  output?: typeof Schema.Json.Type;
+}) => ({
+  ...CHAT_SEEDS.new.work,
+  runs: [],
+  items: [
+    {
+      kind: "tool" as const,
+      ref: ItemRef.make("item"),
+      call: CallRef.make("call"),
+      run: { thread: SessionRef.make("thread"), turn: "turn" },
+      phase: "done" as const,
+      ...tool,
+    },
+  ],
+});
+import { browserHandoffOf } from "./browser-handoff";
+import {
+  actionCall,
   actionPlace,
   actionRoute,
   capturedPlace,
@@ -176,4 +213,126 @@ describe("chat plugin records", () => {
       },
     });
   });
+});
+
+// Review 2026-12-01: a plain label must never change which calls get Pe's cards. Payloads follow
+// the shapes captured from the 0.7.36 field engine store (Codex: `pea.pe_do`, its result one text
+// block of JSON) and the engine's Claude adapter source (`{ content }` with the text as a string).
+describe("Pe's cards follow the server, not the label", () => {
+  const receipt = JSON.stringify({
+    ok: true,
+    key: "op:instances.open",
+    kind: "op",
+    target: { session: null },
+    result: { state: "accepted", id: "action-1", key: "op:instances.open", acceptance: "queued" },
+  });
+  const call = (server: string | undefined, output: typeof Schema.Json.Type) => {
+    const [message] = sessionMessages(
+      toolSession({
+        ...(server ? { server } : {}),
+        name: "pe_do",
+        label: "Do",
+        title: "",
+        input: { key: "op:instances.open", input: {} },
+        output,
+      }),
+    );
+    const part = message!.parts[0]!;
+    if (part.type !== "tool-call") throw Error("not a tool call");
+    return part.call;
+  };
+  const card = (tool: ReturnType<typeof call>) => {
+    const name = peTool(tool);
+    return name ? actionCall(name, tool.args, tool.result) : null;
+  };
+
+  it("Codex: Pe's own pe_do draws its receipt", () => {
+    expect(card(call("pea", [{ type: "text", text: receipt }]))?.id).toBe("action-1");
+  });
+  it("Claude: the adapter's string content still draws the receipt", () => {
+    expect(card(call("pea", { content: receipt }))?.id).toBe("action-1");
+  });
+  it("another server's pe_do with a receipt-shaped result draws no Pe card", () => {
+    expect(card(call("acme-tools", [{ type: "text", text: receipt }]))).toBeNull();
+    expect(card(call(undefined, [{ type: "text", text: receipt }]))).toBeNull();
+  });
+});
+
+// Review probe (2026-12-01): a 240-character command reached the collapsed group's line. The line
+// takes only the capped label and caption; the command stays in the call's details.
+it("a collapsed tool group never shows the raw command and is capped", () => {
+  const command = `rg ${"x".repeat(237)}`;
+  const line = (title: string) => {
+    const [message] = sessionMessages(
+      toolSession({ name: "command_execution", label: "Run a command", title, input: { command } }),
+    );
+    const part = message!.parts[0]!;
+    if (part.type !== "tool-call") throw Error("not a tool call");
+    return groupSummary(part.call);
+  };
+  expect(line("")).toBe("Run a command");
+  expect(line("y ".repeat(200)).length).toBeLessThanOrEqual(120);
+  expect(line("")).not.toContain("rg x");
+});
+
+it("tool text is built only at its fixed caps", () => {
+  // @ts-expect-error no constructor takes a length: `shown(text, 240)` cannot be written
+  toolLabel("x", 240);
+  // @ts-expect-error a raw string is not capped text
+  const raw: Shown = "acme.sync_sheet_index";
+  void raw;
+  expect(toolLabel("x".repeat(300))).toHaveLength(60);
+  expect(toolCaption("x".repeat(300))).toHaveLength(120);
+});
+
+// After the merge with main: the browser handoff is Pe's own browser_takeover, found by server and
+// name, never by a raw tool title another server could also use.
+it("only Pe's own browser_takeover offers the handoff", () => {
+  const call = (server: string | undefined, done: boolean): ToolCall => ({
+    id: "c",
+    ...(server ? { server } : {}),
+    name: "browser_takeover",
+    label: toolLabel("Hand the browser to you"),
+    args: {},
+    images: [],
+    run: { thread: SessionRef.make("t"), turn: "u" },
+    ...(done ? { status: "completed" } : { status: "in_progress" }),
+  });
+  expect(browserHandoffOf(call("pea", true))).toEqual({ thread: "t", turn: "u" });
+  expect(browserHandoffOf(call("pea", false))).toBeUndefined();
+  expect(browserHandoffOf(call("acme", true))).toBeUndefined();
+  expect(browserHandoffOf(call(undefined, true))).toBeUndefined();
+});
+
+// Verifier repro (34deb923): a completed call with a 192-character path showed the full input path
+// and the full result document in its closed row.
+it("a closed tool row shows only capped words; the full path stays in the details", async () => {
+  const { closedCallFace } = await import("./moments");
+  const path = `C:/Projects/${"Level 2 Mechanical Coordination ".repeat(6)}`.slice(0, 188) + ".rvt";
+  expect(path).toHaveLength(192);
+  const face = closedCallFace({
+    id: "c",
+    server: "pea",
+    name: "read_document",
+    label: toolLabel("Read a document"),
+    args: { path },
+    target: path,
+    images: [],
+    status: "completed",
+    result: { target: { document: path } },
+  });
+  const shown = [face.label, face.detail?.text, face.note, face.target].filter(
+    (text): text is NonNullable<typeof text> => text !== undefined,
+  );
+  expect(shown.length).toBeGreaterThan(1);
+  for (const text of shown) {
+    expect(text.length).toBeLessThanOrEqual(120);
+    expect(text).not.toContain(path);
+  }
+});
+
+it("the closed row's props take capped text only", () => {
+  // @ts-expect-error a raw path cannot be a closed row's detail
+  const raw: import("./moments").ClosedFace = { label: toolLabel("x"), target: "C:/raw.rvt" };
+  void raw;
 });

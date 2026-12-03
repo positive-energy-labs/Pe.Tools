@@ -26,7 +26,7 @@ const owner = (places: Place[] = []) =>
       places: { places },
       selected: null,
       seen: {},
-      delivered: {},
+      replies: {},
       lineage: {},
     },
     persist() {},

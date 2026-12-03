@@ -367,7 +367,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
         };
       publish({
         delivery: { busy: true, run, attempt: "attempt" },
-        runs: [{ ref: run, phase: "running" }],
+        runs: [{ ref: run, ordinal: 1, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
       });
@@ -390,7 +390,10 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     }
     if (id === "agent-session.cancel") {
       expect(body).toEqual({ session: parent, target: { run, attempt: "attempt" } });
-      publish({ delivery: { busy: false }, runs: [{ ref: run, phase: "interrupted" }] });
+      publish({
+        delivery: { busy: false },
+        runs: [{ ref: run, ordinal: 2, phase: "interrupted" }],
+      });
       return { ok: true, value: { stopped: [run] } };
     }
     throw Error(`Unexpected door ${id}`);
@@ -464,9 +467,11 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
     fireEvent.keyDown(message, { key: "Enter" });
     expect(await screen.findByText("Working on the design")).toBeTruthy();
-    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
-      true,
-    );
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((status) => status.querySelector('[data-run-mark="working"]')),
+    ).toBe(true);
     expect(screen.getByText("Review").nextElementSibling?.textContent).toBe("waiting");
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
@@ -597,7 +602,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
     delivery: { busy: true, run, attempt: "attempt" },
-    runs: [{ ref: run, phase: "running" }],
+    runs: [{ ref: run, ordinal: 3, phase: "running" }],
     items: [],
     children: [],
     background: [],

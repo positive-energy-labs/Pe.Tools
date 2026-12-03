@@ -7,6 +7,9 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
   OutcomeLine,
   outcomeLineRecipe,
+  RunMark,
+  runSays,
+  type RunState,
   StepMark,
   stepMarkRecipe,
   type OutcomeKind,
@@ -16,6 +19,15 @@ import { Provenance, Section, sectionRecipe } from "@pe/kit/lang/section";
 import { Switcher, switcherRecipe } from "@pe/kit/lang/switcher";
 
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
+
+const RUN_STATES: readonly RunState[] = [
+  "working",
+  "waiting",
+  "failed",
+  "stopped",
+  "unread",
+  "done",
+];
 
 const noop = () => {};
 
@@ -107,6 +119,16 @@ export function LangStatusSpecimens() {
         recipe={stepMarkRecipe}
         render={(props) => <StepMark state={props.state as StepMarkState} />}
       />
+      <SpecimenFrame name="RunMark" importPath="@pe/kit/lang/outcome">
+        <div className="flex flex-wrap gap-4 t-small">
+          {RUN_STATES.map((state) => (
+            <span key={state} className="inline-flex items-center gap-1 text-ink-2">
+              <RunMark state={state} />
+              {runSays(state)}
+            </span>
+          ))}
+        </div>
+      </SpecimenFrame>
       <RecipeGrid
         name="Section · Provenance"
         importPath="@pe/kit/lang/section"

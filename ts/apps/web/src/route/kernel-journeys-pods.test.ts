@@ -43,6 +43,7 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
         run: { thread: ref, turn: "first" },
         phase: "done",
         name: "capture_view",
+        label: "Capture a view",
         title: "Capture view",
         input: { path: "Views/Panel" },
         output: ["data:image/png;base64,AA==", "data:image/png;base64,AQ=="],

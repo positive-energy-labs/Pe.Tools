@@ -11,14 +11,10 @@ import {
 import type { RunRef } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { hostFetch, isMissingHostContext } from "@pe/web-kernel/host/runtime";
-import type { ToolCall } from "./transcript";
+import { peTool, type ToolCall } from "./transcript";
 
 export function browserHandoffOf(call: ToolCall) {
-  if (
-    call.status !== "completed" ||
-    !["pea.browser_takeover", "mcp__pea__browser_takeover"].includes(call.title)
-  )
-    return undefined;
+  if (call.status !== "completed" || peTool(call) !== "browser_takeover") return undefined;
   // The engine's live transcript can omit tool output. The completed request identifies its run.
   return call.run;
 }

@@ -9,7 +9,7 @@ import { useShellNavigation } from "#/shell/kernel-root";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square, X } from "lucide-react";
-import { documentKeySchema, type Machine } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import {
   type SendDelivery,
   type SessionRef,
@@ -42,7 +42,8 @@ import {
 import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { type ChatReadingHandle } from "./owner-ports";
+import { useMachine } from "#/machine/use-machine";
 import { previousOf } from "#/host/resource-state";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
@@ -95,7 +96,7 @@ export function ComposerDrawing({
   const viewerKey = documentKeySchema.safeParse(
     new URLSearchParams(browserAddress().search).get("target"),
   ).data;
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const machine = previousOf(useMachine().reading);
   const viewerTitles = new Set(
     viewerKey
       ? machine?.revit.sessions

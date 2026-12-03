@@ -28,12 +28,7 @@ const shellEvents = z
     z.looseObject({
       kind: z.string(),
       applying: z.boolean().optional(),
-      act: z
-        .looseObject({
-          kind: z.string(),
-          mark: z.enum(["delivered", "seen"]).optional(),
-        })
-        .optional(),
+      act: z.looseObject({ kind: z.string() }).optional(),
       lineage: z
         .array(z.looseObject({ kind: z.string(), toKey: z.string().optional() }))
         .optional(),
@@ -87,10 +82,7 @@ const abort = events.findIndex(
 );
 const see = events.findIndex(
   (event) =>
-    event.kind === "shell-act" &&
-    event.act?.kind === "see" &&
-    event.act.mark === "delivered" &&
-    event.result?.kind === "committed",
+    event.kind === "shell-act" && event.act?.kind === "see" && event.result?.kind === "committed",
 );
 const runsCommit = events.findLastIndex(
   (event, index) =>
@@ -110,7 +102,7 @@ const patched = placeAct("patch-place", "place-saved");
 const closed = placeAct("close-place", "place-closed");
 if (runsFrame < 0 || windowDispatch < 0 || abort < 0 || opened < 0 || patched < 0 || closed < 0)
   throw Error(
-    "Shell capture needs a refused dispatch inside a Save As window, an aborted window, committed Place open, patch and close, and a committed delivery mark",
+    "Shell capture needs a refused dispatch inside a Save As window, an aborted window, committed Place open, patch and close, and a committed read mark",
   );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
@@ -163,8 +155,7 @@ const model = [
     (runsCommit + 1) +
     "].transfer.frames[" +
     (runsFrame + 1) +
-    "].outcome.value.delivered = [k \\in {} |-> k]]",
-  `DeliveryMarksSeen == [Events EXCEPT ![${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.seen = Events[${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.delivered]`,
+    "].outcome.value.seen = [k \\in {} |-> k]]",
   `UnwrittenClose == [Events EXCEPT ![${closed + 1}].act.id = "another-place"]`,
   `StaleListAccepted == [Events EXCEPT ![${closed + 1}].act =
       ("kind" :> "replace-tabs" @@ "reads" :> ("Places" :> Events[${opened + 1}].before.Places) @@ "places" :> <<>>),
@@ -205,7 +196,6 @@ const files = {
       "UnwrittenClose",
       "StaleListAccepted",
       "UnwrittenSee",
-      "DeliveryMarksSeen",
       "OpenWindow",
     ].map((mutant) => [
       name + "__Mutant_" + mutant + ".cfg",

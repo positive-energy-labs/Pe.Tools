@@ -5,6 +5,7 @@ import {
   CallRef,
   ItemRef,
   LaneId,
+  PE_TOOL_SERVER,
   SessionRef,
   type Item,
   type SessionView,
@@ -42,6 +43,12 @@ const assistant = (text: string): Item => ({
   text,
   streaming: false,
 });
+// What the host's tool projection hands the web for a call on Pe's own server.
+const TOOL_LABELS = new Map([
+  ["pe_read", "Read"],
+  ["pe_do", "Do"],
+  ["diagram", "Draw a diagram"],
+]);
 const tool = (
   id: string,
   name: string,
@@ -53,8 +60,10 @@ const tool = (
   ref: ItemRef.make(id),
   call: CallRef.make(id),
   run,
+  server: PE_TOOL_SERVER,
   name,
-  title: name,
+  label: TOOL_LABELS.get(name) ?? name,
+  title: "",
   phase,
   input,
   output,
@@ -75,7 +84,12 @@ const view = (items: Item[], running = false): SessionView => ({
   },
   lineage: { root: ref },
   runs: [
-    { ref: run, phase: running ? "running" : "completed", startedAt: DateTime.makeUnsafe(at(30)) },
+    {
+      ref: run,
+      ordinal: 1,
+      phase: running ? "running" : "completed",
+      startedAt: DateTime.makeUnsafe(at(30)),
+    },
   ],
   delivery: running ? { busy: true, run } : { busy: false },
   children: [],
@@ -89,7 +103,7 @@ const REVIEW = {
       user("Inspect the active Level 2 mechanical view before we touch it."),
       tool(
         "visible-summary",
-        "mcp__pea__pe_read",
+        "pe_read",
         { key: "op:revit.context.visible-summary" },
         { ok: true, visibleElements: 47 },
       ),
@@ -105,7 +119,7 @@ const REVIEW = {
       assistant(
         "I found 47 visible elements across Mechanical Equipment, Pipe Fittings and Plumbing Fixtures.",
       ),
-      tool("apply", "mcp__pea__pe_do", { key: "op:schedules.apply" }, undefined, "running"),
+      tool("apply", "pe_do", { key: "op:schedules.apply" }, undefined, "running"),
     ],
     true,
   ),
@@ -155,8 +169,8 @@ const DIAGRAM_REJECTED = {
 
 const DIAGRAM = view([
   user("Sketch the AHU-1 supply duct system with airflow on each run."),
-  tool("diagram-bad", "mcp__pea__diagram", {}, DIAGRAM_REJECTED, "failed"),
-  tool("diagram-ok", "mcp__pea__diagram", DUCT_DIAGRAM_ARGS, {
+  tool("diagram-bad", "diagram", {}, DIAGRAM_REJECTED, "failed"),
+  tool("diagram-ok", "diagram", DUCT_DIAGRAM_ARGS, {
     ok: true,
     nodes: 11,
     edges: 10,
@@ -172,12 +186,7 @@ const ATTACH = view([
 ]);
 const SKILL = view([
   user("/review-schedule Mechanical Equipment Schedule"),
-  tool(
-    "schedule",
-    "mcp__pea__pe_read",
-    { key: "op:schedules.read" },
-    { ok: true, rows: 38, blanks: 4 },
-  ),
+  tool("schedule", "pe_read", { key: "op:schedules.read" }, { ok: true, rows: 38, blanks: 4 }),
   assistant("Mechanical Equipment Schedule: 38 rows, 4 with a blank Mark."),
 ]);
 export const CHAT_SEED_THREADS = [
@@ -456,6 +465,4 @@ export const CHAT_SEED_THREAD_WORK = {
       ],
     },
   ],
-  observations: ["Work for archived threads was not read"],
-  truncated: false,
 } satisfies ThreadWorkSnapshot;

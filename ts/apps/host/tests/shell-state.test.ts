@@ -42,7 +42,7 @@ const owner = (persist = () => {}) =>
       places: { places: [] },
       lineage: {},
       selected: null,
-      delivered: {},
+      replies: {},
       seen: {},
     },
     persist,
@@ -199,7 +199,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
     });
     const see = {
       kind: "see" as const,
-      mark: "delivered" as const,
       reads: { Runs: shell.read().Runs.basis },
       items: [{ id: "receipt", revision: 4 }],
     };
@@ -208,9 +207,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "refused",
       reason: "stale-revision",
     });
-    expect(shell.act({ ...see, mark: "seen", reads: { Runs: shell.read().Runs.basis } }).kind).toBe(
-      "committed",
-    );
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
@@ -372,7 +368,7 @@ test("a lineage watermark without its incarnation cursor is a gap, not a skip", 
       places: { places: [] },
       lineage: { [lineage.lineageId]: lineage.seq },
       selected: null,
-      delivered: {},
+      replies: {},
       seen: {},
     },
     persist: () => {},
@@ -504,7 +500,6 @@ test("Register seen cursor and selected conversation are host-owned", () => {
   const attention = shell.read().Runs.basis;
   const ack = {
     kind: "see" as const,
-    mark: "seen" as const,
     items: [{ id: "notice", revision: 1 }],
     reads: { Runs: attention },
   };
@@ -532,7 +527,7 @@ test("the shell contract retires the independent notices Reading and notice snoo
       kind: "dispose-notice",
       disposition: "snooze",
       reads: {},
-      items: [{ id: "receipt", revision: 1 }],
+      items: [{ id: "receipt", revision: 1, run: null }],
     }).success,
   ).toBe(false);
 });

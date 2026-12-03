@@ -81,7 +81,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
         setState: async ({ route, value }) => {
           saved.set(route, structuredClone(value));
         },
-        listState: async () => ({ records: [], truncated: false, unreadable: 0, unindexed: 0 }),
+        listState: async () => ({ records: [], truncated: false, unreadable: 0 }),
       },
     });
     for (const host of [admitted.hostOwner, admitted.hostPresenter]) {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ItemRef } from "@pe/agent-contracts/pea-session";
 import { CHAT_SEEDS } from "#/design-system/chat-examples";
-import { sessionMessages, type ChatMessage } from "./transcript";
+import { sessionMessages, toolCaption, toolLabel, type ChatMessage } from "./transcript";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { type CallPart } from "./conversation-sequences";
@@ -74,7 +74,16 @@ const call = (
   status: "completed" | "in_progress" = "completed",
 ): CallPart => ({
   type: "tool-call",
-  call: { id, title, status, args: {}, images: [], caption: `Latest ${id}` },
+  call: {
+    id,
+    server: "pea",
+    name: title,
+    label: toolLabel(title),
+    status,
+    args: {},
+    images: [],
+    caption: toolCaption(`Latest ${id}`),
+  },
 });
 const message = (
   id: string,

@@ -276,8 +276,10 @@ it("refreshes both subscribers through the read door and replays to a new subscr
 
 describe("the Pea lane", () => {
   const thread = "thread-a";
+  let ordinal = 0;
   const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
     ref: { thread, turn },
+    ordinal: ++ordinal,
     phase,
     ...(startedAt ? { startedAt } : {}),
     ...(endedAt ? { endedAt } : {}),
@@ -457,6 +459,10 @@ describe("the Pea lane", () => {
             pea((await port.take("shell-timeline", { document: key })) as ShellTimeline),
           ),
         subscribe: peaSessions.subscribe,
+        /** The unread-reply count the Runs reading carries (null: not yet complete). */
+        unreadChats: () =>
+          (host.shell.read().Runs.outcome as { value: { unreadChats: number | null } }).value
+            .unreadChats,
       };
     }).pipe(
       Effect.provide(HostDocumentMarks.none),
@@ -499,6 +505,36 @@ describe("the Pea lane", () => {
         expect((yield* host.read(other)).map(({ run }) => run.turn)).toEqual([]);
         expect(yield* host.read()).toEqual([]);
       }),
+  );
+
+  // Review (e0d6351e): the roster published a complete-looking reply reading before any chat's view
+  // had loaded, so a surface took it as its baseline and the replies restored next popped again.
+  const commits = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)));
+  effectTest(
+    "the reply reading stays incomplete until each chat in the roster had its view read",
+    () =>
+      Effect.gen(function* () {
+        const gate = Promise.withResolvers<void>();
+        const host = yield* openLane(() =>
+          Effect.promise(() => gate.promise).pipe(Effect.as(view)),
+        );
+        yield* host.publish(row);
+        yield* commits;
+        expect(host.unreadChats(), "roster read, view still loading").toBeNull();
+        gate.resolve();
+        yield* commits;
+        expect(host.unreadChats()).toBe(0);
+      }),
+  );
+
+  effectTest("a chat whose view could not be read does not hold the reply reading back", () =>
+    Effect.gen(function* () {
+      const host = yield* openLane(() => Effect.fail("offline" as never));
+      yield* host.publish(row);
+      yield* TestClock.adjust("2 seconds");
+      yield* commits;
+      expect(host.unreadChats()).toBe(0);
+    }),
   );
 
   effectTest(

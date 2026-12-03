@@ -5,7 +5,7 @@ import { address, bindWork, workKey } from "@pe/agent-contracts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { afterAll, expect, test, vi } from "vite-plus/test";
-import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,11 +25,23 @@ const interleave = vi.hoisted(() => ({
   failPublish: null as string | null,
   // Fail the Nth publish of a Save As record file, counting down at each one.
   failRecord: 0,
+  // Bytes the store read from disk, by either reader.
+  bytesRead: 0,
 }));
 vi.mock("node:fs", async (load) => {
   const real = await load<typeof import("node:fs")>();
   return {
     ...real,
+    readSync: (...args: unknown[]) => {
+      const read = (real.readSync as (...args: unknown[]) => number)(...args);
+      interleave.bytesRead += read;
+      return read;
+    },
+    readFileSync: (...args: unknown[]) => {
+      const bytes = (real.readFileSync as (...args: unknown[]) => Buffer | string)(...args);
+      interleave.bytesRead += bytes.length;
+      return bytes;
+    },
     writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => {
       real.writeFileSync(...args);
       const next = interleave.afterWrite;
@@ -608,3 +620,146 @@ test("a failed Work publish removes its own staging file", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const MIB16 = 16 * 1024 * 1024;
+const fileOf = (targetKey: string, route: string) =>
+  createHash("sha256").update(`${route}:${targetKey}`).digest("hex") + ".json";
+/** A stored Work record of exactly `bytes`, as the store encodes it. */
+const exactRecord = (targetKey: string, route: string, bytes: number) => {
+  const shell = JSON.stringify({ format: "route-state-record-v2", targetKey, route, value: "" });
+  return "x".repeat(bytes - Buffer.byteLength(shell));
+};
+
+// Verifier repro (fb7a6124): an exactly 16 MiB record moved to a longer key crossed the limit only
+// after the move had committed, and every later read replayed the failing move. Refused up front.
+test("a Save As whose destination would cross the limit is refused before it commits", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-move-limit-"));
+  try {
+    const store = fileRouteDocumentStore(stateFixture(dir));
+    const route = "fans";
+    const from = "document:open:fixture";
+    const to = "document:file:C:\Models\LongerName.rvt";
+    const value = exactRecord(from, route, MIB16);
+    await store.setState({ targetKey: from, route, value });
+    expect(readFileSync(join(dir, fileOf(from, route))).length).toBe(MIB16);
+    expect(
+      await store.moveState!({
+        lineages: ["save-as#1"],
+        moves: [{ route, fromTargetKey: from, toTargetKey: to, expectedSource: value }],
+      }),
+    ).toBe(false);
+    expect(existsSync(join(dir, "pending-work-moves.json"))).toBe(false);
+    const fresh = fileRouteDocumentStore(stateFixture(dir));
+    expect(await fresh.getState({ targetKey: from, route })).toBe(value);
+    expect(await fresh.getState({ targetKey: to, route })).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// Verifier repro (fb7a6124): a committed move that cannot land blocked reads of unrelated Work.
+test("a committed move that cannot land holds only its own records", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-move-stuck-"));
+  try {
+    const store = fileRouteDocumentStore(stateFixture(dir));
+    const route = "fans";
+    await store.setState({ targetKey: "other", route, value: { note: "unrelated" } });
+    await store.setState({ targetKey: "from", route, value: { note: "moving" } });
+    // The destination already holds something else, so the journal disagrees with the store.
+    await store.setState({ targetKey: "to", route, value: { note: "someone else's" } });
+    const destination = { format: "route-state-record-v2", targetKey: "to", route };
+    writeFileSync(
+      join(dir, "pending-work-moves.json"),
+      JSON.stringify({
+        lineages: ["save-as#2"],
+        moves: [{ fromTargetKey: "from", to: { ...destination, value: { note: "moving" } } }],
+      }),
+    );
+    const fresh = fileRouteDocumentStore(stateFixture(dir));
+    expect(await fresh.getState({ targetKey: "other", route })).toEqual({ note: "unrelated" });
+    await expect(fresh.getState({ targetKey: "from", route })).rejects.toThrow(/unavailable/);
+    await expect(fresh.getState({ targetKey: "to", route })).rejects.toThrow(/unavailable/);
+    const listed = await fresh.listState!();
+    expect(listed.records).toMatchObject([
+      { targetKey: "other", route, value: { note: "unrelated" } },
+    ]);
+    expect(listed.records).toHaveLength(1);
+    expect([...(listed.unreadableFiles ?? [])].sort()).toEqual(
+      [fileOf("from", route), fileOf("to", route)].sort(),
+    );
+    // Nothing writes over the journal or its records while it waits.
+    await expect(
+      fresh.setState({ targetKey: "from", route, value: { note: "edit" } }),
+    ).rejects.toThrow(/unavailable/);
+    expect(
+      await fresh.moveState!({
+        lineages: ["save-as#3"],
+        moves: [
+          {
+            route,
+            fromTargetKey: "other",
+            toTargetKey: "elsewhere",
+            expectedSource: { note: "unrelated" },
+          },
+        ],
+      }),
+    ).toBe(false);
+    await fresh.setState({ targetKey: "other", route, value: { note: "still writable" } });
+    expect(await fresh.getState({ targetKey: "other", route })).toEqual({ note: "still writable" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Verifier repro (fb7a6124): three files of 16 MiB + 1 were read whole (50,331,651 bytes) against a
+// 32 MiB snapshot budget. Over-limit files are named unreadable without being read; the listing
+// stops at the first file the total cannot take.
+test("a Work listing reads within its budget and says when it stopped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-list-budget-"));
+  try {
+    const store = fileRouteDocumentStore(stateFixture(dir));
+    const oversized = ["a", "b", "c"].map((key) => fileOf(key, "fans"));
+    for (const name of oversized) writeFileSync(join(dir, name), Buffer.alloc(MIB16 + 1, 32));
+    interleave.bytesRead = 0;
+    const listed = await store.listState!();
+    expect(interleave.bytesRead).toBeLessThan(1024);
+    expect([...(listed.unreadableFiles ?? [])].sort()).toEqual([...oversized].sort());
+    expect(listed.truncated).toBe(false);
+    for (const name of oversized) rmSync(join(dir, name));
+    // Three records of 12 MiB: two fit the 32 MiB total, the third stops the listing.
+    for (const key of ["d", "e", "f"])
+      await store.setState({
+        targetKey: key,
+        route: "fans",
+        value: exactRecord(key, "fans", 12 * 1024 * 1024),
+      });
+    interleave.bytesRead = 0;
+    const budgeted = await store.listState!();
+    expect(budgeted.records).toHaveLength(2);
+    expect(budgeted.truncated).toBe(true);
+    expect(interleave.bytesRead).toBeLessThanOrEqual(32 * 1024 * 1024);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+// Verifier repro (fb7a6124): the rejected-value check read and decoded an oversized record whole.
+test("a rejected-value check refuses an oversized record without reading it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-rejected-limit-"));
+  try {
+    const store = fileRouteDocumentStore(stateFixture(dir));
+    writeFileSync(join(dir, fileOf("big", "fans")), Buffer.alloc(MIB16 + 1, 32));
+    interleave.bytesRead = 0;
+    await expect(
+      store.setState({
+        targetKey: "big",
+        route: "fans",
+        value: null,
+        rejected: { value: "anything", reason: "rejected" },
+      }),
+    ).rejects.toThrow(/unavailable/);
+    expect(interleave.bytesRead).toBeLessThan(1024);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

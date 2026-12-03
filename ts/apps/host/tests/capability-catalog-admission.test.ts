@@ -49,7 +49,7 @@ const owner = (options: Partial<Parameters<typeof createCapabilityCatalogSource>
   createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     ...options,
   });
 const operation = { key: "revit.context.summary" };

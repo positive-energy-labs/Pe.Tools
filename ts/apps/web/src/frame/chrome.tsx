@@ -333,24 +333,22 @@ export function bandStatus(mount: BandMount, folded: readonly string[]) {
   }
   if (refused || coreRefusal)
     says = pea
-      ? "Pea couldn’t load connection information."
+      ? "Pea couldn’t load its list of tools."
       : hasPaneData
         ? `Some information for ${name} didn’t load.`
         : `${name} couldn’t load the information it needs.`;
   else if (stale)
     says = pea
-      ? "Pea’s connection information may be out of date."
+      ? "Pea’s list of tools may be out of date."
       : hasPaneData
         ? `Some information for ${name} may be out of date.`
         : `${name} couldn’t confirm that its information is current.`;
   else if (readiness.kind === "pending" && readiness.holder) says = readiness.holder;
   else if (refreshing)
-    says = pea
-      ? "Pea is waiting for updated connection information."
-      : `${name} is waiting for updated results.`;
+    says = pea ? "Pea is updating its list of tools." : `${name} is waiting for updated results.`;
   else if (reading)
     says = pea
-      ? "Pea is loading connection information…"
+      ? "Pea is loading its list of tools…"
       : hasPaneData
         ? `${name} is loading more information…`
         : `Loading ${name}…`;

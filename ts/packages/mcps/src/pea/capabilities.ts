@@ -211,7 +211,9 @@ function inSession(entry: Entry, sessionId: string): boolean {
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
-  machine: () => Promise<Machine>;
+  /** The census as its owner last held it. The catalog never waits on a census: tools answer from
+   *  registrations, and whether the census is current is the Machine reading's to say. */
+  machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
@@ -676,9 +678,8 @@ export function createCapabilityCatalogSource(options: {
     },
     read: (scope = {}, revalidateRevit = false) =>
       use(scope, async (entry) => {
-        const [recent, machine] = await Promise.all([
+        const [recent] = await Promise.all([
           recents(),
-          options.machine(),
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
@@ -686,7 +687,7 @@ export function createCapabilityCatalogSource(options: {
         return {
           ...scoped,
           at: new Date().toISOString(),
-          machine: discoveryMachine(machine),
+          machine: discoveryMachine(options.machine()),
           recents: recent.recents,
           sources: { ...scoped.sources, recents: recent.status },
         };

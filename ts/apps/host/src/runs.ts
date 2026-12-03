@@ -1,6 +1,7 @@
 import {
   attention,
   invocationOutcome,
+  replyPreview,
   routeAddress,
   scriptHoldResultSchema,
   type ActionReceipt,
@@ -18,6 +19,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
+import type { ChatReplyView } from "./replies.ts";
 
 /**
  * A row as built. Its revision is its source's own durable counter (a thread's last seq, a
@@ -47,9 +49,13 @@ function threadRow(
 ): NoticeDraft | null {
   const run = view?.runs.at(-1);
   const at = DateTime.formatIso(session.updatedAt);
-  const revision = DateTime.toEpochMillis(session.updatedAt);
+  // One key per chat. A finished run's revision is its own end, so a rename or any other update to
+  // the chat moves nothing and a read run stays read; a live run follows the chat's updates.
+  const ended = run?.endedAt ?? run?.startedAt;
+  const live = ["queued", "starting", "running", "waiting"].includes(session.phase);
+  const revision = DateTime.toEpochMillis(!live && ended ? ended : session.updatedAt);
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
-    key: `thread:${session.ref}${run ? `:${run.ref.turn}` : ""}`,
+    key: `thread:${session.ref}`,
     group,
     revision,
     verb,
@@ -76,14 +82,49 @@ function threadRow(
       ...(failure.detail ? { detail: failure.detail } : {}),
     };
   }
-  if (run?.phase !== "completed") return null;
-  const says = view?.items
-    .flatMap((item) =>
-      item.kind === "assistant" && item.run.turn === run.ref.turn ? [item.text] : [],
-    )
-    .join("\n")
-    .trim();
-  return { ...row("unread", "done", says || null), act: { kind: "reply", threadId: session.ref } };
+  if (!view || run?.phase !== "completed") return null;
+  return {
+    ...row("unread", "done", replyText(view, run.ref.turn)),
+    act: { kind: "reply", threadId: session.ref },
+  };
+}
+
+/** The opening of one run's reply (`replyPreview`): what Pea said in it, or null. */
+const replyText = (view: SessionView, turn: string) =>
+  replyPreview(
+    view.items
+      .flatMap((item) => (item.kind === "assistant" && item.run.turn === turn ? [item.text] : []))
+      .join("\n"),
+  ) || null;
+
+/**
+ * The chat roster with each chat's runs as the host can see them now, for what is unread of it
+ * (`replies.ts`). A chat whose view the host has not read has no runs, so it keeps what it had. A
+ * run with none of Pea's words is not a reply.
+ */
+export function chatReplies(
+  threads: readonly SessionRow[],
+  views: ReadonlyMap<SessionRef, SessionView>,
+): ChatReplyView[] {
+  return threads.flatMap((session) => {
+    const view = views.get(session.ref);
+    return [
+      {
+        threadId: session.ref,
+        what: session.title.slice(0, 300),
+        url: routeAddress("chat").link({}, { thread: session.ref }),
+        runs:
+          view?.runs.map(({ ref, ordinal, phase, endedAt }) => {
+            const says = phase === "completed" && endedAt ? replyText(view, ref.turn) : null;
+            return {
+              id: ref.turn,
+              ordinal,
+              reply: says && endedAt ? { at: DateTime.toEpochMillis(endedAt), says } : null,
+            };
+          }) ?? null,
+      },
+    ];
+  });
 }
 
 /** Outward sends stay visible for seven days. */
@@ -298,7 +339,12 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
       .filter((thread) => !thread.archived)
       .flatMap((thread) => {
         const row = threadRow(thread, sources.views?.get(thread.ref), now);
-        return row ? [identify(row, undefined, thread.ref)] : [];
+        if (!row) return [];
+        const identified = identify(row, undefined, thread.ref);
+        // A finished chat's notice is its unread reply (`chatReplies`), never this row.
+        return [
+          row.group === "unread" ? { ...identified, delivery: "quiet" as const } : identified,
+        ];
       }),
     ...sources.receipts.flatMap((receipt) => {
       const hold = receiptHold(receipt.action);

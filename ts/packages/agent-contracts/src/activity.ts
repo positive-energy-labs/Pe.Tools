@@ -77,23 +77,6 @@ export function deriveOpActivity(key: string): Activity {
   return { verb: "editing", gerund: "editing", target: tail };
 }
 
-/**
- * Lay-user tool titles — the alias extension point. Add a row here to rename a tool on
- * every chip/trace surface at once; unlisted tools fall back to title-cased wire names.
- */
-export const TOOL_TITLES: Record<string, string> = {
-  pe_find: "Find a capability",
-  pe_read: "Read",
-  pe_do: "Do",
-  pe_feedback: "Report a tooling defect",
-  read_image: "Look at an image",
-  read_document: "Read a document",
-  capture_view: "Capture a view",
-  diagram: "Draw a diagram",
-  revit_docs_search: "Search the Revit docs",
-  revit_docs_fetch: "Read the Revit docs",
-};
-
 /** `pe_read`/`pe_do` args → the route and member of a `route:` key, when the call targets a route. */
 export function routeCallOf(
   toolName: string,
@@ -102,18 +85,6 @@ export function routeCallOf(
   if (toolName !== "pe_do" && toolName !== "pe_read") return null;
   const key = str(parseArgs(args), "key");
   return key ? parseRouteKey(key) : null;
-}
-
-/** Human title for a tool call. Alias first, else Title Cased wire name. */
-export function toolTitle(toolName: string): string {
-  return (
-    TOOL_TITLES[toolName] ??
-    toolName
-      .split("_")
-      .filter(Boolean)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ")
-  );
 }
 
 /** Short action label for a route-plugin tool card ("Read", "Draft update", "Apply"). */
