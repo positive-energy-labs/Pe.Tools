@@ -94,7 +94,10 @@ function state(page: TypedPage) {
           !!pane?.textContent?.includes("Choose a system to see its picture.")),
       alerts: [...document.querySelectorAll<HTMLElement>('[role="alert"]')]
         .filter((element) => element.getClientRects().length > 0)
-        .map((element) => element.innerText),
+        .map((element) => {
+          const detail = element.nextElementSibling?.querySelector("pre")?.textContent;
+          return detail ? element.innerText + "\n" + detail : element.innerText;
+        }),
     };
   }, SYSTEMS);
 }

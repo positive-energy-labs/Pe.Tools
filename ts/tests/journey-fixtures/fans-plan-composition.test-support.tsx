@@ -28,7 +28,7 @@ import { HostDocumentMarks } from "../../apps/host/src/document-marks.ts";
 import { HostSessionInventory } from "../../apps/host/src/session-inventory.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeLive } from "../../apps/host/src/bridge.ts";
+import { RevitBridgeFixture } from "../../apps/host/tests/bridge-layer.fixture.ts";
 import { SdkSession } from "../../apps/host/src/sdk-session.ts";
 import { ReadOwner } from "../../apps/host/src/builtin-inputs.ts";
 import { makeCallRoute } from "../../apps/host/src/call-route.ts";
@@ -334,7 +334,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       },
     },
     revitCompositionFactory: () => ({
-      provider: RevitBridgeLive,
+      provider: RevitBridgeFixture,
       routes: Layer.unwrap(
         Effect.gen(function* () {
           const reads = yield* ReadOwner;
