@@ -317,7 +317,8 @@ describe("consent", () => {
                 state: "ok",
                 legs: [
                   {
-                    name: "reopen:cloud",
+                    name: "reopen",
+                    argument: "cloud",
                     status: "failed",
                     observedAtUtc: "2026-10-10T00:00:00Z",
                     detail: "Reopen failed",

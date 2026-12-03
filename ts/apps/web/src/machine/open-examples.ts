@@ -361,20 +361,23 @@ const RECEIPT: UpdateReceipt = {
   legs: [
     {
       name: "download",
+      argument: null,
       status: "ok",
       observedAtUtc: "2026-10-08T17:20:04.000Z",
       detail: null,
       exitCode: null,
     },
     {
-      name: "stop:2501",
+      name: "stop",
+      argument: "2501",
       status: "ok",
       observedAtUtc: "2026-10-08T17:20:31.000Z",
       detail: "kept 2 documents",
       exitCode: null,
     },
     {
-      name: "stop:2402",
+      name: "stop",
+      argument: "2402",
       status: "ok",
       observedAtUtc: "2026-10-08T17:20:40.000Z",
       detail: null,
@@ -382,7 +385,8 @@ const RECEIPT: UpdateReceipt = {
     },
     {
       name: "handoff",
-      status: "running",
+      argument: null,
+      status: "ok",
       observedAtUtc: "2026-10-08T17:20:41.000Z",
       detail: "msiexec started",
       exitCode: null,
@@ -446,15 +450,7 @@ const DOWNLOADING = receiptAt(
     deadlineAtUtc: "2026-10-08T17:35:00.000Z",
     revitWindows: 3,
   },
-  [
-    {
-      name: "download",
-      status: "running",
-      observedAtUtc: "2026-10-08T17:20:04.000Z",
-      detail: "41% of 84 MB",
-      exitCode: null,
-    },
-  ],
+  [],
 );
 const FAILED = receiptAt(
   {
@@ -473,6 +469,7 @@ const FAILED = receiptAt(
   [
     {
       name: "download",
+      argument: null,
       status: "failed",
       observedAtUtc: "2026-10-08T17:20:19.000Z",
       detail: "digest mismatch: the download is not the published installer",

@@ -22,9 +22,9 @@ const recorded = new Map<string, Shape>(
 
 const frame = recorded.get("session-list.ok")!;
 const generated = readFileSync(
-  new URL(
+  join(
+    import.meta.dirname,
     "../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts",
-    import.meta.url,
   ),
   "utf8",
 );
