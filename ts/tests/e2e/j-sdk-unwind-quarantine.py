@@ -11,6 +11,48 @@ from sdk_unwind_support import CHECKOUT, acceptance_state, journey, load_accepta
 PROMPT = "Security - Unsigned Add-In"
 BOOT_LOG_LIMIT = 20000
 PARTNERS = CHECKOUT.parent / "Pe.Tools" / ".artifacts" / "runs" / "sdk-unwind-20261202" / "PARTNERS.md"
+SETTINGS = Path(os.environ.get("APPDATA", "")) / "Autodesk" / "Revit" / "Autodesk Revit 2026" / "AddinsData" / "AddInsSettings.json"
+# Read-only input-desktop probe. ponytail: a copy of the seat run's .agents/skills/execute/seat-state.ps1,
+# which is not on main yet; call that script instead once it lands.
+DISPLAY_PROBE = r"""
+Add-Type -Namespace Pe -Name DesktopRead -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+[DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr obj, int index, System.Text.StringBuilder name, int bytes, out int needed);
+'@
+$desktop = [Pe.DesktopRead]::OpenInputDesktop(0, $false, 1)
+$name = [System.Text.StringBuilder]::new(256)
+$read = $false
+if ($desktop -ne [IntPtr]::Zero) {
+    $needed = 0
+    $read = [Pe.DesktopRead]::GetUserObjectInformation($desktop, 2, $name, $name.Capacity * 2, [ref]$needed)
+    [void][Pe.DesktopRead]::CloseDesktop($desktop)
+}
+[pscustomobject]@{
+    InputDesktop = if ($read) { $name.ToString() } else { $null }
+    LogonUIRunning = [System.Diagnostics.Process]::GetProcessesByName('LogonUI').Length -gt 0
+} | ConvertTo-Json -Compress
+"""
+
+
+def require_display(reading):
+    # Root ruling 2026-12-03 (RULES.md): a screen saver over an unlocked display is allowed. Without an
+    # input desktop name, or with LogonUI up or the Winlogon desktop in front, the display is locked.
+    require(not reading.get("LogonUIRunning") and reading.get("InputDesktop") in ("Default", "Screen-saver"),
+            f"Display is locked: {reading}")
+
+
+def store_rows(raw):
+    rows = json.loads(raw.decode("utf-8-sig"))["AddInItemSettings"]
+    return {row["GUID"].strip("{}").casefold(): bool(row["Disabled"]) for row in rows}
+
+
+def require_store(store, addin_id):
+    # Rows and disabled flags only: Revit rewrites its own LoadTime counters during a boot (root ruling 2026-12-03).
+    before, during, after = store["before"], store["during"], store["after"]
+    require(addin_id not in before, "The fixture already had a settings row; J3 needs a row-less add-in")
+    require(during.get(addin_id) is True, "Default quarantine did not create a disabled row for the fixture")
+    require(after == before, "Release did not restore the settings rows and disabled flags")
 
 
 def validate_plan(plan):
@@ -33,10 +75,11 @@ def observe_registered_addin(manifest, root, hash_file):
     require(len(entries) == 1, "Use a manifest for exactly one unsigned fixture add-in")
     entry = entries[0]
     name = (entry.findtext("Name") or "").strip()
+    addin_id = (entry.findtext("AddInId") or "").strip().strip("{}").casefold()
     assembly = (root / (entry.findtext("Assembly") or "").strip()).resolve(strict=True)
-    require(name and assembly.is_file() and assembly.suffix.casefold() == ".dll",
-            "Use a named fixture with a discoverable DLL")
-    return {"discoveryRoot": str(root), "name": name, "manifestPath": str(manifest),
+    require(name and addin_id and assembly.is_file() and assembly.suffix.casefold() == ".dll",
+            "Use a named fixture with an add-in id and a discoverable DLL")
+    return {"discoveryRoot": str(root), "name": name, "addInId": addin_id, "manifestPath": str(manifest),
             "manifestSha256": hash_file(manifest), "assemblyPath": str(assembly),
             "assemblySha256": hash_file(assembly)}
 
@@ -68,6 +111,7 @@ def require_control(control, fixture, discovery_root):
 
 
 def check(observe):
+    require_display(observe("j3-display"))
     validate_plan(observe("j3-plan"))
     require(observe("j3-seat-slot")["agreement"].strip(), "Missing recorded J3 slot")
     fixture = observe("j3-fixture")
@@ -102,6 +146,10 @@ def check(observe):
     require(PROMPT not in str(start.get("diagnostics")) and all(PROMPT not in event for event in events)
             and all(window["title"] != PROMPT for window in dialogs["result"]["windows"]),
             "The controlled start showed the unsigned add-in prompt")
+    stop = observe("j3-stop")
+    require(stop["exitCode"] == 0 and stop["result"]["phase"] == "stopped" and stop["result"]["id"] == active["id"],
+            "The default session did not stop before the after-release store reading")
+    require_store(observe("j3-store"), fixture["addInId"])
 
 
 def require_slot(agreement):
@@ -119,12 +167,12 @@ def native(args, verify):
     state = acceptance_state(accept, args.run)
     require(state["hostOnly"] and not state["sessions"], "Use a fresh host-only acceptance run")
     ev = accept.run_dir(args.run) / "ev"
-    locked = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         "@(Get-Process LockApp,LogonUI -ErrorAction SilentlyContinue).Count"],
+    display = json.loads(subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", DISPLAY_PROBE],
         capture_output=True, text=True, check=True,
-    )
-    require(locked.stdout.strip() == "0", "Display blocked")
+    ).stdout)
+    (ev / "j3-display.json").write_text(json.dumps(display), encoding="utf8")
+    require_display(display)
     sid = f"acc-{args.run}"
     argv = ["session", "start", "--id", sid, "--year", "2026"]
     control_id = f"{sid}-control"
@@ -159,10 +207,17 @@ def native(args, verify):
     state["sessions"].remove(control_id)
     state["sessions"].append(sid)
     accept.save(args.run, state)
+    raw = {"before": SETTINGS.read_bytes()}
     started = accept.sdk(args.run, "j3-start", argv)
+    raw["during"] = SETTINGS.read_bytes()
     require(started.get("exitCode") == 0, "Start did not complete; preserve its receipt and use acceptance teardown")
     accept.sdk(args.run, "j3-dialogs", ["session", "dialogs", "--id", sid])
     accept.sdk(args.run, "j3-boot-log", ["session", "logs", "--id", sid, "--tail", str(BOOT_LOG_LIMIT)])
+    accept.sdk(args.run, "j3-stop", ["session", "stop", "--id", sid, "--unsaved", "discard", "--force"])
+    raw["after"] = SETTINGS.read_bytes()
+    for phase, data in raw.items():
+        (ev / f"j3-store-{phase}.bytes.json").write_bytes(data)
+    (ev / "j3-store.json").write_text(json.dumps({phase: store_rows(data) for phase, data in raw.items()}), encoding="utf8")
     verify(lambda name: read_json(ev / f"{name}.json"))
     print(f"OBSERVED: assertions passed at {state['commit']}")
 
@@ -176,10 +231,12 @@ def configure(parser):
 
 def fixture():
     root = "C:/isolated-profile/Autodesk/Revit/Addins/2026"
-    addin = {"discoveryRoot": root, "name": "Fixture add-in", "manifestPath": root + "/Fixture.addin",
+    addin = {"discoveryRoot": root, "name": "Fixture add-in", "addInId": "fixture-id", "manifestPath": root + "/Fixture.addin",
              "manifestSha256": "manifest", "assemblyPath": root + "/Fixture.dll", "assemblySha256": "assembly"}
     shape = {"quarantine": True, "payload": "checkout", "posture": "foreground"}
+    loaded = {"other-id": False}
     return {
+        "j3-display": {"InputDesktop": "Screen-saver", "LogonUIRunning": False},
         "j3-seat-slot": {"agreement": "Fixture J3 Revit 2026 slot agreed by seat root"},
         "j3-fixture": addin,
         "j3-positive-control": {
@@ -195,6 +252,8 @@ def fixture():
         }}},
         "j3-dialogs": {"exitCode": 0, "result": {"id": "default", "pid": 42, "windows": []}},
         "j3-boot-log": {"exitCode": 0, "result": {"id": "default", "tail": BOOT_LOG_LIMIT, "events": ["Bridge ready"]}},
+        "j3-stop": {"exitCode": 0, "result": {"id": "default", "phase": "stopped"}},
+        "j3-store": {"before": loaded, "during": {"other-id": True, "fixture-id": True}, "after": loaded},
     }
 
 
