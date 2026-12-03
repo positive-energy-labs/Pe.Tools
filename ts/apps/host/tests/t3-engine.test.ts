@@ -20,6 +20,7 @@ import {
 } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
+import * as syncFiles from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -950,12 +951,12 @@ effectTest(
           const session = root.thread;
           const rpc = yield* connectT3(sidecar);
           const state = () => rpc["orchestration.getThreadProjection"]({ threadId: session });
-          const rename = filesystem.rename;
+          const rename = syncFiles.renameSync;
           let retire: "before" | "after" | undefined;
           let writeDenied = false;
-          const fault = vi.spyOn(filesystem, "rename").mockImplementation(async (from, to) => {
+          const fault = vi.spyOn(syncFiles, "renameSync").mockImplementation((from, to) => {
             if (String(to).includes("delivery-receipts")) {
-              const entries: unknown = JSON.parse(await readFile(from, "utf8"));
+              const entries: unknown = JSON.parse(syncFiles.readFileSync(from, "utf8"));
               const pending =
                 Schema.decodeUnknownSync(
                   Schema.Array(
@@ -968,13 +969,13 @@ effectTest(
                 const when = retire;
                 retire = undefined;
                 if (when === "before") engine.replaceLanes([]);
-                await rename(from, to);
+                rename(from, to);
                 if (when === "after") engine.replaceLanes([]);
                 return;
               } else if (!pending && !writeDenied && armed) {
                 writeDenied = true;
                 throw Object.assign(Error("Fixture denied receipt finalization"), {
-                  code: "EACCES",
+                  code: "EIO",
                 });
               }
             }
