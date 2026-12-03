@@ -14,17 +14,10 @@
     output.value = "";
     try {
       const queries = new URLSearchParams(location.search);
-      if (queries.has("revit")) {
-        await pe.target();
-        list.dataset.binding = "document";
-      } else {
-        const target = await pe.target().catch((error) => {
-          if (error.name !== "PeTargetRefusal" || error.code !== "missing") throw error;
-          return null;
-        });
-        if (target) throw new Error("Expected an unbound Page");
-        list.dataset.binding = "none";
-      }
+      const target = await pe.target();
+      if (queries.has("revit") && !target) throw new Error("Expected a Page on a document");
+      if (!queries.has("revit") && target) throw new Error("Expected a Page without a document");
+      list.dataset.binding = target ? "document" : "none";
       for (const [queryKind, phrase] of new URLSearchParams(location.search)) {
         if (!["revit", "route", "page", "script"].includes(queryKind)) continue;
         const kind = queryKind === "route" ? "tool" : queryKind;

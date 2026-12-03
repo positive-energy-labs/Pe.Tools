@@ -189,8 +189,6 @@ async function busy(label, fn) {
     } catch (error) { $("journal").textContent = error.message; }
     finally { polling = false; }
   }, 10000);
-
-  pe.target().catch(() => {});
 })();
 </script>
 </body>
