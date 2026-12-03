@@ -341,6 +341,86 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(state["listenersBefore"], sockets)
 
 
+class DevSessionStartupTests(unittest.TestCase):
+    def test_opt_out_plan_must_show_quarantine_off_before_start(self):
+        for exit_code, quarantine in ((0, True), (2, False), (0, None)):
+            with self.subTest(exit_code=exit_code, quarantine=quarantine):
+                state = {"docs": ["sample.rvt"], "sessions": []}
+                plan = {"exitCode": exit_code, "result": {"phase": "planned", "shape": {"quarantine": quarantine}}}
+                started = {"exitCode": 0, "result": {"session": {
+                    "case": "controlled-active", "shape": {"quarantine": False},
+                }}}
+                with (patch.object(a, "sdk", side_effect=[plan, started, {}]) as sdk,
+                      patch.object(a, "save") as save, patch.object(a, "census")):
+                    with self.assertRaisesRegex(SystemExit, "effective quarantine off"):
+                        a.dev_session("fixture", state, ["--no-quarantine"])
+                sdk.assert_called_once_with("fixture", "session-start-plan", [
+                    "session", "start", "--id", "acc-fixture", "--year", "2025", "--no-quarantine",
+                    "--background", "--plan",
+                ])
+                self.assertEqual(state["sessions"], [])
+                save.assert_not_called()
+
+    def test_both_paths_require_a_controlled_active_start_before_opening_docs(self):
+        plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": False}}}
+        for opt_out in (False, True):
+            args = ["--no-quarantine"] if opt_out else []
+            for exit_code, case in ((2, "controlled-active"), (0, "controlled-pending"), (0, "controlled-active")):
+                with self.subTest(opt_out=opt_out, exit_code=exit_code, case=case):
+                    state = {"docs": ["sample.rvt"], "sessions": []}
+                    active = exit_code == 0 and case == "controlled-active"
+                    started = {"exitCode": exit_code, "result": {"session": {
+                        "case": case, "shape": {"quarantine": not opt_out},
+                    }}}
+                    replies = ([plan] if opt_out else []) + [started, {}]
+                    with (patch.object(a, "sdk", side_effect=replies) as sdk,
+                          patch.object(a, "save"), patch.object(a, "census")):
+                        if active:
+                            a.dev_session("fixture", state, args)
+                        else:
+                            with self.assertRaisesRegex(SystemExit, "controlled-active"):
+                                a.dev_session("fixture", state, args)
+                    expected = (["session-start-plan"] if opt_out else []) + ["session-start"]
+                    if active:
+                        expected.append("doc-open-0")
+                    self.assertEqual([call.args[1] for call in sdk.call_args_list], expected)
+                    self.assertIn("--no-quarantine" if opt_out else "--quarantine",
+                                  sdk.call_args_list[int(opt_out)].args[2])
+                    self.assertEqual(state["sessions"], ["acc-fixture"])
+
+    def test_opt_out_refuses_a_hold_seen_only_after_the_plan(self):
+        plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": False}}}
+        started = {"exitCode": 0, "result": {"session": {
+            "case": "controlled-active", "shape": {"quarantine": True},
+        }}}
+        state = {"docs": ["sample.rvt"], "sessions": []}
+        with patch.object(a, "sdk", side_effect=[plan, started]) as sdk, patch.object(a, "save"):
+            with self.assertRaisesRegex(SystemExit, "unquarantined"):
+                a.dev_session("fixture", state, ["--no-quarantine"])
+        self.assertEqual([call.args[1] for call in sdk.call_args_list], ["session-start-plan", "session-start"])
+
+    def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
+        with patch.object(sys, "path", [str(a.CHECKOUT / "ts" / "tests" / "e2e"), *sys.path]):
+            import sdk_unwind_support as driver
+        state = {"sessions": ["acc-fixture"], "host": {}}
+        for planned, actual in ((False, False), (True, False), (False, True)):
+            with self.subTest(planned=planned, actual=actual):
+                plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": planned}}}
+                census = {"exitCode": 0, "result": {"sessions": [{
+                    "id": "acc-fixture", "case": "controlled-active", "process": {"pid": 42},
+                    "shape": {"quarantine": actual},
+                }]}}
+                with (patch.object(driver, "load_acceptance", return_value=a),
+                      patch.object(driver, "acceptance_state", return_value=state),
+                      patch.object(driver, "read_json", return_value=plan),
+                      patch.object(a, "sdk", return_value=census)):
+                    if planned or actual:
+                        with self.assertRaisesRegex(AssertionError, "effective unquarantined"):
+                            driver.OwnedDrive("fixture", "j5")
+                    else:
+                        self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
+
+
 class Acquired(Exception):
     pass
 

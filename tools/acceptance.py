@@ -629,12 +629,12 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     state["sessions"].append(session)
     save(run, state)
     started = sdk(run, "session-start", start)
-    if opt_out:
-        result = started.get("result") or {}
-        session_row = result.get("session") or {}
-        if (not sdk_ok(started) or session_row.get("case") != "controlled-active"
-                or (session_row.get("shape") or {}).get("quarantine") is not False):
-            sys.exit("Start did not establish an unquarantined controlled session; inspect receipts and use acceptance teardown")
+    result = started.get("result") or {}
+    session_row = result.get("session") or {}
+    if not sdk_ok(started) or session_row.get("case") != "controlled-active":
+        sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
+    if opt_out and (session_row.get("shape") or {}).get("quarantine") is not False:
+        sys.exit("Start did not establish an unquarantined controlled session; inspect receipts and use acceptance teardown")
     for i, doc in enumerate(docs):
         # Copied models keep their link paths; a link that did not travel stays unloaded.
         sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
