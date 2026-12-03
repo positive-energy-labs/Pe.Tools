@@ -17,15 +17,16 @@ const fixtureManager = Effect.fn("CodexFixture.managedPackage")(function* (root:
   return yield* makeManagedCodex(root, (path) => fs.remove(path, { recursive: true, force: true }));
 });
 
+const windowsTest = effectTest.skipIf(process.platform !== "win32", "Windows executable probes");
+
 for (const allStalled of [false, true]) {
-  effectTest(
+  windowsTest(
     allStalled
       ? "49 stalled PATH candidates stop at the scan deadline"
       : "50 PATH candidates use at most four probes and find the last executable",
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
-          if (process.platform !== "win32") return;
           const fs = yield* FileSystem.FileSystem;
           const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-probe-scan-" });
           const roots = Array.from({ length: allStalled ? 49 : 50 }, (_, i) =>
@@ -96,12 +97,11 @@ for (const allStalled of [false, true]) {
   );
 }
 
-effectTest(
+windowsTest(
   "version timeout reaps a descendant whose launcher already exited",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        if (process.platform !== "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-probe-descendant-" });
         const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(root, "claude"));
@@ -134,10 +134,9 @@ effectTest(
   20_000,
 );
 
-effectTest("version discovery quotes Windows batch paths and passes only --version", () =>
+windowsTest("version discovery quotes Windows batch paths and passes only --version", () =>
   TestClock.withLive(
     Effect.gen(function* () {
-      if (process.platform !== "win32") return;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-batch-probe-" });
       const bin = join(root, "tools & ^ fixtures");
@@ -236,7 +235,6 @@ effectTest("publication and recovery use one lock for a managed home", () =>
 const releaseRecovery = (hanging: boolean) =>
   TestClock.withLive(
     Effect.gen(function* () {
-      if (process.platform !== "win32") return;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped();
       const valid = join(root, "releases", "0.172.0", "bin");
@@ -272,19 +270,18 @@ const releaseRecovery = (hanging: boolean) =>
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-effectTest(
+windowsTest(
   "five hanging releases share one probe window and all probes exit",
   () => releaseRecovery(true),
   25_000,
 );
-effectTest("release recovery replaces a corrupt current executable", () => releaseRecovery(false));
+windowsTest("release recovery replaces a corrupt current executable", () => releaseRecovery(false));
 
-effectTest(
+windowsTest(
   "the same current executable is probed again after a timeout",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        if (process.platform !== "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped();
         const bin = join(root, "current", "bin");
@@ -307,10 +304,9 @@ effectTest(
   25_000,
 );
 
-effectTest("unchanged current uses one probe across background checks", () =>
+windowsTest("unchanged current uses one probe across background checks", () =>
   TestClock.withLive(
     Effect.gen(function* () {
-      if (process.platform !== "win32") return;
       const fs = yield* FileSystem.FileSystem;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const root = yield* fs.makeTempDirectoryScoped();
@@ -350,10 +346,9 @@ effectTest("unchanged current uses one probe across background checks", () =>
   ),
 );
 
-effectTest("an in-place current rewrite invalidates the probe with the old mtime and size", () =>
+windowsTest("an in-place current rewrite invalidates the probe with the old mtime and size", () =>
   TestClock.withLive(
     Effect.gen(function* () {
-      if (process.platform !== "win32") return;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped();
       const bin = join(root, "current", "bin");
@@ -381,10 +376,9 @@ vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof files>()),
 }));
 
-effectTest("zero file identity cannot reuse a successful probe", () =>
+windowsTest("zero file identity cannot reuse a successful probe", () =>
   TestClock.withLive(
     Effect.gen(function* () {
-      if (process.platform !== "win32") return;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped();
       const { binaryPath } = yield* Effect.tryPromise(() => fixtureProvider(root, "codex"));
