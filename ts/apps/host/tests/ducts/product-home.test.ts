@@ -1,7 +1,8 @@
 import { settleSync } from "../effect-test.ts";
 import { hostState } from "../../src/host-ownership.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { join, relative, isAbsolute, sep } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
+import { windowsPath } from "@pe/host-contracts/windows-path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolvePeaProductHomePath } from "@pe/mcps";
@@ -89,6 +90,7 @@ test("Work, Page state and the agent's working directory are machine state under
 });
 
 test("without an isolated home, the agent's working directory is never under a content home", () => {
+  const { isAbsolute, join, relative, sep } = windowsPath;
   const user = "C:\\Users\\Alice\\OneDrive\\Documents\\Pe.Tools";
   const shared = "S:\\Pe.Tools";
   // The state-root fence takes the home list (ADR 0037 rule 6): every home in it refuses machine state.

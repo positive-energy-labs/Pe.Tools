@@ -454,7 +454,9 @@ internal sealed class BridgeAgent : IDisposable {
             // not `failed`. `op result` reads the verdict; conflating them would tell an agent its
             // op broke when it was simply refused.
             var verdict = ex.StatusCode == 423 || ex.Issues.Any(issue =>
-                issue.Code is "stale-fence" or "not-found" or "document-closed" or "ambiguous" or "linked-read-only")
+                issue.Code is "stale-fence" or "not-found" or "document-closed" or "ambiguous" or "linked-read-only"
+                    or BridgeWire.Codes.StaleFence or BridgeWire.Codes.NoMatch or BridgeWire.Codes.BadBody
+                    or BridgeWire.Codes.DocumentClosed or BridgeWire.Codes.Ambiguous or BridgeWire.Codes.LinkedReadOnly)
                 ? BridgeWire.Verdicts.Refused : BridgeWire.Verdicts.Failed;
             await this.RespondAsync(request, receipt, verdict, OpReceiptResponse.Failed(ex.Message, ex.StatusCode, touched),
                 errorFrame, settlementToken).ConfigureAwait(false);

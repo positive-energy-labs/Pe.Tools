@@ -4,19 +4,20 @@ on:
   push:
     branches:
       - "**"
-      - "!place/**"
+      - "!offload/**"
 
 # Run on repository pushes so fork pull requests do not receive the private SDK feed.
 permissions:
   contents: read
   packages: read
 
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+
 jobs:
   windows:
     name: blacksmith-windows-2025
     runs-on: blacksmith-4vcpu-windows-2025
-    env:
-      NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -34,23 +35,32 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Test offload placement and transport
+        run: python .agents/skills/execute/place.py selftest
+
       - name: Configure SDK feed
         run: python .agents/skills/execute/place.py sdk-feed
 
-      # Restore the pinned SDK CLI from the configured feed.
-      - name: Restore SDK CLI
-        run: dotnet tool restore
+      - name: Restore SDK and solution packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool restore
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
+          dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
       # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
       - name: Compile Debug.R25
-        run: dotnet build Pe.Tools.slnx -c Debug.R25 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Debug.R25 --no-restore -v:q -nologo
 
       - name: Compile Debug.R23 (net48)
-        run: dotnet build Pe.Tools.slnx -c Debug.R23 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Debug.R23 --no-restore -v:q -nologo
 
       - name: Compile Release.R25
-        run: dotnet build Pe.Tools.slnx -c Release.R25 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
       # The one proof of a ts change: the same `pnpm verify` a human runs (ts/scripts/verify.ts).
       - name: Setup pnpm

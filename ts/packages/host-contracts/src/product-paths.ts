@@ -13,11 +13,13 @@ import { lstat, stat, realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 import { lstatSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
+import { filesystemPath, productPath, windowsPath } from "./windows-path.ts";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
 import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
+import { stableProjectSegment } from "./project-pointer.ts";
+export { portableProjectPath } from "./project-pointer.ts";
 export {
   homesConfigSchema,
   homesPatchSchema,
@@ -32,7 +34,7 @@ const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 
 /** Claude owns its native install directory. Pea uses it only for executable discovery. */
-export const nativeClaudeDirectory = () => join(homedir(), ".local", "bin");
+export const nativeClaudeDirectory = () => filesystemPath.join(homedir(), ".local", "bin");
 
 let cached: string | undefined;
 
@@ -48,6 +50,7 @@ export const isolatedEngineDiscovery = () =>
  */
 export function insideTestRoot(path: string): string {
   if (!process.env[testHomeRootVariable]) return path;
+  const { isAbsolute, relative, resolve } = filesystemPath;
   const inside = [tmpdir(), realpathSync(tmpdir())].some((root) => {
     const away = relative(resolve(root), resolve(path));
     return !away.startsWith("..") && !isAbsolute(away);
@@ -111,9 +114,9 @@ function toldHomeFrom(tier: "user" | "firm", config: () => HomesConfig) {
   const variable =
     tier === "user" ? productPathNames.productHomeVariable : productPathNames.sharedRootVariable;
   const env = process.env[variable]?.trim();
-  if (env) return { path: resolve(env), found: "override" as const };
+  if (env) return { path: productPath(env).resolve(env), found: "override" as const };
   const chosen = config()[tier];
-  return chosen ? { path: resolve(chosen), found: "config" as const } : null;
+  return chosen ? { path: productPath(chosen).resolve(chosen), found: "config" as const } : null;
 }
 
 /** The user home: always present. The Documents lookup is cached per process. */
@@ -123,6 +126,7 @@ export function userRoot(): string {
 
 /** Cache-only user identity for a degraded async resolver; never guesses a Documents folder. */
 export function knownUserRoot(): string | undefined {
+  const { isAbsolute, join, relative, resolve } = filesystemPath;
   const root = knownToldHome("user")?.path ?? (cached && join(cached, productIdentity.productName));
   if (root && process.env[testHomeRootVariable]) {
     const away = relative(resolve(tmpdir()), root);
@@ -134,7 +138,7 @@ export function knownUserRoot(): string | undefined {
 
 /** `<Documents>\Pe.Tools` from the known folder, ignoring any override: the default user root. */
 export function documentsUserRoot(): string {
-  return join((cached ??= resolveDocumentsPath()), productIdentity.productName);
+  return filesystemPath.join((cached ??= resolveDocumentsPath()), productIdentity.productName);
 }
 
 export type HomeTier = "user" | "project" | "firm";
@@ -207,30 +211,10 @@ export function sharedDriveRoot(facts?: HomeFacts): string | null {
 
 export function sharedDriveRootOf(firm: string | null): string | null {
   if (!firm) return null;
+  const { dirname } = productPath(firm);
   const parent = dirname(firm);
   return dirname(parent) === parent ? null : dirname(parent);
 }
-
-/** A strict descendant expressed as a portable model pointer. */
-export function portableProjectPath(root: string, project: string): string | null {
-  const away = relative(root, project);
-  if (isAbsolute(away) || away === ".." || away.startsWith(`..${sep}`)) return null;
-  const segments = away.split(sep);
-  if (segments.some((segment) => !stableProjectSegment(segment))) return null;
-  return segments.join("/");
-}
-
-/**
- * One segment of a stored project pointer (homes freeze shape 4), the twin of C#
- * `ProductPathing.IsProjectPointer`, which the model blob also uses. Strict, with no trimming:
- * not empty; no control, format, surrogate, line or paragraph separator character anywhere; none
- * of `\ / : * ? " < > |`; no space separator at either end; no trailing dot (so not `.` or `..`).
- */
-const stableProjectSegment = (segment: string) =>
-  segment !== "" &&
-  !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\\\/:*?"<>|]/u.test(segment) &&
-  !/^\p{Zs}|\p{Zs}$/u.test(segment) &&
-  !segment.endsWith(".");
 
 /** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
 export type ProjectHomeRefusal =
@@ -258,12 +242,13 @@ const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
   reason,
 });
 const samePath = (a: string, b: string) =>
-  process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  productPath(a) === windowsPath ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-/** The folders from the shared drive root down to the project folder, then `Pe.Tools`. */
-function projectHomePaths(base: string, segments: readonly string[]): string[] {
+/** The folders down to the project folder and its `Pe.Tools` home. */
+function projectHomePaths(base: string, segments: readonly string[]) {
+  const { join } = productPath(base);
   const folders = segments.map((_, depth) => join(base, ...segments.slice(0, depth + 1)));
-  return [...folders, join(base, ...segments, productIdentity.productName)];
+  return { folders, root: join(base, ...segments, productIdentity.productName) };
 }
 
 /**
@@ -288,9 +273,9 @@ export function acceptProjectHome(
   if (!firm || !base) return refused("no-firm-home");
   const segments = pointer.split("/");
   if (segments.some((segment) => !stableProjectSegment(segment))) return refused("invalid-pointer");
-  const paths = projectHomePaths(base, segments);
-  const root = insideTestRoot(join(base, ...segments, productIdentity.productName));
-  for (const folder of paths.slice(0, -1)) {
+  const { folders, root: projectHome } = projectHomePaths(base, segments);
+  const root = insideTestRoot(projectHome);
+  for (const folder of folders) {
     const entry = facts.entry(folder);
     if (entry === "link") return refused("outside-shared-root");
     if (entry !== "directory") return refused("project-missing");
@@ -306,9 +291,13 @@ export function acceptProjectHome(
     const firmAt = facts.real(firm);
     if (firmAt ? at === firmAt : samePath(root, firm)) return refused("firm-alias");
   } else if (samePath(root, firm)) return refused("firm-alias");
-  const folder = facts.real(dirname(root));
+  const folder = facts.real(productPath(root).dirname(root));
   if (!folder) return refused("project-missing");
-  return { kind: "bound", root, identity: join(folder, productIdentity.productName) };
+  return {
+    kind: "bound",
+    root,
+    identity: productPath(folder).join(folder, productIdentity.productName),
+  };
 }
 
 /** What a person reads when {@link acceptProjectHome} refuses `pointer`: the picker and every reader. */
@@ -354,10 +343,11 @@ export async function acceptProjectHomeAsync(
 ): Promise<ProjectHomeAcceptance> {
   const base = firm && sharedDriveRootOf(firm);
   const segments = pointer?.split("/") ?? [];
-  const paths =
-    pointer && firm && base && segments.every(stableProjectSegment)
-      ? [...projectHomePaths(base, segments), firm]
-      : [];
+  const project =
+    pointer && base && segments.every(stableProjectSegment)
+      ? projectHomePaths(base, segments)
+      : null;
+  const paths = project && firm ? [...project.folders, project.root, firm] : [];
   const read = await Promise.all(
     paths.map(
       async (path) =>
@@ -441,7 +431,7 @@ export const homeLogLines = (found = homesFound()): string[] => [
 
 /** One content folder (`Pods`, `Pages`, `Catalogs`) in every home, in list order. */
 export const homeDirs = (name: string, input?: HomesInput): string[] =>
-  homes(input).map((home) => join(home.root, name));
+  homes(input).map((home) => productPath(home.root).join(home.root, name));
 
 /** Async machine read for long-lived owners. Never probes the network on a request's stack. */
 export type ResolveHomesOptions = {
@@ -475,6 +465,7 @@ export async function resolveHomes(
   };
   const check = async (path: string) => {
     if (process.env[testHomeRootVariable]) {
+      const { isAbsolute, relative, resolve } = filesystemPath;
       const temp = await realpath(tmpdir());
       if (
         ![tmpdir(), temp].some((root) => {
@@ -507,9 +498,9 @@ export async function resolveHomes(
             ).stdout,
             process.env,
           )
-        : join(homedir(), "Documents");
+        : filesystemPath.join(homedir(), "Documents");
   }
-  const userPath = override ?? (cached && join(cached, productIdentity.productName));
+  const userPath = override ?? (cached && filesystemPath.join(cached, productIdentity.productName));
   if (!userPath) throw Error("Documents known folder unreadable");
   const user = await check(userPath);
   options.onUser?.(user);
@@ -532,7 +523,7 @@ export async function resolveHomes(
     ["", ...pointers].map(async (pointer) => {
       const accepted =
         pointer && firm
-          ? await track(join(sharedDriveRootOf(firm) ?? firm, pointer), () =>
+          ? await track(productPath(firm).join(sharedDriveRootOf(firm) ?? firm, pointer), () =>
               acceptProjectHomeAsync(pointer, firm),
             )
           : null;
@@ -550,17 +541,17 @@ export async function resolveHomes(
 /** The firm home's tiered values, `<firm>\Settings`; null without a firm home. */
 export function firmSettingsDir(facts?: HomeFacts): string | null {
   const firm = firmHome(facts).root;
-  return firm && join(firm, productPathNames.homeSettingsDirectoryName);
+  return firm && productPath(firm).join(firm, productPathNames.homeSettingsDirectoryName);
 }
 
 /** The firm key file, `<firm>\keys.json`; null without a firm home. */
 export function firmKeysPath(facts?: HomeFacts): string | null {
   const firm = firmHome(facts).root;
-  return firm && join(firm, productPathNames.keysFileName);
+  return firm && productPath(firm).join(firm, productPathNames.keysFileName);
 }
 
 function resolveDocumentsPath(): string {
-  if (process.platform !== "win32") return join(homedir(), "Documents");
+  if (process.platform !== "win32") return filesystemPath.join(homedir(), "Documents");
   // reg.exe, not powershell.exe: no shell, no profile, no 1 second budget to lose. The raw
   // REG_EXPAND_SZ still carries the redirection; PowerShell's GetFolderPath cost ~700ms and a
   // timeout there is indistinguishable from "no redirection".

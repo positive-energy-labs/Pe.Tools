@@ -8,5 +8,5 @@ python = "3.13"
 dotnet = ["10.0", "8.0"]   # global.json pins the 10 SDK; 8 is the runtime the net8 tests run on
 
 [tasks.setup]
-description = "Make a fresh machine able to build and test: SDK feed, pe-revit tool, node deps"
+description = "Restore the pinned pe-revit tool and solution packages from the SDK feed"
 run = "python .agents/skills/execute/place.py setup"

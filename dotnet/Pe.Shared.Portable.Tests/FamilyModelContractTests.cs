@@ -166,13 +166,8 @@ public sealed class FamilyModelContractTests {
         Assert.That(local.Value.Parameters["Offline"].SharedVisible, Is.Null);
     }
 
-    public static string FixtureDir {
-        get {
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "dotnet", "Pe.Revit.Tests"))) dir = dir.Parent;
-            return Path.Combine(dir!.FullName, "dotnet", "Pe.Revit.Tests", "Fixtures", "FamilyModel");
-        }
-    }
+    internal static string FixtureDir =>
+        Path.Combine(PrivateFixtures.RepoRoot(), "dotnet", "Pe.Revit.Tests", "Fixtures", "FamilyModel");
 
     public static IEnumerable<string> Fixtures => Directory.GetFiles(FixtureDir, "*.json").Where(path => !path.EndsWith(".captured.json", StringComparison.Ordinal) && !path.EndsWith(".patch.json", StringComparison.Ordinal)).Select(Path.GetFileName)!;
 

@@ -1,0 +1,92 @@
+name: place
+
+on:
+  push:
+    branches: ["offload/**"]
+
+permissions:
+  contents: read
+  packages: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+  MISE_YES: "1"
+  MISE_JOBS: "1" # Parallel installs race on the shared .NET install script.
+  PE_TLA_USE_JAVA_HOME: "1"
+  DOTNET_NOLOGO: "1"
+  EnableWindowsTargeting: "true"
+
+jobs:
+  anywhere:
+    # Push access to Pe.Tools is the trust boundary for the snapshot and its command.
+    if: ${{ fromJSON(github.event.head_commit.message).needs == 'anywhere' }}
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 90
+    steps: &offload
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned mise
+        run: |
+          version=v2026.11.14
+          install="$(cd "$RUNNER_TEMP" && pwd)/offload-mise"
+          mkdir -p "$install/bin" "$install/unpacked"
+          if [ "$RUNNER_OS" = Windows ]; then
+            asset="mise-$version-windows-x64.zip"
+            hash=f1a197ba2d5e4b0ccac323038efd55b007846c6d38828baf529439387b61eb5a
+          else
+            asset="mise-$version-linux-x64.tar.xz"
+            hash=fdf945a962cd4a3217f8f6bc8d6bbbbd1c600d0b252cbd05f87652887e020baa
+          fi
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/jdx/mise/releases/download/$version/$asset" -o "$install/$asset"
+          printf '%s  %s\n' "$hash" "$install/$asset" | sha256sum --check
+          if [ "$RUNNER_OS" = Windows ]; then
+            unzip -q "$install/$asset" -d "$install/unpacked"
+            mise="$(find "$install/unpacked" -name mise.exe -print -quit)"
+            cp "$(dirname "$mise")"/* "$install/bin/"
+            cygpath -w "$install/bin" >> "$GITHUB_PATH"
+          else
+            tar -xJf "$install/$asset" -C "$install/unpacked"
+            mise="$(find "$install/unpacked" -type f -name mise -print -quit)"
+            install -m 755 "$mise" "$install/bin/mise"
+            echo "$install/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install pinned toolchains
+        run: mise trust && mise install
+
+      - name: Restore SDK
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: mise run setup
+
+      - name: Install Node dependencies and stage pinned T3
+        run: |
+          git update-index --assume-unchanged nuget.config
+          mise exec -- pnpm --dir ts install --frozen-lockfile
+
+      - name: Run offloaded command
+        id: command
+        run: mise exec -- python .agents/skills/execute/place.py exec
+
+      - name: Upload reports
+        if: ${{ !cancelled() && steps.command.outputs.reports != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: offload-reports
+          path: ${{ steps.command.outputs.reports }}
+          retention-days: 1
+          if-no-files-found: ignore
+
+  windows:
+    if: ${{ fromJSON(github.event.head_commit.message).needs == 'windows' }}
+    runs-on: blacksmith-16vcpu-windows-2025
+    timeout-minutes: 90
+    steps: *offload

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { basename, extname, isAbsolute, join, win32 } from "node:path";
+import { productPath, windowsPath } from "@pe/host-contracts/windows-path";
 import { z } from "zod";
 import {
   cloudVersionSchema,
@@ -82,12 +82,14 @@ export type Acquisition = Readonly<z.infer<typeof acquisitionSchema>>;
 const acquisitionKey = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 32);
 
 /** A deterministic exclusive root. */
-export const acquisitionRoot = (peaWork: string, id: string) => join(peaWork, acquisitionKey(id));
+export const acquisitionRoot = (peaWork: string, id: string) =>
+  productPath(peaWork).join(peaWork, acquisitionKey(id));
 
 /** The SDK session a created process runs as: its own, never the checkout's default name. */
 export const acquisitionSessionId = (id: string) => `pea-${acquisitionKey(id)}`;
 
 const resultName = (source: string) => {
+  const { basename, extname } = windowsPath;
   const ext = extname(source).toLowerCase();
   const stem = basename(source, extname(source)).replace(/[<>:"/\\|?*{}]/g, "_") || "document";
   return `${stem}${ext === ".rfa" || ext === ".rft" ? ".rfa" : ".rvt"}`;
@@ -102,6 +104,7 @@ export function planAcquisition(
   hint: boolean,
 ): AcquisitionIntent {
   const root = acquisitionRoot(peaWork, id);
+  const { join } = productPath(root);
   if (!launch) return { id, root, process, document: null };
   if (launch.cloudVersion && (launch.template || launch.reload || !isCloudSource(launch.source)))
     throw Error(
@@ -128,11 +131,11 @@ export function planAcquisition(
       work: join(root, "work", "model.rvt"),
     };
   } else {
-    if (!isAbsolute(launch.source))
+    if (!windowsPath.isAbsolute(launch.source))
       throw Error(
         `Pea opens a local path or a cloud identity; '${launch.source}' is neither. Read recents for the path it opens with.`,
       );
-    const name = basename(launch.source);
+    const name = windowsPath.basename(launch.source);
     origin = {
       kind: "file-copy",
       source: launch.source,
@@ -168,7 +171,7 @@ const forAcquisition = z.object({ acquisition: z.string() });
 const artifactStep = z.object({ acquisition: z.string(), to: z.string() });
 
 const samePath = (a: string, b: string) =>
-  win32.normalize(a).toLowerCase() === win32.normalize(b).toLowerCase();
+  windowsPath.normalize(a).toLowerCase() === windowsPath.normalize(b).toLowerCase();
 const sameProcess = (a: AcquiredProcess, b: AcquiredProcess) =>
   a.pid === b.pid && a.processStartUtc === b.processStartUtc;
 /** Steps decide, not the attempt's state: a recovered step is proven even before a resume. */

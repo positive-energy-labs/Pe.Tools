@@ -1,7 +1,7 @@
 import { cliFence } from "./sdk-document-identity.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
-import { join, win32 } from "node:path";
+import { filesystemPath, windowsPath } from "@pe/host-contracts/windows-path";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
@@ -141,7 +141,10 @@ export interface MachineSources {
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
   sessions(this: void, pid?: number): Effect.Effect<readonly SessionObservation[], unknown>;
-  documents(this: void, process: ProcessIdentity): Effect.Effect<DocListResult, unknown>;
+  documents(
+    this: void,
+    process: ProcessIdentity,
+  ): Effect.Effect<Pick<DocListResult, "state" | "documents">, unknown>;
   holdings(
     this: void,
     process: ProcessIdentity,
@@ -1318,7 +1321,7 @@ async function readMachinePeers(
   appBase: string,
   ownServiceName: string,
 ): Promise<readonly MachinePeer[]> {
-  const names = await readdir(join(appBase, "state", "service")).catch(
+  const names = await readdir(filesystemPath.join(appBase, "state", "service")).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
       throw error;
@@ -1376,7 +1379,8 @@ async function readAutostart(executablePath: string): Promise<MachineHost["autos
     const image = entry.command && /^"?(.+?\.exe)"?(?:\s|$)/i.exec(entry.command)?.[1];
     if (
       !image ||
-      win32.normalize(image).toLowerCase() !== win32.normalize(executablePath).toLowerCase()
+      windowsPath.normalize(image).toLowerCase() !==
+        windowsPath.normalize(executablePath).toLowerCase()
     )
       return "off";
     const approval = entry.approved?.[0];

@@ -61,6 +61,7 @@ export function machineFixture(
           },
           bridge: {
             bridge: "ready",
+            phase: "ready",
             documents: [],
             lineage: [],
             modal: null,

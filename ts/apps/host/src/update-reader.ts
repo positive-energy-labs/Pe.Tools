@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { Context } from "effect";
 import { z } from "zod";
+import { sdkSchema } from "@pe/host-contracts/decoders";
 import {
   updateSourceSchema,
   type MachineLeg,
@@ -80,7 +81,7 @@ const leg = z.union([
   step.extend({ name: z.literal("handoff"), status: z.literal("ok") }),
   step.extend({
     name: z.literal("install"),
-    status: z.enum(["started", "ok", "failed", "refused"]),
+    status: z.enum(["none", "started", "ok", "failed", "refused", "unobserved"]),
   }),
   step.extend({ name: z.literal("relaunch"), status: z.enum(["waiting", "ok", "failed"]) }),
   step.extend({
@@ -88,8 +89,11 @@ const leg = z.union([
     status: z.enum(["ok", "failed"]),
   }),
   step.extend({ name: z.literal("successor"), status: z.enum(["ok", "failed", "unproven"]) }),
+  step.extend({ name: z.literal("restore"), status: z.enum(["ok", "incomplete"]) }),
+  step.extend({ name: z.literal("timings"), status: z.literal("failed") }),
   step.extend({ name: z.literal("done"), status: z.enum(["ok", "warning"]) }),
 ]);
+const sdkReceipt = sdkSchema("UpdateReceipt").shape;
 const receiptSchema = z.object({
   state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
   requestId: z.string().min(1),
@@ -100,13 +104,9 @@ const receiptSchema = z.object({
   legs: z.array(leg),
   // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable(),
-  outcome: z
-    .object({
-      installation: z.enum(["ok", "failed", "unknown"]),
-      restoration: z.enum(["none", "ok", "incomplete", "unknown"]),
-      successor: z.string(),
-    })
-    .optional(),
+  outcome: sdkReceipt.outcome,
+  timings: sdkReceipt.timings,
+  timingsStatus: sdkReceipt.timingsStatus,
 });
 type Receipt = z.infer<typeof receiptSchema>;
 type ReceiptLeg = Receipt["legs"][number];
@@ -865,6 +865,8 @@ function legStage(name: z.infer<typeof leg>["name"]): number {
       return 5;
     case "relaunch":
     case "successor":
+    case "restore":
+    case "timings":
       return 6; // Restoration and successor health are observed independently.
     case "done":
       return 7;
@@ -903,15 +905,24 @@ const verdicts = {
   stop: { ok: "succeeded", failed: "failed" },
   failure: { failed: "failed" },
   handoff: { ok: "succeeded" },
-  install: { started: "not-confirmed", ok: "succeeded", failed: "failed", refused: "failed" },
+  install: {
+    none: "not-attempted",
+    started: "not-confirmed",
+    ok: "succeeded",
+    failed: "failed",
+    refused: "not-attempted",
+    unobserved: "not-confirmed",
+  },
   relaunch: { waiting: "not-confirmed", ok: "succeeded", failed: "failed" },
   reopen: { ok: "succeeded", failed: "failed" },
   successor: { ok: "succeeded", failed: "failed", unproven: "not-confirmed" },
+  restore: { ok: "succeeded", incomplete: "failed" },
+  timings: { failed: "failed" },
   done: { ok: "succeeded", warning: "not-confirmed" },
 } as const satisfies {
   [Entry in ReceiptLeg as Entry["name"] extends `${infer Stage}:${string}`
     ? Stage
-    : Entry["name"]]: Record<Entry["status"], Exclude<UpdateVerdict, "not-attempted">>;
+    : Entry["name"]]: Record<Entry["status"], UpdateVerdict>;
 };
 
 function isStopLeg(entry: ReceiptLeg): entry is Extract<ReceiptLeg, { name: `stop:${number}` }> {
@@ -935,6 +946,10 @@ function recordedVerdict(entry: ReceiptLeg) {
       return verdicts.relaunch[entry.status];
     case "successor":
       return verdicts.successor[entry.status];
+    case "restore":
+      return verdicts.restore[entry.status];
+    case "timings":
+      return verdicts.timings[entry.status];
     case "done":
       return verdicts.done[entry.status];
     default:
@@ -978,16 +993,13 @@ function interpretUpdate(record: Admission): UpdateOutcome {
   }
   if (receipt.state === "abandoned")
     return finish("failed", "The installer stopped before reporting all results.");
-  if (receipt.state === "refused" || receipt.legs.some(({ name }) => name === "admission"))
+  if (receipt.state === "refused")
     return finish("refused", "The installer declined to start the update.");
   if (install?.status === "refused")
-    return finish("refused", "The installer declined to start the update.");
-  if (install?.status === "failed") {
-    return finish(
-      "failed",
-      install.exitCode === null ? "The installer could not start." : INSTALL_FAILED,
-    );
-  }
+    return finish("failed", "The installer declined to start the update.");
+  if (install?.status === "unobserved")
+    return finish("failed", "Tools could not confirm the installer result.");
+  if (install?.status === "failed") return finish("failed", INSTALL_FAILED);
   if (receipt.state === "ok") {
     return receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
       ? finish("warning", "Pe.Tools installed the update, but recovery was incomplete.")
@@ -1001,7 +1013,9 @@ function evidence(record: Admission): UpdateEvidence {
   const legs = receipt?.legs ?? [];
   const last = (name: ReceiptLeg["name"]) => legs.findLast((entry) => entry.name === name);
   const status = (name: ReceiptLeg["name"]) => last(name)?.status;
-  const install = last("install");
+  const install = legs.findLast(
+    (entry): entry is Extract<ReceiptLeg, { name: "install" }> => entry.name === "install",
+  );
   const sources = [
     ...new Set([
       ...(receipt?.reopen ?? []),
@@ -1042,10 +1056,10 @@ function evidence(record: Admission): UpdateEvidence {
   const context = { closure, reason };
   if (
     install?.status === "refused" ||
-    (install?.status === "failed" && install.exitCode === null) ||
+    install?.status === "none" ||
     (!legs.some(({ name }) => name === "handoff") && !install)
   )
-    return { ...context, kind: receipt?.state === "ok" ? "up-to-date" : "not-attempted" };
+    return { ...context, kind: install?.status === "none" ? "up-to-date" : "not-attempted" };
   const relaunch = legs.filter(({ name }) => name === "relaunch");
   const successor = legs.findLast(({ name }) => name === "successor");
   const restart =
@@ -1059,7 +1073,7 @@ function evidence(record: Admission): UpdateEvidence {
   return {
     ...context,
     kind: "attempted",
-    installation: install ? recordedVerdict(install) : "not-confirmed",
+    installation: install ? verdicts.install[install.status] : "not-confirmed",
     revitStart: relaunch.some(({ status }) => status === "failed")
       ? "failed"
       : !relaunch.length && (receipt?.restartYears.length || sources.length)

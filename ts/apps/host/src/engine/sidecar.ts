@@ -66,10 +66,21 @@ export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv)
   return env;
 }
 
+export function sidecarExecutable() {
+  if (hostOwnership.installedRoot)
+    return join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"]);
+
+  const { entry } = t3Payload;
+  if (entry === undefined) throw Error("The T3 source payload has no executable entry");
+  return join(
+    hostOwnership.sourceRoot!,
+    t3Payload.source!,
+    process.platform === "win32" ? entry : basename(entry, ".exe"),
+  );
+}
+
 function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
-  const executable = hostOwnership.installedRoot
-    ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
-    : join(hostOwnership.sourceRoot!, t3Payload.source!, t3Payload.entry!);
+  const executable = sidecarExecutable();
   const env = sidecarEnvironment(baseDir, extraEnv);
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.

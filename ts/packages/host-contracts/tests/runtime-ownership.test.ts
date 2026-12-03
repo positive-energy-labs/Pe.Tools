@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { productInstallLayout } from "../src/contracts/product.ts";
+import { windowsPath } from "../src/windows-path.ts";
 import {
   acceptProjectHome,
   documentsUserRoot,
@@ -130,13 +131,14 @@ test.each(fixture.homes)("homes: $name", (row) => {
   expect(firmHome(facts).root).toBe(row.firm);
   expect(sharedDriveRoot(facts)).toBe(row.sharedDriveRoot);
   expect(firmSettingsDir(facts)).toBe(row.firmSettings);
-  expect(firmSettingsDir(facts) && join(firmSettingsDir(facts)!, "preferences.json")).toBe(
-    row.firmPreferences,
-  );
+  expect(
+    firmSettingsDir(facts) && windowsPath.join(firmSettingsDir(facts)!, "preferences.json"),
+  ).toBe(row.firmPreferences);
   expect(firmKeysPath(facts)).toBe(row.firmKeys);
 });
 
 test.each(fixture.stateTree)("state tree: $name", (row) => {
+  const { join } = windowsPath;
   const tree = stateTree(row.stateRoot);
   expect({
     work: tree.work,

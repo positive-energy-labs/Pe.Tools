@@ -37,7 +37,7 @@ public sealed class OwnedTemporaryDocumentTests {
             var borrowedId = Guid.NewGuid().ToString();
             var borrowed = OwnedTemporaryDocuments.Acquire(ui, tracker, borrowedId, "borrowed", () => editor);
             Assert.That(borrowed.Status, Is.EqualTo("borrowed"));
-            var borrowedRelease = OwnedTemporaryDocuments.Release(ui, tracker, borrowedId, Guid.NewGuid().ToString(), borrowed.OpenId, discard: true);
+            var borrowedRelease = OwnedTemporaryDocuments.Release(ui, tracker, borrowedId, Guid.NewGuid().ToString(), DocumentTracker.GetActTarget(editor), discard: true);
             Assert.That(borrowedRelease.Status, Is.EqualTo("borrowed"));
             Assert.That(editor.IsValidObject && editor.IsModified, Is.True);
             Assert.That(editor.FamilyManager.CurrentType.Name, Is.EqualTo("Human sentinel"));
@@ -61,10 +61,11 @@ public sealed class OwnedTemporaryDocumentTests {
                 temporary.FamilyManager.RenameCurrentType("Adaptive edit");
                 tx.Commit();
             }
-            var automatic = OwnedTemporaryDocuments.Release(ui, tracker, id, Guid.NewGuid().ToString(), receipt.OpenId);
+            var target = DocumentTracker.GetActTarget(temporary);
+            var automatic = OwnedTemporaryDocuments.Release(ui, tracker, id, Guid.NewGuid().ToString(), target);
             Assert.That(automatic.Status, Is.EqualTo("recovery-required"));
             Assert.That(temporary.IsValidObject, Is.True);
-            var discarded = OwnedTemporaryDocuments.Release(ui, tracker, id, Guid.NewGuid().ToString(), receipt.OpenId, discard: true);
+            var discarded = OwnedTemporaryDocuments.Release(ui, tracker, id, Guid.NewGuid().ToString(), target, discard: true);
             Assert.That(discarded.Status, Is.EqualTo("released"), discarded.Detail);
             Assert.That(NativeDocumentClose.Contains(ui, temporary), Is.False);
             temporary = null;
@@ -92,15 +93,22 @@ public sealed class OwnedTemporaryDocumentTests {
             var id = Guid.NewGuid().ToString();
             var receipt = OwnedTemporaryDocuments.Acquire(ui, tracker, id, path, () => document = ui.Application.OpenDocumentFile(path));
             Assert.That(receipt.Status, Is.EqualTo("acquired"), receipt.Detail);
+            var staleTarget = DocumentTracker.GetActTarget(document!);
+            Assert.That(staleTarget, Is.Not.Null);
             Assert.That(document!.Close(false), Is.True);
             document = ui.Application.OpenDocumentFile(path);
             Assert.That(tracker.Track(document).OpenId, Is.Not.EqualTo(receipt.OpenId));
-            var release = OwnedTemporaryDocuments.Release(ui, tracker, id, Guid.NewGuid().ToString(), receipt.OpenId);
+            var releaseId = Guid.NewGuid().ToString();
+            var refusal = Assert.Throws<TemporaryDocumentReleaseRefusedException>(
+                () => OwnedTemporaryDocuments.Release(ui, tracker, id, releaseId, staleTarget));
+            Assert.That(refusal!.Code, Is.EqualTo("doc.stale-fence"));
+            var release = OwnedTemporaryDocuments.Release(ui, tracker, id, releaseId, target: null);
             Assert.That(release.Status, Is.EqualTo("released"), release.Detail);
             Assert.That(document.IsValidObject && NativeDocumentClose.Contains(ui, document), Is.True);
             var next = Guid.NewGuid().ToString();
             var acquired = OwnedTemporaryDocuments.Acquire(ui, tracker, next, "unchanged", () => unchanged = ui.Application.NewProjectDocument(UnitSystem.Imperial));
-            var closed = OwnedTemporaryDocuments.Release(ui, tracker, next, Guid.NewGuid().ToString(), acquired.OpenId);
+            Assert.That(acquired.Status, Is.EqualTo("acquired"), acquired.Detail);
+            var closed = OwnedTemporaryDocuments.Release(ui, tracker, next, Guid.NewGuid().ToString(), DocumentTracker.GetActTarget(unchanged!));
             Assert.That(closed.Status, Is.EqualTo("released"), closed.Detail);
             Assert.That(NativeDocumentClose.Contains(ui, unchanged!), Is.False);
         } finally {

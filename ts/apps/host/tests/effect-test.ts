@@ -76,6 +76,14 @@ effectTest.fails = <A, E>(
   body: () => Effect.Effect<A, E, Scope.Scope>,
   timeout?: number,
 ) => test.fails(name, runRoot(body), timeout);
+effectTest.skipIf =
+  (condition: boolean, reason: string) =>
+  <A, E>(name: string, body: () => Effect.Effect<A, E, Scope.Scope>, timeout?: number) =>
+    test.skipIf(condition)(
+      condition ? `${name} (requires ${reason})` : name,
+      runRoot(body),
+      timeout,
+    );
 
 /** Log lines the effect under test wrote, as `message` plus annotations. */
 export const captureLogs = () => {
