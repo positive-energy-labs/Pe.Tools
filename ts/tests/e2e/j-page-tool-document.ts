@@ -163,9 +163,9 @@ await journey("page-tool-document", async (page, step, dir) => {
   const next = await expectFrame(second!);
   assert.equal(
     await page.evaluate((selector) => {
-      const old = (window as Window & { __pageJourneyOriginal?: Element }).__pageJourneyOriginal;
+      const old: unknown = Reflect.get(window, "__pageJourneyOriginal");
       const replacement = document.querySelector(selector);
-      return !!old && !old.isConnected && !!replacement && replacement !== old;
+      return old instanceof Element && !old.isConnected && !!replacement && replacement !== old;
     }, frame),
     true,
     "the original iframe must be detached and its replacement must be a different element",

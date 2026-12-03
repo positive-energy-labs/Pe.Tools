@@ -286,7 +286,7 @@ describe("the Pea lane", () => {
   });
   const view = Schema.decodeUnknownSync(SessionView)({
     ref: thread,
-    title: "Balance the ducts",
+    title: "Check the model",
     environment: "fixture-env",
     lineage: { root: thread },
     model: {

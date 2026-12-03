@@ -20,8 +20,10 @@ export function recordStartup(kind: "unpack" | "revit", observation: object): vo
   if (hostOwnership.lane !== "installed") return;
   pending = pending
     .then(() => {
-      const service = basename(serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName));
-      const file = startupKind.in(hostState(), service, process.pid, kind);
+      const serviceFileName = basename(
+        serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+      );
+      const file = startupKind.in(hostState(), serviceFileName, process.pid, kind);
       updateState(file, () => ({ ...observation, pid: process.pid }));
     })
     .catch(() => {});

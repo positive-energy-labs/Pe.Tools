@@ -8,7 +8,7 @@ import type { Readings } from "#/host/resource-stream";
 
 const tab = {
   id: "00000000-0000-4000-8000-000000000001",
-  route: "fans",
+  route: "versions",
   document: null,
   work: null,
   fields: {},

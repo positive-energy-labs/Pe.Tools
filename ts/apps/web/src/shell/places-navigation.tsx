@@ -979,7 +979,10 @@ function useNavigationInput() {
   const eligible = needsDocument && shownRow?.document !== paneDocument;
   const latestFollowTuple = useRef<string | null>(null);
   latestFollowTuple.current = eligible ? followTuple : null;
-  const follow = useRef({ tuple: null as string | null, attempted: false });
+  const follow = useRef<{ tuple: string | null; attempted: boolean }>({
+    tuple: null,
+    attempted: false,
+  });
   useEffect(() => {
     // Switching away and back starts a fresh visit, even for a previously settled tuple.
     if (follow.current.tuple !== followTuple)

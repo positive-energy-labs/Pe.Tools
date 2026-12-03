@@ -223,14 +223,14 @@ describe("composer controller", () => {
       .mockResolvedValueOnce(accepted);
     const { deps, dispatch, patch, read, view } = fixture({}, { send });
     await patch("Keep working");
-    const viewer = { path: "/fans", documentKey: "model-a" } as const;
+    const viewer = { path: "/families", documentKey: "model-a" } as const;
     await dispatch({
       ...submit,
-      context: { viewer, workLinks: ["/fans/?work=original"] },
+      context: { viewer, workLinks: ["/families/?work=original"] },
     });
     expect(view().error).toBe("Reply lost");
     const first = send.mock.calls[0]?.[0];
-    expect(first).toMatchObject({ context: { viewer, workLinks: ["/fans/?work=original"] } });
+    expect(first).toMatchObject({ context: { viewer, workLinks: ["/families/?work=original"] } });
 
     read({ delivery: { busy: false } });
     const remounted = createComposer(deps);
@@ -240,7 +240,7 @@ describe("composer controller", () => {
         ...submit,
         context: {
           viewer: { path: "/ops", documentKey: "model-b" },
-          workLinks: ["/fans/?work=another"],
+          workLinks: ["/families/?work=another"],
         },
       },
     });

@@ -447,17 +447,17 @@ export function createCapabilityCatalogSource(options: {
       native !== undefined && !native.bridgeCatalogError && !pending(entry.parts.native);
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
-    const previous = entry.projection;
+    let projection = entry.projection;
     if (
-      !previous ||
-      previous.native !== native ||
-      previous.content !== content ||
-      previous.pages !== pageRows ||
-      previous.checkingPages !== checkingPages ||
-      previous.availabilityKnown !== availabilityKnown ||
-      previous.routes !== routeKey
+      !projection ||
+      projection.native !== native ||
+      projection.content !== content ||
+      projection.pages !== pageRows ||
+      projection.checkingPages !== checkingPages ||
+      projection.availabilityKnown !== availabilityKnown ||
+      projection.routes !== routeKey
     ) {
-      entry.projection = {
+      projection = entry.projection = {
         native,
         content,
         pages: pageRows,
@@ -499,7 +499,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...entry.projection!.rows, ...podRows, ...(revit?.rows ?? [])].filter(
+      capabilities: [...projection.rows, ...podRows, ...(revit?.rows ?? [])].filter(
         (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
       ),
     };

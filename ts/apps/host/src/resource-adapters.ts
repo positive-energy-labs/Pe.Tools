@@ -16,6 +16,7 @@ import {
   actionStatusSchema,
   receiptsForWork,
   type ReadingFrame,
+  type ReadingRequest,
 } from "@pe/agent-contracts";
 import { commandTool } from "@pe/mcps/product-actions";
 import {
@@ -43,7 +44,13 @@ import {
  * The host's own HTTP surface, read by the host on the host's clock. A one-shot Reading gets one
  * snapshot; `host-status` polls again 5s after each read settles.
  */
-const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> = {
+type HttpReadKind = "host-status" | "capabilities" | "ops-catalog" | "schedule-reading";
+type HttpRead = {
+  [K in HttpReadKind]: (
+    request: Extract<ReadingRequest, { kind: K }>,
+  ) => readonly [string, RequestInit?];
+};
+const HTTP_READ: HttpRead = {
   "host-status": () => ["/host/status"],
   capabilities: (r: { doc?: string; session?: string }) => [
     peRouteUrl("capabilities.find", { query: { target: r.doc, session: r.session } }),
@@ -73,7 +80,7 @@ const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> =
   ],
 };
 
-const POLL_MS: Record<string, number> = { "host-status": 5_000 };
+const HOST_STATUS_POLL_MS = 5_000;
 
 /** The document a Reading is bound to, or null when it is not one document's Reading. */
 const documentOf = (request: { kind: string } & Record<string, unknown>): DocumentKey | null =>
@@ -337,17 +344,16 @@ export function hostResourceObserver(
             changed();
             return release;
           }
-          return observeHttp(
-            HTTP_READ.capabilities!(request as never),
-            undefined,
-            undefined,
-            (notify) => catalogChanged(notify, scope),
+          return observeHttp(HTTP_READ.capabilities(request), undefined, undefined, (notify) =>
+            catalogChanged(notify, scope),
           );
         }
         case "host-status":
+          return observeHttp(HTTP_READ[request.kind](request), HOST_STATUS_POLL_MS);
         case "ops-catalog":
+          return observeHttp(HTTP_READ[request.kind](request));
         case "schedule-reading":
-          return observeHttp(HTTP_READ[request.kind]!(request as never), POLL_MS[request.kind]);
+          return observeHttp(HTTP_READ[request.kind](request));
         case "receipts":
           if (!journal) throw Error("Receipt readings require ActionJournalService.");
           if (request.scope)

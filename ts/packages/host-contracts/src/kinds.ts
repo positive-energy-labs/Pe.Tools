@@ -168,6 +168,9 @@ export class StoredFile<T, A extends At> {
     )
       throw Error("Stored I/O requires a kind-minted file of the right class.");
   }
+  isState(): this is StoredFile<T, "state"> {
+    return this.kind.at === "state";
+  }
 }
 Object.freeze(StoredFile);
 

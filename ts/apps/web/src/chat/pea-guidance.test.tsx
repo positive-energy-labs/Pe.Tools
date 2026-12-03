@@ -175,7 +175,7 @@ test("nothing ready leads with the person's quickest own fix and lists every oth
       lanes,
       ...(choice && { choice: { lane: LaneId.make(choice), model: "x" } }),
     });
-    if (guidance.kind !== "setup") throw Error(`Expected setup guidance, got ${guidance.kind}`);
+    if (guidance?.kind !== "setup") throw Error(`Expected setup guidance, got ${guidance?.kind}`);
     return guidance.lanes.map(({ id }) => id);
   };
   expect(order()).toEqual(["claude-sub", "codex-sub", "codex-key", "codex-off", "claude-firm"]);

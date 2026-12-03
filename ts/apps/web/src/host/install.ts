@@ -1,5 +1,6 @@
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 import { Schema } from "effect";
+import { z } from "zod";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { hostProbeDataSchema } from "@pe/host-contracts/operation-types";
 import {
@@ -7,6 +8,12 @@ import {
   type AppSurface,
   type UpdateTimingReport,
 } from "@pe/agent-contracts";
+const updateReply = z.object({
+  accepted: z.boolean().optional(),
+  requestId: z.string().optional(),
+  error: z.string().optional(),
+});
+
 /** Update mutation only. Machine owns checks and durable receipt recovery. */
 export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
   const response = await hostFetch("/host/update", {
@@ -14,13 +21,9 @@ export async function acknowledgeUpdate(planId: string, surface: AppSurface): Pr
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ planId, surface }),
   });
-  const body = (await response.json()) as {
-    accepted?: boolean;
-    requestId?: string;
-    error?: string;
-  };
-  if (!response.ok || body.accepted !== true || !body.requestId || body.error)
-    throw Error(body.error ?? "Tools could not start the update.");
+  const body = updateReply.safeParse(await response.json()).data;
+  if (!response.ok || body?.accepted !== true || !body.requestId || body.error)
+    throw Error(body?.error ?? "Tools could not start the update.");
 }
 
 async function updateAction(body: object) {
@@ -30,7 +33,7 @@ async function updateAction(body: object) {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const error = (await response.json().catch(() => null)) as { error?: string } | null;
+    const error = updateReply.safeParse(await response.json().catch(() => null)).data;
     throw Error(error?.error ?? "The update changed. Check its current status in Settings.");
   }
 }
@@ -45,9 +48,9 @@ export function resumeAutomaticUpdate(version: string) {
 
 export async function recheckUpdate(): Promise<void> {
   const response = await hostFetch("/host/update?recheck=1");
-  const body = (await response.json()) as {
-    planLeg?: { error: string | null };
-  };
+  const body = z
+    .object({ planLeg: z.object({ error: z.string().nullable() }).optional() })
+    .parse(await response.json());
   if (!response.ok || body.planLeg?.error)
     throw Error(body.planLeg?.error ?? `Update check failed (${response.status}).`);
 }
@@ -57,8 +60,10 @@ export async function readSavedUpdateTimings(
 ): Promise<UpdateTimingReport | null> {
   const response = await hostFetch("/host/update?timings=1", { signal });
   if (!response.ok) return null;
-  const body = (await response.json()) as { updateTimings?: unknown };
-  const timings = updateTimingReportSchema.safeParse(body.updateTimings);
+  const body = z
+    .object({ updateTimings: z.unknown().optional() })
+    .safeParse(await response.json()).data;
+  const timings = updateTimingReportSchema.safeParse(body?.updateTimings);
   return timings.success ? timings.data : null;
 }
 

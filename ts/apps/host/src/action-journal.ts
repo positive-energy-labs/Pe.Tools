@@ -320,7 +320,8 @@ const patchSnapshot = (snapshot: unknown, patch: RouteStatePatch): void => {
     if (!child || typeof child !== "object") parent[segment] = {};
     parent = parent[segment] as Record<string | number, unknown>;
   }
-  const key = patch.path.at(-1)!;
+  const key = patch.path.at(-1);
+  if (key === undefined) throw Error("A Work patch must name a field");
   if (patch.value === undefined) delete parent[key];
   else parent[key] = structuredClone(patch.value);
 };
@@ -1262,7 +1263,8 @@ export class ActionJournal implements ReceiptReader {
   }
   private async waitForTurn(id: string) {
     for (;;) {
-      const row = this.rows.get(id)!;
+      const row = this.rows.get(id);
+      if (!row) throw Error(`Action ${id} disappeared before dispatch`);
       await this.gate(row, "turn");
       const earlier = [...this.rows.values()].slice(0, [...this.rows.keys()].indexOf(id));
       const blocked = earlier.find(
@@ -2373,7 +2375,8 @@ export class ActionJournal implements ReceiptReader {
       !(held && "error" in held && held.error === recoveredOnly);
     if (!steps.length && !resettle) return;
     await this.serial(async () => {
-      const current = this.rows.get(id)!;
+      const current = this.rows.get(id);
+      if (!current) throw Error(`Action ${id} disappeared before retirement publication`);
       const next = actionReceiptSchema.parse({
         ...(via === "recovery"
           ? {

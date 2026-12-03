@@ -49,7 +49,6 @@ const CROSS = 0.25;
 export interface CalcLayerInput {
   snapshot: DuctSnapshot;
   work: DuctsDesign | null;
-  overview: Detail<"overview">;
   inputs: Detail<"inputs"> | null;
   blockers: readonly CalcBlocker[];
   meshes: SceneMeshes | null;

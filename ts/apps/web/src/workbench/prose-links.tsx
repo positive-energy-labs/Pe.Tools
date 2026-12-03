@@ -212,6 +212,6 @@ const flatText = (node: ReactNode): string =>
     ? node
     : Array.isArray(node)
       ? node.map(flatText).join("")
-      : node && typeof node === "object" && "props" in node
-        ? flatText((node.props as { children?: ReactNode }).children)
+      : isValidElement<{ children?: ReactNode }>(node)
+        ? flatText(node.props.children)
         : "";

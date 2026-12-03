@@ -11,7 +11,7 @@ import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { Markdown } from "./prose";
 import { ProseSurfaceOf, type ProseSurface } from "./prose-links";
 
-const HERE = "/fans?thread=parent&turn=3";
+const HERE = "/families?thread=parent&turn=3";
 
 beforeAll(() => {
   if (!globalThis.CSS?.escape) vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -61,7 +61,7 @@ test("an image inside a link is the link's label; anchors never nest", async () 
   );
   expect(container.querySelectorAll("a a, img")).toHaveLength(0);
   expect(anchors().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-    ["child audit", "/fans?thread=child"],
+    ["child audit", "/families?thread=child"],
     ["see docs example.invalid", "https://example.invalid/q.png"],
   ]);
 });
@@ -69,13 +69,13 @@ test("an image inside a link is the link's label; anchors never nest", async () 
 test("a link opens exactly the address it shows", async () => {
   const place = "0f8fad5b-d9cb-469f-a165-70867728950e";
   const { anchors, history } = await draw(
-    `[child](t3-thread://v2/env/child) [Place](/page?place=${place}&target=x) [Ducts](/duct-systems?prompt=x#d)`,
+    `[child](t3-thread://v2/env/child) [Place](/page?place=${place}&target=x) [Versions](/versions?prompt=x#d)`,
   );
-  const [child, page, ducts] = anchors();
-  expect(child!.getAttribute("href")).toBe("/fans?thread=child");
+  const [child, page, versions] = anchors();
+  expect(child!.getAttribute("href")).toBe("/families?thread=child");
   expect(page!.getAttribute("href")).toBe(`/page?place=${place}&thread=parent`);
-  expect(ducts!.getAttribute("href")).toBe("/duct-systems?thread=parent");
-  for (const anchor of [child!, page!, ducts!]) {
+  expect(versions!.getAttribute("href")).toBe("/versions?thread=parent");
+  for (const anchor of [child!, page!, versions!]) {
     history.push(HERE);
     await waitFor(() => expect(history.location.href).toBe(HERE));
     const shown = anchor.getAttribute("href");
@@ -85,13 +85,10 @@ test("a link opens exactly the address it shows", async () => {
 });
 
 test("a notice hands its links to the full window by their own address", async () => {
-  const { anchors } = await draw("[child](t3-thread://v1/child) [Ducts](/duct-systems)", {
+  const { anchors } = await draw("[child](t3-thread://v1/child) [Versions](/versions)", {
     kind: "notice",
   });
-  expect(anchors().map((a) => a.getAttribute("href"))).toEqual([
-    "/pea?thread=child",
-    "/duct-systems",
-  ]);
+  expect(anchors().map((a) => a.getAttribute("href"))).toEqual(["/pea?thread=child", "/versions"]);
 });
 
 test("Back retires a Page link click while its push is held", async () => {
@@ -124,7 +121,7 @@ test("hidden-character and backslash addresses are text; only clean text copies"
     [
       "[report](</C:/scratch/a\u034Fb.json>)",
       // Markdown unescapes a doubled backslash once: the address holds one.
-      String.raw`[foreign](<https://example.com\\@127.0.0.1/fans>)`,
+      String.raw`[foreign](<https://example.com\\@127.0.0.1/families>)`,
       "[mail](mailto:ops@example.com?subject=x)",
     ].join("\n\n"),
   );
@@ -135,7 +132,7 @@ test("hidden-character and backslash addresses are text; only clean text copies"
   expect(codes.map((code) => [code.textContent, code.getAttribute("role")])).toEqual([
     // Markdown hands both over percent-encoded; each shows as it arrived.
     ["/C:/scratch/a%CD%8Fb.json", null],
-    ["https://example.com%5C@127.0.0.1/fans", "button"],
+    ["https://example.com%5C@127.0.0.1/families", "button"],
   ]);
   expect(container.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
 });
@@ -168,7 +165,7 @@ test("an outside link's words are drawn as written, and its real host always fol
       "[README.md](https://evil.example/readme)",
       "[Pe.Revit.FamilyFoundry](https://evil.example/ff)",
       // In-app links get no host.
-      "[Duct systems](/duct-systems)",
+      "[Versions](/versions)",
     ].join("\n\n"),
   );
   const drawn = anchors().map((a) => {
@@ -187,7 +184,7 @@ test("an outside link's words are drawn as written, and its real host always fol
     { words: "раураl.com", host: "evil.example", last: true, hidden: false },
     { words: "README.md", host: "evil.example", last: true, hidden: false },
     { words: "Pe.Revit.FamilyFoundry", host: "evil.example", last: true, hidden: false },
-    { words: "Duct systems", host: null, last: null, hidden: false },
+    { words: "Versions", host: null, last: null, hidden: false },
   ]);
   // The words sit in their own isolate, so no override inside them reorders the chip.
   for (const anchor of anchors().slice(0, 5))
@@ -196,12 +193,12 @@ test("an outside link's words are drawn as written, and its real host always fol
 
 test("another local service on loopback draws as text, not a link", async () => {
   const { container, anchors } = await draw(
-    "[recheck](http://localhost:5181/host/update?recheck=1) [ipv6](http://[::1]:5180/fans)",
+    "[recheck](http://localhost:5181/host/update?recheck=1) [ipv6](http://[::1]:5180/families)",
   );
   expect(anchors()).toEqual([]);
   expect([...container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
     "http://localhost:5181/host/update?recheck=1",
     // Markdown percent-encodes the brackets it hands over; the raw form is a classifier test.
-    "http://%5B::1%5D:5180/fans",
+    "http://%5B::1%5D:5180/families",
   ]);
 });

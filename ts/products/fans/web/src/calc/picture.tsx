@@ -292,7 +292,6 @@ export function CalcPicture({
             calcLayers({
               snapshot,
               work: work.doc,
-              overview: item.overview,
               inputs: item.inputs,
               blockers,
               meshes,
