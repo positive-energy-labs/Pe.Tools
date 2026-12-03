@@ -18,6 +18,8 @@ import { productIdentity, productPathNames } from "./contracts/product.ts";
 import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
 import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
+import { stableProjectSegment } from "./project-pointer.ts";
+export { portableProjectPath } from "./project-pointer.ts";
 export {
   homesConfigSchema,
   homesPatchSchema,
@@ -213,30 +215,6 @@ export function sharedDriveRootOf(firm: string | null): string | null {
   const parent = dirname(firm);
   return dirname(parent) === parent ? null : dirname(parent);
 }
-
-/** A strict descendant expressed as a portable model pointer. */
-export function portableProjectPath(root: string, project: string): string | null {
-  const path = productPath(root);
-  if (path !== productPath(project)) return null;
-  const { isAbsolute, relative, sep } = path;
-  const away = relative(root, project);
-  if (isAbsolute(away) || away === ".." || away.startsWith(`..${sep}`)) return null;
-  const segments = away.split(sep);
-  if (segments.some((segment) => !stableProjectSegment(segment))) return null;
-  return segments.join("/");
-}
-
-/**
- * One segment of a stored project pointer (homes freeze shape 4), the twin of C#
- * `ProductPathing.IsProjectPointer`, which the model blob also uses. Strict, with no trimming:
- * not empty; no control, format, surrogate, line or paragraph separator character anywhere; none
- * of `\ / : * ? " < > |`; no space separator at either end; no trailing dot (so not `.` or `..`).
- */
-const stableProjectSegment = (segment: string) =>
-  segment !== "" &&
-  !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\\\/:*?"<>|]/u.test(segment) &&
-  !/^\p{Zs}|\p{Zs}$/u.test(segment) &&
-  !segment.endsWith(".");
 
 /** Why a pointer names no project home. The C# twin (`ProductPathing.ProjectHomeRefusal`) names the same set. */
 export type ProjectHomeRefusal =
