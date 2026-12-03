@@ -9,7 +9,7 @@ import type {
 
 export type PageBinding = { pointer: string | null; bridgeSessionId: string };
 export type ScopedPages = ListedRows & PageBinding;
-export type Sample<T> = { value: T; at: number };
+type Sample<T> = { value: T; at: number };
 export type Source<T> = {
   wanted: number;
   settled: number;
@@ -19,7 +19,7 @@ export type Source<T> = {
   edited?: { first: number; last: number };
 };
 
-export type Parts = {
+type Parts = {
   native: Source<NativeRows>;
   content: Source<CapabilityContent>;
   pages: Source<ScopedPages | undefined>;

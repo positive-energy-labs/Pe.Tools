@@ -67,7 +67,7 @@ const replyDue = ({ threadId, run, ordinal, at, what, says, url }: UnreadReply):
 const rowDue = (row: RegisterRow): Due => ({ notice: cardOf(row), see: () => markSeen(row) });
 
 /** The card's drawing input, built from a feed row; the host sends rows, never cards. */
-export function cardOf(row: RegisterRow): MachineNotice {
+function cardOf(row: RegisterRow): MachineNotice {
   const act = row.act;
   const title =
     row.threadId !== null && row.key === "thread:" + row.threadId && row.group === "failed"

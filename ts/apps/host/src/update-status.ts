@@ -274,7 +274,7 @@ function attemptOf(record: Admission) {
   };
 }
 
-export function resultOf(record: Admission): UpdateResult {
+function resultOf(record: Admission): UpdateResult {
   const finishedAtUtc =
     (record.receipt?.state === "abandoned" ? null : record.receipt?.legs.at(-1)?.observedAtUtc) ??
     record.receiptObservedAtUtc ??
@@ -306,7 +306,7 @@ export function lifecycle(
   };
 }
 
-export function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): UpdateFact {
+function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): UpdateFact {
   const failed =
     state === "ok"
       ? undefined

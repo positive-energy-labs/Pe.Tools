@@ -20,7 +20,7 @@ export type ShellRoster = Readonly<{
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
 }>;
-export type Threads = {
+type Threads = {
   selected: string | null;
   directory: readonly NavigationThread[];
 };

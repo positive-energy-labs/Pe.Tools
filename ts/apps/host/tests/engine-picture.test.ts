@@ -1,12 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { Item, PICTURE_MAX_BYTES } from "@pe/agent-contracts/pea-session";
 import { expect, test } from "vite-plus/test";
 import { pictureReader } from "../src/engine/picture.ts";
 import { ThreadView } from "../src/engine/view.ts";
 import { Projection, TurnItem } from "../src/engine/wire.ts";
+import { settle } from "./effect-test.ts";
 
 const root = new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url);
 const fixture = () => {
@@ -42,9 +43,7 @@ test("T3 html_render publishes the stored HTML on updates and transcript reloads
     };
     const view = new ThreadView(projection, readPicture);
     const update = (payload: unknown) =>
-      Effect.runPromise(
-        view.apply({ type: "turn-item.updated", threadId: item.threadId, payload }),
-      );
+      settle(view.apply({ type: "turn-item.updated", threadId: item.threadId, payload }));
 
     expect(await update(item)).toMatchObject({ kind: "item", item: { kind: "tool" } });
     const complete = { ...item, status: "completed", output };

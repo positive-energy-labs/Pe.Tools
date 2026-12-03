@@ -4,17 +4,12 @@ import { Effect, Semaphore } from "effect";
 import { delimiter, dirname, join } from "node:path";
 import type { z } from "zod";
 import type { makeManagedCodex } from "./codex-setup.ts";
-import {
-  engineDiscovery,
-  mergePath,
-  ProgramNotFound,
-  resolveEngineProgram,
-} from "./engine-path.ts";
+import { mergePath, ProgramNotFound, resolveEngineProgram } from "./engine-path.ts";
 import type { programBinding, programBindingsKind } from "./inference-policy.ts";
 import type { EngineInstallation } from "./lanes.ts";
 import { programIdentity, type ProgramProbe } from "./program-probe.ts";
 
-export const engines = ["codex", "claude"] as const;
+const engines = ["codex", "claude"] as const;
 type Engine = Lane["engine"];
 type Binding = z.infer<typeof programBinding>;
 type Verified = NonNullable<Effect.Success<ReturnType<ProgramProbe["observe"]>>>;
@@ -41,7 +36,7 @@ type Scan = {
 };
 
 export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
-  state: string,
+  discoverPath: () => Effect.Effect<string>,
   baseDir: string,
   bindings: ReturnType<typeof programBindingsKind.in>,
   managed: Effect.Success<ReturnType<typeof makeManagedCodex>>,
@@ -114,7 +109,7 @@ export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
     if (!selected.length) return [];
     const bindings = saved();
     if (!bindings) return [];
-    const path = options?.startupPath ?? (yield* engineDiscovery(state));
+    const path = options?.startupPath ?? (yield* discoverPath());
     return yield* Effect.forEach(
       selected,
       ({ name, generation }) => {

@@ -15,11 +15,7 @@ import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { join } from "node:path";
 import { Context, Layer } from "effect";
 import { HttpRouter } from "effect/http";
-// Host-only dependency: this HTTP journey lives beside web route journeys.
-import {
-  NodeHttpClient,
-  NodeServices,
-} from "../../../host/node_modules/@effect/platform-node/dist/index.js";
+import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { expect, test, vi } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

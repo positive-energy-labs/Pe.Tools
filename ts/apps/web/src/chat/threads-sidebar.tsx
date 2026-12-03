@@ -46,7 +46,7 @@ function rowState(row: SessionRow, unread: boolean) {
 
 /** What the Register says of each chat's latest run: whether it is unread (the one read fact
  *  Threads and the Desk share) and, for a run that failed or stopped, why in words. */
-export function useThreadRegister() {
+function useThreadRegister() {
   const register = currentRegister(useShellCut());
   return useMemo(() => {
     const rows = (register?.rows ?? []).filter(

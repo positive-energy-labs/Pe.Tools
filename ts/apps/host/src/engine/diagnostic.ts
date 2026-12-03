@@ -190,7 +190,7 @@ export type SavedSetupEvidence =
           };
     };
 
-export type SendOutcome = "accepted" | "refused" | "unknown";
+type SendOutcome = "accepted" | "refused" | "unknown";
 type SendAudit =
   | {
       phase: "attempt";

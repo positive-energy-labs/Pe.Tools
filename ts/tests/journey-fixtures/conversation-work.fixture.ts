@@ -159,13 +159,16 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   // Model the records left after the documents closed. An opener cannot target a closed document.
   await writeFile(
     placesKind.in(machine).path,
-    JSON.stringify({
-      places: [officePlace, takeoffsPlace, unsavedPlace],
-      selected: null,
-      lineage: {},
-      lineageThrough: {},
-      saveAs: [],
-    }),
+    JSON.stringify(
+      placesKind.schema.parse({
+        format: 2,
+        places: [officePlace, takeoffsPlace, unsavedPlace],
+        selected: null,
+        lineage: {},
+        lineageThrough: {},
+        saveAs: [],
+      }),
+    ),
   );
   const { seedT3Sessions, retiredFixtureThread } = await import("./t3-sessions.ts");
   const { views, providerEnv } = await seedT3Sessions(home, [

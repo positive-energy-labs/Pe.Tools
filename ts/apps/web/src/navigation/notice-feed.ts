@@ -79,7 +79,7 @@ const clips = (el: Element) =>
  * pixel row, with real width, wholly inside the viewport and inside the visible client area (inside
  * borders, without scrollbars) of every clipping ancestor: the transcript's scroller, a folded pane.
  */
-export function isReplySeen(el: HTMLElement): boolean {
+function isReplySeen(el: HTMLElement): boolean {
   if (!el.isConnected || document.visibilityState !== "visible" || obscuredByApp(el)) return false;
   const rect = el.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return false;
@@ -87,7 +87,8 @@ export function isReplySeen(el: HTMLElement): boolean {
   const box = { top: bottom - Math.min(1, rect.height), bottom, left, right };
   const holds = (r: { top: number; bottom: number; left: number; right: number }) =>
     box.top >= r.top && box.bottom <= r.bottom && box.left >= r.left && box.right <= r.right;
-  if (!holds({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }))
+  const viewport = document.documentElement;
+  if (!holds({ top: 0, left: 0, bottom: viewport.clientHeight, right: viewport.clientWidth }))
     return false;
   for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
     if (!clips(at)) continue;

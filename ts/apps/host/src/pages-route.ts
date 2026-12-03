@@ -19,7 +19,7 @@ import { classicRevit } from "../../web/src/revit/classic.ts";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { Effect, Option } from "effect";
+import { Effect, FiberSet, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
@@ -242,6 +242,7 @@ export type LiveSession = { session: string; documents: readonly LiveDocument[] 
 /** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
+  writeDiagnostic?(entry: Effect.Effect<void>): Promise<void>;
   subscribeInventory?(notify: () => void): () => void;
   /**
    * One request into this host's own front door, carrying the minted page-door context: a POST to
@@ -1270,7 +1271,7 @@ export function createPagesHandler(
         );
       const { code, ...report } = seen.data;
       const known = pageSeenCodes.find((seenCode) => seenCode === code);
-      Effect.runFork(
+      await live.writeDiagnostic?.(
         engineDiagnostics.event("page", {
           ...report,
           ...(code !== undefined && { code: known ?? "other" }),
@@ -1498,6 +1499,8 @@ export const pagesRoute = (
       const { address } = yield* HttpServer.HttpServer;
       const base = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
+      const diagnostics = yield* FiberSet.make();
+      const writeDiagnostic = yield* FiberSet.runtimePromise(diagnostics)();
       const views = nativeViews();
       if (bridge) {
         const stop = bridge.subscribe((event) => {
@@ -1506,6 +1509,7 @@ export const pagesRoute = (
         yield* Effect.addFinalizer(() => Effect.sync(stop));
       }
       const live: PageLive = {
+        writeDiagnostic,
         subscribeCatalog: (scope, notify) => pageCatalog?.(notify, scope) ?? (() => {}),
         subscribeInventory:
           bridge &&

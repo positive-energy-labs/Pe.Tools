@@ -7,6 +7,7 @@ import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-
 import { connectT3 } from "../../apps/host/src/engine/rpc.ts";
 import { startSidecar } from "../../apps/host/src/engine/sidecar.ts";
 import { defaultLaneKind } from "../../apps/host/src/engine/production.ts";
+import { programBindingsKind } from "../../apps/host/src/engine/inference-policy.ts";
 import { updateState } from "../../packages/host-contracts/src/kinds.ts";
 import { ThreadView } from "../../apps/host/src/engine/view.ts";
 import {
@@ -24,6 +25,10 @@ export async function seedT3Sessions(
 ) {
   const machine = stateTree(stateRoot("dev", home, home));
   const provider = await fixtureProvider(home, "codex");
+  updateState(programBindingsKind.in(machine), (bindings) => ({
+    ...bindings,
+    codex: { source: "chosen", path: provider.binaryPath },
+  }));
   const providerEnv = {
     ...provider.env,
     PE_TEST_CODEX_PRODUCT_HOME: home,

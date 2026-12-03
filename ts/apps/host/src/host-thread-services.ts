@@ -30,7 +30,7 @@ export function threadServices({
   telemetry,
   engine,
   threadWork,
-  runCallback,
+  runRouteEffect,
 }: {
   bridge?: RevitBridge["Service"];
   roster: () => readonly SessionRow[];
@@ -39,7 +39,7 @@ export function threadServices({
   telemetry: ReceiptExporter;
   engine?: Pick<SessionEnginePort, "observeRoster">;
   threadWork: ReturnType<typeof openThreadWork>;
-  runCallback: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
+  runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 }) {
   const readHistory = threadHistory({ roster, readSession, journal: telemetry.journal });
   const decodeSession = Schema.decodeUnknownSync(SessionRef);
@@ -75,7 +75,7 @@ export function threadServices({
     },
     documents: async () => {
       if (!bridge) throw new Error("No Revit bridge metadata is available");
-      const sessions = await runCallback(bridge.list);
+      const sessions = await runRouteEffect(bridge.list);
       return sessions.flatMap(({ connected, sessionId, state }) =>
         connected && sessionId
           ? (state?.openDocuments ?? []).flatMap((document) => {

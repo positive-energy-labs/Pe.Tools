@@ -2,6 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import tsrs from "tsrs/package.json" with { type: "json" };
 
 const root = resolve(import.meta.dirname, "..");
 const fast = process.argv.includes("--fast");
@@ -25,6 +27,7 @@ const steps: Step[] = [
 if (!fast) steps.push(...fullChecks());
 
 function fullChecks(): Step[] {
+  const compiler = fileURLToPath(new URL(tsrs.bin.tsrs, import.meta.resolve("tsrs/package.json")));
   const checks: Step[] = [
     // The host compiler imports the ignored closure files on a fresh checkout.
     [
@@ -42,7 +45,7 @@ function fullChecks(): Step[] {
         checks.push([
           `types ${folder}/${name}`,
           cwd,
-          ["pnpm", "exec", "tsrs", "--noEmit", "--singleThreaded"],
+          [process.execPath, compiler, "--noEmit", "--singleThreaded"],
         ]);
     }
   checks.push(
@@ -68,7 +71,7 @@ for (const [name, cwd, [bin, ...args], env] of steps) {
   const result = spawnSync(bin, args, {
     cwd,
     stdio: "inherit",
-    shell: process.platform === "win32",
+    shell: process.platform === "win32" && bin !== process.execPath,
     env: env && { ...process.env, ...env },
   });
   if (result.error) console.error(result.error);

@@ -284,6 +284,8 @@ try {
       throw new Error(`Source document readiness failed: HTTP ${document.status}`);
     browser = await openBrowser({
       mode: scenario.headless && !values["app-window"] ? "headless" : "visible",
+      // The journey minimizes a real window. Its wide layout checks resize the page via CDP.
+      ...(conversation && { viewport: { width: 960, height: 640 } }),
       ...(values["app-window"] && { app: web, viewport: { width: 1280, height: 800 } }),
       home: env.PE_BROWSER_HOME,
       args: [
