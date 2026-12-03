@@ -39,6 +39,7 @@ jobs:
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool restore
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
