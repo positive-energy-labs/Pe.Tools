@@ -12,12 +12,12 @@ import {
 import { contextFetch as fetch } from "@pe/runtime/context";
 import { z } from "zod";
 
-import { hostOperationDefinitionSchema } from "@pe/host-contracts/contracts";
 import { Schema } from "effect";
 
 const decodeNativeCatalog = Schema.decodeUnknownSync(
   Schema.Struct({
-    operations: Schema.optionalKey(Schema.Array(hostOperationDefinitionSchema)),
+    // Compiled metadata owns discovery text and contracts. The bridge only names available keys.
+    operations: Schema.optionalKey(Schema.Array(Schema.Struct({ key: Schema.String }))),
     bridgeSessionId: Schema.optionalKey(Schema.String),
     bridgeCatalogError: Schema.optionalKey(Schema.String),
   }),

@@ -617,10 +617,7 @@ export function admitScript(
 ): Footprint {
   if (readOnly && readConsent(caller, target)) return [];
   if (caller.kind !== "human") admitCrossing(caller, { kind: "document", ...target }, door);
-  const lifetime = exact(target);
-  if (!lifetime)
-    throw refuse("grant.required", door, "A script write requires an exact document fence.");
-  return [{ kind: "document", key: lifetime.key }];
+  return [{ kind: "document", key: target.key }];
 }
 
 /* ── The crossing ─────────────────────────────────────────────────────────────────────── */

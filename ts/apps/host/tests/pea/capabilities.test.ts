@@ -1229,38 +1229,9 @@ test("explicit keys follow reopening; host and session reads need no document", 
   const source = catalog();
   source.capabilities.push(
     ...buildCapabilities({
-      ops: [
-        {
-          subject: "None",
-          touches: "Metadata",
-          effect: "Read",
-          cardinality: "One",
-          costTier: "Cheap" as const,
-          key: "host.status",
-          needs: "nothing",
-          intent: "Read",
-        },
-        {
-          subject: "None",
-          touches: "Metadata",
-          effect: "Read",
-          cardinality: "One",
-          costTier: "Cheap" as const,
-          key: "family.look",
-          needs: "family-document",
-          intent: "Read",
-        },
-        {
-          subject: "None",
-          touches: "Metadata",
-          effect: "Read",
-          cardinality: "One",
-          costTier: "Cheap" as const,
-          key: "revit.context.document-session",
-          needs: "nothing",
-          intent: "Read",
-        },
-      ],
+      ops: ["host.status", "family.look", "revit.context.document-session"].map((key) => ({
+        key,
+      })),
       routes: [],
       packages: [],
       skills: [],

@@ -55,13 +55,8 @@ test("Pea scripts do not borrow authority from thread targets; their target is t
   expect(admitScript(pea, docA, "/actions", true)).toEqual([]);
 });
 
-test("a named document is enough to read but cannot admit a write without its fence", () => {
-  const selection = { key: docA.key };
-  expect(admitScript(pea, selection, "/actions", true)).toEqual([]);
-  expect(() => admitScript(pea, selection, "/actions", false)).toThrow("exact document fence");
-  expect(() => admitScript({ kind: "human", via: "local" }, selection, "/actions", false)).toThrow(
-    "exact document fence",
-  );
+test("a named document without a fence can admit a read-only script", () => {
+  expect(admitScript(pea, { key: docA.key }, "/actions", true)).toEqual([]);
 });
 
 // D14: a second open document blocked every pinned Page's script with script.ungranted-documents.

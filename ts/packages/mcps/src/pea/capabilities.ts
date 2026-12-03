@@ -28,11 +28,7 @@ import {
 import type { RouteRegistration } from "./routes.ts";
 
 import { fetchOps, recentsSource } from "./capability-readings.ts";
-import {
-  buildCapabilities,
-  type CapabilitySources,
-  type OpsCatalogEntry,
-} from "./capability-rows.ts";
+import { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
 export { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -76,7 +72,7 @@ type CatalogChange =
   /** `documents`: an opening, binding or active document changed. `edits`: a model changed. */
   | { kind: "documents" | "edits"; sessionId: string; documentKeys?: readonly DocumentKey[] };
 export type NativeRows = {
-  operations?: readonly OpsCatalogEntry[];
+  operations?: CapabilitySources["ops"];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };

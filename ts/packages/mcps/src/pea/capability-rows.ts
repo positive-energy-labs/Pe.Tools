@@ -17,12 +17,12 @@ import { linkedCatalog } from "./product-catalog.generated.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-publication.ts";
 
-export type OpsCatalogEntry = HostOperationDefinition & {
+type OpsCatalogEntry = HostOperationDefinition & {
   principal?: readonly import("@pe/agent-contracts").Principal[];
 };
 
 export interface CapabilitySources {
-  ops: readonly OpsCatalogEntry[];
+  ops: readonly Pick<OpsCatalogEntry, "key">[];
   availabilityKnown?: boolean;
   routes: readonly RouteStateSpec<z.ZodType>[];
   packages: readonly PackageProjection[];
