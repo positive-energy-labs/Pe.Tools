@@ -90,6 +90,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool restore
           dotnet restore dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj
+          dotnet restore dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj -p:Configuration=Debug.R24
 
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -111,4 +112,4 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
-          pnpm verify
+          pnpm verify --no-restore
