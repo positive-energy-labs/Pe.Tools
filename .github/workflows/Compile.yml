@@ -15,8 +15,7 @@ env:
   MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
 
 jobs:
-  windows:
-    name: blacksmith-windows-2025
+  build:
     runs-on: blacksmith-4vcpu-windows-2025
     steps:
       - name: Checkout
@@ -50,7 +49,6 @@ jobs:
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
           dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
-          dotnet restore dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj -p:Configuration=Debug.R24
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
       # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
@@ -63,7 +61,37 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
-      # The one proof of a ts change: the same `pnpm verify` a human runs (ts/scripts/verify.ts).
+  verify:
+    runs-on: blacksmith-16vcpu-windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Configure SDK feed
+        run: python .agents/skills/execute/place.py sdk-feed
+
+      - name: Restore SDK and verification packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool restore
+          dotnet restore dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj
+          dotnet restore dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj -p:Configuration=Debug.R24
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
