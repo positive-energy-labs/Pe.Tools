@@ -59,6 +59,15 @@ test("a named document without a fence can admit a read-only script", () => {
   expect(admitScript(pea, { key: docA.key }, "/actions", true)).toEqual([]);
 });
 
+test("human and Pea script writes both require a document fence", () => {
+  const human: Caller = { kind: "human", via: "local" };
+  for (const caller of [human, pea]) {
+    expect(refusal(() => admitScript(caller, { key: docA.key }, "/actions", false))).toBe(
+      "grant.required",
+    );
+  }
+});
+
 // D14: a second open document blocked every pinned Page's script with script.ungranted-documents.
 // Native code fences a run to its target (RevitScriptExecutionService SiblingFence), so the target
 // is the whole footprint and no other open document is asked about. Mutant, run red once

@@ -375,12 +375,28 @@ it.each(["WriteTransaction", "ReadOnly"] as const)(
       target: { kind: "document", key: socket.target.key },
       input: { scriptContent: "WriteLine(1);", permissionMode },
     });
-    expect(response.status, await response.clone().text()).toBeLessThan(400);
-    expect(await native.journal.wait("unfenced-script")).toMatchObject({
-      state: "failed",
-      notDispatched: true,
-      refusal: { code: "missing" },
-    });
+    if (permissionMode === "WriteTransaction") {
+      expect(response.status, await response.clone().text()).toBe(403);
+      expect(await response.json()).toMatchObject({
+        error: {
+          details: {
+            notDispatched: true,
+            refusal: {
+              code: "grant.required",
+              door: "/actions",
+              reason: "A script write requires an exact document fence.",
+            },
+          },
+        },
+      });
+    } else {
+      expect(response.status, await response.clone().text()).toBeLessThan(400);
+      expect(await native.journal.wait("unfenced-script")).toMatchObject({
+        state: "failed",
+        notDispatched: true,
+        refusal: { code: "missing" },
+      });
+    }
     expect(native.calls.map(({ key }) => key)).not.toContain("scripting.execute");
   },
 );

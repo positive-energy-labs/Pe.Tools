@@ -239,8 +239,8 @@ const tailwindNode = (await import(
 };
 
 const cssRel = (specifier: string, importer: string): string | undefined => {
-  const clean = specifier.replace(/\?.*$/, "");
-  if (!clean.endsWith(".css")) return undefined;
+  const [clean, query] = specifier.split("?", 2);
+  if (!clean?.endsWith(".css") || new URLSearchParams(query).has("raw")) return undefined;
   if (clean.startsWith("#/")) return clean.slice(2);
   if (clean.startsWith("@pe/kit/lang/")) return clean.replace("@pe/kit/lang/", "components/lang/");
   if (clean.startsWith("@pe/kit/")) return clean.slice("@pe/kit/".length);
@@ -355,6 +355,12 @@ const CONTEXTUAL_OVERRIDES: Record<string, string> = {
 };
 
 describe("CSS ownership across the compiled entry graph", () => {
+  it("includes applied CSS imports and skips CSS imported as text", () => {
+    const importer = "workbench/picture.tsx";
+    expect(cssRel("../revit/revit.css", importer)).toBe("revit/revit.css");
+    expect(cssRel("../revit/revit.css?raw", importer)).toBeUndefined();
+  });
+
   it("requires a reason for every contextual override of kit vocabulary", () => {
     const kitFiles = [...LIVE_CSS]
       .map((rel) => CSS_BY_REL.get(rel)!)

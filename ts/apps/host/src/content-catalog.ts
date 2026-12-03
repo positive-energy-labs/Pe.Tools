@@ -350,17 +350,22 @@ export function createContributionContent(options: {
           contributionKey({ kind: "member", packageId: pod.id, path: member.path }),
           value,
         ]);
-        for (const c of pod.contributions.filter((c) => c.memberPath === member.path))
+        for (const c of pod.contributions.filter((c) => c.memberPath === member.path)) {
+          const contribution = { ...value, folder: pod.folder };
+          if (c.kind !== "script") {
+            members.push([c.key, contribution]);
+            continue;
+          }
+          if (!frozen) throw Error(`Script contribution ${c.key} has no captured source bundle`);
           members.push([
             c.key,
             {
-              ...value,
-              folder: pod.folder,
-              ...(c.kind === "script" && frozen
-                ? { sha256: scriptSourceRevision(pod.members), sourceBundle: frozen.sourceBundle }
-                : {}),
+              ...contribution,
+              sha256: scriptSourceRevision(pod.members),
+              sourceBundle: frozen.sourceBundle,
             },
           ]);
+        }
       }
     }
     for (const skill of skills.skills) {
