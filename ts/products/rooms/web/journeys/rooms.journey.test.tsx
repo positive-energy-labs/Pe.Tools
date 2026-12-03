@@ -163,15 +163,16 @@ test("Rooms: choose one of two plans of one name, stage a field and submit the s
 
 test("Rooms: a link to a plan that left the document holds its bytes and offers a new choice", async () => {
   const { native } = model();
-  const j = await journey("rooms", native, new URLSearchParams({ view: JSON.stringify(GONE) }));
+  const j = await journey("rooms", native, new URLSearchParams({ view: GONE }));
   try {
     render(<Screen mount={j.mount} />);
     await waitFor(() => expect(j.mount.targetFieldsPending()).toBe(false));
-    expect(j.search().get("view")).toBe(JSON.stringify(GONE));
+    const picker = await screen.findByRole("combobox", { name: "Plan" });
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
+    expect(j.search().get("view")).toBe(GONE);
     expect(j.nativeCalls.some(({ key }) => key === "rooms.snapshot")).toBe(false);
-    expect(plan()).toHaveProperty("value", "");
+    expect(picker).toHaveProperty("value", "");
     // The same document still lists its plans, and choosing one recovers.
-    await waitFor(() => expect(within(plan()).getAllByRole("option")).toHaveLength(3));
     choose(FLOOR);
     await j.ready();
     expect(await screen.findByRole("option", { name: /^Room Office/ })).toBeTruthy();
