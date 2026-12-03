@@ -33,8 +33,8 @@ export interface BuiltinClosureOptions {
   /** All filesystem arguments are absolute. identityRoot bounds portable manifest identities. */
   readonly root: string;
   readonly identityRoot: string;
-  /** Where the install keeps packages when that is outside identityRoot (pnpm's shared store). */
-  readonly packageStore?: string;
+  /** pnpm's shared store, where the install keeps packages: outside identityRoot. */
+  readonly packageStore: string;
   readonly variants: readonly { readonly client: "web" | "pea"; readonly entry: string }[];
   readonly data: unknown;
   /** Resolver/transform config is passed directly to Vite. Never discover config from cwd. */
@@ -52,7 +52,12 @@ export async function buildBuiltinClosure(
    * and each build names every module twice (load, then generateBundle). Never kept across runs. */
   seen = { hashed: new Map<string, string>(), closed: new Map<string, string>() },
 ) {
-  for (const path of [options.root, options.identityRoot, ...options.variants.map((v) => v.entry)])
+  for (const path of [
+    options.root,
+    options.identityRoot,
+    options.packageStore,
+    ...options.variants.map((v) => v.entry),
+  ])
     if (!isAbsolute(path)) throw Error(`Closure requires an absolute path: ${path}`);
   if (
     !options.variants.length ||

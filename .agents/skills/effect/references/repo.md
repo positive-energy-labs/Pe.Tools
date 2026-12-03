@@ -9,7 +9,7 @@ A port rewrites this file under the same headings. It holds facts that change on
 ## Pin and clones
 
 - `ts/package.json` pins `effect` exactly, with `@effect/platform-node` and `@effect/atom-react` in step. ADR 0029 makes a bump a wave of its own.
-- Installed sources: `ts/node_modules/.pnpm/effect@<pin>/node_modules/effect/src/` and `.../ai-docs/src/`.
+- Installed sources: `ts/node_modules/effect/src/` and `ts/node_modules/effect/ai-docs/src/`.
 - Upstream: `.explore/effect` follows `Effect-TS/effect` and carries release tags. Make the pin's worktree with `git -C .explore/effect worktree add <scratch dir>/effect-<pin> effect@<pin>`.
 - `.explore/effect-smol` is archived at a beta. Do not cite it.
 - `.explore/t3code` is the largest app on v4 we can read. Its `docs/internals/effect-services.md` is commentary.

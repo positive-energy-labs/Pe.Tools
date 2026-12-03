@@ -22,21 +22,27 @@ const within = (base: string, path: string) => {
   return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
 };
 const stores = new Map<string, string>();
-/** pnpm records where this install keeps packages in node_modules/.modules.yaml, written as JSON.
- * A default install answers a folder inside the checkout, where plain checkout names already hold. */
+/** pnpm records where this install keeps packages in node_modules/.modules.yaml, written as JSON:
+ * an absolute path on Windows, one relative to node_modules elsewhere. The bundler reports real
+ * paths, so a store reached through a link or a mapped drive is resolved to its real folder too. */
 export function routePackageStore(root: string) {
   let store = stores.get(root);
   if (!store) {
     const modules = resolve(root, "ts/node_modules");
-    const state = JSON.parse(readFileSync(join(modules, ".modules.yaml"), "utf8"));
-    stores.set(root, (store = resolve(modules, state.virtualStoreDir)));
+    const record = join(modules, ".modules.yaml");
+    if (!existsSync(record))
+      throw Error(
+        `No install record at ${record}: run \`vp i --frozen-lockfile --prefer-offline\` from ts`,
+      );
+    const state = JSON.parse(readFileSync(record, "utf8"));
+    stores.set(root, (store = realpathSync(resolve(modules, state.virtualStoreDir))));
   }
   return store;
 }
-export function routeMemberId(root: string, store: string | undefined, path: string) {
+export function routeMemberId(root: string, store: string, path: string) {
   const local = within(root, path);
   if (local !== undefined) return local;
-  const stored = store === undefined ? undefined : within(store, path);
+  const stored = within(store, path);
   if (stored === undefined) throw Error(`Source outside identity root: ${path}`);
   return storeId + stored;
 }

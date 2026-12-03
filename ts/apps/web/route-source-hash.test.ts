@@ -1,7 +1,16 @@
 import { afterEach, expect, test } from "vite-plus/test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -16,6 +25,7 @@ import {
   currentRouteStartupProjection,
   routeMemberId,
   routeMemberPath,
+  routePackageStore,
   routeStartupOwner,
   routeStartupSourceHash,
 } from "./route-startup.ts";
@@ -42,6 +52,7 @@ function fixture() {
   const options = {
     root,
     identityRoot: root,
+    packageStore: join(root, "store"),
     data: builtinData,
     variants: [
       { client: "web" as const, entry: join(root, "entry.ts") },
@@ -211,24 +222,72 @@ test("host package and Vite config edits do not repin a closure", async () => {
   expect(first.envelope.modules.map((member) => member.id)).not.toContain("vite.config.ts");
 });
 
-test("a shared-store package gets a store name that resolves back; a stray outside file is refused", () => {
-  const root = mkdtempSync(join(tmpdir(), "route-store-"));
-  const store = mkdtempSync(join(tmpdir(), "route-store-links-"));
-  roots.push(root, store);
-  mkdirSync(join(root, "ts/node_modules"), { recursive: true });
+/** A checkout whose install record names a shared store outside it, as pnpm writes it. */
+function storeFixture(recorded?: (store: string, modules: string) => string) {
+  const f = fixture();
+  const store = realpathSync(mkdtempSync(join(tmpdir(), "route-store-")));
+  roots.push(store, store + "-sibling");
+  const modules = join(f.root, "ts/node_modules");
+  mkdirSync(modules, { recursive: true });
   writeFileSync(
-    join(root, "ts/node_modules/.modules.yaml"),
-    JSON.stringify({ virtualStoreDir: store }),
+    join(modules, ".modules.yaml"),
+    JSON.stringify({ virtualStoreDir: recorded?.(store, modules) ?? store }),
   );
-  const file = join(store, "@/zod/4.3.6/hash/node_modules/zod/index.js");
-  expect(routeMemberId(root, store, join(root, "ts/a.ts"))).toBe("ts/a.ts");
-  const id = routeMemberId(root, store, file);
+  return { ...f, store, options: { ...f.options, packageStore: store } };
+}
+
+test("a shared-store file gets a store name that resolves back; a file under neither root is refused", () => {
+  const f = storeFixture();
+  const file = join(f.store, "@/zod/4.3.6/hash/node_modules/zod/index.js");
+  expect(routePackageStore(f.root)).toBe(f.store);
+  expect(routeMemberId(f.root, f.store, join(f.root, "ts/a.ts"))).toBe("ts/a.ts");
+  const id = routeMemberId(f.root, f.store, file);
   expect(id).toBe("pnpm-store:@/zod/4.3.6/hash/node_modules/zod/index.js");
-  expect(routeMemberPath(root, id)).toBe(file);
-  expect(() => routeMemberId(root, store, join(tmpdir(), "stray.ts"))).toThrow(
-    "Source outside identity root",
+  expect(routeMemberPath(f.root, id)).toBe(file);
+  for (const stray of [join(tmpdir(), "stray.ts"), join(f.store + "-sibling", "index.js")])
+    expect(() => routeMemberId(f.root, f.store, stray)).toThrow("Source outside identity root");
+  for (const escape of ["pnpm-store:../stray.ts", "../stray.ts"])
+    expect(() => routeMemberPath(f.root, escape)).toThrow("outside its root");
+});
+
+test("the install record may name the store relative to node_modules; no record says to install", () => {
+  const f = storeFixture((store, modules) => relative(modules, store));
+  expect(routePackageStore(f.root)).toBe(f.store);
+  // The bundler reports real paths, so a store recorded through a link names its real folder.
+  const linked = storeFixture((store, modules) => {
+    symlinkSync(store, join(modules, "linked-store"), "junction");
+    return join(modules, "linked-store");
+  });
+  expect(routePackageStore(linked.root)).toBe(linked.store);
+  const bare = fixture();
+  expect(() => routePackageStore(bare.root)).toThrow(/No install record at .*run `vp i/);
+});
+
+test("a receipt re-reads a shared-store member and catches one changed byte", async () => {
+  const f = storeFixture();
+  execFileSync("git", ["init", "--quiet"], { cwd: f.root });
+  mkdirSync(join(f.root, "ts/apps/web/src/a"), { recursive: true });
+  const dependency = join(f.store, "@/dep/1.0.0/hash/node_modules/dep/index.js");
+  mkdirSync(join(dependency, ".."), { recursive: true });
+  writeFileSync(dependency, "export const value = 1;\n");
+  writeFileSync(
+    join(f.root, "entry.ts"),
+    `export { value } from ${JSON.stringify(dependency.replaceAll("\\", "/"))};\n`,
   );
-  expect(() => routeMemberId(root, undefined, file)).toThrow("Source outside identity root");
-  expect(() => routeMemberPath(root, "pnpm-store:../stray.ts")).toThrow("outside its root");
-  expect(() => routeMemberPath(root, "../stray.ts")).toThrow("outside its root");
+  const closure = await buildBuiltinClosure(f.options);
+  expect(closure.envelope.modules.map((member) => member.id)).toContain(
+    "pnpm-store:@/dep/1.0.0/hash/node_modules/dep/index.js",
+  );
+  expect(canonicalRouteJson(closure)).not.toContain(f.store.replaceAll("\\", "/"));
+  const receipt = {
+    checkout: routeStartupOwner(f.root),
+    sourceHash: routeStartupSourceHash(f.root),
+    projections: {
+      [join(f.root, "ts/apps/web/src/a/source-closure.generated.json")]:
+        canonicalRouteJson(closure),
+    },
+  };
+  expect(currentRouteStartupProjection(f.root, receipt)).toBe(true);
+  writeFileSync(dependency, "export const value = 2;\n");
+  expect(currentRouteStartupProjection(f.root, receipt)).toBe(false);
 });

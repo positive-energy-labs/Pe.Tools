@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -7,12 +8,10 @@ import { tsRoot } from "./effect-islands-census.ts";
 
 // ADR 0029 rule 2: one fixture per way around `pe/effect-edge`, each of which must be flagged, and
 // the legal markings, which must not be. Runs the real oxlint over real files with the real rule.
-const pnpm = resolve(tsRoot, "node_modules/.pnpm");
-const oxlint = join(
-  pnpm,
-  readdirSync(pnpm).find((name) => name.startsWith("oxlint@"))!,
-  "node_modules/oxlint/bin/oxlint",
-);
+// oxlint is vite-plus's dependency, so it resolves from there, wherever the install keeps it.
+const oxlint = createRequire(createRequire(import.meta.url).resolve("vite-plus/package.json"))
+  .resolve("oxlint/package.json")
+  .replace(/package\.json$/, "bin/oxlint");
 const plugin = resolve(tsRoot, "scripts/oxlint-effect-edge.js").replaceAll("\\", "/");
 
 const head = `import { Effect } from "effect";\ndeclare const p: Effect.Effect<void>;\n`;
