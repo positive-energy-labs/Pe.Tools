@@ -87,6 +87,17 @@ if (process.env.PE_KNIP !== "1") {
 }
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
+const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
+const serialTestFiles = ["tests/host-binding.test.ts", "tests/t3-engine.test.ts"];
+
+const testDefaults = {
+  // Tests import the host graph directly, so the source entry point never sets the lane.
+  env: { PE_LANE: "dev" },
+  testTimeout: 15_000,
+  // Real HTTP and child processes need more than the default 1 s on a busy machine.
+  expect: { poll: { timeout: 10_000 } },
+  setupFiles: ["../../tests/isolated-home/setup.ts"],
+};
 
 // Pack and tests consume the same ignored producer output as source startup.
 export default defineConfig(({ mode }) => ({
@@ -128,23 +139,37 @@ export default defineConfig(({ mode }) => ({
     },
   },
   fmt: {},
-  // Unit tests import the host module graph directly (not via the source entry points), so
-  // ensure-source-lane.ts does not run — declare the dev lane here so resolveHostLane's PE_LANE
-  // fail-fast (IPC-SEAM-SPEC D7) sees a valid signal instead of throwing at module load.
-  // Host boundary scenarios claim the same source service identity; parallel files would make
-  // one test take over another test's server instead of testing either lifecycle.
-  // Real processes and files on Windows: the 5 s default fails honest tests under load. Heavy ones
-  // carry their own 30 s.
   test: {
-    include: mode === "browser" ? browserTestFiles : ["tests/**/*.test.{ts,tsx}"],
-    // Browser fixtures require BUDGET BROWSER_FIXTURE_START_GIB (8 GiB); one browser at a time.
-    exclude: mode === "browser" ? [] : browserTestFiles,
-    env: { PE_LANE: "dev" },
-    fileParallelism: false,
-    testTimeout: 15_000,
-    // expect.poll waits 1 s by default; real HTTP and child processes need more when the box is busy.
-    expect: { poll: { timeout: 10_000 } },
+    ...testDefaults,
     globalSetup: ["../../tests/isolated-home/global-setup.ts", "./tests/build-kit.global-setup.ts"],
-    setupFiles: ["../../tests/isolated-home/setup.ts"],
+    ...(mode === "browser"
+      ? {
+          include: browserTestFiles,
+          // Browser fixtures reserve 8 GiB each.
+          fileParallelism: false,
+        }
+      : {
+          projects: [
+            {
+              // Each file owns its product home, service files and loopback listener.
+              test: {
+                ...testDefaults,
+                name: "host",
+                include: hostTestFiles,
+                exclude: [...browserTestFiles, ...serialTestFiles],
+                maxWorkers: 4,
+              },
+            },
+            {
+              // Keep the installed-port and provider process-tree checks alone.
+              test: {
+                ...testDefaults,
+                name: "host-lifecycle",
+                include: serialTestFiles,
+                fileParallelism: false,
+              },
+            },
+          ],
+        }),
   },
 }));

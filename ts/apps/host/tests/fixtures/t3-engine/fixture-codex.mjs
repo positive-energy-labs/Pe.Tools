@@ -1,10 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, readdir, readFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+// The installation probe asks for help before opening an interactive app-server.
+if (process.env.PE_TEST_CODEX_ARGV === "app-server --help") {
+  console.log("Usage: codex app-server");
+  process.exit(0);
+}
 
 const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
@@ -325,14 +331,22 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (id === undefined) continue;
   const reply = (result) => send({ id, result });
   switch (method) {
-    case "initialize":
+    case "initialize": {
+      // T3 waits for a fresh model catalog when it probes a signed-in Codex.
+      const codexHome = join(process.env.PE_TEST_CODEX_ROOT, "model-catalog");
+      await mkdir(codexHome, { recursive: true });
+      await writeFile(
+        join(codexHome, "models_cache.json"),
+        JSON.stringify({ fetched_at: new Date().toISOString() }),
+      );
       reply({
         userAgent: `pe-fixture-codex/${cliVersion}`,
-        codexHome: cwd,
+        codexHome,
         platformFamily: process.platform === "win32" ? "windows" : "unix",
         platformOs: process.platform === "win32" ? "windows" : "linux",
       });
       break;
+    }
     case "account/read":
       reply({
         account:
