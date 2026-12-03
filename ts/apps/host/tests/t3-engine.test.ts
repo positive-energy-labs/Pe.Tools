@@ -19,6 +19,7 @@ import {
   stageDisabledEngineBrowser,
 } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -41,7 +42,7 @@ import {
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { beforeAll, beforeEach, expect, vi } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, readingKey, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -91,7 +92,7 @@ import * as Engine from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3, T3SettingsFailure } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
-import { startSidecar } from "../src/engine/sidecar.ts";
+import { sidecarExecutable, startSidecar } from "../src/engine/sidecar.ts";
 import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
@@ -113,6 +114,18 @@ const seedFixtureT3 = (baseDir: string) =>
   });
 const fixtureSidecar = (...args: Parameters<typeof startSidecar>) =>
   seedFixtureT3(args[0]).pipe(Effect.orDie, Effect.andThen(startSidecar(...args)));
+
+beforeAll(async () => {
+  const executable = sidecarExecutable();
+  try {
+    if (!(await filesystem.stat(executable)).isFile()) throw Error("Expected a file");
+    await access(executable, constants.X_OK);
+  } catch {
+    throw Error(`sidecar not present: ${executable}. Run pnpm install from ts to stage it.`);
+  }
+});
+
+const windowsTest = effectTest.skipIf(process.platform !== "win32", "Windows provider launchers");
 
 beforeEach(() => {
   // Keep firm resolution inside the fixture even on desks with the shared drive mounted.
@@ -654,13 +667,6 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
           ...provider.env,
           HOME: root,
           USERPROFILE: root,
-          PATH: [
-            root,
-            process.env.SystemRoot,
-            join(process.env.SystemRoot ?? "C:/Windows", "System32"),
-          ]
-            .filter(Boolean)
-            .join(delimiter),
           ...options?.env,
         },
       };
@@ -2138,12 +2144,11 @@ const versionProbePath = (command: ChildProcess.StandardCommand) =>
       ? command.args[1]
       : undefined;
 
-effectTest(
+windowsTest(
   "one fixture Claude install and removal refresh all enabled Claude setups",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        if (process.platform !== "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-claude-refresh-" });
@@ -2496,12 +2501,11 @@ effectTest(
   120_000,
 );
 
-effectTest(
+windowsTest(
   "install owns its engine reading and a PATH scan leaves Settings available",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        if (process.platform !== "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-install-owner-" });
@@ -2655,12 +2659,11 @@ effectTest(
   90_000,
 );
 
-effectTest(
+windowsTest(
   "Pe-owned Codex paths activate the new package and auth uses configured programs",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
-        if (process.platform !== "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-managed-update-" });

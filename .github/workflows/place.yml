@@ -67,7 +67,7 @@ jobs:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: mise run setup
 
-      - name: Install Node dependencies
+      - name: Install Node dependencies and stage pinned T3
         run: |
           git update-index --assume-unchanged nuget.config
           mise exec -- pnpm --dir ts install --frozen-lockfile

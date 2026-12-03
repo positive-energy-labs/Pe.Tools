@@ -66,10 +66,18 @@ export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv)
   return env;
 }
 
-function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
-  const executable = hostOwnership.installedRoot
+export function sidecarExecutable() {
+  return hostOwnership.installedRoot
     ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
-    : join(hostOwnership.sourceRoot!, t3Payload.source!, t3Payload.entry!);
+    : join(
+        hostOwnership.sourceRoot!,
+        t3Payload.source!,
+        process.platform === "win32" ? t3Payload.entry! : basename(t3Payload.entry!, ".exe"),
+      );
+}
+
+function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
+  const executable = sidecarExecutable();
   const env = sidecarEnvironment(baseDir, extraEnv);
   // T3's Windows service launcher uses Node IPC to let the server close its database and children.
   // Effect's child-process port at 4.0.2 has no Node IPC channel.

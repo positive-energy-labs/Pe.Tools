@@ -4,7 +4,7 @@
 // root and the lane→name mapping.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { filesystemPath, productPath } from "./windows-path.ts";
 import { isSea } from "node:sea";
 import {
   hostProcessIdentity,
@@ -57,26 +57,35 @@ export function stateRoot(
   productHome?: string,
   homes: readonly Home[] = [],
 ): string {
-  if (!isAbsolute(ownerRoot)) throw Error(`A ${lane} runtime needs an absolute owner root.`);
+  if (!productPath(ownerRoot).isAbsolute(ownerRoot))
+    throw Error(`A ${lane} runtime needs an absolute owner root.`);
   if (lane === "installed" && productHome?.trim())
     throw Error(`An installed runtime does not run under ${productPathNames.productHomeVariable}.`);
-  const stateOwner = resolve(productHome?.trim() || ownerRoot);
+  const configured = productHome?.trim() || ownerRoot;
+  const path = productPath(configured);
+  const stateOwner = path.resolve(configured);
   const root = productHome?.trim()
-    ? join(stateOwner, productPathNames.localStateDirectoryName)
+    ? path.join(stateOwner, productPathNames.localStateDirectoryName)
     : lane === "dev"
-      ? join(stateOwner, ".artifacts", "pe-tools")
+      ? path.join(stateOwner, ".artifacts", "pe-tools")
       : ownerRoot;
   for (const home of homes) {
     // An override's `.local-state` sits in its own user home by design (an isolated run).
     if (home.tier === "user" && productHome?.trim()) continue;
-    const fence = resolve(home.root.trim());
-    const away = relative(fence, root);
-    if (away !== ".." && !away.startsWith(`..${sep}`) && !isAbsolute(away))
+    const fence = productPath(home.root.trim()).resolve(home.root.trim());
+    if (containsPath(fence, root))
       throw Error(
         `Machine state root '${root}' cannot be at or under ${fenceNames[home.tier]} '${fence}'.`,
       );
   }
   return root;
+}
+
+function containsPath(root: string, child: string): boolean {
+  const path = productPath(root);
+  if (path !== productPath(child)) return false;
+  const away = path.relative(root, child);
+  return away !== ".." && !away.startsWith(`..${path.sep}`) && !path.isAbsolute(away);
 }
 
 // The words `runtime-ownership.fixture.json` pins for each fenced home.
@@ -95,13 +104,12 @@ export function productRoot(owner: RuntimeOwner): string {
   // test run it is only a fence, and resolving it would trip the isolation wire. A told firm
   // folder fences whether or not its marker proves it: state never lands on a named share.
   const told = process.env[productPathNames.sharedRootVariable]?.trim();
-  const firm = told ? resolve(told) : firmHome().root;
+  const firm = told ? productPath(told).resolve(told) : firmHome().root;
   const root = stateRoot(owner.lane, ownerRoot, override, [
     ...(override?.trim() ? [] : [{ tier: "user" as const, root: documentsUserRoot() }]),
     ...(firm ? [{ tier: "firm" as const, root: firm }] : []),
   ]);
-  const away = relative(osUserProductRoot(), root);
-  if (owner.lane === "dev" && (away === "" || (!away.startsWith("..") && !isAbsolute(away))))
+  if (owner.lane === "dev" && containsPath(osUserProductRoot(), root))
     throw Error(`Dev host cannot use installed product state '${root}'.`);
   insideTestRoot(root);
   // The fence above is drawn before the file is read: homes.json lives under this root, and its
@@ -124,7 +132,7 @@ export function stateTree(root: string): StateRoot & {
   home(home: Home): HomeRoot;
 } {
   const state = (...segments: string[]) =>
-    mintStatePath(join(root, productPathNames.stateDirectoryName, ...segments));
+    mintStatePath(productPath(root).join(root, productPathNames.stateDirectoryName, ...segments));
   const paths = {
     /** The `state` folder itself: every state kind's root. */
     state: state(),
@@ -165,13 +173,12 @@ export function stateTree(root: string): StateRoot & {
 /** Relative segments of a named row, obtained from the table instead of re-spelled by callers. */
 export function stateSegments(row: keyof StateRoot): string[] {
   const layout = stateTree("");
-  return relative(layout.state, layout[row]).split(/[\\/]/).filter(Boolean);
+  return filesystemPath.relative(layout.state, layout[row]).split(/[\\/]/).filter(Boolean);
 }
 
 /** Bind a table row to its machine, retaining the machine root. */
 export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
-  const scope = relative(machine.state, path);
-  if (scope === ".." || scope.startsWith(`..${sep}`) || isAbsolute(scope))
+  if (!containsPath(machine.state, path))
     throw Error(`State scope belongs to another machine: ${path}`);
   return { path, machine };
 }
@@ -183,8 +190,9 @@ export function stateDirectory(
   for (const segment of segments)
     if (!segment || segment === "." || segment === ".." || /[\\\\/]/.test(segment))
       throw Error(`Invalid state directory segment: ${segment}`);
+  const folder = "path" in root ? root.path : root.state;
   return {
-    path: mintStatePath(join("path" in root ? root.path : root.state, ...segments)),
+    path: mintStatePath(productPath(folder).join(folder, ...segments)),
     machine: "machine" in root ? root.machine : root,
   };
 }
@@ -201,6 +209,7 @@ export function derivedFor(root: string, project: string | null): DerivedDir {
 
 /** OS-user product state namespace, independent of product-home overrides; test isolation still applies. */
 export function osUserProductRoot(): string {
+  const { join } = filesystemPath;
   return insideTestRoot(
     join(
       process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"),
@@ -218,11 +227,11 @@ export function trayOwnerArguments(owner: RuntimeOwner): string[] {
 }
 
 /** Product-owned temporary files follow the same lane as durable state. */
-export const productScratchPath = (root: string): string => join(root, "scratch");
+export const productScratchPath = (root: string): string => productPath(root).join(root, "scratch");
 
 /** The owner's terminal context token, written by the host at start and read by the `pea` CLI. */
 export const hostContextTokenPath = (root: string, serviceName: string): string =>
-  join(root, "state", "service", `${serviceName}.context`);
+  productPath(root).join(root, "state", "service", `${serviceName}.context`);
 
 /**
  * An installed executable's root is the install its SDK manifest names: strip the manifest's own
@@ -233,6 +242,7 @@ export function installedRuntimeRoot(
   executablePath = process.execPath,
   bundled = isSea(),
 ): string {
+  const { join, resolve } = productPath(executablePath);
   const entry = productInstallLayout[`VersionedApp:${app}`];
   const root = resolve(executablePath, ...entry.split("/").map(() => ".."));
   const manifest = join(root, "product.payloads.json");
@@ -273,7 +283,7 @@ export const DEV_FRONTEND_PORTS = { first: 5200, count: 800 } as const;
 export function devFrontendPort(sourceRoot: string): number {
   // An isolated product home shares the checkout; it takes any free port, never the owner's.
   if (process.env[productPathNames.productHomeVariable]?.trim()) return 0;
-  if (statSync(join(sourceRoot, ".git"), { throwIfNoEntry: false })?.isDirectory())
+  if (statSync(filesystemPath.join(sourceRoot, ".git"), { throwIfNoEntry: false })?.isDirectory())
     return DEV_LANE_FRONTEND_PORT;
   const hash = /([0-9a-f]{8})[0-9a-f]*$/.exec(sourceHostServiceName(sourceRoot))?.[1];
   if (!hash) throw new Error("Dev host service name carries no checkout hash.");
@@ -292,6 +302,7 @@ export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
  * `Pe.Tools.slnx` beside it. Walks up like git does, so identity follows where the WORK is.
  */
 export function checkoutRootFrom(start: string): string | null {
+  const { dirname, join, resolve } = filesystemPath;
   let dir = resolve(start);
   for (;;) {
     if (existsSync(join(dir, ".git")) && existsSync(join(dir, "Pe.Tools.slnx"))) return dir;
