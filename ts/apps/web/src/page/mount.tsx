@@ -6,6 +6,7 @@ import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
+import { reportPageSeen as reportSeen } from "#/host/page-seen";
 import { useRouter } from "@tanstack/react-router";
 
 /**
@@ -53,8 +54,15 @@ export function PageFrame({
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
   const { surface } = useSurfaceHost();
   const src = runtimeFrameUrl(pageAddress(slug, target, query, fragment));
+  // One report per address this frame opens: an effect that runs again (development's double run,
+  // a hidden pane shown again) is not another open.
+  const opened = useRef<string | null>(null);
   useEffect(() => {
     setRefusal(null);
+    if (opened.current !== src) {
+      opened.current = src;
+      reportSeen(slug, surface, "opened");
+    }
     const viewer = frame.current;
     const source = viewer?.contentWindow;
     const openings = new Set<MessagePort>();
@@ -79,7 +87,10 @@ export function PageFrame({
         };
         port.postMessage("ready");
       }
-      if (isFrameMessage(event.data)) setRefusal(event.data);
+      if (isFrameMessage(event.data)) {
+        setRefusal(event.data);
+        reportSeen(slug, surface, "refused", event.data.code);
+      }
       if (
         surface === "revit-pane" &&
         event.origin === "null" &&
@@ -118,6 +129,8 @@ export function PageFrame({
         // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
         sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
+        // `load` says the frame's document arrived, not that the Page drew what it meant to.
+        onLoad={() => reportSeen(slug, surface, "loaded")}
       />
     </>
   );
@@ -128,5 +141,9 @@ export function PageBody({ ctx }: { ctx: PageContext }) {
   const slug = nameOf(page.page);
   const target = ctx.target?.kind === "document" ? ctx.target.key : null;
   if (!slug) return <p role="status">Choose a Page.</p>;
+  // A Page whose folder is gone (a chat card keeps its publication's record) says so here, rather
+  // than framing the host's 404.
+  if (!ctx.value.value.pages.some((listed) => listed.slug === slug))
+    return <p role="status">Page {slug} no longer exists.</p>;
   return <PageFrame slug={slug} target={target} query={page.query} fragment={page.fragment} />;
 }

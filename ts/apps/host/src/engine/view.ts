@@ -238,6 +238,8 @@ function transcriptItem(item: TurnItem): Item | undefined {
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
+    // The provider's id for the call: the one a Page publication's journal row records.
+    ...(item.nativeItemRef?.nativeId ? { engineCallId: item.nativeItemRef.nativeId } : {}),
   };
 }
 

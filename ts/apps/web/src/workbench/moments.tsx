@@ -33,7 +33,7 @@ import {
   peTool,
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
-import { ActionLine, ProposedLine } from "./record-lines";
+import { ActionLine, PageLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
@@ -509,6 +509,8 @@ const Part = memo(
         return <Markdown text={part.text} subjects={subjects} />;
       case "file":
         return <Attachment part={part} />;
+      case "page":
+        return <PageLine page={part.page} />;
     }
   },
   (prev, next) => prev.subjects === next.subjects && deepEqual(prev.part, next.part),

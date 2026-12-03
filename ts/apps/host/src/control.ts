@@ -12,6 +12,7 @@ import { dirname } from "node:path";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_ENGINE_CALL_HEADER,
   HOST_CONTEXT_VARIABLE,
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
@@ -217,11 +218,15 @@ export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
   );
 
 /** Origin comes only from authenticated transport, never a caller-supplied body. */
-export const originOf = (caller: Caller): Origin => ({
-  caller,
-  run: caller.kind === "pea" ? (caller.run ?? null) : null,
-  root: caller.kind === "pea" ? (caller.root ?? caller.run ?? null) : null,
-});
+export const originOf = (caller: Caller): Origin => {
+  // The engine's call id names a call, not a run: run identity and admission never see it.
+  const run = caller.kind === "pea" && caller.run ? runRefOf(caller.run) : null;
+  return { caller, run, root: caller.kind === "pea" ? (caller.root ?? run) : null };
+};
+const runRefOf = ({
+  engineCallId: _,
+  ...run
+}: NonNullable<Extract<Caller, { kind: "pea" }>["run"]>) => run;
 
 /**
  * BUILD-RULES ruling 1: the owner's own terminal is a human. The host writes one `human/cli`
@@ -332,8 +337,16 @@ export function callerOf(
     const runs = token && t3Runs.get(token);
     if (caller && runs && !runs.isOpen(originOf(caller)))
       return { refusal: { code: "run.closed", detail: "This T3 run has ended." } };
+    // A T3 run's token proves the run; the engine's call id only names a call inside it.
+    const engineCallId =
+      runs && caller?.kind === "pea" && caller.run ? headers[HOST_ENGINE_CALL_HEADER] : undefined;
     return caller
-      ? { caller }
+      ? {
+          caller:
+            engineCallId && caller.kind === "pea" && caller.run
+              ? Object.freeze({ ...caller, run: Object.freeze({ ...caller.run, engineCallId }) })
+              : caller,
+        }
       : {
           refusal: {
             code: "context.unknown",

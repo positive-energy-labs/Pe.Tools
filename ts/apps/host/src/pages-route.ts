@@ -102,6 +102,8 @@ import {
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import { nativeViews } from "./page-native-view.ts";
+import { pageSeenCodes } from "@pe/host-contracts/pe-api";
+import { engineDiagnostics } from "./engine/diagnostic.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -1268,6 +1270,28 @@ export function createPagesHandler(
   ): Promise<Response> {
     const caller = currentCaller();
     const url = new URL(request.url);
+    // The person's frame says it opened, loaded or was refused: one log line joins it to the
+    // publication by Page key, with the surface that drew it. It changes nothing.
+    if (url.pathname === peRoutes["page.seen"].path && request.method === "POST") {
+      if (caller.kind !== "human") return problem(403, "Only the person's frame reports a Page");
+      const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
+      // A report that is not canonical is refused by field name alone: its values (a path, perhaps)
+      // reach neither the reply nor the log.
+      if (!seen.success)
+        return problem(
+          400,
+          `A Page report was refused: ${[...new Set(seen.error.issues.map(({ path }) => path.join(".") || "body"))].join(", ")} is not canonical.`,
+        );
+      const { code, ...report } = seen.data;
+      const known = pageSeenCodes.find((seenCode) => seenCode === code);
+      Effect.runFork(
+        engineDiagnostics.event("page", {
+          ...report,
+          ...(code !== undefined && { code: known ?? "other" }),
+        }),
+      );
+      return json({ accepted: true });
+    }
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {
       if (caller.kind !== "human" && caller.kind !== "pea")
         return problem(403, "Page publication requires a human or Pea caller");

@@ -43,6 +43,35 @@ export const pagePublicationResultSchema = z.strictObject({
     height: z.number().int().positive(),
   }),
 });
+/**
+ * The journal refusal codes of a Page publication refused before anything is written: at a phase
+ * (`check`, `capture`), or at the save because the Page's file changed since it was read
+ * (`changed`) or more than one place claims its name (`claimed`).
+ */
+export const pageRefusalCodes = {
+  check: "page.check",
+  capture: "page.capture",
+  changed: "page.changed",
+  claimed: "page.claimed",
+} as const;
+/** The Page refusal codes a frame may report; any other code is logged as `other`. */
+export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
+/**
+ * A canonical Page key and nothing else: a scratch Page as publication mints it
+ * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
+ * hold. A path, title or other free text never passes, so a report cannot carry one into the host
+ * log. `@pe/agent-contracts`' `pageKeySchema` is the full rule (reserved names too); its tests hold
+ * that every key it accepts has this shape.
+ */
+export const pageKeyShape =
+  /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+/** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
+export const pageSeenSchema = z.strictObject({
+  page: z.string().max(240).regex(pageKeyShape),
+  surface: z.enum(["web", "pwa", "tray", "revit-strip", "revit-pane"]),
+  stage: z.enum(["opened", "loaded", "refused"]),
+  code: z.string().max(100).optional(),
+});
 
 export const peErrorSchema = z.object({
   error: z.object({
@@ -793,6 +822,15 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "pages",
       "human-or-pea",
+    ),
+    "page.seen": route(
+      "POST",
+      "/pe/pages/seen",
+      pageSeenSchema,
+      z.strictObject({ accepted: z.literal(true) }),
+      "human",
+      "pages",
+      "human",
     ),
     "page.call": route(
       "POST",

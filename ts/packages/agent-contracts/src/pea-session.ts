@@ -81,6 +81,62 @@ export type SessionRow = typeof SessionRow.Type;
 const itemBase = { ref: ItemRef, run: RunRef };
 const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
 const ToolOutput = Schema.Json;
+/**
+ * How a Page publication stands, as the host's action journal recorded it: the card's only
+ * authority, and only about this one publication. `refused` and `stopped` ended before anything
+ * was written; `conflict` was refused at the save, for the `reason` the journal recorded (`changed`:
+ * the Page's file changed since it was read; `claimed`: more than one place claims its name;
+ * `other`: a reason the journal does not name); `failed` is a save the journal saw fail;
+ * `uncertain` is a write the journal cannot confirm either way; `unconfirmed` is a publish still
+ * open when its turn ended.
+ */
+export const PageOutcome = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("publishing") }),
+  Schema.Struct({
+    state: Schema.Literal("published"),
+    capture: Schema.Struct({
+      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("refused"),
+    phase: optional(Schema.Literals(["check", "capture"])),
+    detail: Schema.String,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("conflict"),
+    reason: Schema.Literals(["changed", "claimed", "other"]),
+    detail: Schema.String,
+  }),
+  Schema.Struct({ state: Schema.Literal("failed"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("stopped") }),
+  Schema.Struct({ state: Schema.Literal("uncertain"), detail: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("unconfirmed") }),
+]);
+export type PageOutcome = typeof PageOutcome.Type;
+/** One Page publication: its journal row, the Page it named, and its outcome. */
+export const PageCard = Schema.Struct({
+  id: Schema.NonEmptyString,
+  slug: Schema.NonEmptyString,
+  title: Schema.String,
+  outcome: PageOutcome,
+});
+export type PageCard = typeof PageCard.Type;
+/**
+ * What the host says about the Page publication a tool call made: its card; that the action
+ * journal could not be read just now; or that more than one journal row claims the call, so no
+ * card can be vouched for. A run cannot claim another run's call; inside a run, Pea's own shell can
+ * present any call id, so a contested id shows no card at all.
+ */
+export const PageRecord = Schema.Union([
+  PageCard,
+  Schema.Struct({ unreadable: Schema.Literal(true) }),
+  Schema.Struct({ ambiguous: Schema.Literal(true) }),
+]);
+export type PageRecord = typeof PageRecord.Type;
+
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -106,6 +162,13 @@ export const Item = Schema.Union([
     phase: Schema.Literals(["running", "done", "failed"]),
     input: optional(Schema.Unknown),
     output: optional(ToolOutput),
+    /**
+     * The engine's own id for this call (Claude's tool use, Codex's call id), as T3 reports it.
+     * A Page publication's journal row records the same id, and only an exact match joins them.
+     */
+    engineCallId: optional(Schema.NonEmptyString),
+    /** The Page publication this call made, as the host's action journal holds it now. */
+    page: optional(PageRecord),
   }),
   Schema.Struct({
     kind: Schema.Literal("plan"),

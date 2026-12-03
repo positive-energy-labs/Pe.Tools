@@ -4,7 +4,9 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createMemoryHistory, type RouterHistory } from "@tanstack/react-router";
-import { PageFrame, type PageFrameMessage } from "./mount";
+import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { PageBody, PageFrame, type PageFrameMessage } from "./mount";
+import type { PageContext } from "./route";
 
 const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
 let history: RouterHistory;
@@ -151,4 +153,24 @@ test("Back retires a held open from a Page frame that stays mounted", () => {
   expect(navigation.showPlace).not.toHaveBeenCalled();
   beginOpen(frame.contentWindow).reply(reply);
   expect(navigation.showPlace).toHaveBeenCalledTimes(1);
+});
+
+test("a Page whose folder is gone says so instead of framing the host's 404", () => {
+  const ctx = (pages: { slug: string }[]) =>
+    ({
+      target: null,
+      page: {
+        read: () => ({
+          page: { kind: "ids", ids: [subjectCode({ keyKind: "name", key: ["field-card"] })] },
+          query: {},
+          fragment: "",
+        }),
+      },
+      value: { value: { pages: pages.map((page) => ({ ...page, title: "", needs: "none" })) } },
+    }) as unknown as PageContext;
+  const { rerender } = render(<PageBody ctx={ctx([{ slug: "field-card" }])} />);
+  expect(screen.getByTitle("Page field-card")).toBeTruthy();
+  rerender(<PageBody ctx={ctx([])} />);
+  expect(screen.queryByTitle("Page field-card")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Page field-card no longer exists.");
 });

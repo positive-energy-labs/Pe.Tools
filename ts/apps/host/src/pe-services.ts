@@ -59,7 +59,7 @@ import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
-import { observeEngine, readSessionItems } from "./engine/host.ts";
+import { observeEngine, readSessionPage } from "./engine/host.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { openThreadWork } from "./thread-work-context.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
@@ -78,6 +78,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { DateTime, Schedule, Schema } from "effect";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
+import { observePageCards } from "./page-cards.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -108,6 +109,7 @@ function* hostPeRoutes(
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
+  const pageCards = observePageCards(journal);
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
@@ -174,10 +176,10 @@ function* hostPeRoutes(
     const caller = currentCaller();
     const id = named === "self" ? callerThread(caller) : named;
     if (!id) return Response.json({ error: "A session is required" }, { status: 404 });
-    if (route?.id === "thread.items")
-      return Response.json(
-        readSessionItems(await readSession(decodeSession(id)), url.searchParams.get("before")),
-      );
+    if (route?.id === "thread.items") {
+      const view = await readSession(decodeSession(id));
+      return Response.json(await readSessionPage(view, url.searchParams.get("before"), journal));
+    }
     if (route?.id === "thread.export")
       return exportThread(await readSession(decodeSession(id)), telemetry.journal);
     return new Response(null, { status: 404 });
@@ -688,7 +690,7 @@ function* hostPeRoutes(
       return content.member(key, hash);
     },
     observeHostResource: (request, publish, after) =>
-      observeEngine(engine, request, publish) ??
+      observeEngine(engine, request, publish, pageCards) ??
       (request.kind === "thread-pointers"
         ? pointers.observe(request.thread, (value) =>
             publish(resourceSnapshot(readingKey(request), value)),

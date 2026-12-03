@@ -180,12 +180,42 @@ async function browserFixture(threadId, turn, url) {
   return result.content.find(({ type }) => type === "text")?.text;
 }
 
-// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
-async function peDo(thread, { id: turn }, args) {
+// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed). It is a
+// transcript tool item as Codex reports one: started, then completed or failed with its result.
+// Codex 0.162 and later name the call in its metadata by the item's own id (`callId`,
+// `codex-rs/core/src/mcp_tool_call.rs`); `named: false` is an earlier Codex that does not.
+async function peDo(thread, { id: turn }, args, named = true) {
   const client = await (peaClient ??= connectPea());
-  const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const id = randomUUID();
+  const _meta = {
+    "x-codex-turn-metadata": { thread_id: thread, turn_id: turn },
+    ...(named ? { callId: id } : {}),
+  };
+  const item = {
+    id,
+    type: "mcpToolCall",
+    server: "pea",
+    tool: "pe_do",
+    arguments: args,
+    status: "inProgress",
+    result: null,
+    error: null,
+  };
+  notify(thread, "item/started", { turnId: turn, item, startedAtMs: Date.now() });
   const result = await client.callTool({ name: "pe_do", arguments: args, _meta });
-  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+  notify(thread, "item/completed", {
+    turnId: turn,
+    item: {
+      ...item,
+      status: result.isError ? "failed" : "completed",
+      result: { content: result.content, structuredContent: null },
+    },
+    completedAtMs: Date.now(),
+  });
+  // The reply names no link: the transcript's own record is what opens the Page.
+  return args.kind === "page"
+    ? "PEA_FIXTURE_PAGE"
+    : (result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result));
 }
 
 async function peFindAfterInterrupt(thread, turn) {
@@ -423,7 +453,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify(threadId, "turn/started", { turn });
       const write = params.input
         ?.flatMap(({ text }) => text?.split(/\r?\n/) ?? [])
-        .find((line) => /^fixture-((native-)?write|pe-do) /.test(line));
+        .find((line) => /^fixture-((native-)?write|pe-do(-unnamed)?) /.test(line));
       const waitsForRelease = params.input?.some(({ text }) =>
         text?.includes("Keep running until released"),
       );
@@ -519,9 +549,11 @@ for await (const line of createInterface({ input: process.stdin })) {
                   ? await (
                       write.startsWith("fixture-pe-do ")
                         ? peDo
-                        : write.startsWith("fixture-native-write ")
-                          ? nativeWrite
-                          : writeWork
+                        : write.startsWith("fixture-pe-do-unnamed ")
+                          ? (thread, turn, args) => peDo(thread, turn, args, false)
+                          : write.startsWith("fixture-native-write ")
+                            ? nativeWrite
+                            : writeWork
                     )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
                       (error) => `Fixture MCP failed: ${error.message}`,
                     )

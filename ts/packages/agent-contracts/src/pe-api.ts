@@ -471,6 +471,7 @@ function hostRouteAxes(
     // It writes the export file into the Page's machine state, so it is not a read.
     "page.export": axes("Document", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "page.publish": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
+    "page.seen": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "page.call": axes(
       "Session",
       "One",

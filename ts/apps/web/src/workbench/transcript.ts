@@ -3,6 +3,7 @@ import { pagePublicationResultSchema } from "@pe/host-contracts/pe-api";
 import {
   PE_TOOL_SERVER,
   type Item,
+  type PageRecord,
   type RunRef,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
@@ -67,7 +68,9 @@ export type ChatPart =
   | { type: "reasoning"; text: string }
   | { type: "plan"; steps: Extract<Item, { kind: "plan" }>["steps"] }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
-  | { type: "tool-call"; call: ToolCall };
+  | { type: "tool-call"; call: ToolCall }
+  /** The Page publication a tool call made, as the host's action journal holds it. */
+  | { type: "page"; page: PageRecord };
 
 /** One row of the chat transcript. `system` is a quiet line the host wrote, never a speaker. */
 export interface ChatMessage {
@@ -90,9 +93,9 @@ export interface ChatMessage {
 export function sessionMessages(session: SessionView | undefined): ChatMessage[] {
   if (!session) return [];
   const runs = new Map(session.runs.map((run) => [run.ref.turn, run]));
-  return session.items.map((item) => {
+  return session.items.flatMap((item) => {
     const run = item.run ? runs.get(item.run.turn) : undefined;
-    return {
+    const message: ChatMessage = {
       id: item.ref,
       role: item.kind === "user" ? "user" : item.kind === "notice" ? "system" : "assistant",
       parts: itemParts(item),
@@ -105,6 +108,16 @@ export function sessionMessages(session: SessionView | undefined): ChatMessage[]
         attachmentCount: item.attachments.length,
       }),
     };
+    // A Page publication's card is its own row, right after the call that made it.
+    if (item.kind !== "tool" || !item.page) return [message];
+    const card: ChatMessage = {
+      id: `page:${item.ref}`,
+      role: "assistant",
+      parts: [{ type: "page", page: item.page }],
+      turnId: item.run.turn,
+      running: false,
+    };
+    return [message, card];
   });
 }
 

@@ -30,6 +30,8 @@ import {
   scratchPageDirectory,
 } from "../src/page-libraries.ts";
 import { commitPagePublication, pageVersion } from "../src/page-publication.ts";
+import { CommandRejected } from "@pe/host-internal/command-executor";
+import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { readDuctCatalogs } from "@pe/ducts-host/duct-catalogs";
 import {
@@ -414,6 +416,46 @@ test("W2: page.publish writes a firm Page where it is, through the door, and mak
   await expect(pageVersion(productPagesRoots, "twice")).rejects.toThrow(
     `claimed by ${join(user, "Pages", "twice")} and ${firms}`,
   );
+});
+
+// The verifier's repro (2026-12-01): a second home claims the name after the version was read.
+test("a save the journal refuses names its reason: a claimed name, or a changed file", async () => {
+  const theirs = page(firm, "shared", "theirs");
+  const before = readFileSync(join(theirs, "index.html"), "utf8");
+  const prepared = {
+    input: pagePublicationSchema.parse({
+      kind: "page",
+      slug: "shared",
+      title: "Shared",
+      html: "<title>new</title>",
+    }),
+    origin: "http://fixture",
+    capture: {
+      mimeType: "image/png" as const,
+      data: "AA==",
+      width: 1,
+      height: 1,
+      sha256: "a".repeat(64),
+      url: "http://fixture/captures/a.png",
+    },
+  };
+  const version = await pageVersion(productPagesRoots, "shared");
+  page(user, "shared", "mine");
+  const refusal = (error: unknown) =>
+    error instanceof CommandRejected && error.refusal.kind === "domain"
+      ? error.refusal.code
+      : error;
+  expect(await commitPagePublication(productPagesRoots, prepared, version).catch(refusal)).toBe(
+    pageRefusalCodes.claimed,
+  );
+  expect(readFileSync(join(theirs, "index.html"), "utf8")).toBe(before);
+  // One home again, but its file changed since the version was read.
+  rmSync(join(user, "Pages", "shared"), { recursive: true });
+  writeFileSync(join(theirs, "index.html"), "<title>edited</title>");
+  expect(await commitPagePublication(productPagesRoots, prepared, version).catch(refusal)).toBe(
+    pageRefusalCodes.changed,
+  );
+  expect(readFileSync(join(theirs, "index.html"), "utf8")).toBe("<title>edited</title>");
 });
 
 // Mutant, run red once (2026-11-11): `pageHomeRoot` counts a folder whether or not it holds index.html.
