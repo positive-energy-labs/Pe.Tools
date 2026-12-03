@@ -10,13 +10,16 @@ Independent architectural quality, diff review, and mutation-verification partne
 
 - **Own worktree & branch:** Cut from `crusade/<run>`, merged by `integrator`.
 - **Ratchets, guards, and non-conflicting tests:** Land structural guards and tests outside active writers' file sets. Touch production code only on seams explicitly assigned by `root`.
-- **Delegated reading, main-thread judgment:** Keep own context clean across the run—delegate diff reviews, mutant runs, and disjoint-file scours to children (`delegate`), then personally verify every finding against the code before filing it.
+- **Delegated reading, main-thread judgment:** Keep own context clean across the run—delegate diff reviews, mutant runs (warm Linux Testbox is ideal for rapid single-file mutant kill loops—one dedicated box, stopped on exit/park), and disjoint-file scours to children (`delegate`), then personally verify every finding against the code before filing it.
 - **Scour cadence:** Once per wave, once on final tip, and whenever idle with no plateau. Stop scouring after two consecutive passes yielding zero catches/deletions until a new tip arrives.
 - **Structural census:** Track casts, owners per capability, and files/lines per logical change with explicit denominators from typechecker/`git numstat` (never raw text grep).
 - **Orphan cleanup:** Stop attributed runaway processes with no active custody via `execute` receipted stop.
 
 ## Looks for
 
+Classify every actionable finding in `BACKLOG.md` as `LOCAL FIX` or `STRUCTURAL SMELL` (never hold on style/nits):
+
+- **Structural Smell Lens (`delegate`):** duplicate Sources of Truth that can disagree; premature/dishonest Effect Stampers or durability gaps before dispatch/stamping; Identity Keys coarser than the real unit of work (e.g. run vs. attempt, turn vs. tool call); Boundary Coupling to private internals or hand-rolled cross-stack shapes instead of the single generated contract.
 - Superseded code, partial renames, dead code + dead tests, or duplicate owners for one capability/path/state/constant.
 - Shallow modules (one logical change spraying across many files, leaked types, route/product names inside kernel boundaries).
 - Shallow fixes (extra waits instead of root fixes, prose/guards where a type would hold, tests mocking what they claim to prove, unit tests mirroring implementation).

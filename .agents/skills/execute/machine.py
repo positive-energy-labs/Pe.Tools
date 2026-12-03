@@ -2,10 +2,11 @@
 
 usage: python machine.py admit <kind> [--json]   ADMIT, HOLD, or REFUSE (suite in a delegated child that does not own one); exit 0, 3 or 4
        python machine.py run <kind> [--wait 60] [--owns-suite] -- <command> [args...]
-           atomic memory admission for commands that stay on this desk
+           atomic memory admission and CPU-safe local worker cap for commands that stay on this desk
            leftover job members are reported and stopped on coordinator exit
-           suites, codegen and headless browser runs default to Blacksmith
+           suites, codegen and headless browser runs default to Blacksmith (--owns-suite is local-desk only)
            --plan prints the placement decision, --here selects this desk, --needs <need> overrides the kind's default
+           --allow-untracked permits omitted source/test files, --force bypasses passing receipt reuse
            --collect <glob> returns matching checkout-relative files from Blacksmith (repeatable)
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first

@@ -186,6 +186,8 @@ const config = defineConfig(({ mode, command }) => {
       // A picture embeds these bytes as document content, so tests need the real styles.
       css: { include: /\/(?:base|revit)\.css\?raw$/ },
       testTimeout: 15_000,
+      // Cap local desk workers (matching host's maxWorkers: 4) so web runs cannot saturate CPU; CI keeps runner defaults.
+      ...(process.env.CI ? {} : { maxWorkers: Number(process.env.PE_LOCAL_MAX_WORKERS) || 4 }),
       globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     },
   };

@@ -8,9 +8,9 @@ scope: general
 
 Publication is not arrival—a release is done only when the exact shipped bytes reach a real consumer and work through the normal upgrade path.
 
-- Take current commands and custody rules from `execute`. Before you build, pin the source, the dependency versions, the old consumer, and the intended outcomes. Preserve unrelated work.
+- Take current commands and custody rules from `execute`. Before you build, pin the source, the dependency versions, the old consumer, and the intended outcomes. Build and package from an immutable detached worktree at the pinned SHA—never a live mutable `main` checkout where concurrent edits can invalidate the build. Preserve unrelated work.
 - Test the final distributable after every packaging step. Verify its identity, its dependency closure, and its startup outside the checkout. Publish those exact bytes—a rebuild invalidates prior proof.
 - Drive the upgrade from old to new through the user's normal upgrade path; a clean install does not prove self-update. Name the bootstrap recovery for a broken old caller.
 - Check each affected boundary on its own: admission, handoff, installation, a responsive successor, preserved data, and restoration. Exercise changed background behavior and refusal paths; a spawned process, version string, or installer exit code is not the whole outcome.
-- Read back the published asset's identity and the consumer that actually answers. Distinguish product failures from proof failures, and contain a broken release through the supported withdrawal or recovery path.
+- Before field handoff, verify the shared diagnostics export captures logs for the release's engine layout. Read back the published asset's identity and the consumer that actually answers, and stamp every field observation with the exact installed version. Distinguish product failures from proof failures, and contain a broken release through the supported withdrawal or recovery path.
 - Close with verified outcomes and `docs` receipts: versions, hashes, what was proven, warnings, and remaining gaps.

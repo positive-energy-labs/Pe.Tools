@@ -1,14 +1,15 @@
 """Send heavy commands to Blacksmith or leave them with local admission.
 
-    python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] [--collect <glob>] -- <command>
+    python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] [--allow-untracked] [--force] [--collect <glob>] -- <command>
     python place.py sweep [--plan]   remove idle offload branches older than two hours
     python place.py sdk-feed    configure NuGet for the private SDK feed
     python place.py setup       restore the SDK tool and solution packages
 
 The public offload branch includes tracked changes. Use git add -N to include
-a new file. Keep credentials out of the snapshot and command arguments. The
-output arrives when Actions finishes. Write reports inside PE_OFFLOAD_DIR to
-bring them back.
+a new file (untracked source/test files fail fast unless --allow-untracked is
+passed). Keep credentials out of the snapshot and command arguments. Identical
+passing (tree_sha, needs, cwd, argv) runs reuse their prior receipt unless
+--force is passed. Write reports inside PE_OFFLOAD_DIR to bring them back.
 """
 import argparse
 import datetime as dt
@@ -73,6 +74,8 @@ def route(argv):
     placement.add_argument("--needs", choices=MACHINE_NEEDS)
     placement.add_argument("--here", action="store_true")
     placement.add_argument("--plan", action="store_true")
+    placement.add_argument("--allow-untracked", action="store_true")
+    placement.add_argument("--force", action="store_true")
     placement.add_argument("--collect", action="append", default=[])
     try:
         options, head = placement.parse_known_args(head)
@@ -99,11 +102,8 @@ def route(argv):
     print(message, file=sys.stderr)
     if not runner:
         return local
-    if (kind == "suite" and "--owns-suite" not in head
-            and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:")):
-        print("REFUSE suite: a delegated child needs an assigned suite and --owns-suite", file=sys.stderr)
-        return 4, None
-    return offload(kind, needs, runner, command, options.collect), None
+    return offload(kind, needs, runner, command, options.collect,
+                   allow_untracked=options.allow_untracked, force=options.force), None
 
 
 def check_private(parts):
@@ -213,7 +213,20 @@ def check_origin():
             raise ValueError(f"offload requires origin to point to github.com/{REPO}")
 
 
-def snapshot(request):
+UNTRACKED_GUARD_ROOTS = ("ts/", "src/", "tests/", ".agents/")
+
+
+def blocked_untracked(omitted_paths, cwd):
+    prefix = "" if not cwd or cwd == "." else cwd.strip("/") + "/"
+    blocked = []
+    for path in omitted_paths:
+        normalized = path.replace("\\", "/")
+        if normalized.startswith(UNTRACKED_GUARD_ROOTS) or (prefix and normalized.startswith(prefix)):
+            blocked.append(normalized)
+    return blocked
+
+
+def snapshot(request, allow_untracked=False):
     # Keep the index (including its stat cache), working tree and stash untouched.
     with tempfile.TemporaryDirectory(prefix="pe-offload-") as scratch:
         index = Path(scratch) / "index"
@@ -222,10 +235,38 @@ def snapshot(request):
         git("add", "-u", env=env)
         tree = git("write-tree", env=env)
         omitted = git("ls-files", "--others", "--exclude-standard", env=env)
-    if omitted:
+    omitted_paths = [line for line in omitted.splitlines() if line.strip()]
+    if omitted_paths:
+        guarded = blocked_untracked(omitted_paths, request.get("cwd", "."))
+        if guarded and not allow_untracked:
+            listing = "\n".join(guarded)
+            raise ValueError(
+                "omitted untracked source/test files (run `git add -N <file>` to include them, "
+                f"or pass --allow-untracked to skip):\n{listing}"
+            )
         print(f"place: omitted untracked files (git add -N <file> to include it)\n{omitted}",
               file=sys.stderr, flush=True)
     return git("commit-tree", tree, "-p", "HEAD", "-m", json.dumps(request))
+
+
+def find_passing_receipt(tree_sha, needs, cwd, argv, collect):
+    reports_root = ROOT / REPORTS
+    if collect or not reports_root.is_dir():
+        return None
+    candidates = sorted(reports_root.glob("*/.run.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for receipt_file in candidates:
+        try:
+            data = json.loads(receipt_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (data.get("exit_code") == 0
+                and data.get("tree_sha") == tree_sha
+                and data.get("needs") == needs
+                and data.get("cwd") == cwd
+                and data.get("argv") == argv
+                and data.get("collect", []) == collect):
+            return receipt_file.parent, data
+    return None
 
 
 def push(refspec):
@@ -275,7 +316,7 @@ def wait_for_run(branch, commit):
                 print(f"place: could not cancel {run_id or branch}: {error}", file=sys.stderr)
 
 
-def read_result(run_id, url, created, needs, runner, reports):
+def read_result(run_id, url, created, needs, runner, reports, metadata=None):
     endpoint = f"repos/{REPO}/actions/runs/{run_id}"
     jobs = json.loads(gh("api", f"{endpoint}/jobs"))["jobs"]
     job = next((job for job in jobs if job["name"] == needs), None)
@@ -303,12 +344,14 @@ def read_result(run_id, url, created, needs, runner, reports):
     if ARTIFACT in artifacts:
         gh("run", "download", run_id, "--repo", REPO, "--name", ARTIFACT, "--dir", str(reports), timeout=600)
     receipt = dict(url=url, runner_label=runner, runner_name=runner_name, queue_seconds=queue_seconds, exit_code=code)
+    if metadata:
+        receipt.update(metadata)
     (reports / ".run.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(f"place: exit {code}, results in {reports}", file=sys.stderr)
     return code
 
 
-def offload(kind, needs, runner, command, collect):
+def offload(kind, needs, runner, command, collect, allow_untracked=False, force=False):
     try:
         collect_sources(collect)
         check_origin()
@@ -319,14 +362,26 @@ def offload(kind, needs, runner, command, collect):
         if command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
             command[0] = command[0][:-4]
         request = dict(kind=kind, needs=needs, cwd=cwd, argv=command, collect=collect)
-        commit = snapshot(request)
+        commit = snapshot(request, allow_untracked=allow_untracked)
+        tree_sha = git("rev-parse", f"{commit}^{{tree}}")
+        if not force:
+            cached = find_passing_receipt(tree_sha, needs, cwd, command, collect)
+            if cached is not None:
+                receipt_dir, receipt = cached
+                print(
+                    f"place: reusing passing receipt {receipt.get('url', '')} "
+                    f"(tree {tree_sha[:12]}, {receipt_dir}; pass --force to rerun)",
+                    file=sys.stderr,
+                )
+                return 0
         offload_id = uuid.uuid4().hex
         ref = PREFIX + offload_id
         print(f"place: publishing checkout snapshot on public offload/{offload_id}", file=sys.stderr)
+        metadata = dict(tree_sha=tree_sha, needs=needs, cwd=cwd, argv=command, collect=collect)
         try:
             push(f"{commit}:{ref}")
             run_id, url, created = wait_for_run(f"offload/{offload_id}", commit)
-            return read_result(run_id, url, created, needs, runner, ROOT / REPORTS / offload_id)
+            return read_result(run_id, url, created, needs, runner, ROOT / REPORTS / offload_id, metadata=metadata)
         finally:
             try:
                 push(f":{ref}")
@@ -405,8 +460,9 @@ def execute():
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"reports={publish.as_posix()}", file=output)
             print(f"collected={str(publish != reports).lower()}", file=output)
-    print(f"{EXIT_MARK}{1 if collection_failed else code}", flush=True)
-    return 1 if collection_failed else None
+    exit_code = 1 if collection_failed else code
+    print(f"{EXIT_MARK}{exit_code}", flush=True)
+    return exit_code
 
 
 def selftest_collect_failures(root, outside, built, reports):
@@ -480,6 +536,15 @@ def selftest_collect_failures(root, outside, built, reports):
         assert not (Path(staging) / ".hidden.txt").exists()
         assert not (Path(staging) / "tracked.txt").exists()
 
+    # Non-zero command exit must propagate to Actions even when report collection succeeds.
+    clean_request = dict(kind="light", cwd=".", argv=["test"], collect=[])
+    with (patch.dict(globals(), git=lambda *_: json.dumps(clean_request)),
+          patch.object(subprocess, "call", return_value=17),
+          patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
+          redirect_stdout(StringIO()) as stdout):
+        assert execute() == 17
+    assert f"{EXIT_MARK}17" in stdout.getvalue().splitlines()
+
 
 def selftest():
     from contextlib import redirect_stderr
@@ -516,6 +581,48 @@ def selftest():
             assert (root / ".git/index").read_bytes() == index
             assert stderr.getvalue().splitlines()[1:] == ["omitted.txt"]
             assert "git add -N <file> to include it" in stderr.getvalue()
+
+            # Untracked source/test files under ts/ fail fast unless --allow-untracked is passed.
+            (root / "ts").mkdir()
+            (root / "ts/new.test.ts").write_text("test", encoding="utf-8")
+            with TestCase().assertRaisesRegex(ValueError, "omitted untracked source/test files"):
+                snapshot({"cwd": "."})
+            with redirect_stderr(StringIO()):
+                commit_with_skip = snapshot({"cwd": "."}, allow_untracked=True)
+            tree_sha = git("rev-parse", f"{commit_with_skip}^{{tree}}")
+            (root / "ts/new.test.ts").unlink()
+
+            # Delegated child offloading a suite to Blacksmith does not need --owns-suite.
+            with (patch.dict(os.environ, T3CODE_THREAD_ID="thread:delegated-task:child"),
+                  patch.dict(globals(), offload=Mock(return_value=0)) as patched,
+                  redirect_stderr(StringIO())):
+                assert route(["suite", "--", "pnpm", "test"]) == (0, None)
+                patched["offload"].assert_called_once()
+
+            # Identical passing (tree_sha, needs, cwd, argv) short-circuits unless --force is passed.
+            (root / WORKFLOW).parent.mkdir(parents=True, exist_ok=True)
+            (root / WORKFLOW).write_text("name: place\n", encoding="utf-8")
+            cached_dir = root / REPORTS / "prior-pass"
+            cached_dir.mkdir(parents=True)
+            (cached_dir / ".run.json").write_text(json.dumps({
+                "url": "https://example.invalid/runs/1",
+                "exit_code": 0,
+                "tree_sha": tree_sha,
+                "needs": "anywhere",
+                "cwd": ".",
+                "argv": ["echo", "ok"],
+                "collect": [],
+            }), encoding="utf-8")
+            prev_cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                with (patch.dict(globals(), check_origin=lambda: None, push=Mock()) as patched,
+                      redirect_stderr(StringIO()) as reuse_err):
+                    assert offload("suite", "anywhere", "blacksmith-test", ["echo", "ok"], []) == 0
+                    assert "reusing passing receipt" in reuse_err.getvalue()
+                    patched["push"].assert_not_called()
+            finally:
+                os.chdir(prev_cwd)
 
             outside = root.parent / "outside"
             outside.write_text("outside", encoding="utf-8")

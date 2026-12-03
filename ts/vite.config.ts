@@ -163,6 +163,8 @@ const config = {
     // its notice file. Every package config names the same two files.
     globalSetup: ["./tests/isolated-home/global-setup.ts"],
     setupFiles: ["./tests/isolated-home/setup.ts"],
+    // Cap local desk workers so root-folder runs cannot saturate CPU; CI keeps runner defaults.
+    ...(process.env.CI ? {} : { maxWorkers: Number(process.env.PE_LOCAL_MAX_WORKERS) || 4 }),
   },
   run: {
     cache: true,
