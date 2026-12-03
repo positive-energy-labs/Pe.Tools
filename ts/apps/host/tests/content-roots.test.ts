@@ -47,6 +47,21 @@ vi.mock("node:fs/promises", async (original) => ({
 vi.mock("@pe/host-contracts/product-paths", async (original) => ({
   ...(await original<typeof import("@pe/host-contracts/product-paths")>()),
 }));
+vi.mock("@pe/host-contracts/service-identity", async (original) => {
+  const identity = await original<typeof import("@pe/host-contracts/service-identity")>();
+  const { join } = await import("node:path");
+  // Keep the no-product-home fallback under this file's isolated test directory.
+  const checkout = join(process.env.PE_TOOLS_PRODUCT_HOME!, "checkout");
+  return {
+    ...identity,
+    productRoot: (owner: Parameters<typeof identity.productRoot>[0]) =>
+      identity.productRoot(
+        owner.lane === "dev" && !process.env.PE_TOOLS_PRODUCT_HOME
+          ? { ...owner, sourceRoot: checkout }
+          : owner,
+      ),
+  };
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
