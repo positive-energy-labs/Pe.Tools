@@ -39,8 +39,8 @@ import sys
 FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
 REVIT_CAP = 3  # owner, 2026-11-10: "3 is probably a reasonable limit for normal use"
 STOP_GIB = 4  # below this, finish the in-flight step and start nothing
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-RECEIPTS = os.path.join(ROOT, ".artifacts", "machine", "stops.jsonl")
+DESK_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")
 
 # kind, stoppable, and the test on (name, command line). First match wins.
 KINDS = [
