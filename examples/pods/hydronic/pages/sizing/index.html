@@ -29,7 +29,6 @@ async function act(run) {
 async function read(systemUniqueId) {
   const target = await pe.target();
   const expectedDocument = await pe.documentAct();
-  if (target.key !== expectedDocument.key) throw Error('The document changed. Read system again.');
   const roster = await pe.read('mep.system.members', { domain: 'piping', maxSystems: 1024 }, expectedDocument);
   const system = systemUniqueId || roster.systems[0]?.uniqueId;
   if (!system) throw Error('This document has no piping system');
