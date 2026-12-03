@@ -2,7 +2,7 @@
 
 usage: python machine.py admit <kind> [--json]   ADMIT, HOLD, or REFUSE (suite in a delegated child that does not own one); exit 0, 3 or 4
        python machine.py run <kind> [--wait 60] [--owns-suite] -- <command> [args...]
-           atomic admission for the command's lifetime (codegen, suite, browser)
+           atomic memory admission for commands that stay on this desk
            leftover job members are reported and stopped on coordinator exit
            suites, codegen and headless browser runs default to Blacksmith
            --plan prints the placement decision, --here selects this desk, --needs <need> overrides the kind's default
