@@ -91,6 +91,7 @@
     <Project Path="dotnet/Pe.Revit.Takeoff/Pe.Revit.Takeoff.csproj" />
     <Project Path="dotnet/Pe.Revit.Ui/Pe.Revit.Ui.csproj" />
     <Project Path="dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
+    <Project Path="dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj" />
     <Project Path="dotnet/Pe.Shared.Product/Pe.Shared.Product.csproj" />
     <Project Path="dotnet/Pe.Shared.ApsAuth/Pe.Shared.ApsAuth.csproj" />
     <Project Path="dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj" />

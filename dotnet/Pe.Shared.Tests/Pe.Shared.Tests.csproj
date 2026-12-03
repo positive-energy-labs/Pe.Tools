@@ -12,7 +12,6 @@
 
     <ItemGroup>
         <None Include="../../ts/packages/agent-contracts/tests/fixtures/spatial-evidence.fixture.json" Link="spatial-evidence.fixture.json" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="../../ts/packages/host-contracts/tests/fixtures/aps-credentials.fixture.json" Link="aps-credentials.fixture.json" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../ts/packages/host-contracts/tests/fixtures/scene-artifact.fixture.json" Link="scene-artifact.fixture.json" CopyToOutputDirectory="PreserveNewest" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
         <PackageReference Include="NUnit" Version="3.13.3" />
@@ -25,13 +24,13 @@
 
     <ItemGroup>
         <None Include="../../ts/packages/host-contracts/tests/runtime-ownership.fixture.json" Link="runtime-ownership.fixture.json" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="../../ts/packages/agent-contracts/tests/fixtures/receipt-response.fixture.json" Link="receipt-response.fixture.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>
         <!-- The dev bridge supervisor's real appBase derivation, compiled in so a test reads it without Revit. -->
         <Compile Include="..\Pe.App\Host\TsHostLauncher.cs" Link="Product\TsHostLauncher.cs" />
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <Compile Include="../Pe.Shared.Portable.Tests/WritesHomesAttribute.cs" Link="WritesHomesAttribute.cs" />
         <!-- Portable receipt producer uses the owning build configuration, without a runtime compiler. -->
         <Compile Include="..\Pe.App\Analytics\ReceiptEventIds.cs" Link="Operations\ReceiptEventIds.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarPageNavigation.cs" Link="Product\ToolbarPageNavigation.cs" />

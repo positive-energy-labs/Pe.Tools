@@ -11,7 +11,7 @@
     "dotnet/Pe.Shared.HostContracts/Bridge/BridgeSessionDescriptor.cs": 8,
     "dotnet/Pe.Shared.HostContracts/Transport/HostEndpoint.cs": 1,
     "dotnet/Pe.Shared.Product/ProductPathNames.cs": 1,
-    "dotnet/Pe.Shared.Tests/Operations/BridgeSessionDescriptorTests.cs": 7,
+    "dotnet/Pe.Shared.Portable.Tests/Operations/BridgeSessionDescriptorTests.cs": 7,
     "dotnet/Pe.Shared.Tests/Product/DeploymentRuntimeContractTests.cs": 4,
     "dotnet/Pe.Shared.Tests/Product/RuntimeOwnershipTests.cs": 1,
     "tools/acceptance.py": 8,

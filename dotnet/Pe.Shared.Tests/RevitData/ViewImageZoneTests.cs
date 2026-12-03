@@ -16,7 +16,7 @@ namespace Pe.Revit.Tests;
 /// </summary>
 [TestFixture]
 public sealed class ViewImageZoneTests {
-    private static readonly string Dir = Path.Combine(Path.GetDirectoryName(Pe.Shared.Tests.FamilyModelContractTests.FixtureDir)!, "ViewImageFacts", "project-a-20260919");
+    private static readonly string Dir = Path.Combine(PrivateFixtures.RepoRoot(), "dotnet", "Pe.Revit.Tests", "Fixtures", "ViewImageFacts", "project-a-20260919");
     // Client drawings: gitignored like Old_Template.rvt; fetch from Pe.Tools/.artifacts/fixtures/view-image-facts/project-a-20260919/.
     private static readonly bool Present = File.Exists(Path.Combine(Dir, "facts.json"));
     private static readonly Lazy<JObject> LazyFacts = new(() => JObject.Parse(File.ReadAllText(Path.Combine(Dir, "facts.json"))));

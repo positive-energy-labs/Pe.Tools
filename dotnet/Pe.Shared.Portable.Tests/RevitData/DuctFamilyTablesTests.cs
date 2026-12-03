@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using Pe.Shared.RevitData.Ducts;
-using System.Runtime.CompilerServices;
 
 namespace Pe.Shared.Tests.RevitData;
 
@@ -10,8 +9,7 @@ namespace Pe.Shared.Tests.RevitData;
 /// </summary>
 [TestFixture]
 public sealed class DuctFamilyTablesTests {
-    private static string Folder([CallerFilePath] string source = "") =>
-        Path.Combine(Path.GetDirectoryName(source)!, "Fixtures", "Ashrae");
+    private static string Folder() => Path.Combine(TestContext.CurrentContext.TestDirectory, "Fixtures", "Ashrae");
 
     private static DuctTablesData Tables() => AshraeTables.Read(Folder(), DuctFamilyTables.ElbowSources);
 
