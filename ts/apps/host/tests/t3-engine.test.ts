@@ -22,7 +22,7 @@ import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs/promises";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, normalize } from "node:path";
@@ -98,6 +98,8 @@ import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 import { versionEvidence } from "../src/engine/diagnostic.ts";
+
+import type { BrowserPage, BrowserSession } from "@pe/browser";
 
 const seedFixtureT3 = (baseDir: string) =>
   Effect.tryPromise(async () => {
@@ -294,6 +296,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     const engine = yield* openEngineOnSidecar(
       {
         baseDir: mkdtempSync(join(tmpdir(), "pe-t3-engine-")),
+        receiptRoot: stateFixture(mkdtempSync(join(tmpdir(), "pe-t3-receipts-"))),
         workspaceRoot: "",
         lanes: fixtureLanes,
         bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
@@ -446,7 +449,12 @@ effectTest("the host refuses a pending question once with zero or two transcript
     const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
-      { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
+      {
+        baseDir: "",
+        receiptRoot: stateFixture(mkdtempSync(join(tmpdir(), "pe-t3-receipts-"))),
+        workspaceRoot: "",
+        lanes: fixtureLanes,
+      },
       {
         origin: "http://127.0.0.1",
         bearer: readCredential("fixture:t3-engine.test:1", () => "fixture"),
@@ -500,7 +508,12 @@ effectTest("a missing chat publishes absence once without opening a transcript s
     const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(rpc as T3));
     yield* Effect.addFinalizer(() => Effect.sync(() => void stub.mockRestore()));
     const engine = yield* openEngineOnSidecar(
-      { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
+      {
+        baseDir: "",
+        receiptRoot: stateFixture(mkdtempSync(join(tmpdir(), "pe-t3-receipts-"))),
+        workspaceRoot: "",
+        lanes: fixtureLanes,
+      },
       {
         origin: "http://127.0.0.1",
         bearer: readCredential("fixture:t3-engine.test:2", () => "fixture"),
@@ -664,6 +677,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     Effect.gen(function* () {
       const engineOptions = {
         baseDir: join(root, "t3"),
+        receiptRoot: stateTree(root).directory("t3"),
         workspaceRoot: join(root, "world"),
         ...provider,
         lanes: fixtureLanes,
@@ -863,6 +877,7 @@ effectTest(
           const peer = yield* openEngineOnSidecar(
             {
               baseDir: join(dirname(binaryPath), "t3"),
+              receiptRoot: stateTree(dirname(binaryPath)).directory("t3"),
               workspaceRoot: join(dirname(binaryPath), "world"),
               lanes: fixtureLanes,
             },
@@ -1079,6 +1094,7 @@ effectTest(
           const reopened = yield* openEngineOnSidecar(
             {
               baseDir,
+              receiptRoot: stateTree(dirname(binaryPath)).directory("t3"),
               workspaceRoot: join(dirname(binaryPath), "world"),
               lanes: fixtureLanes,
             },
@@ -1225,6 +1241,7 @@ effectTest(
           const peer = yield* openEngineOnSidecar(
             {
               baseDir: join(dirname(binaryPath), "t3"),
+              receiptRoot: stateTree(dirname(binaryPath)).directory("t3"),
               workspaceRoot: join(dirname(binaryPath), "world"),
               lanes: fixtureLanes,
             },
@@ -3057,7 +3074,12 @@ effectTest(
           yield* Effect.scoped(
             Effect.gen(function* () {
               const reconnected = yield* openEngineOnSidecar(
-                { baseDir: "", workspaceRoot: "", lanes: fixtureLanes },
+                {
+                  baseDir: "",
+                  receiptRoot: stateFixture(mkdtempSync(join(tmpdir(), "pe-t3-receipts-"))),
+                  workspaceRoot: "",
+                  lanes: fixtureLanes,
+                },
                 sidecar,
               );
               const archive = Deferred.makeUnsafe<readonly SessionRow[]>();
@@ -3475,6 +3497,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       const configured = {
         ...options,
         baseDir: join(root, "t3"),
+        receiptRoot: stateTree(root).directory("t3"),
         defaultChoice: fixtureChoice,
         env: {
           ...options.env,
@@ -3680,21 +3703,50 @@ effectTest(
           const removal = yield* Effect.result(Effect.tryPromise(() => access(profile)));
           expect(removal._tag).toBe("Failure");
 
-          const page = {
+          const unusedBrowserOperation = async () => {
+            throw Error("Unexpected fixture browser operation");
+          };
+          const page: BrowserPage = {
             targetId: "fixture-tab",
-            send: vi.fn(async () => ({})),
+            send: vi.fn().mockImplementation(async (method: string) => {
+              if (method !== "Page.bringToFront")
+                throw Error(`Unexpected browser command ${method}`);
+              return {};
+            }),
+            sendRaw: unusedBrowserOperation,
+            evaluate: unusedBrowserOperation,
+            subscribe: () => () => {},
+            close: unusedBrowserOperation,
             release: vi.fn(async () => {}),
           };
-          const browser = {
+          const browser: BrowserSession = {
+            info: {
+              id: "fixture",
+              custody: "owned",
+              mode: "visible",
+              endpoint: "fixture",
+              temporaryProfile: false,
+              receipt: "",
+              receiptId: "fixture",
+              createdAt: new Date().toISOString(),
+            },
             page: vi.fn(async () => page),
-            targets: vi.fn(async () => [{ id: page.targetId, url: "http://browser.fixture/" }]),
+            targets: vi.fn(async () => [
+              {
+                id: page.targetId,
+                type: "page",
+                title: "Fixture",
+                url: "http://browser.fixture/",
+              },
+            ]),
+            protocol: unusedBrowserOperation,
+            disconnect: unusedBrowserOperation,
+            sendRaw: unusedBrowserOperation,
             close: vi.fn(async () => {}),
           };
           const launch = vi
             .spyOn(BrowserLaunch, "launchContentBrowser")
-            .mockResolvedValue({ browser, page } as unknown as Awaited<
-              ReturnType<typeof BrowserLaunch.launchContentBrowser>
-            >);
+            .mockResolvedValue({ browser, page });
           yield* Effect.addFinalizer(() => Effect.sync(() => launch.mockRestore()));
           const response = yield* request(
             "/pe/agent-sessions/send",
@@ -3905,7 +3957,7 @@ effectTest(
                 text: `Keep running in ${key}`,
                 ...(session ? { session } : { model: fixtureChoice }),
                 attachments: [],
-                context: { viewer: { path: "/fans", documentKey: key } },
+                context: { viewer: { path: "/space", documentKey: key } },
               }),
             });
             return Schema.decodeUnknownSync(SendOutcome)(await response.json());
@@ -3923,7 +3975,7 @@ effectTest(
           expect.objectContaining({
             kind: "user",
             text: `Keep running in ${a}`,
-            context: { viewer: { path: "/fans", documentKey: a } },
+            context: { viewer: { path: "/space", documentKey: a } },
           }),
         );
 
@@ -3937,7 +3989,7 @@ effectTest(
           session,
           text: "composer-evidence",
           attachments: [],
-          context: { viewer: { path: "/fans", documentKey: a } },
+          context: { viewer: { path: "/space", documentKey: a } },
         });
         if (!evidence.ok || !evidence.value.run) return yield* Effect.fail(evidence);
         const evidenceView = yield* waitView(
@@ -3960,7 +4012,7 @@ effectTest(
           expect.objectContaining({
             kind: "user",
             text: `Keep running in ${b}`,
-            context: { viewer: { path: "/fans", documentKey: b } },
+            context: { viewer: { path: "/space", documentKey: b } },
           }),
         );
       }),

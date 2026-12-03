@@ -107,6 +107,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       for (const slot of providerSlots) releaseCredential(slot);
     }),
   );
+  // Create the engine's discovery and executable directories before composing its providers.
   yield* Effect.forEach([identityRoot, managedRoot], (path) =>
     fs.makeDirectory(path, { recursive: true }),
   );
@@ -177,6 +178,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     browserPolicy: "disable-browser",
     browserSend: runs,
     baseDir,
+    receiptRoot: machine.directory("t3"),
     lanes: [],
     gatewayReading,
     programInstallation: (name) => programs.applied[name].reading,

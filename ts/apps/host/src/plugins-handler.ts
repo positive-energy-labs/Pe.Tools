@@ -1,7 +1,7 @@
 import { StateUnavailable } from "@pe/host-contracts/kinds";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import type { createContributionContent } from "./pe-routes.ts";
+import type { createContributionContent } from "./content-catalog.ts";
 
 /** Served behind `servePeRoute`: the route matched and its input parsed before this runs. */
 export function createPluginsHandler(

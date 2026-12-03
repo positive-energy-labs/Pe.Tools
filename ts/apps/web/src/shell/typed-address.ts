@@ -1,10 +1,5 @@
+import { captureVisit, replaceAddress, type Visit } from "#/route/address-transport";
 import { windowKeys, type Address, type ExecutionTarget } from "@pe/agent-contracts";
-import {
-  captureVisit,
-  replaceAddress,
-  type AddressHistory,
-  type Visit,
-} from "#/route/address-transport";
 import type { AdmissionPort } from "./admission-port";
 
 /** A field move: each named field's codec text, or null to clear it. */
@@ -68,7 +63,9 @@ function admittedHref(at: { pathname: string; hash: string }, search: URLSearchP
  * A page with no Place (chat's own page, a route mounted outside the desk) keeps its fields in the
  * router's address. A field or window-key move replaces the entry: Back never undoes one.
  */
-export function admittedRouterAddress(history: AddressHistory): AdmittedAddressPort {
+export function admittedRouterAddress(
+  history: Parameters<typeof replaceAddress>[1],
+): AdmittedAddressPort {
   const search = () => new URLSearchParams(history.location.search);
   return {
     read: search,

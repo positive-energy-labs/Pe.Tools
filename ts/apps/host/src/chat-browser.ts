@@ -129,6 +129,7 @@ function makeChatBrowser(
           });
           if (!lock) return { ok: false, text: "Close Pea’s browser before signing out." };
           try {
+            // Chrome owns the profile format. Keep its launch lease until the directory is gone.
             await rm(resolved, { recursive: true });
           } finally {
             await lock.close();

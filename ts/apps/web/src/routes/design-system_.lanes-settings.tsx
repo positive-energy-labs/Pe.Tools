@@ -1,9 +1,11 @@
 /** /design-system/lanes-settings — Settings → Pea on sample machines (?machine=&w=). */
-import { createFileRoute } from "@tanstack/react-router";
 import { LanesSettingsSpecimen } from "#/design-system/lanes-settings";
 import { SAMPLE_MACHINES, type SampleMachineId } from "#/machine/lane-samples";
+import { createFileRoute } from "@tanstack/react-router";
 
-const ids = Object.keys(SAMPLE_MACHINES) as SampleMachineId[];
+const ids = Object.keys(SAMPLE_MACHINES).filter((id): id is SampleMachineId =>
+  Object.hasOwn(SAMPLE_MACHINES, id),
+);
 
 export const Route = createFileRoute("/design-system_/lanes-settings")({
   validateSearch: (search: Record<string, unknown>) => ({

@@ -87,9 +87,9 @@ export type RouteReadiness =
 type Publication = DrawContext<any, any, any, any>["value"]["publication"];
 /** A read as the mount holds it: its state, the publication it came from, and the hash of a ready value. */
 type Snapshot = ReadingState<any> & { readonly publication: Publication; readonly hash?: string };
-type PageValues = Readonly<Record<string, any>>;
-type RequestedPage = PageValues & { readonly selected?: unknown };
-type MountedPage = PageValues & AdmittedPage;
+type RouteFieldValues = Readonly<Record<string, any>>;
+type RequestedPage = RouteFieldValues & { readonly selected?: unknown };
+type MountedPage = RouteFieldValues & AdmittedPage;
 // The one-to-one mapping from a read's outcome (routes CONTRACTS.md, "Reading state"): a refusal over a
 // held value is `stale`, alone it is `refused`; a read in flight over a held value is `refreshing`, alone `reading`.
 const unavailable = (reason: string, value?: unknown, publication: Publication = null): Snapshot =>

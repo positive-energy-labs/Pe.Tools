@@ -1,84 +1,71 @@
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
+import { discoveryMachine, readingKey, routeAddress } from "@pe/agent-contracts";
+import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
+import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import { targetHomes } from "@pe/host-internal/target-homes";
+import { settleOnce } from "@pe/runtime/obligation";
+import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import {
   acquireContentRoots,
   contentHomes,
   contentHomesFound,
   observeContentRoots,
 } from "./content-roots.ts";
-import { homeLogLines } from "@pe/host-contracts/product-paths";
-import { targetHomeDocument, targetHomes } from "@pe/host-internal/target-homes";
-import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { openHostCatalog } from "./host-catalog.ts";
+import { threadServices } from "./host-thread-services.ts";
 import { openShellState } from "./places.ts";
-import type { AdmittedRoutes } from "@pe/agent-contracts";
-import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
-import { settleOnce } from "@pe/runtime/obligation";
-import type { Receipt } from "@pe/agent-contracts";
-import {
-  readingKey,
-  routeAddress,
-  discoveryMachine,
-  documentKeySchema,
-  documentActTargetSchema,
-} from "@pe/agent-contracts";
 
-import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
-import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
-import { Effect, FiberSet } from "effect";
-import { readBridge } from "./bridge.ts";
-import { projectRevitCommandRows } from "./revit-command-rows.ts";
-import { unwatchFile, watchFile } from "node:fs";
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
+import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { RevitBridge } from "@pe/host-internal/bridge";
+import { createRouteRegistrations } from "@pe/mcps";
+import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { Effect, FiberSet } from "effect";
+import { unwatchFile, watchFile } from "node:fs";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
-import { ActionJournalService } from "./receipt-services.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
-import { hostMachineFace, type MachineOptions, machineSources } from "./machine.ts";
+import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
+import { ActionJournalService } from "./receipt-services.ts";
 
-import { readWorkCensus, type NavigationSources } from "./navigation.ts";
-import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
-import { bindPageCatalog } from "./pages-route.ts";
+import {
+  isActiveRun,
+  sessionLaneEngine,
+  SessionRef,
+  type SessionRow,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
+import { InvalidRead } from "@pe/host-internal/read-errors";
+import { resourceSnapshot } from "@pe/runtime/resource-stream";
+import { DateTime, Schedule } from "effect";
+import { createContributionContent } from "./content-catalog.ts";
+import { admitCrossing } from "./control.ts";
+import { AgentSettingsDoor } from "./engine/agent-settings.ts";
+import type { SessionEnginePort } from "./engine/background.ts";
+import { observeEngine } from "./engine/host.ts";
+import { readWorkCensus } from "./navigation.ts";
+import { resolvePodActScript } from "./operation-script.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
-import { resolvePodActScript } from "./operation-script.ts";
-import { productPagesRoots, scopedPageUrl } from "./page-libraries.ts";
+import { observePageCards } from "./page-cards.ts";
+import { productPagesRoots } from "./page-libraries.ts";
+import { createPeRoutes, type HostWork } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
 import { fileRouteDocumentStore } from "./route-document-store.ts";
-import { UpdateReader } from "./update-reader.ts";
-import { makeInstalledUpdateReader } from "./update-route.ts";
-import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
-import type { SessionEnginePort } from "./engine/background.ts";
-import { observeEngine, readSessionPage } from "./engine/host.ts";
+import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { openThreadWork } from "./thread-work-context.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
-import { resourceSnapshot } from "@pe/runtime/resource-stream";
-import { threadHistory } from "./thread-history.ts";
-import { exportThread } from "./thread-export.ts";
-import { admitCrossing, callerThread, currentCaller } from "./control.ts";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import {
-  isActiveRun,
-  sessionLaneEngine,
-  SessionRef,
-  SendInput,
-  type SessionRow,
-  type SessionView,
-} from "@pe/agent-contracts/pea-session";
-import { DateTime, Schedule, Schema } from "effect";
-import { AgentSettingsDoor } from "./engine/agent-settings.ts";
-import { observePageCards } from "./page-cards.ts";
+import { UpdateReader } from "./update-reader.ts";
+import { makeInstalledUpdateReader } from "./update-route.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -93,7 +80,10 @@ function* hostPeRoutes(
   hostWork?: HostWork,
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
-  engine?: SessionEnginePort,
+  engine?: Pick<
+    SessionEnginePort,
+    "readSession" | "observeRoster" | "observeSession" | "observeLanes" | "observeCommands"
+  >,
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -167,62 +157,16 @@ function* hostPeRoutes(
         Effect.mapError((error) => (error instanceof InvalidRead ? error : sessionUnavailable())),
       ),
     );
-  const readHistory = threadHistory({ roster, readSession, journal: telemetry.journal });
-  const decodeSession = Schema.decodeUnknownSync(SessionRef);
-  const threadRoutes = async (request: Request) => {
-    const url = new URL(request.url);
-    const route = matchPeRoute(request.method, url.pathname);
-    const named = route?.params.id;
-    const caller = currentCaller();
-    const id = named === "self" ? callerThread(caller) : named;
-    if (!id) return Response.json({ error: "A session is required" }, { status: 404 });
-    if (route?.id === "thread.items") {
-      const view = await readSession(decodeSession(id));
-      return Response.json(await readSessionPage(view, url.searchParams.get("before"), journal));
-    }
-    if (route?.id === "thread.export")
-      return exportThread(await readSession(decodeSession(id)), telemetry.journal);
-    return new Response(null, { status: 404 });
-  };
-  const navigationSources: NavigationSources = {
-    contexts: () =>
-      [...roster()]
-        .sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))
-        .map(({ ref }) => ({ threadId: ref, context: threadWork.context(ref) })),
-    subscribe: (notify) => {
-      const releaseMetadata = threadWork.subscribe(notify);
-      const releaseRoster = engine?.observeRoster(notify);
-      const releaseBridge = bridge?.subscribe(notify);
-      return () => {
-        releaseMetadata();
-        releaseRoster?.();
-        releaseBridge?.();
-      };
-    },
-    documents: async () => {
-      if (!bridge) throw new Error("No Revit bridge metadata is available");
-      const sessions = await runCallback(bridge.list);
-      return sessions.flatMap(({ connected, sessionId, state }) =>
-        connected && sessionId
-          ? (state?.openDocuments ?? []).flatMap((document) => {
-              // A roster row without its key names no document a Work or a read can go by.
-              const key = documentKeySchema.safeParse(document.key).data;
-              return key
-                ? [
-                    {
-                      key,
-                      session: sessionId,
-                      fence: document.fence ?? null,
-                      address: document.address ?? null,
-                      projectHome: document.projectHome ?? null,
-                    },
-                  ]
-                : [];
-            })
-          : [],
-      );
-    },
-  };
+  const { readHistory, decodeSession, threadRoutes, navigationSources, send } = threadServices({
+    bridge,
+    roster,
+    readSession,
+    journal,
+    telemetry,
+    engine,
+    threadWork,
+    runCallback,
+  });
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
@@ -500,132 +444,17 @@ function* hostPeRoutes(
           : undefined,
     } satisfies MachineOptions,
   };
-  const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
-  const catalogDocument = (scope: HostSessionScope) =>
-    runCallback(
-      targetHomeDocument(
-        {
-          list: (bridge?.list ?? Effect.succeed([])).pipe(
-            Effect.map((sessions) =>
-              sessions.filter((session) => {
-                const sdk = scope.session;
-                return (
-                  !sdk ||
-                  ("id" in sdk
-                    ? sdk.id === session.sdkSessionId
-                    : "pid" in sdk
-                      ? sdk.pid === session.processId
-                      : sdk.session === session.sdkSessionId &&
-                        sdk.processIncarnation.pid === session.processId &&
-                        sdk.processIncarnation.startedAt === session.processStartUtcUnixMs)
-                );
-              }),
-            ),
-          ),
-        },
-        scope,
-      ),
-    );
-  const scopedBinding = async (scope: HostSessionScope) => {
-    const selected = await catalogDocument(scope);
-    return (
-      selected && {
-        pointer: selected.document.projectHome ?? null,
-        bridgeSessionId: selected.sessionId,
-      }
-    );
-  };
-  const scopedPointer = async (scope: HostSessionScope) => (await scopedBinding(scope))?.pointer;
-  const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
-    const pages = await content.pages(pointer, fresh);
-    return pointer
-      ? {
-          ...pages,
-          rows: pages.rows.map((page) =>
-            "image" in page.icon
-              ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope.documentKey) } }
-              : page,
-          ),
-        }
-      : pages;
-  };
-  const revitCommands = async (scope: HostSessionScope) => {
-    if (!bridge) throw Error("Revit is disconnected.");
-    const selected = await catalogDocument(scope);
-    if (!selected) throw Error("No active Revit document is available.");
-    const { document, sessionId } = selected;
-    const unavailable = (reason: string) => ({
-      bridgeSessionId: sessionId,
-      rows: [],
-      status: { state: "unknown" as const, reason },
-    });
-    const act = document.isActive
-      ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
-      : undefined;
-    if (!act) return unavailable("No active Revit document is available.");
-    const opening = { ...act, session: sessionId };
-    const operation = "revit.read.commands.list";
-    try {
-      const data = await runCallback(
-        readBridge(bridge, opening, operation, {}).pipe(
-          Effect.provideService(CatalogCommand, "route:capabilities.find"),
-          Effect.map((value) => nativeResponseSchema(operation).parse(value)),
-        ),
-      );
-      return projectRevitCommandRows(data, sessionId);
-    } catch (error) {
-      return unavailable(error instanceof Error ? error.message : String(error));
-    }
-  };
-  const catalog = createCapabilityCatalogSource({
+  const { catalog, registrations, scopedPointer, scopedPages } = yield* openHostCatalog({
     hostBaseUrl,
-    registrations,
-    revitCommands,
-    // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
-    // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
-    machine: () => hostMachineFace.current(),
-    content: async () => {
-      return content.read();
-    },
-    pageScope: scopedBinding,
-    pages: scopedPages,
-    admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
+    bridge,
+    content,
+    hostWork,
+    registrationsFactory,
+    runCallback,
   });
   contributionChanged = () => {
     contributionPublication = catalog.changed({ kind: "content" });
   };
-  // A Page's own event stream carries its document's catalog changes (pe.followCatalog).
-  bindPageCatalog(catalog.observe);
-  if (bridge)
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        bridge.subscribe((event) => {
-          const { kind, sessionId } = event;
-          if (kind === "connected" || kind === "disconnected") {
-            void catalog.changed({ kind, sessionId });
-          } else if (kind === "state-sync") {
-            const documentKeys = [
-              ...(event.openedDocuments ?? []),
-              ...(event.closedDocuments ?? []),
-              ...(event.changedDocuments ?? []),
-            ];
-            if (documentKeys.length || event.docChanged)
-              void catalog.changed({
-                kind: "documents",
-                sessionId,
-                documentKeys: documentKeys.length ? documentKeys : undefined,
-              });
-          } else if (kind === "event" && event.eventName === "document-changed") {
-            void catalog.changed({
-              kind: "edits",
-              sessionId,
-              documentKeys: event.changedDocuments ?? event.documents,
-            });
-          }
-        }),
-      ),
-      (unsubscribe) => Effect.sync(unsubscribe),
-    );
   const hostObserve = hostResourceObserver(
     bridge,
     () => journal,
@@ -739,36 +568,7 @@ function* hostPeRoutes(
     fetch: createPluginsHandler(content, () => contributionPublication),
   };
   return {
-    send: (owner: SessionEnginePort, input: typeof SendInput.Type) =>
-      owner.handle.send(input).pipe(
-        Effect.tap((result) => {
-          const { workLinks } = input.context;
-          if (!result.ok || !workLinks?.length) return Effect.void;
-          return (bridge?.list ?? Effect.succeed([])).pipe(
-            Effect.flatMap((sessions) =>
-              Effect.try(() => {
-                const documents = sessions.flatMap(({ connected, state }) =>
-                  connected ? (state?.openDocuments ?? []) : [],
-                );
-                return threadWork.remember(result.value.session, workLinks, (key) => {
-                  const titles = new Set(
-                    documents.filter((doc) => doc.key === key).map(({ title }) => title),
-                  );
-                  return titles.size === 1 ? [...titles][0] : undefined;
-                });
-              }),
-            ),
-            Effect.flatMap((kept) =>
-              kept === "over-limit"
-                ? Effect.logWarning(
-                    "Thread Work link not kept: the saved links file is at its 16 MiB limit",
-                  )
-                : Effect.void,
-            ),
-            Effect.catch((error) => Effect.logWarning("Thread Work link could not be kept", error)),
-          );
-        }),
-      ),
+    send,
     threadRoutes,
     threadHistory: readHistory,
     routes,

@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
-import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { peReadings } from "#/host/resource-stream";
 import {
   agentSettingsSpecSchema,
   type AgentSettingsSnapshot,
 } from "@pe/agent-contracts/agent-settings";
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
+import * as hostRuntime from "@pe/web-kernel/host/runtime";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { Schema } from "effect";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
-import { AgentSettingsForm } from "./settings-fields";
 import { resetAgentSettingsStoreForTests, useAgentSettings } from "./agent-settings";
-import { peClient } from "#/host/pe-client";
-import { peReadings } from "#/host/resource-stream";
+import { AgentSettingsForm } from "./settings-fields";
+
+vi.mock("@pe/web-kernel/host/runtime", { spy: true });
 
 afterEach(() => {
   cleanup();
@@ -74,24 +76,30 @@ test("concurrent saves refresh the shared snapshot once both settle instead of l
   let getCount = 0;
   let actCount = 0;
 
-  vi.spyOn(peClient, "call").mockImplementation((async (id: string) => {
-    if (id === "agent-settings.get") {
+  vi.mocked(hostRuntime.hostFetch).mockImplementation(async (path, init) => {
+    if (path === "/pe/agent-settings" && (init?.method ?? "GET") === "GET") {
       getCount += 1;
-      return makeSnap(getCount === 1 ? "https://initial.test" : "https://authoritative.test");
+      return Response.json(
+        makeSnap(getCount === 1 ? "https://initial.test" : "https://authoritative.test"),
+      );
     }
-    if (id === "agent-settings.act") {
+    if (path === "/pe/agent-settings" && init?.method === "POST") {
       actCount += 1;
       if (actCount === 1) {
-        return await new Promise<AgentSettingsSnapshot>((resolve) => {
-          resolveFirst = resolve;
-        });
+        return Response.json(
+          await new Promise<AgentSettingsSnapshot>((resolve) => {
+            resolveFirst = resolve;
+          }),
+        );
       }
-      return await new Promise<AgentSettingsSnapshot>((resolve) => {
-        resolveSecond = resolve;
-      });
+      return Response.json(
+        await new Promise<AgentSettingsSnapshot>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
     }
-    throw new Error(`unexpected ${id}`);
-  }) as typeof peClient.call);
+    throw new Error(`unexpected ${init?.method ?? "GET"} ${path}`);
+  });
 
   let api!: ReturnType<typeof useAgentSettings>;
   function Harness() {
@@ -148,10 +156,10 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
 
   const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
   let getCount = 0;
-  vi.spyOn(peClient, "call").mockImplementation((async (id: string) => {
-    if (id === "agent-settings.get") {
+  vi.mocked(hostRuntime.hostFetch).mockImplementation(async (path, init) => {
+    if (path === "/pe/agent-settings" && (init?.method ?? "GET") === "GET") {
       getCount += 1;
-      return {
+      return Response.json({
         spec,
         values: {
           inferenceGateway: projectGatewayOrigin(
@@ -160,17 +168,17 @@ test("marks agent settings stale on stream failure/gap and re-reads on reconnect
         },
         instances: [],
         providers: [],
-      } satisfies AgentSettingsSnapshot;
+      } satisfies AgentSettingsSnapshot);
     }
-    throw new Error(`unexpected ${id}`);
-  }) as typeof peClient.call);
+    throw new Error(`unexpected ${init?.method ?? "GET"} ${path}`);
+  });
 
   let latest: ReturnType<typeof useAgentSettings> | undefined;
   function Harness() {
     latest = useAgentSettings(true);
     return (
       <div
-        data-stale={String(Boolean((latest as { stale?: boolean }).stale))}
+        data-stale={String(Boolean(latest.stale))}
         data-gw={String(latest.snapshot?.values.inferenceGateway ?? "")}
       />
     );

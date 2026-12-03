@@ -1460,7 +1460,7 @@ tr.dl-row[data-active] {
 [data-pe] .veil:active {
   background-image: var(--fill-press);
 }
-.dl-button[data-slot="pane-aside"]:is(:hover, :focus-visible) {
+.dl-button[data-slot="pane-aside"][data-icon-only]:is(:hover, :focus-visible) {
   color: var(--pe-ink);
 }
 /* REACH END */

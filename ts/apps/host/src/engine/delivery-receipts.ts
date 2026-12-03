@@ -1,51 +1,47 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { Effect, Schema } from "effect";
+import { fenceKind, readAsync, updateFence, type StateDirectory } from "@pe/host-contracts/kinds";
+import { Effect } from "effect";
+import { z } from "zod";
 
 const limit = 256;
-const Entry = Schema.Struct({
-  id: Schema.String,
-  digest: Schema.String,
-  accepted: Schema.Boolean,
-  run: Schema.optionalKey(Schema.String),
+const receiptSchema = z.object({
+  id: z.string(),
+  digest: z.string(),
+  accepted: z.boolean(),
+  run: z.string().optional(),
 });
-const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Entry)));
-type DeliveryReceipt = typeof Entry.Type;
+type DeliveryReceipt = z.infer<typeof receiptSchema>;
+export const deliveryReceiptKind = fenceKind<DeliveryReceipt[], [key: string]>({
+  schema: z.array(receiptSchema),
+  place: () => "Chat delivery receipts",
+  segments: (key) => ["delivery-receipts", key + ".json"],
+});
 
 export const missingFile = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 
-// The host's per-chat admission owns the read/modify/publish sequence.
-export const deliveryReceipts = (baseDir: string, chatKey: string) => {
-  const path = join(baseDir, "delivery-receipts", chatKey + ".json");
+export function deliveryReceipts(root: StateDirectory, chatKey: string) {
+  const file = deliveryReceiptKind.in(root, chatKey);
   return {
     read: () =>
       Effect.tryPromise(async () => {
-        const text = await readFile(path, "utf8").catch((error: unknown) => {
-          if (missingFile(error)) return undefined;
-          throw error;
-        });
-        return text === undefined ? [] : decode(text);
+        const record = await readAsync(file);
+        if (record.kind === "unavailable") throw record.error;
+        return record.kind === "missing" ? [] : record.value;
       }),
-    write: (entries: readonly DeliveryReceipt[], id: string, entry?: DeliveryReceipt) =>
-      Effect.tryPromise(async () => {
-        const filtered = entries.filter((item) => item.id !== id);
-        const updated = entry ? [...filtered, entry] : filtered;
-        let skipResolved = updated.filter((item) => item.accepted).length - limit;
-        const next = updated.filter((item) => {
-          if (!item.accepted || skipResolved <= 0) return true;
-          skipResolved--;
-          return false;
-        });
-        await mkdir(dirname(path), { recursive: true });
-        const temporary = path + "." + randomUUID() + ".tmp";
-        try {
-          await writeFile(temporary, JSON.stringify(next), { flag: "wx", flush: true });
-          await rename(temporary, path);
-        } finally {
-          await rm(temporary, { force: true });
-        }
-      }).pipe(Effect.uninterruptible),
+    write: (id: string, entry?: DeliveryReceipt) =>
+      Effect.try(() =>
+        updateFence(file, (record) => {
+          if (record.kind === "unavailable") throw record.error;
+          const current = record.kind === "ok" ? record.value : [];
+          const retained = current.filter((item) => item.id !== id);
+          const updated = entry ? [...retained, entry] : retained;
+          let skipResolved = updated.filter((item) => item.accepted).length - limit;
+          return updated.filter((item) => {
+            if (!item.accepted || skipResolved <= 0) return true;
+            skipResolved--;
+            return false;
+          });
+        }),
+      ).pipe(Effect.uninterruptible),
   };
-};
+}

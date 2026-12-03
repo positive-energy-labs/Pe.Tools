@@ -1,41 +1,40 @@
-import { currentDiagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { afterEach, expect, test, vi } from "vite-plus/test";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { address, type Caller, type DocumentActTarget } from "@pe/agent-contracts";
-import {
-  admitCrossing,
-  originOf,
-  bindControl,
-  callerOf,
-  admitScript,
-  mintPageDoor,
-  mintContext,
-  mintT3RunContext,
-  retireContext,
-  mintPageLoad,
-  pageLoadOf,
-  mintBrowserContext,
-  consentedRead,
-  readsOnly,
-  validateFootprintCaller,
-  writeTerminalContext,
-} from "../src/control.ts";
-import { Refused } from "@pe/host-internal/refused";
+import { type Caller, type DocumentActTarget } from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
   HOST_ENGINE_CALL_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   productPathNames,
 } from "@pe/host-contracts/contracts";
+import { currentDiagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
+import { Refused } from "@pe/host-internal/refused";
+import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  admitCrossing,
+  admitScript,
+  bindControl,
+  callerOf,
+  mintBrowserContext,
+  mintContext,
+  mintPageDoor,
+  mintPageLoad,
+  mintT3RunContext,
+  originOf,
+  pageLoadOf,
+  readsOnly,
+  retireContext,
+  validateFootprintCaller,
+  writeTerminalContext,
+} from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 const docA: DocumentActTarget = {
@@ -54,6 +53,15 @@ test("Pea scripts do not borrow authority from thread targets; their target is t
   bind(acquiredCopy);
   expect(admitScript(pea, docA, "/actions", false)).toEqual([{ kind: "document", key: docA.key }]);
   expect(admitScript(pea, docA, "/actions", true)).toEqual([]);
+});
+
+test("a named document is enough to read but cannot admit a write without its fence", () => {
+  const selection = { key: docA.key };
+  expect(admitScript(pea, selection, "/actions", true)).toEqual([]);
+  expect(() => admitScript(pea, selection, "/actions", false)).toThrow("exact document fence");
+  expect(() => admitScript({ kind: "human", via: "local" }, selection, "/actions", false)).toThrow(
+    "exact document fence",
+  );
 });
 
 // D14: a second open document blocked every pinned Page's script with script.ungranted-documents.

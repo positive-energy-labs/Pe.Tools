@@ -1,5 +1,12 @@
+import { sheetCells } from "@pe/agent-contracts/product";
+import { schemaOf } from "@pe/agent-contracts/slots/sheet";
+import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
+import { resolveValue } from "@pe/agent-contracts/work-value";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { expect, it } from "vite-plus/test";
 import { z } from "zod";
+import { draftEditSchema } from "../../../../packages/agent-contracts/src/draft.ts";
 import {
   authoredValueSchema,
   fanClaimSchema,
@@ -7,15 +14,8 @@ import {
   fanParameterCohortSchema,
   sourcedValueSchema,
 } from "./fans-inputs.ts";
-import { resolveValue } from "@pe/agent-contracts/work-value";
-import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { draftEditSchema } from "../../../../packages/agent-contracts/src/draft.ts";
-import { product, fansCalcEditsSchema, fanWriteSegments } from "./product.ts";
-import { sheetCells } from "@pe/agent-contracts/product";
-import { schemaOf } from "@pe/agent-contracts/slots/sheet";
 import { fansDocumentSchema } from "./fans.ts";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
+import { fansCalcEditsSchema, fanWriteSegments, product } from "./product.ts";
 
 it("airflow is a plain number with caller-cited cell evidence, and legacy objects are refused", () => {
   expect(fansDocumentSchema.safeParse({ calculation: {} }).success).toBe(false);
@@ -178,4 +178,10 @@ it("Work, sheet bindings, and edit admission share the declared cells", () => {
       expect(fansCalcEditsSchema.safeParse({ [name]: { [key]: value } }).success).toBe(accepted);
     }
   }
+});
+
+it("declares the shared Ducts homes under their owner", () => {
+  expect(product.homes.settings.owner).toBe("ducts");
+  expect(product.homes.catalogs.owner).toBe("ducts");
+  expect(product.homes.losses.owner).toBe("ducts");
 });

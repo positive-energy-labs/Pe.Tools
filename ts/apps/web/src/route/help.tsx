@@ -1,15 +1,15 @@
+import { startFeedback } from "#/components/feedback-picker";
+import { SettingsHelpTrigger } from "#/machine/navigation";
 import { useSelectionPage } from "#/shell/selection-page";
-import type { ReactNode } from "react";
-import { KeyHint } from "@pe/kit/lang/key-hint";
 import { Button } from "@pe/kit/lang/button";
+import { GestureKey } from "@pe/kit/lang/gesture-glyph";
+import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { PageMap } from "@pe/kit/lang/page-map";
 import { Deferred } from "@pe/kit/lang/section";
-import { TeachLive, TeachPage, TeachReference, useTeaching } from "@pe/kit/lang/use-teach";
 import { measureRegions, type Teaching, type TeachKey } from "@pe/kit/lang/teach";
-import { GestureKey } from "@pe/kit/lang/gesture-glyph";
-import { startFeedback } from "#/components/feedback-picker";
-import { SettingsHelpTrigger } from "#/machine/navigation";
+import { TeachLive, TeachPage, TeachReference, useTeaching } from "@pe/kit/lang/use-teach";
+import { useState, type ReactNode } from "react";
 import { referenceTeaching, tutorialProduct } from "./teaching";
 import { TutorialHomes } from "./tutorial-homes";
 export const HELP_CHORD = { hotkey: "Alt+/", label: "How this tool works" } as const;
@@ -277,14 +277,18 @@ export function TutorialWorld({
   pathname?: string;
 }) {
   const product = pathname && tutorialProduct(pathname);
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const docs = product ? <TutorialHomes product={product} /> : null;
   return (
     <>
       <HelpWorld facts={facts} />
       {docs && (
-        <details className="mx-4 mb-4 sm:mx-8">
+        <details
+          className="mx-4 mb-4 sm:mx-8"
+          onToggle={(event) => setReferenceOpen(event.currentTarget.open)}
+        >
           <summary>Reference</summary>
-          <Deferred>{docs}</Deferred>
+          {referenceOpen && <Deferred>{docs}</Deferred>}
         </details>
       )}
     </>
