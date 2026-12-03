@@ -77,7 +77,8 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
   const transcript = () => p.textOf("[data-chat-transcript]");
   const header = '[data-pane-id="chat"] [data-slot="pane-actions"]';
   const subject = () => p.textOf(`${header} [data-slot="pane-subject"]`);
-  const running = async () => (await p.textOf(`${header} [role="status"]`)) === "running";
+  const running = async () =>
+    (await p.count(`${header} [role="status"] [role="img"][aria-label="Working"]`)) === 1;
   const queue = '[aria-label="Queued messages"]';
   const editorFocused = () =>
     p.read<boolean>(
@@ -176,7 +177,10 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
     );
     await p.click(/^Stop$/);
     await p.until(
-      async () => (await p.textOf(queue)).includes("Paused") && !(await running()),
+      async () =>
+        (await p.textOf(queue)).includes("Send this after resume") &&
+        (await p.has(/^Resume queue$/)) &&
+        !(await p.has(/^Stop$/)),
       "Stop pauses the queue",
     );
     await p.dump(dir, "chat-queue-paused");
@@ -1518,7 +1522,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.waitText(`route-cutover-rendered ${place}`);
       expect(await savedPlace(new URL(await p.url()))).toMatchObject({
         route: "pods",
-        fields: { runs: JSON.stringify("pod") },
+        fields: { runs: "pod" },
       });
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {
@@ -2011,13 +2015,13 @@ async function linkJourney() {
     );
     const external = { target: "_blank", rel: "noopener noreferrer" };
     expect(links.anchors).toContainEqual({
-      text: "External reference",
+      text: "External reference example.invalid",
       href: "https://example.invalid/reference",
       ...external,
     });
     // A remote image is its link, labelled by its alt text, and never fetched.
     expect(links.anchors).toContainEqual({
-      text: "Remote chart",
+      text: "Remote chart example.invalid",
       href: "https://example.invalid/pixel.png",
       ...external,
     });
@@ -2115,7 +2119,7 @@ async function linkJourney() {
         ((await p.send("Target.getTargets")).targetInfos as { targetId: string; url: string }[])
           .filter((t) => t.url.startsWith("https://example.invalid/"))
           .map((t) => t.targetId);
-      await p.click(/^External reference$/, transcript);
+      await p.click(/^External reference example\.invalid$/, transcript);
       const opened = await p.until(
         async () => (await targets()).at(0),
         "the external link opens a tab of its own",

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -147,6 +147,8 @@ async function connectPea() {
             return [name, JSON.parse(value)];
           }),
       ),
+      // The isolated host replaces PATH for engine discovery. Give the fixture MCP its vetted tools.
+      PATH: [process.env.PE_TEST_CODEX_TOOL_PATH, process.env.PATH].filter(Boolean).join(delimiter),
       PE_CONTEXT: "",
       PE_TOOLS_PRODUCT_HOME:
         process.env.PE_TEST_CODEX_PRODUCT_HOME ?? process.env.PE_TOOLS_PRODUCT_HOME,
@@ -345,11 +347,18 @@ async function openRoute(thread, turn) {
   const auth = { "x-pe-context": binding.value.context };
   // The host opens the Place and sets its field itself; no window acknowledges either (ADR 0063).
   const route = "/pe/route-view/pods";
-  const opened = await request(`${route}/open`, { thread: "self" }, auth);
+  const places = await request("/pe/places", undefined, auth);
+  if (places.status !== 200) throw Error(`Places returned ${places.status}`);
+  const { hostStart, ticket } = places.value;
+  const opened = await request(
+    `${route}/open`,
+    { thread: "self", requestId: randomUUID(), hostStart, ticket },
+    auth,
+  );
   if (opened.status !== 200 || !opened.value.ok) throw Error(`Open returned ${opened.status}`);
   const set = await request(
     `${route}/set`,
-    { thread: "self", place: opened.value.place.id, patch: { runs: JSON.stringify("pod") } },
+    { thread: "self", place: opened.value.place.id, patch: { runs: "pod" } },
     auth,
   );
   if (set.status !== 200 || !set.value.ok) throw Error(`Set returned ${set.status}`);
@@ -518,22 +527,22 @@ for await (const line of createInterface({ input: process.stdin })) {
           const delegationProbe = params.input?.find(({ text }) =>
             text?.startsWith("delegate-evidence"),
           );
-          const browserPrompt = params.input?.find(
-            ({ text }) =>
+          const commands = params.input?.map(
+            ({ text }) => text?.split("\n\nViewer at Send (", 1)[0],
+          );
+          const browserPrompt = commands?.find(
+            (text) =>
               text?.startsWith("fixture-browser ") ||
               text === "I handed the browser back to you. Please continue.",
           );
-          const hasCommand = (command) =>
-            params.input?.some(({ text }) => text?.split("\n\nViewer at Send (", 1)[0] === command);
+          const hasCommand = (command) => commands?.includes(command);
           const afterInterrupt = hasCommand("fixture-pea-after-interrupt");
           let browserResult;
           if (browserPrompt)
             browserResult = await browserFixture(
               threadId,
               turn,
-              browserPrompt.text.startsWith("fixture-browser ")
-                ? browserPrompt.text.split(" ")[1]
-                : "resume",
+              browserPrompt.startsWith("fixture-browser ") ? browserPrompt.split(" ")[1] : "resume",
             ).catch((error) => `Browser fixture failed: ${error.message}`);
           if (params.input?.some(({ text }) => text?.startsWith("browser-policy-evidence")))
             browserResult = await browserPolicyFixture(threadId).catch(

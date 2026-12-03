@@ -116,6 +116,7 @@ export async function fixtureProvider(root: string, binary = "fixture-codex") {
       PE_TEST_CODEX_NODE: process.execPath,
       PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
       PE_TEST_CODEX_ROOT: root,
+      PE_TEST_CODEX_TOOL_PATH: toolPaths.join(delimiter),
     },
   };
 }
