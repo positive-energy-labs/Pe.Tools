@@ -67,13 +67,16 @@ export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv)
 }
 
 export function sidecarExecutable() {
-  return hostOwnership.installedRoot
-    ? join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"])
-    : join(
-        hostOwnership.sourceRoot!,
-        t3Payload.source!,
-        process.platform === "win32" ? t3Payload.entry! : basename(t3Payload.entry!, ".exe"),
-      );
+  if (hostOwnership.installedRoot)
+    return join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"]);
+
+  const { entry } = t3Payload;
+  if (entry === undefined) throw Error("The T3 source payload has no executable entry");
+  return join(
+    hostOwnership.sourceRoot!,
+    t3Payload.source!,
+    process.platform === "win32" ? entry : basename(entry, ".exe"),
+  );
 }
 
 function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
