@@ -68,6 +68,7 @@ jobs:
       - name: verify
         env:
           VITEST_MAX_WORKERS: "4"
+          NODE_OPTIONS: --max-old-space-size=4096
         working-directory: ts
         run: |
           pnpm install --frozen-lockfile
