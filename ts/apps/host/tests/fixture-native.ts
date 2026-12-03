@@ -1,3 +1,4 @@
+import { replay } from "./sdk-replay.ts";
 import { findCredential } from "@pe/host-contracts/credential-read";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { hostState } from "../src/host-ownership.ts";
@@ -28,7 +29,6 @@ import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import { nativeRecordings } from "./native-recordings.ts";
 import { peApiErrorsLayer } from "../src/pe-routes.ts";
 
@@ -230,9 +230,7 @@ export async function fixtureNative(
           if (!step?.process) throw Error("No admitted native process for recovery");
           // The retained DTO stays unchanged. Explicit scenario evidence supplies the current
           // OpReceiptResponse frame; production decoders and exact receipt matching still decide.
-          const envelope = JSON.parse(
-            readFileSync(join(import.meta.dirname, "sdk-envelopes/op-result.ok.json"), "utf8"),
-          );
+          const envelope = JSON.parse(replay("op-result"));
           envelope.result.requestId = reply.requestId;
           Object.assign(envelope.result.receipt, {
             requestId: reply.requestId,

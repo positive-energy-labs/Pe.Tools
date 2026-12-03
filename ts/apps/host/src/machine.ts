@@ -1260,7 +1260,10 @@ export function machineSources(
       if (hostRevitState.kind === "isolated") return [];
       // Doctor names skipped checks in `partial`, but its tool probes have their own timeouts.
       // A 5 s budget avoids starting optional work; the 15 s Machine leg still owns cancellation.
-      const { result } = yield* sdk<DoctorResult>(doctorArgv({ timeoutSeconds: 5 }), [0, 1, 3]);
+      const { result } = yield* sdk<DoctorResult>(
+        doctorArgv({ deadline: new Date(Date.now() + 5_000).toISOString() }),
+        [0, 1, 3],
+      );
       if (result.partial.some((check) => check.startsWith("revit-installs")))
         return yield* unreadable("SDK doctor did not reach the Revit installs check.");
       return yield* Effect.forEach(result.revitYears, (year) => {

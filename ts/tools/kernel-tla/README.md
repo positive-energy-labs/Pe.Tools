@@ -9,9 +9,9 @@ pnpm tla check PlaceStore --mutants
 pnpm tla check KernelComposition --json
 ```
 
-The runner discovers configs in [models](models) and in a sibling
-`Pe.Revit.Sdk/docs/models` directory when present. Set `PE_SDK_MODELS_DIR`
-to point to another SDK model directory. Mutants use `Model__Mutant_Bug.cfg`
+The runner discovers configs in [models](models) and in the restored
+`Pe.Revit.Sdk` package at the version pinned in `global.json`. Restore the SDK
+package before running the suite. Mutants use `Model__Mutant_Bug.cfg`
 or `Model-mut-bug.cfg`. Both forms require a `\* target: InvariantName`
 comment and deadlock checking enabled.
 

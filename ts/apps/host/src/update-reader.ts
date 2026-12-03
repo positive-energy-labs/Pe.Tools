@@ -71,12 +71,17 @@ const step = z.object({
   observedAtUtc: z.string(),
   detail: z.string().nullable(),
   exitCode: z.number().int().nullable(),
+  argument: z.null(),
 });
-// The pinned SDK writes these steps to the apply response and the worker journal.
+// The pinned SDK projects the journal's stop and reopen arguments into separate fields.
 const leg = z.union([
   step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
   step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
-  step.extend({ name: z.templateLiteral(["stop:", z.number()]), status: z.enum(["ok", "failed"]) }),
+  step.extend({
+    name: z.literal("stop"),
+    argument: z.string().regex(/^\d+$/),
+    status: z.enum(["ok", "failed"]),
+  }),
   step.extend({ name: z.literal("failure"), status: z.literal("failed") }),
   step.extend({ name: z.literal("handoff"), status: z.literal("ok") }),
   step.extend({
@@ -85,7 +90,8 @@ const leg = z.union([
   }),
   step.extend({ name: z.literal("relaunch"), status: z.enum(["waiting", "ok", "failed"]) }),
   step.extend({
-    name: z.templateLiteral(["reopen:", z.string()]),
+    name: z.literal("reopen"),
+    argument: z.string().min(1),
     status: z.enum(["ok", "failed"]),
   }),
   step.extend({ name: z.literal("successor"), status: z.enum(["ok", "failed", "unproven"]) }),
@@ -850,13 +856,13 @@ function shortenWait(record: Admission, at: string): Admission {
 
 // Both the apply reply and journal carry snapshots of the same request.
 function legStage(name: z.infer<typeof leg>["name"]): number {
-  if (name.startsWith("stop:")) return 2;
-  if (name.startsWith("reopen:")) return 6;
   switch (name) {
     case "download":
       return 0;
     case "admission":
       return 1;
+    case "stop":
+      return 2;
     case "failure":
       return 3;
     case "handoff":
@@ -864,17 +870,13 @@ function legStage(name: z.infer<typeof leg>["name"]): number {
     case "install":
       return 5;
     case "relaunch":
+    case "reopen":
     case "successor":
     case "restore":
     case "timings":
       return 6; // Restoration and successor health are observed independently.
     case "done":
       return 7;
-    default: {
-      // Template names were assigned above. All literal names must be handled here.
-      const qualified: `stop:${number}` | `reopen:${string}` = name;
-      throw Error(`Unknown update step ${qualified}`);
-    }
   }
 }
 
@@ -920,14 +922,8 @@ const verdicts = {
   timings: { failed: "failed" },
   done: { ok: "succeeded", warning: "not-confirmed" },
 } as const satisfies {
-  [Entry in ReceiptLeg as Entry["name"] extends `${infer Stage}:${string}`
-    ? Stage
-    : Entry["name"]]: Record<Entry["status"], UpdateVerdict>;
+  [Entry in ReceiptLeg as Entry["name"]]: Record<Entry["status"], UpdateVerdict>;
 };
-
-function isStopLeg(entry: ReceiptLeg): entry is Extract<ReceiptLeg, { name: `stop:${number}` }> {
-  return entry.name.startsWith("stop:");
-}
 
 function recordedVerdict(entry: ReceiptLeg) {
   // Keep each lookup coupled to the schema for that leg.
@@ -952,8 +948,10 @@ function recordedVerdict(entry: ReceiptLeg) {
       return verdicts.timings[entry.status];
     case "done":
       return verdicts.done[entry.status];
-    default:
-      return isStopLeg(entry) ? verdicts.stop[entry.status] : verdicts.reopen[entry.status];
+    case "stop":
+      return verdicts.stop[entry.status];
+    case "reopen":
+      return verdicts.reopen[entry.status];
   }
 }
 
@@ -1011,25 +1009,27 @@ function interpretUpdate(record: Admission): UpdateOutcome {
 function evidence(record: Admission): UpdateEvidence {
   const receipt = record.receipt;
   const legs = receipt?.legs ?? [];
-  const last = (name: ReceiptLeg["name"]) => legs.findLast((entry) => entry.name === name);
-  const status = (name: ReceiptLeg["name"]) => last(name)?.status;
+  const last = (name: ReceiptLeg["name"], argument: string | null = null) =>
+    legs.findLast((entry) => entry.name === name && entry.argument === argument);
+  const status = (name: ReceiptLeg["name"], argument: string | null = null) =>
+    last(name, argument)?.status;
   const install = legs.findLast(
     (entry): entry is Extract<ReceiptLeg, { name: "install" }> => entry.name === "install",
   );
   const sources = [
     ...new Set([
       ...(receipt?.reopen ?? []),
-      ...legs.filter(({ name }) => name.startsWith("reopen:")).map(({ name }) => name.slice(7)),
+      ...legs.filter((leg) => leg.name === "reopen").map(({ argument }) => argument),
     ]),
   ];
-  const reopenVerdicts = sources.map((source) => legVerdict(last(`reopen:${source}`)));
+  const reopenVerdicts = sources.map((source) => legVerdict(last("reopen", source)));
   // A missing stop leg does not say whether Revit exited independently.
   const closure = record.revits.map(({ pid, label }) => ({
     session: label,
     verdict:
-      status(`stop:${pid}`) === "ok"
+      status("stop", String(pid)) === "ok"
         ? ("succeeded" as const)
-        : status(`stop:${pid}`) || legs.some(({ name }) => name.startsWith("stop:"))
+        : status("stop", String(pid)) || legs.some(({ name }) => name === "stop")
           ? ("not-confirmed" as const)
           : ("not-attempted" as const),
   }));
@@ -1047,7 +1047,7 @@ function evidence(record: Admission): UpdateEvidence {
     if (receipt?.state === "refused") reason = "The installer declined to start the update.";
     else if (status("download") === "failed")
       reason = "Tools could not download or verify the update.";
-    else if (legs.some(({ name, status }) => name.startsWith("stop:") && status === "failed"))
+    else if (legs.some(({ name, status }) => name === "stop" && status === "failed"))
       reason = "Tools could not finish preparing Revit for the update.";
     else if (receipt?.state === "abandoned")
       reason = "The installer stopped before reporting all results.";

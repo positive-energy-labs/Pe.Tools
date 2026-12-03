@@ -290,7 +290,7 @@ async function readFamiliesProgressively(
         try {
           const start = {
             id,
-            year: source.revitVersion,
+            year: Number(source.revitVersion),
             background: true,
             // Quarantine owns one native settings lease; a pool uses the SDK's normal background launches.
             snapshot: hostOwnership.lane === "dev",
@@ -324,7 +324,7 @@ async function readFamiliesProgressively(
               window: "headless",
               links: "allow",
               requestId: randomUUID(),
-              timeoutSeconds: 240,
+              deadline: new Date(Date.now() + 240_000).toISOString(),
             }),
           );
           const openId = opened.document?.openId;

@@ -9,7 +9,7 @@ import {
   parsePeRevitEnvelope,
 } from "@pe/host-contracts/pe-revit-cli";
 import { sdkSchema } from "@pe/host-contracts/decoders";
-import { replay } from "./sdk-replay.ts";
+import { replay, sdkFrame } from "./sdk-replay.ts";
 
 test("runtime wire projection belongs to the pinned generated contract", () => {
   const contract = readFileSync(
@@ -53,6 +53,12 @@ test("production refuses malformed nested wire fields and unknown discriminator 
     (v: ReturnType<typeof valid>) => {
       v.exitCode = 0.5;
     },
+    (v: ReturnType<typeof valid>) => {
+      delete v.contract;
+    },
+    (v: ReturnType<typeof valid>) => {
+      v.effect = { name: "doc-open", state: "invented" };
+    },
   ]) {
     const value = valid();
     change(value);
@@ -63,10 +69,11 @@ test("production refuses malformed nested wire fields and unknown discriminator 
 });
 
 // Preserve the captured frames; replay is deterministic transport evidence, never a native run.
-test("recorded transport corpus remains independently inspectable", () => {
+test("recorded transport corpus can be replayed through the stamped frame", () => {
   const folder = join(import.meta.dirname, "sdk-envelopes");
   const rejected = readdirSync(folder).filter(
-    (file) => !isPeRevitEnvelope(JSON.parse(readFileSync(join(folder, file), "utf8"))),
+    (file) =>
+      !isPeRevitEnvelope({ ...sdkFrame, ...JSON.parse(readFileSync(join(folder, file), "utf8")) }),
   );
   expect(rejected).toEqual([]);
 });
@@ -91,7 +98,7 @@ function sessionFrame() {
   );
   // Keep the recorded bytes intact. Beta.229 requires a phase on the ready bridge row.
   frame.result.sessions[0].bridge.phase = "ready";
-  return frame;
+  return { ...sdkFrame, ...frame };
 }
 
 // Mutate the fixture independently of both the projection and replay's merge helper.

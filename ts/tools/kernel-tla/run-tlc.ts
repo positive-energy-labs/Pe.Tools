@@ -8,10 +8,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -24,27 +23,17 @@ const artifactsDir = join(repoDir, ".artifacts");
 const budgetSeconds = 180;
 const minimumBaselineStates = 25;
 
-function resolveSdkModelsDir(): string | undefined {
-  const override = process.env.PE_SDK_MODELS_DIR;
-  if (override && statSync(override, { throwIfNoEntry: false })?.isDirectory()) {
-    return resolve(override);
+function resolveSdkModelsDir(): string {
+  const pins = JSON.parse(readFileSync(join(repoDir, "global.json"), "utf8"));
+  const version = pins["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const packageRoot = process.env.NUGET_PACKAGES || join(homedir(), ".nuget", "packages");
+  const sdkModelsDir = resolve(packageRoot, "pe.revit.sdk", version, "models");
+  if (!existsSync(join(sdkModelsDir, "DocFenceContract.tla"))) {
+    throw new Error(
+      `Pe.Revit.Sdk ${version} fence model is missing at ${sdkModelsDir}. Restore the pinned SDK package first.`,
+    );
   }
-
-  const sibling = "../Pe.Revit.Sdk/docs/models";
-  const sdkModelsDir = resolve(repoDir, sibling);
-  if (statSync(sdkModelsDir, { throwIfNoEntry: false })?.isDirectory()) return sdkModelsDir;
-  if (!statSync(join(repoDir, ".git"), { throwIfNoEntry: false })?.isFile()) return undefined;
-
-  const commonDir = execFileSync(
-    "git",
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    {
-      cwd: repoDir,
-      encoding: "utf8",
-    },
-  ).trim();
-  const mainSibling = resolve(dirname(commonDir), sibling);
-  return statSync(mainSibling, { throwIfNoEntry: false })?.isDirectory() ? mainSibling : undefined;
+  return sdkModelsDir;
 }
 
 interface Check {

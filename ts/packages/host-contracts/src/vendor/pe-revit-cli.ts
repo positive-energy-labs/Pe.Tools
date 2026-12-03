@@ -5,7 +5,7 @@ import { wire, type SelectedSdkTypes } from "./generated/pe-revit-wire.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import type { Diagnostic, Envelope, Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
+import { INSTALLED_CLI_SHIM, type Diagnostic, type Envelope, type Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
 
 /** A resolved launch: the executable plus the fixed args that precede the verb tokens. */
 export interface PeRevitLaunch {
@@ -63,8 +63,7 @@ export function peRevitLaunch(
   // which no product machine has, so every installed-host SDK reading failed.
   const installedShim = join(
     installRoot(inputs.vendorName, inputs.productName, localAppData),
-    "shims",
-    "pe-revit.exe",
+    ...INSTALLED_CLI_SHIM.split("/"),
   );
   if (!fileExists(installedShim))
     throw new Error(`Installed pe-revit shim is missing: ${installedShim}`);

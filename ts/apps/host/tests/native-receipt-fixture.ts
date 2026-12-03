@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { rhvacOpen } from "@pe/rooms-host/rhvac";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { replay, sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { replay, sdkFrame } from "./sdk-replay.ts";
 
 /** Explicit real-Jet integration helper; the owning host supplies its existing platform layer. */
 export const readRhvacFixture = (path: string) =>
@@ -20,8 +20,7 @@ export const sdkEnvelope = (result: unknown, resolved: Resolved | null = null) =
     result,
     resolved,
     diagnostics: [],
-    binary: sdkBinary,
-    command: sdkCommand,
+    ...sdkFrame,
     nextSteps: [],
     guide: "op",
     related: [],

@@ -1,7 +1,13 @@
 /** Recorded transport inputs. Production pe-revit-cli owns runtime wire decoding. */
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Binary, CommandContext } from "@pe/host-contracts/pe-revit-contract";
+import {
+  GENERATED_FROM,
+  type Binary,
+  type CommandContext,
+  type Envelope,
+} from "@pe/host-contracts/pe-revit-contract";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Shape = { [key: string]: Json };
@@ -15,9 +21,28 @@ const recorded = new Map<string, Shape>(
 );
 
 const frame = recorded.get("session-list.ok")!;
-/** The recorded `binary` and `command` of every envelope; a fake answers with these, never `{}`. */
-export const sdkBinary = frame.binary as unknown as Binary;
-export const sdkCommand = frame.command as unknown as CommandContext;
+const generated = readFileSync(
+  new URL(
+    "../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const contractBody = generated
+  .split(/\r?\n/)
+  .filter((line) => !line.startsWith("export const GENERATED_FROM = "))
+  .join("\n");
+
+/** Metadata for simulated frames. The original pre-stamp recordings remain intact. */
+export const sdkFrame = {
+  binary: frame.binary as unknown as Binary,
+  command: frame.command as unknown as CommandContext,
+  contract: {
+    hash: createHash("sha256").update(contractBody).digest("hex"),
+    sdkVersion: GENERATED_FROM,
+  },
+  effect: null,
+} satisfies Pick<Envelope<unknown>, "binary" | "command" | "contract" | "effect">;
 
 const families = new Set(["session", "doc", "op", "sdk", "update", "bootstrap"]);
 const shortForms: Record<string, string> = {
@@ -74,7 +99,8 @@ const merge = (base: Json, patch: unknown): Json => {
 export function replay(verb: string, patch: Record<string, unknown> = {}, state = "ok"): string {
   const base = recorded.get(`${verb}.${state}`);
   if (!base) throw new Error(`no recorded envelope '${verb}.${state}'`);
-  return JSON.stringify(merge(base, patch));
+  const { contract, effect } = sdkFrame;
+  return JSON.stringify(merge({ contract, effect, ...base }, patch));
 }
 
 /** A fake's answer to `args`: the recording of its verb and state with `fields` laid over it, or the
@@ -83,10 +109,9 @@ export function replayAnswer(args: readonly string[], fields: Record<string, unk
   const verb = verbOf(args);
   const state = String((fields.result as Record<string, unknown> | null)?.state ?? "none");
   if (recorded.has(`${verb}.${state}`)) return replay(verb, fields, state);
-  const { binary, command, nextSteps, guide, related } = frame;
+  const { nextSteps, guide, related } = frame;
   return JSON.stringify({
-    binary,
-    command,
+    ...sdkFrame,
     nextSteps,
     guide,
     related,

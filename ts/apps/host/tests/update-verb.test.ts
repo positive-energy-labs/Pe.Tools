@@ -2,7 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 
 import { updateVerb } from "../src/update-route.ts";
 import { peRevitLauncher } from "../src/pe-revit-launch.ts";
-import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { sdkFrame } from "./sdk-replay.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
@@ -41,8 +41,7 @@ test("a detached run resolves on its envelope while the pipe stays open", async 
     result: { state: "running", legs: [{ name: "handoff", status: "ok" }] },
     resolved: null,
     diagnostics: [],
-    binary: sdkBinary,
-    command: sdkCommand,
+    ...sdkFrame,
     nextSteps: [],
     guide: "",
     related: [],

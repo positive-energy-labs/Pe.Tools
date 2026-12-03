@@ -47,10 +47,11 @@ async function fixture() {
         binary: { informationalVersion: GENERATED_FROM },
         result: {
           verb: args[1],
+          years: [2025],
           ok: true,
           actions: [
             {
-              year: "2025",
+              year: 2025,
               op: args[1] === "install" ? "copy" : "check",
               dest: installation.actions[0].dest,
               status: args[1] === "install" ? "installed" : "ok",
@@ -260,7 +261,7 @@ test.each(["absent", "ambiguous", "wrong-year"] as const)(
             ? []
             : shape === "ambiguous"
               ? [body.result.actions[0], body.result.actions[0]]
-              : [{ ...body.result.actions[0], year: "2026" }];
+              : [{ ...body.result.actions[0], year: 2026 }];
       return JSON.stringify(body);
     });
     const refused = await alignBootstrap(input, human, owner);

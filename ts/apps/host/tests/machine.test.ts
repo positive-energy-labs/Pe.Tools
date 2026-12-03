@@ -21,7 +21,7 @@ import { machineOwner, settle, type PromiseMachineSources } from "./effect-test.
 import { unreadLeg } from "../src/update-reader.ts";
 import { planAcquisition } from "../src/acquisition.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
-import { replay, sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { replay, sdkFrame } from "./sdk-replay.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -539,8 +539,7 @@ test.each(stampCases)(
         resolved: row.process,
         exitCode: 0,
         diagnostics: [],
-        binary: sdkBinary,
-        command: sdkCommand,
+        ...sdkFrame,
         nextSteps: [],
         guide: "session",
         related: [],
@@ -564,8 +563,7 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
       resolved,
       exitCode: 0,
       diagnostics,
-      binary: sdkBinary,
-      command: sdkCommand,
+      ...sdkFrame,
       nextSteps: [],
       guide: "session",
       related: [],
@@ -664,8 +662,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
       exitCode: 0,
       diagnostics: [],
       resolved: {},
-      binary: sdkBinary,
-      command: sdkCommand,
+      ...sdkFrame,
       nextSteps: [],
       guide: "session",
       related: [],

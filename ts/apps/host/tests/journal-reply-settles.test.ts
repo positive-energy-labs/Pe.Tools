@@ -1,3 +1,4 @@
+import { replay } from "./sdk-replay.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import { selectedAct } from "./bridge-fixture.ts";
@@ -390,9 +391,7 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
   const reads: string[][] = [];
   const sdk = async (args: readonly string[]) => {
     reads.push([...args]);
-    const envelope = JSON.parse(
-      await readFile(join(import.meta.dirname, "sdk-envelopes/op-result.ok.json"), "utf8"),
-    );
+    const envelope = JSON.parse(replay("op-result"));
     Object.assign(envelope.result, { requestId: stepId });
     Object.assign(envelope.result.receipt, {
       requestId: stepId,
@@ -479,9 +478,7 @@ test("H: a lost-reply script answered at boot settles incomplete once; a connect
     if (args[0] !== "op" || args[1] !== "result") return sdkSessions(args);
     reads.push(args[2]!);
     const step = (await after.journal.list(undefined, "script"))[0]!.steps.at(-1)!;
-    const envelope = JSON.parse(
-      await readFile(join(import.meta.dirname, "sdk-envelopes/op-result.ok.json"), "utf8"),
-    );
+    const envelope = JSON.parse(replay("op-result"));
     Object.assign(envelope.result, { requestId: step.id });
     Object.assign(envelope.result.receipt, {
       requestId: step.id,

@@ -24,7 +24,7 @@ import {
 } from "../src/update-reader.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
 import { updateRoutes } from "../src/update-route.ts";
-import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { sdkFrame } from "./sdk-replay.ts";
 
 vi.mock("../src/host-ownership.ts", async (original) => {
   const real = await original<typeof import("../src/host-ownership.ts")>();
@@ -51,13 +51,12 @@ const envelope = (result: unknown, exitCode = 0): Envelope<unknown> => ({
   exitCode,
   diagnostics: [],
   resolved: null,
-  binary: sdkBinary,
-  command: sdkCommand,
+  ...sdkFrame,
   nextSteps: [],
   guide: "update",
   related: [],
 });
-const receipt = (requestId: string, state = "running"): UpdateReceipt => ({
+const receipt = (requestId: string, state: UpdateReceipt["state"] = "running"): UpdateReceipt => ({
   requestId,
   state,
   planId: plan.planId,
@@ -71,6 +70,7 @@ const receipt = (requestId: string, state = "running"): UpdateReceipt => ({
   legs: [
     {
       name: state === "ok" ? "done" : "handoff",
+      argument: null,
       status: "ok",
       observedAtUtc: "2026-10-09T00:00:01Z",
       detail: "confirmed leg",
@@ -316,7 +316,7 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
     const id = await started.promise;
     const running = receipt(id);
     const leg = running.legs[0]!;
-    const download = { ...running, legs: [{ ...leg, name: "download" }] };
+    const download: UpdateReceipt = { ...running, legs: [{ ...leg, name: "download" }] };
     f.confirm(download);
     expect((await reader.refresh(false)).lifecycle.state).toBe("preparing");
     reply.resolve(envelope(running, 4));
@@ -500,7 +500,7 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
   }
 });
 
-test.each(["failed", "ok"])(
+test.each(["failed", "ok"] as const)(
   "a late banner waits for a window after a %s SDK reply with a successor step",
   async (state) => {
     const f = await fixture();
@@ -510,7 +510,7 @@ test.each(["failed", "ok"])(
       const first = await f.reader.apply(plan.planId);
       const running = first.receipt!;
       const leg = running.legs[0]!;
-      const completed = {
+      const completed: UpdateReceipt = {
         ...running,
         state,
         legs: [
@@ -523,9 +523,9 @@ test.each(["failed", "ok"])(
           },
           { ...leg, name: "relaunch", status: "failed" },
           { ...leg, name: "relaunch", status: "ok" },
-          { ...leg, name: "reopen:C:/saved.rvt", status: "ok" },
+          { ...leg, name: "reopen", argument: "C:/saved.rvt", status: "ok" },
           { ...leg, name: "successor", status: "ok" },
-          ...(state === "ok" ? [{ ...leg, name: "done", status: "ok" }] : []),
+          ...(state === "ok" ? [{ ...leg, name: "done", status: "ok" } as const] : []),
         ],
       };
       const successor = f.make(f.run, { now: () => new Date(clock).toISOString() });
@@ -578,7 +578,7 @@ test.each(["ok", "warning", "abandoned"] as const)(
       await origin.refresh();
       const initial = (await origin.apply(plan.planId, "automatic")).receipt!;
       const leg = initial.legs[0]!;
-      const ready = {
+      const ready: UpdateReceipt = {
         ...initial,
         legs: [
           ...initial.legs,
@@ -611,9 +611,10 @@ test.each(["ok", "warning", "abandoned"] as const)(
         outcome: { status: "pending" },
       });
       expect(f.facts).toEqual([]);
-      const reopen = {
+      const reopen: UpdateReceipt["legs"][number] = {
         ...leg,
-        name: "reopen:C:/saved.rvt",
+        name: "reopen",
+        argument: "C:/saved.rvt",
         status: completion === "warning" ? "failed" : "ok",
       };
       if (completion !== "abandoned") {
@@ -695,13 +696,14 @@ test("installer success retains both document reopen and app restart failures", 
       ...receipt(first.requestId!, "ok"),
       outcome: { installation: "ok", restoration: "incomplete", successor: "failed" } as const,
       reopen: ["C:\\Models\\Tower.rvt", cloudSource],
-      legs: ["C:\\Models\\Tower.rvt", cloudSource].map((source) => ({
+      legs: ["C:\\Models\\Tower.rvt", cloudSource].map<UpdateReceipt["legs"][number]>((source) => ({
         ...receipt(first.requestId!, "ok").legs[0]!,
-        name: `reopen:${source}`,
+        name: "reopen",
+        argument: source,
         status: "failed",
       })),
     };
-    const done = complete.legs[0]!;
+    const done = receipt(first.requestId!, "ok").legs[0]!;
     complete.legs.push(
       { ...done, name: "install", status: "ok" },
       { ...done, name: "successor", status: "failed" },
@@ -761,8 +763,8 @@ test("a partial Revit closure identifies the sessions in the admitted plan", asy
       {
         ...receipt(requestId, "failed"),
         legs: [
-          { ...leg, name: "stop:11", status: "ok" },
-          { ...leg, name: "stop:12", status: "failed" },
+          { ...leg, name: "stop", argument: "11", status: "ok" },
+          { ...leg, name: "stop", argument: "12", status: "failed" },
         ],
       },
       1,
@@ -1308,7 +1310,7 @@ test("the restarted host waits for a terminal receipt after a preparation failur
     const preparationFailure = {
       ...running,
       stub: null,
-      legs: [{ ...running.legs[0]!, name: "failure", status: "failed" }],
+      legs: [{ ...running.legs[0]!, name: "failure", status: "failed" } as const],
     };
     f.confirm(preparationFailure);
     const reader = f.make();
