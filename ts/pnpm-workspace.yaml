@@ -63,6 +63,9 @@ minimumReleaseAgeExclude:
   - "@tanstack/virtual-core@3.19.7"
 
 enableGlobalVirtualStore: true
+# A checkout installed before the shared store has the old layout. Without a terminal pnpm
+# refuses to replace it; node_modules is only ever install output, so let it.
+confirmModulesPurge: false
 packageExtensions:
   # The core's native-binding loader requires "vite-plus/binding" without declaring vite-plus.
   # Hoisting hid that; the shared store has no hoisting, so the dependency is declared here.
