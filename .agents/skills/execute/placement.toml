@@ -1,5 +1,4 @@
 # Machine needs by kind. `machine.py run <kind>` reads this (place.py).
-# No cloud lanes are set up. Commands stay on this desk under normal admission.
 # needs, cheapest first: anywhere (any Linux box) < windows (Windows, no Revit) < revit (any Revit machine) < desk.
 # Override per call: `machine.py run <kind> --needs windows -- <command>`, or `--here` to stay on this desk.
 
@@ -10,3 +9,8 @@ suite = "anywhere"
 browser = "anywhere"   # headless journeys; visible-window journeys pass --needs desk
 revit-test = "revit"
 revit-drive = "revit"
+
+[machines]
+anywhere = "blacksmith-16vcpu-ubuntu-2404"
+windows = "blacksmith-16vcpu-windows-2025"
+revit = ""

@@ -23,7 +23,7 @@ class HelpTests(unittest.TestCase):
     def test_run_forwards_child_help(self):
         run = Mock(return_value=23)
         args = ["codegen", "--", "owned-command", "--help"]
-        with patch.object(sys, "argv", ["machine.py", "run", *args]), \
+        with patch.object(sys, "argv", ["machine.py", "run", "--here", *args]), \
                 patch.dict(sys.modules, {"reservation": types.SimpleNamespace(run=run)}):
             self.assertEqual(machine.main(), 23)
         run.assert_called_once_with(args)
