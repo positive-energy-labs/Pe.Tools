@@ -75,6 +75,7 @@ import { startSidecar } from "./sidecar.ts";
 import { LocalBrowserSend, type RunRegistry } from "../run-registry.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { historicalLane, sessionRows, ThreadView, type ViewChange } from "./view.ts";
+import { pictureReader } from "./picture.ts";
 import * as Wire from "./wire.ts";
 import { deliveryReceipts, missingFile } from "./delivery-receipts.ts";
 
@@ -602,6 +603,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     rpc["orchestration.getThreadProjection"]({ threadId }).pipe(Effect.timeout("10 seconds"));
   const projection = (threadId: SessionRef) =>
     readProjection(threadId).pipe(Effect.mapError(readFailure));
+  const readPicture = pictureReader(options.baseDir);
   const view = (ref: SessionRef) =>
     projection(ref).pipe(Effect.map((state) => new ThreadView(state)));
   const chatActs = new Set<SessionRef>();
@@ -806,7 +808,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.fnUntraced(function* (frame) {
             if (frame.kind === "synchronized") return;
             if (frame.kind === "snapshot") {
-              current = new ThreadView(frame.projection);
+              current = new ThreadView(frame.projection, readPicture);
               afterSequence = frame.snapshotSequence;
               publish(current);
               return;
@@ -2333,7 +2335,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       };
     },
     readSession: (session: SessionRef) =>
-      view(session).pipe(
+      projection(session).pipe(
+        Effect.map((state) => new ThreadView(state, readPicture)),
         Effect.map((value) => snapshotOf(value, parentTitleOf(value))),
         Effect.mapError(
           ({ refusal, detail }) =>

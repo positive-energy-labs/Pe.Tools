@@ -14,8 +14,9 @@ import {
   type SessionView,
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
-import { toolFields, toolItemTypes } from "./tool-label.ts";
+import { isEngineToolServer, toolFields, toolItemTypes } from "./tool-label.ts";
 import { creditRefusal } from "./lanes.ts";
+import { unavailablePicture, type ReadPicture } from "./picture.ts";
 import * as Wire from "./wire.ts";
 
 type Thread = typeof Wire.Thread.Type;
@@ -180,7 +181,7 @@ const inProgress = (status: TurnItem["status"]) =>
 const providerDiagnostic = (text: string) =>
   /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
-function transcriptItem(item: TurnItem): Item | undefined {
+function transcriptItem(item: TurnItem, readPicture?: ReadPicture): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -229,12 +230,21 @@ function transcriptItem(item: TurnItem): Item | undefined {
   if (!toolItemTypes.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
+  const fields = toolFields(item);
+  if (
+    fields.name === "html_render" &&
+    isEngineToolServer(fields.server) &&
+    !inProgress(item.status)
+  ) {
+    const picture = item.status === "completed" ? readPicture?.(item.threadId, output) : undefined;
+    return { kind: "picture", ref, run, ...(picture ?? unavailablePicture) };
+  }
   return {
     kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
-    ...toolFields(item),
+    ...fields,
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
@@ -266,7 +276,10 @@ export class ThreadView {
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(projection: Projection) {
+  constructor(
+    projection: Projection,
+    private readonly readPicture?: ReadPicture,
+  ) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -393,7 +406,7 @@ export class ThreadView {
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item);
+    const projected = transcriptItem(item, this.readPicture);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };

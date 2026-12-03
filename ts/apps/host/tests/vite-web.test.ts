@@ -1,7 +1,6 @@
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { get, type IncomingMessage } from "node:http";
 import { Deferred, Effect, Layer } from "effect";
@@ -36,7 +35,7 @@ function socketMessage(socket: WebSocket, predicate: (data: string) => boolean) 
 }
 
 test("Vite owns HMR, proxies the claimed backend, and restarts without replacing it", async () => {
-  const localAppData = mkdtempSync(join(tmpdir(), "pe-host-vite-"));
+  const localAppData = mkdtempSync(join(process.env.PE_TEST_HOME_ROOT!, "pe-host-vite-"));
   const previousLocalAppData = process.env.LOCALAPPDATA;
   const previousProductHome = process.env.PE_TOOLS_PRODUCT_HOME;
   process.env.LOCALAPPDATA = localAppData;

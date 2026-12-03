@@ -2155,7 +2155,10 @@ windowsTest(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const actual = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "pe-claude-refresh-" });
+        const root = yield* fs.makeTempDirectoryScoped({
+          directory: process.env.PE_TEST_HOME_ROOT,
+          prefix: "pe-claude-refresh-",
+        });
         const installHome = join(root, "installed");
         yield* fs.makeDirectory(installHome);
         const earlier = join(root, "earlier");
@@ -2335,7 +2338,14 @@ windowsTest(
         expect(settingsRows).toHaveLength(4);
         expect(settingsRows?.every((row) => row.installed && !row.canInstall)).toBe(true);
         yield* Effect.all(probes);
-        // T3 launches its own Claude SDK probes outside the host's spawner.
+        // T3 launches its own probes outside the host's spawner. A probe that already exited
+        // leaves an empty process list, and only this fixture's executable can hold the rename.
+        const waitForFixtureProbes = [
+          "$ErrorActionPreference = 'Stop';",
+          "[System.Diagnostics.Process]::GetProcessesByName('claude')",
+          "| Where-Object Path -eq $env:PE_TEST_EXECUTABLE",
+          "| ForEach-Object { if (-not $_.WaitForExit(15000)) { throw 'Fixture probe did not exit' } }",
+        ].join(" ");
         yield* Effect.tryPromise(() =>
           exec(
             join(
@@ -2345,12 +2355,7 @@ windowsTest(
               "v1.0",
               "powershell.exe",
             ),
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "Get-Process claude -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PE_TEST_EXECUTABLE | ForEach-Object { if (-not $_.WaitForExit(15000)) { throw 'Fixture probe did not exit' } }",
-            ],
+            ["-NoProfile", "-NonInteractive", "-Command", waitForFixtureProbes],
             {
               env: { ...process.env, PE_TEST_EXECUTABLE: join(installHome, "claude.exe") },
               windowsHide: true,

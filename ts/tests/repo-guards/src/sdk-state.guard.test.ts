@@ -4,6 +4,11 @@ import { CATEGORIES, census, censusOf, hits, total, violations } from "./sdk-sta
 
 // K6/K7 (crusade sdk-unwind-20261202): reads of SDK private state and hand-copied SDK files only
 // fall. Delete the read or the copy, then `vp run ratchets:tighten`. Wave 3's end state is zero.
+// Exception (2026-12-03): tools/diagnostics/ was re-recorded upward for the SDK's `.legs/` folders and
+// MSI log. The export copies SDK files as evidence and never interprets them, so K6's "read typed
+// results" doesn't fit it. It still only falls from here; it goes to zero once the SDK has a verb that
+// copies its own evidence into a folder (owed to sdk-unwind wave 2), because SDK layout changes keep
+// silently breaking a hand-kept file list.
 describe("SDK private state and vendored copies", () => {
   // ponytail: reads every repo file; ~1 s warm, 6.8 s seen cold (integrator, 2026-12-02), so it gets
   // the whole-repo guards' own limit instead of the 5 s default. Cache per file stamp if it grows.

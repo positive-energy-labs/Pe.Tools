@@ -125,6 +125,8 @@ An agent or a person drops a folder of HTML under the product home and the host 
   in one function scope; `tests/pages.test.ts` fails if a page's `esc` or `set` would collide.
 
 ## Owed
+
+- Eliminate the remaining socket-level gap for inline pictures. Edge rejects self-navigation under the wrapper's `frame-src 'none'` policy and sends no HTTP request, but a loopback listener observed a TCP connection before rejection.
 - 2026-12-01, page card run: the engine passes Pea no per-call id on Codex (its call metadata names only thread and turn, `ts/packages/mcps/src/stdio.ts` `codexMeta`; Claude passes `claudecode/toolUseId`). If Codex ever does, a Page card can move onto its own tool row.
 - 2026-12-01, page card run: other chat records still read the engine's copy of a tool result, which T3 0.1.13 withholds from its live feed (`outputOmitted`): an action's receipt id (`actionCall`, `ts/apps/web/src/workbench/chat-plugins.ts:198`), a proposed record's success and target (`proposedRecord`, same file :145), capture thumbnails (`toolImages`, `ts/apps/web/src/workbench/transcript.ts:224`) and a diagram (`succeededDiagram`, `ts/apps/web/src/workbench/moments.tsx:581`). Each should read a host-side record the way the Page card reads the journal.
 - 2026-12-01, page card run: no Claude fixture engine exists, so the Claude path is proven only where it joins Codex (a bound row's run); the Revit strip, Revit pane, tray and installed surfaces never post `page.seen`; a real model reply is undriven.
@@ -196,4 +198,3 @@ An agent or a person drops a folder of HTML under the product home and the host 
 - Drive real Work and Page owners across restart to verify retry, conflict and revision behavior across both stores. [owed-20261119 host-journal-1-369, 1 item]
 - History-links (older than the run). Repair links for exact page revisions, captures and PDF source fragments. Drive PWA/Edge and bind decoding before assigning a client cause. Evidence in `.artifacts/history-protoui/GROUND.md (Link results)`.
 - Page-lineage-and-all-history (introduced by the run). Start with a protoui round for page lineage and one all-history route centred on pages with a thread axis. Use ADR 0031 takings and compare exact source links, same-slug revisions, and missing originals. Evidence in `.artifacts/history-protoui/GROUND.md` (Round 1 proposal) and `.artifacts/runs/product-decl-20261120/RULES.md` (Next effort).
-- Render T3's `html_render` result inline in Pea's transcript (sandboxed, no host access) and point Pea's instructions (`ts/packages/mcps/src/pea/instructions.ts:24`) at the picture/Page split, with the Revit facsimile's script and styles inlined into the picture so it can draw Revit-look dialogs without host access.

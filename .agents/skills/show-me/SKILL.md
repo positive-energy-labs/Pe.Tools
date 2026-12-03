@@ -11,13 +11,13 @@ Make the shape of the thing visible. Engineering problems are spatial, relationa
 ## Show (default — align and clarify)
 
 - **Default to a visual whenever complexity has 2+ axes.** Mappings, option matrices, physical geometry, before/after specs, control/data flow, and multi-way tradeoffs belong in a visual first—not a 400-word prose wall.
-- **Evolve one living visual instead of spawning throwaway snapshots.** On multi-turn design, audit, or build work, invest upfront in one living board/Page and update it in place as geometry, specs, and decisions change. Keeping one shared source of truth stops decisions from drifting and keeps built-vs-planned state obvious at a glance.
+- **Keep a living visual when the person will return to it.** Update one board or Page in place as geometry, specs, and decisions change.
 - **Pick the smallest view that settles the point.** Skip preamble and avoid redundant views:
   - Logic or algorithm → compact pseudocode
   - Control flow, data flow, or state transitions → concise inline diagram or call tree in the reply (a Mermaid block where the chat renders one). Name states and arrows in the reader's words ("Paying", "you press play"), never variable or action names; keep to about 20 arrows; mark the states that break a rule and the path that reaches them
   - Structure or ownership → shallow hierarchy/tree with one-line notes
   - Proposed change to an existing shape → inline diff of the structure
-  - Spatial geometry, multi-axis comparisons, or living project state → focused HTML/Page (using the host's visual surface)
+  - Spatial geometry or multi-axis comparisons → inline HTML picture. In Pea, use html_render with self-contained HTML and use rv for Revit-style drawing. Make a Page when it needs Revit, live model data, or a place the person will return to.
 - **Focus on physical shape.** Systems—whether code or physical assemblies—are as mechanical as a clock. Highlight boundaries, ownership, how identity or data travels end to end, and what persists where.
 - **Let the visual carry the detail—no double-dump.** When a visual or Page holds the tables, layout, or breakdown, keep chat to a **2–5 line caption**: what changed, the headline takeaway, and the specific decisions waiting on the user. Never transcribe the visual back into prose.
 - **Verify what you draw.** Visuals are trusted faster than prose—never draw a connection, dimension, or state you have not checked against reality.

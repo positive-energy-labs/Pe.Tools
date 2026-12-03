@@ -15,6 +15,7 @@ import { peRoutes } from "@pe/mcps/product-catalog";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
+import { classicRevit } from "../../web/src/revit/classic.ts";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -117,21 +118,6 @@ const assetPath = (name: string) => {
     : fileURLToPath(new URL(source, import.meta.url));
 };
 
-/**
- * The facsimile is an ES module for the web app; pages load classic scripts (their inline handlers
- * need globals), so its one closing `export { … }` line becomes `globalThis.rv = { … }` and the
- * whole file runs inside one function scope.
- */
-const classicRevit = () => {
-  const source = asset("revit.js");
-  const exports = /^export \{([^}]*)\};?\s*$/m;
-  if (!exports.test(source)) throw Error("revit.js must end with one `export { … }` line");
-  // One function scope, so the module's helpers (esc, set, …) never collide with a page's globals.
-  return `(() => {
-${source.replace(exports, "globalThis.rv = {$1};")}
-})();
-`;
-};
 const asset = (name: string) => {
   try {
     return readFileSync(assetPath(name), "utf8");
@@ -188,7 +174,7 @@ const servedPe = () => {
 export const pageLibrary = (path: string): string | null => {
   if (path === "/pages/pe.js") return servedPe();
   if (path === "/pages/pe.css") return `${asset("base.css")}\n${asset("pe.css")}`;
-  if (path === "/pages/revit.js") return classicRevit();
+  if (path === "/pages/revit.js") return classicRevit(asset("revit.js"));
   const file = path.slice("/pages/".length);
   return Object.hasOwn(PAGE_LIBRARY_SOURCES, file) ? asset(file) : null;
 };
