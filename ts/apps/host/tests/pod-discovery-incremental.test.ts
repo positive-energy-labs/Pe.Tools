@@ -1,4 +1,5 @@
 import { asCaller, human } from "./callers.ts";
+import { settle } from "./effect-test.ts";
 import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -276,8 +277,7 @@ test("a member save refuses a Pod kept from a failed re-read and writes once the
     });
     expect((await capturePackage("probe", root)).rereadFailure).toBeTruthy();
     const save = () =>
-      // effect-edge: island, phase 5
-      Effect.runPromise(
+      settle(
         saveMember(
           {
             pod: "probe",

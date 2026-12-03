@@ -89,9 +89,13 @@ describe("consumed member facts (K2)", () => {
       }).success,
     ).toBe(false);
   });
-  it("drops the retired bytes from a fact a journal stored before, and keeps a file's blob", () => {
-    expect(retainedConsumedSchema.parse({ ...member, bytesBase64: "QUJD", blob })).toEqual(member);
+  it("refuses retired journal bytes and keeps the current file blob reference", () => {
+    expect(retainedConsumedSchema.parse(member)).toEqual(member);
+    expect(retainedConsumedSchema.safeParse({ ...member, bytesBase64: "QUJD", blob }).success).toBe(
+      false,
+    );
     const file = { kind: "file", probe: { path: "a" }, expected: null, blob };
-    expect(retainedConsumedSchema.parse({ ...file, bytesBase64: "QUJD" })).toEqual(file);
+    expect(retainedConsumedSchema.parse(file)).toEqual(file);
+    expect(retainedConsumedSchema.safeParse({ ...file, bytesBase64: "QUJD" }).success).toBe(false);
   });
 });

@@ -325,7 +325,6 @@ const RULES: Rule[] = [
       "route/situation-verbs.tsx": "Outcomes and refusals disclose effects before a write.",
       "route/schedules/stale-resolve.tsx": "Readback failure explains recovery before overwrite.",
       "workbench/moments.tsx": "Reader opens reasoning or a chat rendering failure.",
-      "route/help.tsx": "Tutorial body explains the route.",
     }), max: {
       ["products/ducts/web/src/duct-loss/panes.tsx"]: 7,
       ["products/ducts/web/src/duct-loss/duct/charts.tsx"]: 1,
@@ -333,7 +332,6 @@ const RULES: Rule[] = [
       [W + "route/situation-verbs.tsx"]: 2,
       [W + "route/schedules/stale-resolve.tsx"]: 2,
       [W + "workbench/moments.tsx"]: 2,
-      [W + "route/help.tsx"]: 1,
     }, cannotSee: "Unclassed prose and whether a sentence belongs in Tutorial." },
   { id: "nav-list-kit", doctrine: "N3", pattern: /<ul\b|<li\b|role=["']list["']/g,
     roots: ["products/*/web/{src/**/*.tsx,route.ts}", "{apps/web/src,products/*/web/src}/**/*.tsx"], allow: allow({

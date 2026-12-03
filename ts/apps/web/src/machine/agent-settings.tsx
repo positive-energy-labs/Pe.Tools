@@ -111,7 +111,7 @@ async function fetchAgentSettings(
   }
 }
 
-export async function applyAgentSettingsAct(
+async function applyAgentSettingsAct(
   body: AgentSettingsAct,
   signal?: AbortSignal,
 ): Promise<AgentSettingsSnapshot> {

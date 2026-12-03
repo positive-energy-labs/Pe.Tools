@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Effect, Option, Schema, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isolatedEngineDiscovery, nativeClaudeDirectory } from "@pe/host-contracts/product-paths";
 import { engineDiagnostics } from "./diagnostic.ts";
 
@@ -99,11 +97,12 @@ export const registryPath = Effect.fn("EnginePath.expandRegistry")(function* (
   return rejected || !path ? defaults.get("PATH") : mergePath(defaults.get("PATH"), path);
 });
 
-export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?: string) {
+const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?: string) {
   if (scratch) return join(scratch, "engine-fixtures");
   if (process.platform !== "win32") return process.env.PATH;
-  return yield* Effect.tryPromise((signal) =>
-    promisify(execFile)(
+  const registry = Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const command = ChildProcess.make(
       join(
         process.env.SystemRoot ?? "C:/Windows",
         "System32",
@@ -118,11 +117,19 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?
         "-EncodedCommand",
         Buffer.from(readEnvironment, "utf16le").toString("base64"),
       ],
-      { signal, windowsHide: true, encoding: "utf8" },
-    ),
-  ).pipe(
-    Effect.flatMap(({ stdout }) => decode(stdout)),
-    Effect.flatMap(({ machine, user }) => registryPath(machine, user, process.env)),
+      { windowsHide: true, stderr: "ignore", forceKillAfter: "500 millis" },
+    );
+    const child = yield* spawner.spawn(command);
+    const [stdout, exitCode] = yield* Effect.all(
+      [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+      { concurrency: 2 },
+    );
+    if (exitCode !== 0) return yield* new RegistryReadFailed({ exitCode });
+    const { machine, user } = yield* decode(stdout);
+    return yield* registryPath(machine, user, process.env);
+  });
+  return yield* registry.pipe(
+    Effect.scoped,
     Effect.timeout("4 seconds"),
     Effect.catch(() =>
       engineDiagnostics
@@ -131,6 +138,10 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?
     ),
   );
 });
+
+class RegistryReadFailed extends Schema.TaggedError<RegistryReadFailed>()("RegistryReadFailed", {
+  exitCode: Schema.Number,
+}) {}
 
 export const engineDiscovery = Effect.fn("EnginePath.roots")(function* (scratch: string) {
   const isolated = isolatedEngineDiscovery();

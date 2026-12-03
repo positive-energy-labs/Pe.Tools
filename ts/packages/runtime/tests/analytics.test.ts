@@ -2,7 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { analyticsConfig, readOrCreateInstallId } from "../src/analytics.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { analyticsConfig as readAnalyticsConfig, readOrCreateInstallId } from "../src/analytics.ts";
+
+function analyticsConfig(lane: Parameters<typeof readAnalyticsConfig>[0]) {
+  const config = readAnalyticsConfig(lane);
+  return config && { ...config, apiKey: reveal(config.apiKey) };
+}
 
 const names = ["LOCALAPPDATA", "PE_TOOLS_PRODUCT_HOME", "PE_TOOLS_SHARED_ROOT"] as const;
 const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));

@@ -10,7 +10,7 @@ const authEvent = z.object({
 });
 const pausedEvent = z.object({ requestId: z.string() });
 
-export const proxyLaunchArgs = (origin: string) => [
+const proxyLaunchArgs = (origin: string) => [
   `--proxy-server=${origin}`,
   "--proxy-bypass-list=<-loopback>",
   "--disable-quic",

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { capabilityRecentSchema } from "@pe/agent-contracts";
 
-export async function readHomeRecents(path: string, year?: string) {
+async function readHomeRecents(path: string, year?: string) {
   const text = await readFile(path, "utf8").catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return "[]";
     throw error;

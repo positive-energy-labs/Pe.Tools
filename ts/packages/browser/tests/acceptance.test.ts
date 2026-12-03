@@ -503,7 +503,7 @@ test("A2 real headless and visible owned launch with target provenance", async (
   for (const mode of ["headless", "visible"] as const) {
     const browser = await launch({
       mode,
-      args: ["--window-position=40,40", "--window-size=800,600"],
+      viewport: { width: 800, height: 600 },
     });
     const page = await browser.page({ url: server.url });
     await until(
@@ -525,7 +525,11 @@ test("A2 real headless and visible owned launch with target provenance", async (
 });
 
 test("private control uses inherited pipes for a visible owned browser", async () => {
-  const browser = await launch({ mode: "visible", privateControl: true });
+  const browser = await launch({
+    mode: "visible",
+    privateControl: true,
+    viewport: { width: 800, height: 600 },
+  });
   try {
     const { id, pid, keeperPid, endpoint, profile } = browser.info;
     expect(endpoint).toBe("");
@@ -1573,7 +1577,7 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
   if (process.platform === "win32")
     expect(await windowsAppRegistrations(profile)).toEqual({ uninstall: [], shortcuts: [] });
 
-  const reopened = await launch({ mode: "visible", profile });
+  const reopened = await launch({ mode: "visible", profile, viewport });
   try {
     const registry = await reopened.page({ url: "chrome://web-app-internals/" });
     const installedApps = await until(

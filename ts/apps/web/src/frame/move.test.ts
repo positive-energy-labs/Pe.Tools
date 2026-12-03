@@ -89,7 +89,9 @@ afterAll(async () => {
 }, 65_000);
 
 beforeEach(async () => {
-  await page.send("Emulation.setEmulatedMedia", { features: [] });
+  await page.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+  });
   await S((s) => (s.reset(), s.pace(1600)));
 });
 
@@ -206,9 +208,12 @@ test("reduced motion draws no travel: an 80 ms fade on each arriving piece", asy
   await page.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
-  await S((s) => s.move({ right: true, extra: true }));
-  expect(await S((s) => s.flights())).toEqual([
-    { piece: "extra", duration: 80, properties: ["opacity"] },
-  ]);
-  expect(await S((s) => s.rect("box").x)).toBe(600);
+  const moved = await S((s) => {
+    s.move({ right: true, extra: true });
+    return { flights: s.flights(), x: s.rect("box").x };
+  });
+  expect(moved).toEqual({
+    flights: [{ piece: "extra", duration: 80, properties: ["opacity"] }],
+    x: 600,
+  });
 });

@@ -19,7 +19,7 @@ import { providerSettings } from "./provider-setup.ts";
 
 const decodeObject = Schema.decodeUnknownOption(Schema.JsonObject);
 const asObject = (value: unknown) => Option.getOrUndefined(decodeObject(value)) ?? {};
-export const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
+const managedInstance = (id: string) => isKeyedSetup(id) || /^pea-[a-f0-9]{60}$/.test(id);
 const maxIdentityBytes = 4 * 1024 * 1024;
 export const usesSeed = ({ pays, via }: LaneIdentity) =>
   pays === "firm-key" || via.kind === "gateway";
