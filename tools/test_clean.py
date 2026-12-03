@@ -86,6 +86,17 @@ class CleanTests(unittest.TestCase):
         self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
         self.assertNotIn(tree, clean.worktrees())
 
+    def test_new_worktrees_get_the_store_lock_which_this_tool_accepts(self):
+        repo, _ = self.repo()
+        git(repo, 'config', 'core.hooksPath', str(clean.CHECKOUT / 'tools' / 'git-hooks'))
+        tree = self.base / 'hooked'
+        git(repo, 'worktree', 'add', '-q', str(tree), '-b', 'hooked')
+        gone = subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', str(tree)], capture_output=True)
+        self.assertNotEqual(gone.returncode, 0, 'plain git must refuse the locked worktree')
+        allowed = self.as_checkout(repo)
+        self.assertTrue(clean.clean(str(tree), allowed)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
+
     def test_another_repos_worktree_and_a_parent_folder_are_checked_too(self):
         repo, tree = self.repo()
         (tree / 'new.txt').write_text('unsaved')

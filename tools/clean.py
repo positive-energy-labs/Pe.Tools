@@ -20,6 +20,9 @@ from pathlib import Path
 CHECKOUT = Path(__file__).resolve().parents[1]
 TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# tools/git-hooks/post-checkout locks every new worktree with this reason: git worktree remove follows the
+# node_modules links into pnpm's shared store and empties packages every checkout uses. This tool does not.
+STORE_LOCK = 'node_modules links into the shared pnpm store; remove with python tools/clean.py <path>'
 
 
 def git(*args, at=None):
@@ -100,7 +103,8 @@ def at_risk(tree):
         return unreadable
     if not held.stdout.strip():
         return 'detached commits no branch or tag points to'
-    if (Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked').exists():
+    lock = Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked'
+    if lock.exists() and lock.read_text(errors='replace').strip() != STORE_LOCK:
         return 'a locked worktree'
     return None
 
@@ -142,7 +146,7 @@ def clean(raw, allowed, force=False):
     # Each tree's owning repo, read before the tree moves, so the registration can be dropped after.
     owners = {git('rev-parse', '--path-format=absolute', '--git-common-dir', at=t).stdout.strip() for t in trees}
     for tree in trees:
-        git('worktree', 'unlock', str(tree), at=tree)  # only --force reaches here with a lock; prune skips locked entries
+        git('worktree', 'unlock', str(tree), at=tree)  # the store lock, or --force; prune skips locked entries
     registered = path in worktrees()
     deleting = 'nothing'
     if path.exists():
