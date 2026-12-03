@@ -19,9 +19,9 @@ import {
   stageDisabledEngineBrowser,
 } from "../src/engine/browser-policy.ts";
 import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import * as syncFiles from "node:fs";
+import syncFiles, { constants } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import * as filesystem from "node:fs/promises";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { createHash } from "node:crypto";
@@ -982,7 +982,13 @@ effectTest(
             return rename(from, to);
           });
           let armed = false;
-          yield* Effect.addFinalizer(() => Effect.sync(() => fault.mockRestore()));
+          syncBuiltinESMExports();
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              fault.mockRestore();
+              syncBuiltinESMExports();
+            }),
+          );
           const draft = {
             session,
             delivery: { kind: "send" as const },
