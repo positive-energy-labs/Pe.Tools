@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { jsonValue, placeSchema } from "./places.ts";
+import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -18,10 +18,51 @@ export const shellVectorSchema = z.record(domain, shellBasisSchema);
 export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
+/** The most of a reply's words the Runs reading carries; the chat holds the rest. */
+export const REPLY_PREVIEW = 280;
+
+/**
+ * A reply's opening words: at most `REPLY_PREVIEW` characters with the ellipsis, cut at the last
+ * space. With no space inside the limit (one long token), the cut lands mid-token.
+ */
+export function replyPreview(text: string) {
+  const words = text.trim();
+  if (words.length <= REPLY_PREVIEW) return words;
+  const cut = words.slice(0, REPLY_PREVIEW - 1);
+  const space = cut.search(/\s\S*$/);
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/**
+ * A chat whose latest reply nobody has opened yet. The host keeps one number per chat, the highest
+ * run the person has read; a chat is unread while its latest completed reply's run is above it.
+ * Every surface reads this same list; a pop-up is only a courtesy over it.
+ */
+export const unreadReplySchema = z.strictObject({
+  threadId: z.string().min(1),
+  run: z.string().min(1),
+  /** The engine's number for this run in its chat; reading the reply reads through it. */
+  ordinal: counter,
+  /** When the reply completed (epoch ms). */
+  at: counter,
+  /** The chat's title and the opening of the reply (`replyPreview`), as the host last read them. */
+  what: z.string().max(300),
+  says: z.string().max(REPLY_PREVIEW).nullable(),
+  url: z.string().nullable(),
+});
+export type UnreadReply = z.infer<typeof unreadReplySchema>;
+
+/** The most unread chats one Runs reading carries, the most recent; the rest wait their turn. */
+export const UNREAD_CHATS_SHOWN = 200;
+
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
-  delivered: z.record(z.string(), counter),
+  /** The revision a person last read of each row that is not a chat's reply. */
   seen: z.record(z.string(), counter),
+  /** One entry per unread chat, the `UNREAD_CHATS_SHOWN` most recent, oldest first. */
+  replies: z.array(unreadReplySchema).max(UNREAD_CHATS_SHOWN),
+  /** Every unread chat, shown or not; null until the host has read the chat roster. */
+  unreadChats: counter.nullable(),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
@@ -30,6 +71,30 @@ export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 const placeReads = z.strictObject({});
 const placeId = placeSchema.shape.id;
 const at = placeSchema.shape.at;
+export const placeOpenIdentitySchema = placeOpenTicketSchema.extend({
+  requestId: placeId,
+});
+export type PlaceOpenIdentity = z.infer<typeof placeOpenIdentitySchema>;
+export const openPlaceActSchema = placeOpenIdentitySchema.extend({
+  kind: z.literal("open-place"),
+  reads: placeReads,
+  destination: z.union([
+    z.strictObject({ copyOf: placeId }),
+    z.strictObject({
+      route: placeSchema.shape.route,
+      document: placeSchema.shape.document,
+      work: placeSchema.shape.work,
+      fields: placeSchema.shape.fields.optional(),
+      show: z
+        .strictObject({
+          thread: z.string().min(1),
+          facing: z.enum(["tutorial", "settings"]).optional(),
+        })
+        .optional(),
+    }),
+  ]),
+});
+export type OpenPlaceAct = z.infer<typeof openPlaceActSchema>;
 /**
  * Place acts carry no row: each is the person's (or Pea's), made when they made it, and the host
  * applies it to the row as it stands (`PlaceStore.tla`). The row is the one store of a Place's
@@ -38,28 +103,11 @@ const at = placeSchema.shape.at;
 const placeActSchemas = [
   /**
    * An opener: a link with fields and no live Place (a paste, a bookmark, a Page's link, Pea's
-   * open). The host shows the newest Place with this binding (route, document, Work, and a Page's
-   * `page`), its fields replaced by `fields` when they are given, or enrolls one as `id`. The
-   * document must be one the roster holds.
+   * open). The route's Place policy determines the binding and whether copies are allowed.
+   * The host updates named fields on the newest Place in that binding or enrolls one as `requestId`.
+   * Replays return the recorded outcome within the named host start. A named document must be open.
    */
-  z.strictObject({
-    kind: z.literal("open-place"),
-    reads: placeReads,
-    id: placeId,
-    route: placeSchema.shape.route,
-    document: placeSchema.shape.document,
-    work: placeSchema.shape.work,
-    fields: placeSchema.shape.fields.optional(),
-    at,
-  }),
-  /** A copy of Place `id`'s row as the host holds it, as a new Place `copy`. */
-  z.strictObject({
-    kind: z.literal("duplicate-place"),
-    reads: placeReads,
-    id: placeId,
-    copy: placeId,
-    at,
-  }),
+  openPlaceActSchema,
   /**
    * Place `id` is now on `document`. The fields its old document owned reset to their defaults;
    * nothing is remembered per document.
@@ -95,24 +143,30 @@ export const shellActSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
     kind: z.literal("see"),
-    mark: z.enum(["delivered", "seen"]),
     reads,
     items: z
       .array(z.strictObject({ id: z.string().min(1), revision: counter }))
       .min(1)
       .max(200),
   }),
+  /** The person saw one chat's reply (or dismissed its card): the chat is read through its run. */
+  z.strictObject({
+    kind: z.literal("read-replies"),
+    reads: z.strictObject({}),
+    thread: z.string().min(1),
+    through: counter,
+  }),
 ]);
 export type ShellAct = z.infer<typeof shellActSchema>;
 
 export const shellActReads = {
   "open-place": [],
-  "duplicate-place": [],
   "retarget-place": [],
   "patch-place": [],
   "close-place": [],
   "select-thread": ["Threads"],
   see: ["Runs"],
+  "read-replies": [],
   native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 
@@ -125,10 +179,25 @@ const placeCommitSchemas = [
   z.strictObject({
     kind: z.literal("place-closed"),
     bases: shellVectorSchema,
-    next: placeSchema.nullable(),
   }),
 ] as const;
 export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
+
+export const shellRefusalCodes = [
+  "read-set",
+  "stale-basis",
+  "stale-revision",
+  "stale-fence",
+  "closed",
+  "ambiguous",
+  "missing",
+  "place-limit",
+  "singleton",
+  "open-expired",
+  "open-conflict",
+  "open-forgotten",
+  "moved",
+] as const;
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,
@@ -136,18 +205,7 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
   z.discriminatedUnion("reason", [
     z.strictObject({
       kind: z.literal("refused"),
-      reason: z.enum([
-        "read-set",
-        "stale-basis",
-        "stale-revision",
-        "stale-fence",
-        "closed",
-        "ambiguous",
-        "missing",
-        "place-limit",
-        /** A patch's Place moved to another document after the person made it. */
-        "moved",
-      ]),
+      reason: z.enum(shellRefusalCodes),
     }),
     z.strictObject({
       kind: z.literal("refused"),
@@ -158,6 +216,23 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
 ]);
 export type ShellActResult = z.infer<typeof shellActResultSchema>;
 export type ShellActRefusal = Extract<ShellActResult, { kind: "refused" }>;
+const refusalText = {
+  "read-set": "The app needs a fresh reading. Try again.",
+  "stale-basis": "The tab list changed. Try again.",
+  "stale-revision": "This item changed. Refresh it and try again.",
+  "stale-fence": "That document was reopened. Select it again.",
+  closed: "That document is not open.",
+  ambiguous: "That document is open more than once. Choose which copy to use.",
+  missing: "This Place was closed.",
+  "place-limit": `This machine keeps ${THREAD_TABS_MAX} Places. Close one first.`,
+  singleton: "This tool can only have one Place open.",
+  "open-expired": "The host restarted before this tool opened.",
+  "open-conflict": "That open request already named a different tool or view.",
+  "open-forgotten": "That open request is too old. Open the tool again if you still need it.",
+  moved: "This Place moved to another document before your change was saved.",
+  "invalid-place-link": "This tool link contains values the tool cannot use.",
+} satisfies Record<ShellActRefusal["reason"], string>;
+export const shellRefusalText = (reason: ShellActRefusal["reason"]) => refusalText[reason];
 export const shellDispatchFenceSchema = z.strictObject({ reads, target: documentActTargetSchema });
 export type ShellDispatchFence = z.infer<typeof shellDispatchFenceSchema>;
 
@@ -167,6 +242,7 @@ export const shellOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export const shellFrameSchema = z.strictObject({
   domain,
+  hostStart: z.uuid().optional(),
   basis: shellBasisSchema,
   vector: shellVectorSchema,
   outcome: shellOutcomeSchema,

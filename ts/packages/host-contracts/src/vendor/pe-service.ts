@@ -1,3 +1,4 @@
+import { readCredential, releaseCredential, reveal, type Secret } from "../credential-read.ts";
 /* eslint-disable no-control-regex -- Windows rejects ASCII control characters in service names. */
 // SDK-owned copy-in primitive. Keep this file byte-identical across consumers.
 // Temporary consumer repair, approved 2026-10-28: upstream the bounded receipt-rename retry before the next SDK copy-in.
@@ -30,7 +31,7 @@ export interface ServiceFile {
   readonly port: number;
   readonly version: string;
   readonly lane: string;
-  readonly token: string;
+  readonly token: Secret;
   /**
    * D2 (optional): the running service image. When present it participates in {@link ensureRunning}'s
    * identity match; when ABSENT the file is treated as no-match — spawn/replace fresh (the file is
@@ -228,8 +229,11 @@ export function serviceFilePath(appBase: string, name: string): string {
 export async function readServiceFile(appBase: string, name: string): Promise<ServiceFile | null> {
   const path = serviceFilePath(appBase, name);
   try {
-    if (!existsSync(path)) return null;
-    return validateServiceFile(JSON.parse(await readFile(path, "utf8")) as Partial<ServiceFile>);
+    if (!existsSync(path)) {
+      releaseCredential(`service:${path}`);
+      return null;
+    }
+    return validateServiceFile(path, JSON.parse(await readFile(path, "utf8")) as Partial<ServiceFile>);
   } catch {
     return null;
   }
@@ -239,14 +243,17 @@ export async function readServiceFile(appBase: string, name: string): Promise<Se
 export function readServiceFileSync(appBase: string, name: string): ServiceFile | null {
   const path = serviceFilePath(appBase, name);
   try {
-    if (!existsSync(path)) return null;
-    return validateServiceFile(JSON.parse(readFileSync(path, "utf8")) as Partial<ServiceFile>);
+    if (!existsSync(path)) {
+      releaseCredential(`service:${path}`);
+      return null;
+    }
+    return validateServiceFile(path, JSON.parse(readFileSync(path, "utf8")) as Partial<ServiceFile>);
   } catch {
     return null;
   }
 }
 
-function validateServiceFile(raw: Partial<ServiceFile>): ServiceFile | null {
+function validateServiceFile(path: string, raw: Partial<ServiceFile>): ServiceFile | null {
   if (
     !SERVICE_FILE_READABLE_SCHEMA_VERSIONS.includes(raw.schemaVersion as 2 | 3) ||
     typeof raw.instanceId !== "string" ||
@@ -267,7 +274,7 @@ function validateServiceFile(raw: Partial<ServiceFile>): ServiceFile | null {
     port: raw.port,
     version: typeof raw.version === "string" ? raw.version : "",
     lane: typeof raw.lane === "string" ? raw.lane : "",
-    token: typeof raw.token === "string" ? raw.token : "",
+    token: readCredential(`service:${path}`, () => (typeof raw.token === "string" ? raw.token : "")),
     ...(typeof raw.executablePath === "string" ? { executablePath: raw.executablePath } : {}),
     ...(typeof raw.sourceRoot === "string" ? { sourceRoot: raw.sourceRoot } : {}),
     ...(typeof raw.health === "string" ? { health: raw.health } : {}),
@@ -371,7 +378,7 @@ export async function writeServiceFile(
   const path = serviceFilePath(appBase, name);
   await mkdir(dirname(path), { recursive: true });
   const temp = `${path}.tmp-${randomUUID()}`;
-  await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  await writeFile(temp, `${JSON.stringify({ ...file, token: reveal(file.token) }, null, 2)}\n`, "utf8");
   try {
     // Windows readers can briefly deny replacement; retain atomic rename and the original error on exhaustion.
     for (let attempt = 0; ; attempt++) {
@@ -406,7 +413,9 @@ export async function deleteServiceFile(
   if (!current) return true; // already absent — the delete's goal is reached
   if (current.instanceId !== instanceId) return false; // a successor owns it
   try {
-    await rm(serviceFilePath(appBase, name));
+    const path = serviceFilePath(appBase, name);
+    await rm(path);
+    releaseCredential(`service:${path}`, current.token);
     return true;
   } catch {
     return (await readServiceFile(appBase, name)) === null; // a concurrent compare-and-delete won ⇒ still success
@@ -438,7 +447,7 @@ export function createServiceFile(
     port,
     version,
     lane,
-    token,
+    token: readCredential("service:local", () => token),
     ...(executablePath !== undefined ? { executablePath } : {}),
     ...(sourceRoot !== undefined ? { sourceRoot } : {}),
     ...(health !== undefined ? { health } : {}),
@@ -566,7 +575,7 @@ export async function takeOver(
       return { outcome: "no-current-owner", file: identity };
     }
     // A live, foreign owner holds the service — cooperative token shutdown only (never force-kill).
-    if ((opts.tier ?? "managed") !== "managed" || !existing.token)
+    if ((opts.tier ?? "managed") !== "managed" || !reveal(existing.token))
       return {
         outcome: "owner-refused",
         reason: `service '${name}' owner (pid ${existing.pid}) has no token shutdown route`,
@@ -685,7 +694,7 @@ async function shutDown(
   if (
     (opts.tier ?? "managed") === "managed" &&
     opts.shutdown &&
-    file.token &&
+    reveal(file.token) &&
     (await requestShutdown(file.port, opts.shutdown, file.token)) &&
     (await waitForPortRelease(file.port, opts.health))
   ) {
@@ -808,8 +817,9 @@ async function probeHealth(port: number, healthPath: string): Promise<boolean> {
 async function requestShutdown(
   port: number,
   shutdownPath: string,
-  token: string,
+  credential: Secret,
 ): Promise<boolean> {
+  const token = reveal(credential);
   try {
     const response = await fetch(loopbackUrl(port, shutdownPath), {
       method: "POST",
@@ -979,8 +989,9 @@ export function createServiceToken(): string {
 export function isAuthorizedShutdown(
   headers: Record<string, string | string[] | undefined>,
   body: unknown,
-  token: string,
+  credential: Secret,
 ): boolean {
+  const token = reveal(credential);
   if (!token) return false;
   const header = headers[SHUTDOWN_TOKEN_HEADER];
   const headerValue = Array.isArray(header) ? header[0] : header;

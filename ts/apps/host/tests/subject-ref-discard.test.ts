@@ -1,6 +1,6 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,10 +16,38 @@ import {
 
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { actAs, human } from "./callers.ts";
 
-// ADR 0035 rule 2 with ADR 0033 rule 5: stored Work keyed in the old JSON-tuple spelling is refused
-// at the one Work read door (route-workspace #load -> parseEnvelope) and deleted, never migrated.
-test("stored Families Work in the old [family,type,parameter] spelling is discarded on read", async () => {
+function workRequests<Doc>(app: () => ReturnType<typeof createPeRoutes>, route: string) {
+  const url = `http://host/pe/route-state/${route}`;
+  return {
+    open: async () => {
+      const response = await app().fetch(new Request(url));
+      expect(response.status, await response.clone().text()).toBe(200);
+      return response.json() as Promise<{ revision: number; doc: Doc }>;
+    },
+    save: async (path: string[], value: unknown) => {
+      const response = await actAs(human, () =>
+        app().fetch(
+          new Request(`${url}/apply`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              patches: [{ path, value }],
+              expectedRevision: 0,
+              press: crypto.randomUUID(),
+            }),
+          }),
+        ),
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+      const saved = await response.json();
+      expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true, revision: 1 });
+    },
+  };
+}
+
+test("Families Work with old tuple keys opens empty and the first canonical edit replaces it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-subject-ref-discard-"));
   const spec = { ...familiesRouteState, route: "subject-ref-discard" };
   const key = bindWork(spec.route, null),
@@ -42,24 +70,32 @@ test("stored Families Work in the old [family,type,parameter] spelling is discar
         history: [],
       },
     });
-  const open = async () =>
-    (
-      await createPeRoutes({
+  const { open, save } = workRequests<{ cells: unknown }>(
+    () =>
+      createPeRoutes({
         store: fileRouteDocumentStore(stateFixture(dir)),
         registrations: [{ spec }],
-      }).fetch(new Request(`http://host/pe/route-state/${key.route}`))
-    ).json() as Promise<{ doc: { cells: object }; revision: number }>;
+      }),
+    key.route,
+  );
   try {
-    // The old spelling is refused and its bytes deleted; the Work opens empty.
-    await writeFile(path, stored('["F","T","P"]'));
-    expect(await open()).toMatchObject({ revision: 0, doc: { cells: {} } });
-    expect(await readdir(dir)).toEqual([]);
-    // The canonical SubjectRef spelling is kept as written.
-    await writeFile(path, stored('name:["F","T"]#field:P'));
-    expect(await open()).toMatchObject({
-      revision: 7,
-      doc: { cells: { 'name:["F","T"]#field:P': cell } },
+    const oldKey = '["F","T","P"]';
+    const canonicalKey = 'name:["F","T"]#field:P';
+    const rejected = stored(oldKey);
+    await writeFile(path, rejected);
+    const empty = await open();
+    expect(empty.revision).toBe(0);
+    expect(empty.doc.cells).toEqual({});
+    expect(await readFile(path, "utf8")).toBe(rejected);
+    expect(await readdir(dir)).toHaveLength(1);
+    await save(["cells", canonicalKey, "edit"], { value: cell.edit.value });
+    const opened = await open();
+    expect(opened.revision).toBe(1);
+    expect(opened.doc.cells).toEqual({
+      [canonicalKey]: { edit: { ...cell.edit, at: expect.any(String), base: 0 } },
     });
+    expect(JSON.parse(await readFile(path, "utf8")).value.doc.cells).toEqual(opened.doc.cells);
+    expect(await readdir(dir)).toHaveLength(1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -73,7 +109,7 @@ test("the Work groups door refuses the old bare group spelling", () => {
   expect(ductsDocumentSchema.safeParse(scope(["group:g8718801"])).success).toBe(true);
 });
 
-test("stored fans Work with an ElementId cell is discarded; UniqueId port cells round-trip", async () => {
+test("fans Work with an ElementId cell opens empty and the first UniqueId port edit replaces it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-fans-discard-"));
   const spec = { ...fansRouteState, route: "fans-discard" };
   const key = bindWork(spec.route, null),
@@ -85,40 +121,47 @@ test("stored fans Work with an ElementId cell is discarded; UniqueId port cells 
   const uid = uniqueIdSchema.parse("6d52156a-3876-4d76-b641-341454252f26-0000002a");
   const code = subjectCode({ keyKind: "UniqueId", key: uid, sub: { port: 2 } });
   const cell = { edit: { by: "human", value: { inWg: 0.2 } } };
-  const open = async (cellKey: string) => {
-    await writeFile(
-      path,
-      JSON.stringify({
-        format: "route-state-record-v2",
-        targetKey,
-        route: key.route,
-        value: {
-          version: 1,
-          schemaVersion: spec.schemaVersion,
-          revision: 7,
-          doc: { terminalDrops: { [cellKey]: cell } },
-          history: [],
-        },
-      }),
-    );
-    return (
-      await createPeRoutes({
+  const rejected = JSON.stringify({
+    format: "route-state-record-v2",
+    targetKey,
+    route: key.route,
+    value: {
+      version: 1,
+      schemaVersion: spec.schemaVersion,
+      revision: 7,
+      doc: { terminalDrops: { "42": cell } },
+      history: [],
+    },
+  });
+  const { open, save } = workRequests<{ terminalDrops: unknown }>(
+    () =>
+      createPeRoutes({
         store: fileRouteDocumentStore(stateFixture(dir)),
         registrations: [{ spec }],
-      }).fetch(new Request(`http://host/pe/route-state/${key.route}`))
-    ).json();
-  };
+      }),
+    key.route,
+  );
   try {
-    expect(await open("42")).toMatchObject({ revision: 0, doc: { terminalDrops: {} } });
-    expect(await readdir(dir)).toEqual([]);
+    await writeFile(path, rejected);
+    const empty = await open();
+    expect(empty.revision).toBe(0);
+    expect(empty.doc.terminalDrops).toEqual({});
+    expect(await readFile(path, "utf8")).toBe(rejected);
+    expect(await readdir(dir)).toHaveLength(1);
     expect(decode(code)).toEqual({
       ok: true,
       value: { keyKind: "UniqueId", key: uid, sub: { port: 2 } },
     });
-    expect(await open(code)).toMatchObject({
-      revision: 7,
-      doc: { terminalDrops: { [code]: cell } },
+    await save(["terminalDrops", code, "edit"], { value: cell.edit.value });
+    const opened = await open();
+    expect(opened.revision).toBe(1);
+    expect(opened.doc.terminalDrops).toEqual({
+      [code]: { edit: { ...cell.edit, at: expect.any(String), base: 0 } },
     });
+    expect(JSON.parse(await readFile(path, "utf8")).value.doc.terminalDrops).toEqual(
+      opened.doc.terminalDrops,
+    );
+    expect(await readdir(dir)).toHaveLength(1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -191,19 +191,25 @@ test("a card's call is its run and the engine's id; a row without one has no car
 
 const session = SessionRef.make("t-codex");
 const run = (turn: string, thread = session) => ({ thread, turn });
-/** A Page publish call as T3 reports it: the engine's own call id on the tool item. */
+/**
+ * A Page publish call as the host projects it from either engine (`pea.pe_do`, `mcp__pea__pe_do`):
+ * Pea's server, the tool's own name, and the engine's own call id.
+ */
 const publishCall = (
   ref: string,
   turn: string,
   engineCallId: string | undefined,
   thread = session,
-  name = "pea.pe_do",
+  name = "pe_do",
+  server = "pea",
 ): Item => ({
   kind: "tool",
   ref: ItemRef.make(ref),
   run: run(turn, thread),
   call: CallRef.make(ref),
+  server,
   name,
+  label: name,
   title: name,
   phase: "done",
   input,
@@ -225,7 +231,7 @@ const view = (
   title: "Pages",
   lineage: { root: thread },
   model: { lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" }, model: "fixture" },
-  runs: [{ ref: run("run-1", thread), phase }],
+  runs: [{ ref: run("run-1", thread), phase, ordinal: 1 }],
   delivery: phase === "running" ? { busy: true, run: run("run-1", thread) } : { busy: false },
   items,
   children: [],
@@ -346,7 +352,7 @@ test("each engine's card joins only the tool item its own call id names", () => 
     ],
     [
       claudeThread,
-      [publishCall("claude-pub", "run-1", "toolu_publish", claudeThread, "mcp__pea__pe_do")],
+      [publishCall("claude-pub", "run-1", "toolu_publish", claudeThread)],
       [["claude-pub", "claude-row"]],
     ],
   ] as const) {
@@ -736,14 +742,16 @@ test("two rows claiming one call show no card on it, and only a pe_do call takes
     const items = [
       publishCall("twice", "run-1", "call_twice"),
       publishCall("alone", "run-1", "alone"),
-      // The same call id on a tool that is not pe_do: never a card.
-      publishCall("shell", "run-1", "alone", session, "pea.shell"),
+      // The same call id on a tool that is not Pea's pe_do: never a card.
+      publishCall("shell", "run-1", "alone", session, "shell"),
+      publishCall("other", "run-1", "alone", session, "pe_do", "other-server"),
     ];
     const page = readSessionItems(view(items), null, await readPageCards(journal));
     expect(cardsOn(Schema.decodeUnknownSync(Schema.Array(Item))(page.items))).toEqual([
       ["twice", "ambiguous"],
       ["alone", "alone"],
       ["shell", undefined],
+      ["other", undefined],
     ]);
   } finally {
     await close();

@@ -13,6 +13,7 @@ import {
   closeSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -25,6 +26,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   derivedStoreOf,
@@ -71,11 +73,41 @@ export async function scanStateDirectory(directory: string, clean = false): Prom
 }
 const ensureParent = (path: string) => mkdirSync(dirname(path), { recursive: true });
 
+/** A state file over its kind's `maxBytes`: never read past the limit, never written over it. */
+export class StateOverLimit extends Error {
+  constructor(path: string, maxBytes: number) {
+    super(`Saved state at ${path} is over its limit of ${maxBytes} bytes`);
+  }
+}
+
+/**
+ * Through one open handle: a file already over the limit is refused before any byte is read, and
+ * one that grows while it is read stops at `maxBytes` + 1 bytes.
+ */
+function readAtMost(path: string, maxBytes: number): Buffer {
+  const file = openSync(path, "r");
+  try {
+    if (fstatSync(file).size > maxBytes) throw new StateOverLimit(path, maxBytes);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(1 << 20, maxBytes + 1 - total));
+      const read = readSync(file, chunk, 0, chunk.length, null);
+      if (read === 0) return Buffer.concat(chunks, total);
+      chunks.push(chunk.subarray(0, read));
+      total += read;
+      if (total > maxBytes) throw new StateOverLimit(path, maxBytes);
+    }
+  } finally {
+    closeSync(file);
+  }
+}
+
 /** The file's bytes, or null when it is missing. A passing hold is waited out, as a rename is. */
-const readOrNull = (path: string): Buffer | null => {
+const readOrNull = (path: string, maxBytes?: number): Buffer | null => {
   for (let attempt = 0; ; attempt++)
     try {
-      return readFileSync(path);
+      return maxBytes === undefined ? readFileSync(path) : readAtMost(path, maxBytes);
     } catch (error) {
       if (errno(error) === "ENOENT") return null;
       if (attempt >= 3 || !TRANSIENT.has(errno(error))) throw error;
@@ -83,29 +115,37 @@ const readOrNull = (path: string): Buffer | null => {
     }
 };
 
+function writeOpenFile(file: number, bytes: Uint8Array | string, sync: boolean) {
+  writeFileSync(file, bytes);
+  if (sync) {
+    try {
+      fsyncSync(file);
+    } catch {
+      // Best effort: a synced drive may refuse a flush and publication is still atomic.
+    }
+  }
+}
+
 /**
  * Machine state, no compare: a temp file in the same directory, then a rename over the target. A
  * reader sees the old bytes or the new ones, never a torn file. Creates the parent directory.
  */
-function writeAtomic(path: string, bytes: Uint8Array | string): void {
+function writeAtomic(path: string, bytes: Uint8Array | string, exclusive = false): void {
   ensureParent(path);
   // A random name keeps two writers from tearing one temp file; a failed write removes its own.
   const temporary = temporaryPath(path);
   try {
     const file = openSync(temporary, "wx", 0o600);
     try {
-      writeFileSync(file, bytes);
-      try {
-        fsyncSync(file);
-      } catch {
-        // Best effort: a synced drive may refuse a flush, and the rename is still atomic.
-      }
+      writeOpenFile(file, bytes, true);
     } finally {
       closeSync(file);
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        return renameSync(temporary, path);
+        if (!exclusive) return renameSync(temporary, path);
+        linkSync(temporary, path);
+        return removeFile(temporary);
       } catch (error) {
         if (attempt >= 5 || !TRANSIENT.has(errno(error))) throw error;
         pause(25 * 2 ** attempt);
@@ -240,10 +280,11 @@ export function readState<T>(
   path: StatePath,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
+  maxBytes?: number,
 ): StateRead<T> {
   let bytes: Buffer | null;
   try {
-    bytes = readOrNull(path);
+    bytes = readOrNull(path, maxBytes);
   } catch (error) {
     return unavailable(path, error);
   }
@@ -254,8 +295,11 @@ export async function readStateAsync<T>(
   file: string,
   decode: (bytes: Buffer) => T,
   onInvalid: "discard" | "keep" | "fence" = "discard",
+  maxBytes?: number,
 ): Promise<StateRead<T>> {
   const path = mintStatePath(file);
+  // A bounded kind reads through the one bounded handle read, never the whole-file reader.
+  if (maxBytes !== undefined) return readState(path, decode, onInvalid, maxBytes);
   let bytes: Buffer | null;
   for (let attempt = 0; ; attempt++)
     try {
@@ -320,7 +364,7 @@ function appendStoredLine(path: string, line: string): string {
     // ponytail: one write call per line, as before; two processes appending at once can still
     // interleave on a network drive. These logs are machine state on a local disk.
     const text = `${torn ? "\n" : ""}${line}\n`;
-    writeFileSync(file, text);
+    writeOpenFile(file, text, false);
     return text;
   } finally {
     closeSync(file);
@@ -402,7 +446,12 @@ export function read<T>(
   StoredFile.assert(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
   if (file.kind.at === "state") {
-    const result = readState(file.path as StatePath, decode, file.kind.onInvalid);
+    const result = readState(
+      file.path as StatePath,
+      decode,
+      file.kind.onInvalid,
+      file.kind.maxBytes,
+    );
     return result.kind === "ok" ? result.value : result;
   }
   try {
@@ -420,8 +469,34 @@ export async function readAsync<T>(file: StoredFile<T, "state">) {
     file.path,
     (bytes) => decodeStored(file, bytes),
     file.kind.onInvalid,
+    file.kind.maxBytes,
   );
   return result.kind === "ok" ? result.value : result;
+}
+
+/** Authored files can live on a shared drive. Read their bytes without blocking the caller. */
+export async function readHomeAsync<T>(file: StoredFile<T, "home">, signal?: AbortSignal) {
+  StoredFile.assert(file, ["home"]);
+  const { path } = file;
+  for (let attempt = 0; ; attempt++) {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(path, { signal });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (errno(error) === "ENOENT") return { kind: "missing" } as const;
+      if (attempt >= 3 || !TRANSIENT.has(errno(error)))
+        return { kind: "kept", reason: message(error) } as const;
+      await delay(25 * 2 ** attempt, undefined, { signal });
+      continue;
+    }
+    signal?.throwIfAborted();
+    try {
+      return decodeStored(file, bytes);
+    } catch (error) {
+      return { kind: "kept", reason: message(error) } as const;
+    }
+  }
 }
 
 /** The one way to write into a home: a compare-and-swap on the hash the writer read (`null`: the file must not exist). */
@@ -450,16 +525,21 @@ export function serializeStateSync<A>(path: StatePath, work: () => A): A {
 function changeState(
   path: StatePath,
   change: (bytes: Buffer | null) => Uint8Array | string | undefined,
+  maxBytes?: number,
 ) {
   serializeStateSync(path, () => {
     let bytes: Buffer | null;
     try {
-      bytes = readOrNull(path);
+      bytes = readOrNull(path, maxBytes);
     } catch (error) {
       throw new StateUnavailable(path, error);
     }
     const next = change(bytes);
-    if (next !== undefined) writeAtomic(path, next);
+    if (next === undefined) return;
+    // The write keeps the bound the read holds: a change that would cross it writes nothing.
+    if (maxBytes !== undefined && Buffer.byteLength(next) > maxBytes)
+      throw new StateOverLimit(path, maxBytes);
+    writeAtomic(path, next);
   });
 }
 
@@ -494,10 +574,12 @@ export function createStateCache<T, P>(file: StoredFile<T, "state">, project: (v
       return cached !== undefined && digest === cached.digest;
     },
     read(): StateRead<P> {
-      return finish(readState(file.path, decode, file.kind.onInvalid));
+      return finish(readState(file.path, decode, file.kind.onInvalid, file.kind.maxBytes));
     },
     async readAsync(): Promise<StateRead<P>> {
-      return finish(await readStateAsync(file.path, decode, file.kind.onInvalid));
+      return finish(
+        await readStateAsync(file.path, decode, file.kind.onInvalid, file.kind.maxBytes),
+      );
     },
     /** Publish the projection of the exact bytes the serialized owner confirmed it wrote. */
     committed(value: P, bytes: string, append = false): void {
@@ -524,6 +606,18 @@ export function stateMarker(path: string) {
   };
 }
 
+/** Publish complete state only if the path is absent, including across host processes. */
+export function createState<T>(file: StoredFile<T, "state">, value: T): boolean {
+  StoredFile.assert(file, ["state"]);
+  try {
+    writeAtomic(file.path, JSON.stringify(value), true);
+    return true;
+  } catch (error) {
+    if (errno(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
 /** Apply the change to a fresh read. Returning the same value avoids an unnecessary write. */
 export function updateState<T>(
   file: StoredFile<T, "state">,
@@ -541,20 +635,24 @@ export function updateState<T, Output>(
 ): Output {
   StoredFile.assert(file, ["state"]);
   let next!: Output;
-  changeState(file.path, (bytes) => {
-    const read = decodeState(
-      file.path,
-      bytes,
-      (raw) => decodeStored<T>(file, raw).value,
-      file.kind.onInvalid,
-    );
-    const value = stateValue(read);
-    const current = read.kind === "missing" ? file.kind.empty?.() : value;
-    next = change(current);
-    return next === undefined || (read.kind === "ok" && Object.is(next, current))
-      ? undefined
-      : encode(next);
-  });
+  changeState(
+    file.path,
+    (bytes) => {
+      const read = decodeState(
+        file.path,
+        bytes,
+        (raw) => decodeStored<T>(file, raw).value,
+        file.kind.onInvalid,
+      );
+      const value = stateValue(read);
+      const current = read.kind === "missing" ? file.kind.empty?.() : value;
+      next = change(current);
+      return next === undefined || (read.kind === "ok" && Object.is(next, current))
+        ? undefined
+        : encode(next);
+    },
+    file.kind.maxBytes,
+  );
   return next;
 }
 
@@ -566,8 +664,13 @@ export function updateFence<T, Output>(
 ): void {
   StoredFile.assert(file, ["state"]);
   if (file.kind.onInvalid !== "fence") throw Error("Expected a replay fence");
-  changeState(file.path, (bytes) =>
-    encode(change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence"))),
+  changeState(
+    file.path,
+    (bytes) =>
+      encode(
+        change(decodeState(file.path, bytes, (raw) => decodeStored(file, raw).value, "fence")),
+      ),
+    file.kind.maxBytes,
   );
 }
 
@@ -625,6 +728,35 @@ export function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Arra
 }
 
 export const readLines = readStoredLines;
+/** Read one snapshot without holding the full log in memory or changing a torn file. */
+export function* scanLines<T>(log: StoredLog<T>): Generator<T> {
+  let file: number;
+  try {
+    file = openSync(log.path, "r");
+  } catch (error) {
+    if (errno(error) === "ENOENT") return;
+    throw error;
+  }
+  try {
+    const length = fstatSync(file).size;
+    const buffer = Buffer.alloc(64 * 1024);
+    let tail = Buffer.alloc(0);
+    let offset = 0;
+    while (offset < length) {
+      const count = readSync(file, buffer, 0, Math.min(buffer.length, length - offset), offset);
+      if (!count) break;
+      offset += count;
+      const bytes = Buffer.concat([tail, buffer.subarray(0, count)]);
+      const last = bytes.lastIndexOf(0x0a);
+      tail = bytes.subarray(last + 1);
+      if (tail.length >= buffer.length) throw Error("State log row exceeds the read bound");
+      if (last !== -1) yield* decodeLines(log, bytes.subarray(0, last));
+    }
+    yield* decodeLines(log, tail);
+  } finally {
+    closeSync(file);
+  }
+}
 export const appendStateLine = appendStoredLine;
 export const appendLine = <T>(log: StoredLog<T>, value: T): void => {
   appendStateLine(log.path, JSON.stringify(value));

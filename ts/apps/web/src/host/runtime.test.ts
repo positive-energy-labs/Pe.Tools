@@ -59,6 +59,12 @@ test("the browser contextFetch carries the runtime owner to its own origin and t
 const refusedBody = {
   error: { code: "context.missing", message: "anonymous callers are read-only" },
 };
+function stubReload() {
+  const reload = vi.fn();
+  vi.stubGlobal("window", { location: { href: location.href, reload } });
+  return reload;
+}
+
 /** The navigation door as the page reaches it: the hidden frame, answered as loaded. */
 const answerNavigation = async () => {
   const frame = await vi.waitFor(() => {
@@ -72,8 +78,7 @@ const answerNavigation = async () => {
 };
 
 test("a write refused context.missing after a host restart re-admits through a navigation and retries, with no reload", async () => {
-  const reload = vi.fn();
-  vi.stubGlobal("window", { location: { reload, origin: location.origin, search: "" } });
+  const reload = stubReload();
   let admitted = false;
   const fetcher = vi.fn(async (_url: string, _init: RequestInit) =>
     admitted ? Response.json({ revision: 1 }) : Response.json(refusedBody, { status: 403 }),
@@ -101,8 +106,7 @@ test("a write refused context.missing after a host restart re-admits through a n
 });
 
 test("a navigation that mints no context falls back to one reload per 30 seconds; anonymous stays refused", async () => {
-  const reload = vi.fn();
-  vi.stubGlobal("window", { location: { reload, origin: location.origin, search: "" } });
+  const reload = stubReload();
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json(refusedBody, { status: 403 })),
@@ -133,11 +137,10 @@ test("a navigation that mints no context falls back to one reload per 30 seconds
 });
 
 test("a GET renews once without reloading, and other refusals skip renewal", async () => {
-  const reload = vi.fn();
+  const reload = stubReload();
   const fetcher = vi.fn(async () =>
     Response.json({ error: { code: "context.missing" } }, { status: 403 }),
   );
-  vi.stubGlobal("window", { location: { reload, origin: location.origin, search: "" } });
   vi.stubGlobal("fetch", fetcher);
   sessionStorage.clear();
   try {
@@ -161,7 +164,7 @@ test("a GET renews once without reloading, and other refusals skip renewal", asy
 
 /* purge-2 c103cdbc: a write sent while the frame loaded was admitted at once, ahead of the refused write's replay. */
 test("a write sent during a re-admission waits for it, so the host receives writes in send order", async () => {
-  vi.stubGlobal("window", { location: { reload: vi.fn(), origin: location.origin, search: "" } });
+  stubReload();
   let admitted = false;
   const received: unknown[] = [];
   vi.stubGlobal(
@@ -192,7 +195,7 @@ test("a write sent during a re-admission waits for it, so the host receives writ
 });
 
 test("the admission layer's { refusal } envelope re-admits as the { error } one does", async () => {
-  vi.stubGlobal("window", { location: { reload: vi.fn(), origin: location.origin, search: "" } });
+  stubReload();
   let admitted = false;
   const fetcher = vi.fn(async () =>
     admitted

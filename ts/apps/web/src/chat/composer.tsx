@@ -1,3 +1,4 @@
+import { browserAddress, historyOf, captureVisit, type Visit } from "#/route/address-transport";
 // Pea's composer uses an attachment button,
 // then provider (rightmost, so its changing width moves nothing else) and whose right
 // is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
@@ -5,9 +6,10 @@
 // the composer's commands and the engine's; each composer command opens its control at its mark.
 import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square, X } from "lucide-react";
-import { documentKeySchema, type Machine } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import {
   type SendDelivery,
   type SessionRef,
@@ -40,7 +42,8 @@ import {
 import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { type ChatReadingHandle } from "./owner-ports";
+import { useMachine } from "#/machine/use-machine";
 import { previousOf } from "#/host/resource-state";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
@@ -66,8 +69,10 @@ export function ComposerDrawing({
   draft: isNew,
   held,
   pickerAsked,
+  onPickerOpened,
   prompt,
   openSession,
+  openCreated,
 }: {
   composer: ReturnType<typeof useComposer>;
   handle: ChatReadingHandle;
@@ -79,16 +84,19 @@ export function ComposerDrawing({
   held?: string;
   /** Each new value opens the model picker: Pea's message asked for it. */
   pickerAsked?: number;
+  onPickerOpened?: () => void;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
+  openCreated?: (visit: Visit, ref: SessionRef) => void;
 }) {
   const { editor } = view;
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const desk = useDeskDoor();
   const viewerKey = documentKeySchema.safeParse(
-    new URLSearchParams(window.location.search).get("target"),
+    new URLSearchParams(browserAddress().search).get("target"),
   ).data;
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const machine = previousOf(useMachine().reading);
   const viewerTitles = new Set(
     viewerKey
       ? machine?.revit.sessions
@@ -103,8 +111,11 @@ export function ComposerDrawing({
   const [opened, setOpened] = useState<Opened>();
   const openOf = (kind: Opened["kind"]) => opened?.kind === kind;
   useEffect(() => {
-    if (pickerAsked) setOpened({ kind: "picker" });
-  }, [pickerAsked]);
+    if (pickerAsked) {
+      setOpened({ kind: "picker" });
+      onPickerOpened?.();
+    }
+  }, [pickerAsked, onPickerOpened]);
   const toggle = (kind: Opened["kind"]) => (next: boolean) =>
     setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
   // A status word prefills its command over the draft, so the draft is never lost to it.
@@ -129,10 +140,10 @@ export function ComposerDrawing({
       },
     });
   };
-  const models = useComposerModels(session, isNew, editor.model);
+  const models = useComposerModels(session, isNew, editor.model, editor.chooseSetup);
   // A started chat's held send (its model withdrawn, its setup broken) is Pea's to explain above.
   const laneRefusal =
-    held ?? (isNew && !models.defaultModel ? "Choose a model before starting a chat." : undefined);
+    held ?? (isNew && !models.defaultModel ? "Choose a setup before starting a chat." : undefined);
   const children = session?.children ?? [];
   const attachRefusal = !remote
     ? "Fixture: nothing here reaches a host"
@@ -225,12 +236,16 @@ export function ComposerDrawing({
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.disabled || laneRefusal) return;
     setSaid(undefined);
-    const { pathname, search } = window.location;
+    const { pathname, search } = browserAddress();
     const documentKey = documentKeySchema.safeParse(new URLSearchParams(search).get("target")).data;
     const workLink = navigation?.workLink();
+    const created = isNew && openCreated ? captureVisit(historyOf(router)) : undefined;
     dispatch({
       kind: "submit",
       delivery,
+      ...(created && openCreated
+        ? { onCreated: (session: SessionRef) => openCreated(created, session) }
+        : {}),
       model: models.defaultModel,
       context: {
         viewer: {

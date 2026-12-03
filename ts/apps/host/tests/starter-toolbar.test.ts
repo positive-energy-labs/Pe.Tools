@@ -57,12 +57,21 @@ function quickCommand() {
   const sources: Record<string, { state: string; reason?: string }> = {
     "Revit commands": { state: "ready" },
   };
+  // As the host's find door answers: the rows, and the exact opening of the load's document they were read for.
   const answer = (capabilities: Row[]) =>
-    Response.json({
-      capabilities: structuredClone(capabilities),
-      sources: structuredClone(sources),
-      diagnostics: [],
-    });
+    Response.json(
+      {
+        capabilities: structuredClone(capabilities),
+        sources: structuredClone(sources),
+        diagnostics: [],
+      },
+      {
+        headers: {
+          "x-pe-resolved-document-key": encodeURIComponent(bound.key),
+          "x-pe-resolved-fence": encodeURIComponent(JSON.stringify(bound.fence)),
+        },
+      },
+    );
   const streams: { url: string; listeners: Map<string, () => void>; closed: boolean }[] = [];
   let bound = target;
   const live = () => streams.filter((stream) => !stream.closed);
@@ -74,17 +83,6 @@ function quickCommand() {
   const { document } = window;
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), window.location.href);
-    // The opening read: the host names the exact opening of the load's document in its resolved headers.
-    if (url.pathname === "/pages/starter/call")
-      return Response.json(
-        {},
-        {
-          headers: {
-            "x-pe-resolved-document-key": encodeURIComponent(bound.key),
-            "x-pe-resolved-fence": encodeURIComponent(JSON.stringify(bound.fence)),
-          },
-        },
-      );
     if (url.pathname === "/pages/starter/find") {
       // Every lookup asks for all actions, with their sources' status.
       expect(url.searchParams.get("actions")).toBe("true");

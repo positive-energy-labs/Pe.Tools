@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 /**
  * The web's one caught-fault owner. A boundary, a reading deadline or a lost stream reports here
  * and nowhere else: no `console.error` beside it, no second sender. A fact is the receipt
@@ -9,7 +10,12 @@
  * refused, or unreachable. A refused batch is discarded and counted; it is never resent.
  */
 import { useSyncExternalStore } from "react";
-import { receiptBodySchema, type ReceiptBody, type ReceiptFaultCode } from "@pe/agent-contracts";
+import {
+  receiptBodySchema,
+  type NavigationReceipt,
+  type ReceiptBody,
+  type ReceiptFaultCode,
+} from "@pe/agent-contracts";
 
 import { peClient } from "./pe-client";
 
@@ -19,6 +25,7 @@ export type DiagnosticFact = {
   readingKind?: string;
   streamKind?: string;
   routeCode?: string;
+  navigation?: NavigationReceipt;
 };
 type Body = Extract<ReceiptBody, { kind: "diagnostic" }>;
 type Pending = { at: string; body: Body; message: string | null };
@@ -83,7 +90,7 @@ export class Diagnostics {
       body: parsed.success ? (parsed.data as Body) : { kind: "diagnostic", code: fact.code },
       message,
     };
-    this.recent = [entry, ...this.recent].slice(0, RECENT);
+    if (!fact.navigation) this.recent = [entry, ...this.recent].slice(0, RECENT);
     this.pending.push(entry);
     if (this.pending.length > DIAGNOSTICS_MAX_PENDING) {
       this.pending.shift();
@@ -101,7 +108,7 @@ export class Diagnostics {
   };
 
   private schedule(delay: number) {
-    if (this.sending || typeof window === "undefined") return;
+    if (this.sending || !browserHasDocument()) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), delay);
   }
@@ -213,6 +220,9 @@ const diagnostics = new Diagnostics();
 /** Every caught fault in the web goes through this one call. */
 export const reportFault = (fact: DiagnosticFact, error?: unknown) =>
   diagnostics.report(fact, error);
+
+export const reportNavigation = (navigation: NavigationReceipt) =>
+  diagnostics.report({ code: "navigation", navigation });
 
 export const useDiagnostics = (owner: Diagnostics = diagnostics): DiagnosticsState =>
   useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);

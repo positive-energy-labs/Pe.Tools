@@ -1,3 +1,4 @@
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
 import { nativeDispatchDeclaration } from "../src/command-registry.ts";
@@ -85,7 +86,7 @@ for (const stale of s3Cases)
           places: { places: [] },
           lineage: {},
           selected: null,
-          delivered: {},
+          replies: {},
           seen: {},
         },
         persist: () => {},
@@ -1202,7 +1203,13 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
 import { addressSchema } from "@pe/agent-contracts";
 import { RetainedReadings } from "@pe/host-internal/retained-readings";
 import { HostNativeReadLive } from "../src/native-read.ts";
-import { mintContext, retireContext } from "../src/control.ts";
+import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { serveRoutes } from "./real-server.ts";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 import { HostNativeRead } from "@pe/host-internal/native-read";
@@ -1361,7 +1368,7 @@ test.each([false, true])(
     } finally {
       controllers.forEach((controller) => controller.abort());
       finish();
-      retireContext(token);
+      retireContextFromHeader(token);
       await server.close();
     }
   },

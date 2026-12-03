@@ -1,5 +1,6 @@
 ﻿import { Schema } from "effect";
 import { LaneId } from "./pea-session.ts";
+import { GatewayDisplay } from "./gateway.ts";
 
 const path = Schema.NonEmptyArray(Schema.NonEmptyString);
 const scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
@@ -123,10 +124,12 @@ export const providerReading = Schema.Struct({
   inference: optional(
     Schema.Struct({
       credential: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
-      gateway: Schema.String,
+      gateway: Schema.Union([GatewayDisplay, Schema.Literal("")]),
     }),
   ),
   home: optional(Schema.String),
+  keyFingerprint: optional(Schema.String),
+  binaryPath: optional(Schema.NullOr(Schema.String)),
   canSignIn: Schema.Boolean,
   canSignOut: Schema.Boolean,
   canInstall: Schema.Boolean,
@@ -148,9 +151,15 @@ export type ProviderReading = typeof providerReading.Type;
 export type ProviderSignIn = typeof providerSignIn.Type;
 export type ProviderInstallation = typeof providerInstallation.Type;
 export const agentSettingsSnapshotSchema = Schema.Struct({
+  startup: optional(Schema.Literal("checking")),
   spec: agentSettingsSpecSchema,
   browserForcedOnByMachine: optional(Schema.Literal(true)),
-  values,
+  values: Schema.StructWithRest(
+    Schema.Struct({
+      inferenceGateway: optional(Schema.Union([GatewayDisplay, Schema.Literals(["", "direct"])])),
+    }),
+    [values],
+  ),
   instances: Schema.Array(
     Schema.Struct({
       id: instanceId,
@@ -162,7 +171,7 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
   providers: optional(Schema.Array(providerReading)),
   gatewayProbe: optional(
     Schema.Struct({
-      gateway: Schema.String,
+      gateway: GatewayDisplay,
       hasModels: Schema.Boolean,
     }),
   ),

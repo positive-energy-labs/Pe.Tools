@@ -45,6 +45,7 @@ import z from "zod";
 import {
   capabilityCatalogSchema,
   capabilityActRequestSchema,
+  capabilityOpensPlace,
   doCapabilityKindOf,
   capabilityKindSchema,
   capabilityMap,
@@ -96,9 +97,13 @@ async function openToolPlace(
 ): Promise<
   { ok: true; place: { id: string } & Record<string, unknown> } | { ok: false; error: string }
 > {
+  const { hostStart, ticket } = await client.call("places.get", {});
   const opened = await client.response("view.open", {
     params: { route },
     body: {
+      requestId: crypto.randomUUID(),
+      hostStart,
+      ticket,
       thread,
       ...(target ? { target: target.key } : {}),
       ...(subject ? { subject } : {}),
@@ -124,7 +129,7 @@ async function routeWorkScope(
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
     query: z.string().optional().describe("Keywords describing what you need."),
     kind: capabilityKindSchema.optional(),
@@ -157,6 +162,9 @@ export const peFind = createTool({
         hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
       };
     const rows = findCapabilities(offered, input);
+    // An open document is only as current as the census that listed it: its own observation time,
+    // never this response's, and "unknown" when the census has none. A stale row may be closed now.
+    const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     return {
       at: catalog.at,
       sources: catalog.sources,
@@ -172,6 +180,7 @@ export const peFind = createTool({
         input: row.input,
         package: row.package,
         projection: row.projection,
+        ...(row.kind === "document" ? { observedAt: documentsObservedAt } : {}),
       })),
     };
   },
@@ -329,18 +338,27 @@ export const peDo = createTool({
       const id =
         z.uuid().safeParse(seed).data ??
         `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      const client = createPeClient(base(), fetch);
       const body = capabilityActRequestSchema.parse({
         key,
         input: coerceJsonObject(parsed.input),
         mode: parsed.mode,
         id,
+        ...(capabilityOpensPlace(key) && {
+          opening: {
+            requestId: id,
+            ...(await client
+              .call("places.get", {})
+              .then(({ hostStart, ticket }) => ({ hostStart, ticket }))),
+          },
+        }),
         target: documentKey
           ? { kind: "document", key: documentKey, session }
           : target && "kind" in target
             ? target
             : target && { kind: "sdk-session", selection: target },
       });
-      const outcome = await createPeClient(base(), fetch).call("capabilities.act", { body });
+      const outcome = await client.call("capabilities.act", { body });
       if (outcome.kind === "refused")
         return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
       if (outcome.kind !== "executed") return { ok: true, key, result: outcome };

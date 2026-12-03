@@ -1,7 +1,14 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { serviceHeaders } from "./callers.ts";
 import { expect, test } from "vite-plus/test";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { createDevices, devicesKind, DEVICE_COOKIE } from "../src/remote-device.ts";
+import {
+  createDevices,
+  deviceCredential,
+  devicesKind,
+  DEVICE_COOKIE,
+} from "../src/remote-device.ts";
+import { redactDiagnosticText } from "@pe/agent-contracts/diagnostic-redaction";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +31,14 @@ const options: IdentityOptions = {
   },
 };
 const remote = { host: "box.tailabc.ts.net", "tailscale-user-login": "person@example.com" };
+
+test("host-issued device credentials are masked in unlabeled diagnostics", () => {
+  const devices = createDevices();
+  const { token } = devices.claim(devices.pair("mcp").code, "Fixture", "ssh");
+  const fake = reveal(token);
+  expect(deviceCredential({ authorization: `Bearer ${fake}` })?.audience).toBe("mcp");
+  expect(redactDiagnosticText(`Device error ${fake}`)).toBe("Device error [redacted]");
+});
 
 test("five wrong attempts exhaust a code across transports, including the correct sixth attempt", () => {
   const devices = createDevices();
@@ -50,42 +65,33 @@ test("access-084: one device persists across LAN, tailnet and SSH; revoke refuse
       "tailnet",
       remote["tailscale-user-login"],
     );
+    const presented = reveal(claimed.token);
+    const cookie = `${DEVICE_COOKIE}=${presented}`;
     expect(() => devices.claim(pairing.code, "Replay", "tailnet")).toThrow("device.pairing");
-    expect(readFileSync(path, "utf8")).not.toContain(claimed.token);
+    expect(readFileSync(path, "utf8")).not.toContain(presented);
     devices = createDevices(file);
     expect(devices.list().environmentId).toBe(pairing.environmentId);
     const settings = { ...options, devices };
-    expect(
-      await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
-        "/pe/threads",
-        settings,
-      ),
-    ).toMatchObject({
-      device: claimed.session.id,
-      caller: { kind: "human", device: claimed.session.id },
-    });
+    expect(await readRequestIdentity({ ...remote, cookie }, "/pe/threads", settings)).toMatchObject(
+      {
+        device: claimed.session.id,
+        caller: { kind: "human", device: claimed.session.id },
+      },
+    );
     // A host name that is neither loopback nor the sharing authority is no door (remote ingress
     // was deleted in homes slice 4), even with a paired credential.
     for (const host of ["office.lan:5180", "localhost:65180"])
-      expect(
-        await readRequestIdentity(
-          { host, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
-          "/pe/threads",
-          settings,
-        ),
-      ).toMatchObject({ refusal: { code: "identity.host" } });
+      expect(await readRequestIdentity({ host, cookie }, "/pe/threads", settings)).toMatchObject({
+        refusal: { code: "identity.host" },
+      });
     expect(devices.list().sessions).toHaveLength(1);
     expect(devices.list().sessions[0]?.transports).toEqual(["tailnet"]);
     devices.revoke(claimed.session.id);
-    expect(
-      await readRequestIdentity(
-        { ...remote, cookie: `${DEVICE_COOKIE}=${claimed.token}` },
-        "/pe/threads",
-        settings,
-      ),
-    ).toMatchObject({ refusal: { code: "device.revoked" } });
-    expect(() => createDevices(file).authenticate(claimed.token, "ssh")).toThrow("device.revoked");
+    expect(() => reveal(claimed.token)).toThrow("Expected a live registered credential");
+    expect(await readRequestIdentity({ ...remote, cookie }, "/pe/threads", settings)).toMatchObject(
+      { refusal: { code: "device.revoked" } },
+    );
+    expect(() => createDevices(file).authenticate(presented, "ssh")).toThrow("device.revoked");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -96,7 +102,7 @@ test("access-005/006: paired remote browser cannot grant rw or reach local pairi
   const claimed = devices.claim(devices.pair("browser").code, "Laptop", "tailnet");
   const headers = {
     ...remote,
-    cookie: `${DEVICE_COOKIE}=${claimed.token}`,
+    cookie: `${DEVICE_COOKIE}=${reveal(claimed.token)}`,
     ...serviceHeaders(),
   };
   expect(
@@ -140,12 +146,16 @@ test("pairing expires, and credentials cannot cross browser/MCP audiences or tai
   now += 5 * 60_000;
   expect(() => devices.claim(expired.code, "Laptop", "lan")).toThrow("device.pairing");
   const claimed = devices.claim(devices.pair("browser").code, "Laptop", "tailnet", "owner");
-  expect(() => devices.authenticate(claimed.token, "tailnet", "stranger")).toThrow(
+  expect(() => devices.authenticate(reveal(claimed.token), "tailnet", "stranger")).toThrow(
     "device.unpaired",
   );
   expect(
     await readRequestIdentity(
-      { ...remote, "tailscale-user-login": "owner", authorization: `Bearer ${claimed.token}` },
+      {
+        ...remote,
+        "tailscale-user-login": "owner",
+        authorization: `Bearer ${reveal(claimed.token)}`,
+      },
       "/mcp",
       { ...options, devices },
       "POST",

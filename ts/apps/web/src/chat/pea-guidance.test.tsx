@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // When a chat cannot answer, Pea says why in the transcript and the message carries its fix.
 // Pure derivation first, then the message drawn alone, then the real chat pane over fixture readings.
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -37,12 +38,17 @@ import { ChatDrawing } from "./chat-drawing";
 import { guidanceOf, PeaGuidance, type Guidance } from "./pea-guidance";
 
 const door = vi.hoisted(() => vi.fn());
+const openSettings = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
 vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
+vi.mock("#/shell/places-navigation", () => ({
+  useShellNavigation: () => ({ open: openSettings, workLink: () => undefined }),
+}));
 
 afterEach(() => {
   cleanup();
   door.mockReset();
+  openSettings.mockReset();
   resetAgentSettingsStoreForTests();
   sessionStorage.clear();
   vi.restoreAllMocks();
@@ -66,7 +72,9 @@ const lane = (
   id: LaneId.make(id),
   engine,
   pays,
-  via: gateway ? { kind: "gateway", name: gateway } : { kind: "direct" },
+  via: gateway
+    ? { kind: "gateway", name: projectGatewayOrigin(`https://${gateway}`) }
+    : { kind: "direct" },
   state,
 });
 const ready = (id: string, engine: Lane["engine"], pays: Lane["pays"], gateway?: string) =>
@@ -145,12 +153,12 @@ test("retired, from before lanes, unknown, and withdrawn chats all end with New 
 test("a refused turn is the one Pea's message explains; a turn that never failed is not", () => {
   const broke = needs("claude-firm", "claude", "firm-key", "out-of-credit");
   const started = { kind: "live", ...identity(broke) } as const;
-  const failed = chatOn(started, { runs: [{ ref: run, phase: "failed" }] });
+  const failed = chatOn(started, { runs: [{ ref: run, ordinal: 1, phase: "failed" }] });
   expect(guidanceOf({ lanes: [broke], session: failed })).toMatchObject({
     kind: "blocked",
     failed: run,
   });
-  const done = chatOn(started, { runs: [{ ref: run, phase: "completed" }] });
+  const done = chatOn(started, { runs: [{ ref: run, ordinal: 2, phase: "completed" }] });
   expect(guidanceOf({ lanes: [broke], session: done })).not.toHaveProperty("failed");
 });
 
@@ -210,15 +218,21 @@ test.each(LaneNeed.literals)(
           { body: { kind: act_, instanceId: broke.id } },
         ]),
       );
-    if (act_ !== "check-again")
-      await waitFor(() => {
-        expect(router.state.location.pathname).toBe("/settings");
-        expect(router.state.location.search).toMatchObject({ lane: broke.id });
+    if (act_ === "add-key" || act_ === "fix-gateway") {
+      expect(openSettings).toHaveBeenCalledExactlyOnceWith(expect.any(Function), "settings", {
+        section: "pea",
+        lane: broke.id,
       });
+      expect(door).not.toHaveBeenCalled();
+    } else {
+      expect(openSettings).not.toHaveBeenCalled();
+    }
+    expect(router.state.location.pathname).toBe("/pea");
   },
 );
 
-test("a switched-off engine's message lands on its place in Settings", async () => {
+test("a switched-off engine can be switched on without leaving the chat", async () => {
+  door.mockResolvedValue(SETTINGS);
   const off = lane("codex", "codex", "subscription", { is: "off" });
   const router = withRouter(
     <PeaGuidance
@@ -230,8 +244,18 @@ test("a switched-off engine's message lands on its place in Settings", async () 
     />,
   );
   expect(await screen.findByText("Switched off in Settings.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+  fireEvent.click(screen.getByRole("button", { name: "Switch on" }));
+  await waitFor(() =>
+    expect(door).toHaveBeenCalledWith(
+      "agent-settings.act",
+      {
+        body: { kind: "enable-provider", instanceId: off.id, enabled: true },
+      },
+      undefined,
+    ),
+  );
+  expect(openSettings).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe("/pea");
 });
 
 test("a chat from before lanes says so and offers New chat", async () => {
@@ -356,7 +380,7 @@ test("a coworker's chat names the firm, continues in a new chat on a way that wo
       await screen.findByText(`I can't answer through ${laneTitle(gatewayKey)}.`),
     ).toBeTruthy();
     expect(
-      screen.getByText("aperture offers no Claude model. Your firm must set one up."),
+      screen.getByText("https://aperture offers no Claude model. Your firm must set one up."),
     ).toBeTruthy();
     fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
     expect(door).not.toHaveBeenCalledWith("agent-session.send", expect.anything());
@@ -418,7 +442,7 @@ test("Pea's message goes when the reading changes, and only the typed text is se
       default: { lane: gatewayKey.id, model: model.model },
       lanes: [{ ...gatewayKey, state: { is: "needs", why: "gateway-unreachable" } }, firmKey],
     });
-    expect(await screen.findByText("aperture did not answer.")).toBeTruthy();
+    expect(await screen.findByText("https://aperture did not answer.")).toBeTruthy();
     expect(screen.queryByText(/Your firm must set one up/)).toBeNull();
     await emit({
       default: { lane: gatewayKey.id, model: model.model },
@@ -450,7 +474,7 @@ test("a turn refused for credit reads as that cause once, not as an engine probl
     session: chatOn(
       { kind: "live", ...identity(broke) },
       {
-        runs: [{ ref: run, phase: "failed" }],
+        runs: [{ ref: run, ordinal: 3, phase: "failed" }],
         items: [
           {
             kind: "user",
@@ -513,7 +537,7 @@ test("nothing ready on first run: Pea's message is the setup and the composer st
   }
 });
 
-test("a retired chat offers New chat and carries the draft into it", async () => {
+test("a retired gateway chat offers Choose a setup and carries the draft into it", async () => {
   const gone = ready("gone", "codex", "gateway-key", "gateway.test");
   const { router, box, registry } = mountChat({
     lanes: { lanes: [ready("codex", "codex", "subscription")] },
@@ -524,9 +548,28 @@ test("a retired chat offers New chat and carries the draft into it", async () =>
     expect(
       await screen.findByText(endedChatSentence({ kind: "retired", ...identity(gone) })),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose a setup" }));
     await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
     expect((await box()).value).toBe("Keep this");
+  } finally {
+    act(cleanup);
+    registry.dispose();
+  }
+});
+
+test("a retired firm setup opens the setup picker and carries the unsent draft", async () => {
+  const gone = ready("old-firm", "codex", "firm-key");
+  const current = ready("new-firm", "codex", "firm-key");
+  const { router, box, registry } = mountChat({
+    lanes: { lanes: [current] },
+    session: chatOn({ kind: "retired", ...identity(gone) }),
+  });
+  try {
+    fireEvent.change(await box(), { target: { value: "Keep this" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Choose a setup" }));
+    await waitFor(() => expect(router.state.location.search.thread).toBeUndefined());
+    expect((await box()).value).toBe("Keep this");
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   } finally {
     act(cleanup);
     registry.dispose();

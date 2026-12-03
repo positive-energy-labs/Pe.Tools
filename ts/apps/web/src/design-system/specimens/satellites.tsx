@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link } from "#/route/address-link";
 
 import { Provenance, Section } from "@pe/kit/lang/section";
 

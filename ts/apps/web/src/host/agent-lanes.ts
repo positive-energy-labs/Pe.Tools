@@ -31,8 +31,11 @@ const needCopy = {
   "not-signed-in": () => "Sign in to use your subscription.",
   "sign-in-refused": (lane) => `${engineName(lane)} rejected your sign-in.`,
   "subscription-unconfirmed": () => "Pea could not confirm your subscription.",
+  "saved-secret-unreadable": () => "Pea could not read this machine's saved secret.",
+  "saved-key-unreadable": () => "Pea could not read your saved API key.",
   "key-missing": (lane) =>
     firmPays(lane) ? "Your firm must add its API key." : "Add your API key.",
+  "firm-key-unreadable": () => "The firm key file could not be read.",
   "key-refused": (lane) =>
     lane.pays === "firm-key"
       ? "Your firm must check its API key."
@@ -55,6 +58,7 @@ const needCopy = {
       ? `${gatewayName(lane)} offers no ${engineName(lane)} model. Your firm must set one up.`
       : `${gatewayName(lane)} offers no usable model.`,
   "did-not-start": (lane) => `${laneTitle(lane)} did not start.`,
+  "could-not-check": (lane) => `Pea could not check ${engineName(lane)}.`,
   unavailable: (lane) => `${engineName(lane)} is unavailable.`,
 } satisfies Record<LaneNeed, (lane: Lane) => string>;
 
@@ -76,6 +80,8 @@ export function laneNeed(lane: Lane | undefined) {
 
 /** Why a started chat can no longer answer: its setup is gone, or it predates setups. */
 export function endedChatSentence(lane: SessionLane) {
+  if (lane.kind === "retired" && (lane.pays === "firm-key" || lane.via.kind === "gateway"))
+    return "This chat's setup is no longer available. Choose a setup for a new chat.";
   if (lane.kind === "live" || lane.kind === "retired")
     return `This chat started on ${laneTitle(lane)}, which is no longer set up. Start a new chat to continue.`;
   if (lane.kind === "legacy")

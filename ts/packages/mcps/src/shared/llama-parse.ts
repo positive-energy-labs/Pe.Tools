@@ -17,20 +17,19 @@ interface LlamaParseWork {
   /** Extracted images to keep, e.g. ["screenshot", "embedded", "layout"]. */
   imagesToSave?: Array<"screenshot" | "embedded" | "layout">;
 }
-/** What one upload sent: the notice a caller writes names these and nothing else (ADR 0052). */
+/** The file and page range for a locally recorded upload attempt (ADR 0052). */
 export interface LlamaSend {
-  jobId: string;
   fileName: string;
   pages: string;
 }
 /**
- * Credentials stay inside the parser call. `sent` runs once the upload is accepted; a node caller
+ * Credentials stay inside the parser call. `recordAttempt` must succeed before uploading; a node caller
  * passes `noteLlamaSend(machine)` (`llama-key.ts`). The caller names the machine state because the
  * host and a Pea tool process resolve theirs differently, and this module imports nothing node-only.
  */
 export type LlamaParseRequest = LlamaParseWork & {
   apiKey: string;
-  sent: (send: LlamaSend) => void;
+  recordAttempt: (send: LlamaSend) => void;
 };
 
 type LlamaCloudClient = InstanceType<(typeof import("@llamaindex/llama-cloud"))["default"]>;
@@ -54,6 +53,7 @@ async function upload(request: LlamaParseRequest): Promise<LlamaParseResult> {
   const { default: LlamaCloud } = await import("@llamaindex/llama-cloud");
   // No automatic upload retry: the bytes may already have arrived.
   const client = new LlamaCloud({ apiKey: request.apiKey });
+  request.recordAttempt({ fileName: request.file.name, pages: request.targetPages ?? "all pages" });
   const job = await client.parsing.create(
     {
       tier: LLAMA_TIER,
@@ -64,12 +64,6 @@ async function upload(request: LlamaParseRequest): Promise<LlamaParseResult> {
     },
     { maxRetries: 0 },
   );
-  // The upload succeeded even when polling later fails; the send is noticed at this crossing.
-  request.sent({
-    jobId: job.id,
-    fileName: request.file.name,
-    pages: request.targetPages ?? "all pages",
-  });
   const result = await client.parsing.waitForCompletion(
     job.id,
     { expand: request.expand },

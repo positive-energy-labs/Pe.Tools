@@ -1,3 +1,4 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
 import { useShellNavigation } from "#/shell/places-navigation";
 import { reportPageSeen as reportSeen } from "#/host/page-seen";
+import { useRouter } from "@tanstack/react-router";
 
 /**
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
@@ -46,6 +48,7 @@ export function PageFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const navigation = useShellNavigation();
+  const history = historyOf(useRouter());
   const showPlace = useRef(navigation?.showPlace);
   showPlace.current = navigation?.showPlace;
   const [refusal, setRefusal] = useState<PageFrameMessage | null>(null);
@@ -62,15 +65,27 @@ export function PageFrame({
     }
     const viewer = frame.current;
     const source = viewer?.contentWindow;
+    const openings = new Set<MessagePort>();
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
       if (!viewer || !source || event.source !== source || !current()) return;
       const { data } = event;
-      if (data?.pe === "page" && data.kind === "show-place" && typeof data.place === "string") {
-        const revision = shellBasisSchema.safeParse(data.revision);
-        if (revision.success) void showPlace.current?.(data.place, revision.data, current);
+      if (data?.pe === "page" && data.kind === "begin-open") {
+        const [port] = event.ports;
+        if (!port) return;
+        const visit = captureVisit(history);
+        openings.add(port);
+        port.onmessage = ({ data: reply }) => {
+          openings.delete(port);
+          port.close();
+          if (!current() || !visit.current() || reply?.kind !== "show-place") return;
+          const revision = shellBasisSchema.safeParse(reply.revision);
+          if (revision.success && typeof reply.place === "string")
+            void showPlace.current?.(visit, reply.place, revision.data, current);
+        };
+        port.postMessage("ready");
       }
       if (isFrameMessage(event.data)) {
         setRefusal(event.data);
@@ -82,11 +97,7 @@ export function PageFrame({
         event.data?.kind === "pe.focus-return" &&
         !viewer.closest("[hidden], [inert]")
       ) {
-        const native = (
-          window as Window & {
-            chrome?: { webview?: { postMessage(message: { kind: "pe.focus-return" }): void } };
-          }
-        ).chrome?.webview;
+        const native = window.chrome?.webview;
         native?.postMessage({ kind: "pe.focus-return" });
       }
     };
@@ -94,8 +105,9 @@ export function PageFrame({
     return () => {
       active = false;
       window.removeEventListener("message", hear);
+      for (const port of openings) port.close();
     };
-  }, [src, surface, slug, target]);
+  }, [src, surface, slug, target, history]);
   return (
     <>
       {refusal && (

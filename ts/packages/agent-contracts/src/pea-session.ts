@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { capabilityKindSchema } from "./capability.ts";
+import { GatewayDisplay } from "./gateway.ts";
 
 export const SessionRef = Schema.NonEmptyString.pipe(Schema.brand("SessionRef"));
 export type SessionRef = typeof SessionRef.Type;
@@ -52,7 +53,11 @@ export const PeContext = Schema.Struct({
 });
 export type PeContext = typeof PeContext.Type;
 
+/** The name Pe's own tool server is registered under in every engine; its calls alone get Pe's cards. */
+export const PE_TOOL_SERVER = "pea";
+
 const SessionKind = Schema.Literals(["thread", "fork", "delegated", "subagent"]);
+export const LaneEngine = Schema.Literals(["codex", "claude"]);
 
 export const SessionRow = Schema.Struct({
   ref: SessionRef,
@@ -62,6 +67,8 @@ export const SessionRow = Schema.Struct({
   kind: SessionKind,
   phase: Phase,
   updatedAt: DateTime,
+  /** The engine that runs the chat; absent when its setup is unknown to this host. */
+  engine: optional(LaneEngine),
   archived: Schema.Boolean,
   pinned: Schema.Boolean,
   shelf: Schema.Literals(["active", "snoozed", "settled"]),
@@ -145,7 +152,12 @@ export const Item = Schema.Union([
     kind: Schema.Literal("tool"),
     ...itemBase,
     call: CallRef,
+    /** The server that offered the tool (`pea` is Pe's own); absent for the engine's own kinds. */
+    server: optional(Schema.String),
+    /** The tool's own name. Code compares it only together with `server`. */
     name: Schema.String,
+    /** What a person reads for the call. The host's tool projection is its one source. */
+    label: Schema.String,
     title: Schema.String,
     phase: Schema.Literals(["running", "done", "failed"]),
     input: optional(Schema.Unknown),
@@ -228,19 +240,22 @@ export const LaneAct = Schema.Literals([
   "check-again",
 ]);
 export type LaneAct = typeof LaneAct.Type;
-export const LaneEngine = Schema.Literals(["codex", "claude"]);
 export const LaneNeed = Schema.Literals([
   "not-installed",
   "not-signed-in",
   "sign-in-refused",
   "subscription-unconfirmed",
   "key-missing",
+  "saved-secret-unreadable",
+  "saved-key-unreadable",
+  "firm-key-unreadable",
   "key-refused",
   "out-of-credit",
   "quota-exhausted",
   "gateway-unreachable",
   "gateway-no-model",
   "did-not-start",
+  "could-not-check",
   "unavailable",
 ]);
 export type LaneNeed = typeof LaneNeed.Type;
@@ -250,7 +265,7 @@ export const LaneIdentity = Schema.Struct({
   pays: Schema.Literals(["subscription", "personal-key", "gateway-key", "firm-key"]),
   via: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("direct") }),
-    Schema.Struct({ kind: Schema.Literal("gateway"), name: Schema.NonEmptyString }),
+    Schema.Struct({ kind: Schema.Literal("gateway"), name: GatewayDisplay }),
   ]),
 });
 export type LaneIdentity = typeof LaneIdentity.Type;
@@ -274,6 +289,9 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
       return "sign-in";
     case "key-missing":
       return pays === "personal-key" ? "add-key" : "check-again";
+    case "saved-secret-unreadable":
+    case "saved-key-unreadable":
+      return "check-again";
     case "key-refused":
       return pays === "gateway-key"
         ? "fix-gateway"
@@ -287,6 +305,8 @@ export function laneNeedAct(why: LaneNeed, pays: Lane["pays"]): LaneAct {
     case "quota-exhausted":
     case "gateway-unreachable":
     case "did-not-start":
+    case "could-not-check":
+    case "firm-key-unreadable":
     case "unavailable":
       return "check-again";
   }
@@ -364,6 +384,8 @@ export const SessionView = Schema.Struct({
   runs: Schema.Array(
     Schema.Struct({
       ref: RunRef,
+      /** The engine's number for this run in its chat; later runs have higher numbers. */
+      ordinal: Schema.Int,
       phase: RunPhase,
       startedAt: optional(DateTime),
       endedAt: optional(DateTime),

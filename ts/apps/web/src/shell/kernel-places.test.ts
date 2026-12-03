@@ -41,9 +41,17 @@ test("a second client on the host stream sees a Place added by the first", async
   const stops = [a.start(), b.start()];
   try {
     await waitFor(() => expect(a.read().ready && b.read().ready).toBe(true));
-    await a.root.actPlace({ kind: "open-place", reads: {}, ...tab });
-    await waitFor(() => expect(b.read().places).toEqual([tab]));
-    expect(host.read()).toEqual([tab]);
+    const { id, at: _, ...place } = tab;
+    const result = await a.root.actPlace({
+      kind: "open-place",
+      reads: {},
+      requestId: id,
+      ...(await a.root.placeTicket(new AbortController().signal)),
+      destination: place,
+    });
+    expect(result.kind).toBe("place-saved");
+    await waitFor(() => expect(b.read().places).toEqual(host.read()));
+    expect(host.read()).toEqual([{ ...tab, at: expect.any(String) }]);
   } finally {
     stops.forEach((stop) => stop());
   }
@@ -54,14 +62,4 @@ test("web source contains no retired browser list key", () => {
     .flatMap((entry) => (entry.isFile() ? [join(entry.parentPath, entry.name)] : []))
     .filter((path) => readFileSync(path, "utf8").includes("pe" + ".places"));
   expect(matches).toEqual([]);
-});
-test("two windows can focus different Places without writing the host list", () => {
-  const host = hostList();
-  const a = testShell(host),
-    b = testShell(host);
-  a.root.focus("first");
-  b.root.focus("second");
-  expect(a.read().focus).toBe("first");
-  expect(b.read().focus).toBe("second");
-  expect(host.read()).toEqual([]);
 });

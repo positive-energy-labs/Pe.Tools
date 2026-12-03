@@ -37,11 +37,12 @@ const lineage = documentLineageEventSchema.parse({
 const owner = (persist = () => {}) =>
   createShellState({
     incarnation: 1,
+    now: () => tab.at,
     initial: {
       places: { places: [] },
       lineage: {},
       selected: null,
-      delivered: {},
+      replies: {},
       seen: {},
     },
     persist,
@@ -61,8 +62,14 @@ const tab = {
   fields: {},
   at: "2026-11-23T14:16:46.957Z",
 };
-const open = (shell: ShellState, place: Place = tab) =>
-  shell.act({ kind: "open-place", reads: {}, ...place });
+const openRequest = (shell: ShellState, { id, at: _, ...place }: Place = tab) => ({
+  kind: "open-place" as const,
+  reads: {},
+  ...shell.issuePlaceTicket(),
+  requestId: id,
+  destination: place,
+});
+const open = (shell: ShellState, place: Place = tab) => shell.act(openRequest(shell, place));
 const patch = (on: DocumentKey | null, value: string) => ({
   kind: "patch-place" as const,
   reads: {},
@@ -165,7 +172,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
     });
     expect(shell.act({ kind: "close-place", reads: {}, id: tab.id })).toMatchObject({
       kind: "place-closed",
-      next: null,
     });
     expect(places(shell).places).toEqual([]);
     shell.project({
@@ -193,7 +199,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
     });
     const see = {
       kind: "see" as const,
-      mark: "delivered" as const,
       reads: { Runs: shell.read().Runs.basis },
       items: [{ id: "receipt", revision: 4 }],
     };
@@ -202,9 +207,6 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "refused",
       reason: "stale-revision",
     });
-    expect(shell.act({ ...see, mark: "seen", reads: { Runs: shell.read().Runs.basis } }).kind).toBe(
-      "committed",
-    );
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
@@ -229,8 +231,10 @@ test("Save As persists its chain and the Place document across host restarts", a
     });
     const past = openShellState(root);
     await past.ingest(roster());
-    const original = { ...tab, document: fromKey, fields: { mode: "top" } };
-    expect(open(past, original).kind).toBe("place-saved");
+    expect(open(past, { ...tab, document: fromKey, fields: { mode: "top" } }).kind).toBe(
+      "place-saved",
+    );
+    const [original] = places(past).places;
 
     const shell = openShellState(root);
     const frames: ShellTransfer[] = [];
@@ -364,7 +368,7 @@ test("a lineage watermark without its incarnation cursor is a gap, not a skip", 
       places: { places: [] },
       lineage: { [lineage.lineageId]: lineage.seq },
       selected: null,
-      delivered: {},
+      replies: {},
       seen: {},
     },
     persist: () => {},
@@ -496,7 +500,6 @@ test("Register seen cursor and selected conversation are host-owned", () => {
   const attention = shell.read().Runs.basis;
   const ack = {
     kind: "see" as const,
-    mark: "seen" as const,
     items: [{ id: "notice", revision: 1 }],
     reads: { Runs: attention },
   };
@@ -524,7 +527,7 @@ test("the shell contract retires the independent notices Reading and notice snoo
       kind: "dispose-notice",
       disposition: "snooze",
       reads: {},
-      items: [{ id: "receipt", revision: 1 }],
+      items: [{ id: "receipt", revision: 1, run: null }],
     }).success,
   ).toBe(false);
 });
@@ -556,7 +559,12 @@ test("the HTTP door rejects old list replacements and returns the opened Place",
   const put = placeEndpoint(shell);
   expect((await put({ places: [] })).status).toBe(400);
   const before = shell.read().Places.basis;
-  const response = await put({ kind: "open-place", reads: {}, ...tab });
+  const { hostStart: _, ...unstamped } = openRequest(shell);
+  expect((await put(unstamped)).status).toBe(400);
+  const expired = await put({ ...unstamped, hostStart: crypto.randomUUID() });
+  expect(await expired.json()).toEqual({ kind: "refused", reason: "open-expired" });
+  expect(places(shell).places).toEqual([]);
+  const response = await put(openRequest(shell));
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ kind: "place-saved", place: tab });
   expect(
@@ -578,8 +586,13 @@ test("the HTTP Place door validates fields before persisting opens and patches",
   const before = shell.read().Places.basis;
 
   const original = { ...tab, document: fromKey, fields: { mode: "top" } };
-  const open = { kind: "open-place", reads: {}, ...original };
-  const invalid = await put({ ...open, fields: { facing: "settings" } });
+  const open = openRequest(shell, original);
+  const invalid = await put({
+    ...open,
+    ...shell.issuePlaceTicket(),
+    requestId: crypto.randomUUID(),
+    destination: { ...open.destination, fields: { facing: "settings" } },
+  });
   expect(invalid.status).toBe(200);
   expect(await invalid.json()).toMatchObject({ kind: "refused", reason: "invalid-place-link" });
   expect(shell.read().Places.basis).toEqual(before);

@@ -4,6 +4,7 @@
  * EXCEPTION to SURFACE-PHILOSOPHY P1: native range/colour controls have no kit primitive.
  * The deliberately separate dev skin remains bounded to this floater; production never loads it.
  */
+import { browserAddress } from "#/route/address-transport";
 import {
   useEffect,
   useMemo,
@@ -88,7 +89,7 @@ function verdictText() {
     });
     return edits.length ? [`${module.name}@${sha} ${edits.join(" ")}`] : [];
   });
-  return [...groups, knobReplayUrl(new URL(window.location.href)).href].join(" · ");
+  return [...groups, knobReplayUrl(browserAddress()).href].join(" · ");
 }
 
 /** Resolve a theme role only when the colour changes, not on every slider event. */

@@ -17,7 +17,7 @@ InitValues ==
      Places    |-> [tabs   |-> FromKey,
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
      Work |-> [revision |-> 0],
-     Runs |-> [delivered |-> EmptyMarks, seen |-> EmptyMarks],
+     Runs |-> [seen |-> EmptyMarks],
      Threads   |-> "unchanged"]
 
 Snapshot(values, bases) == [values |-> values, bases |-> bases]
@@ -117,21 +117,14 @@ PublishOpen ==
     /\ Update([Host.values EXCEPT !.Inventory.open = nativeOpen])
 
 Unread(runs, id) == runs.seen[id] < RunRevision
-Due(runs, id) == runs.delivered[id] < RunRevision /\ Unread(runs, id)
 
-See(mark, id) ==
+\* A person reads a row. Pop-ups write nothing (owner ruling 2026-12-02), so reading is the one mark.
+See(id) ==
     /\ ~applying
     /\ Ready
     /\ browser.shown.Runs.basis = Host.bases.Runs
-    /\ IF mark = "delivered" THEN Due(Host.values.Runs, id) ELSE Unread(Host.values.Runs, id)
-    /\ LET next == [Host.values EXCEPT !.Runs[mark][id] = RunRevision]
-       IN Update(IF Mutant = "delivery_marks_seen" /\ mark = "delivered"
-                 THEN [next EXCEPT !.Runs.seen[id] = RunRevision]
-                 ELSE next)
-
-DeliveryKeepsUnread ==
-    [] [Host'.values.Runs.delivered # Host.values.Runs.delivered =>
-            Host'.values.Runs.seen = Host.values.Runs.seen]_vars
+    /\ Unread(Host.values.Runs, id)
+    /\ Update([Host.values EXCEPT !.Runs.seen[id] = RunRevision])
 
 Rollover(reason) == ~applying /\ Commit(Host.values, reason)
 
@@ -178,7 +171,7 @@ OtherWindow ==
 
 HostStep ==
     /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ Detach
-             \/ \E mark \in {"delivered", "seen"}, id \in RunIds : See(mark, id)
+             \/ \E id \in RunIds : See(id)
              \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
              \/ OtherWindow
           /\ UNCHANGED applying

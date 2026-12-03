@@ -2,16 +2,25 @@
 // The Page frame (ADR 0062): an iframe of the Page's address, sandboxed, reloaded on a new target,
 // and the one place a framed Page's refusal reaches the person.
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { createMemoryHistory, type RouterHistory } from "@tanstack/react-router";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { PageBody, PageFrame, type PageFrameMessage } from "./mount";
 import type { PageContext } from "./route";
 
 const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
+let history: RouterHistory;
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useRouter: () => ({ history }),
+}));
 vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => navigation }));
 const host = vi.hoisted(() => ({ surface: "web" }));
 vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => host }));
 
+beforeEach(() => {
+  history = createMemoryHistory({ initialEntries: ["/page?thread=U", "/page?thread=T"] });
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -54,6 +63,23 @@ const post = (source: Window | null, data: unknown) =>
     window.dispatchEvent(new MessageEvent("message", { data, source }));
   });
 
+function beginOpen(source: Window | null) {
+  const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null } as unknown as MessagePort;
+  act(() =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { pe: "page", kind: "begin-open" },
+        source,
+        ports: [port],
+      }),
+    ),
+  );
+  return {
+    port,
+    reply: (data: unknown) => act(() => port.onmessage?.(new MessageEvent("message", { data }))),
+  };
+}
+
 test("a Page frames its address sandboxed and reloads on a new target", () => {
   const props = { slug: "report", query: { scope: "all" }, fragment: "airflow" };
   const { rerender } = render(<PageFrame {...props} target="chadds" />);
@@ -88,20 +114,45 @@ test("only the current frame can ask the owner to show a Place", () => {
   const { rerender } = render(<PageFrame {...props} target="chadds" />);
   const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
   const revision = { incarnation: 1, epoch: 0, rev: 1 };
-  const message = { pe: "page", kind: "show-place", place: "place-id", revision };
-  post(window, message);
-  post(frame.contentWindow, { ...message, revision: "invalid" });
+  const message = { kind: "show-place", place: "place-id", revision };
+  expect(beginOpen(window).port.postMessage).not.toHaveBeenCalled();
+  post(frame.contentWindow, { ...message, pe: "page" });
+  const invalid = beginOpen(frame.contentWindow);
+  invalid.reply({ ...message, revision: "invalid" });
   expect(navigation.showPlace).not.toHaveBeenCalled();
-  post(frame.contentWindow, message);
+  const opening = beginOpen(frame.contentWindow);
+  expect(opening.port.postMessage).toHaveBeenCalledExactlyOnceWith("ready");
+  opening.reply(message);
   expect(navigation.showPlace).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Function),
     "place-id",
     revision,
     expect.any(Function),
   );
-  const current = navigation.showPlace.mock.calls[0]![2];
+  const current = navigation.showPlace.mock.calls[0]![3];
   expect(current()).toBe(true);
   rerender(<PageFrame {...props} target="snowdon" />);
   expect(current()).toBe(false);
+});
+
+test("Back retires a held open from a Page frame that stays mounted", () => {
+  render(<PageFrame slug="report" target="chadds" query={{}} fragment="" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  expect(history.location.href).toBe("/page?thread=T");
+  const held = beginOpen(frame.contentWindow);
+  expect(held.port.postMessage).toHaveBeenCalledExactlyOnceWith("ready");
+  act(() => history.back());
+  expect(history.location.href).toBe("/page?thread=U");
+  expect(screen.getByTitle("Page report")).toBe(frame);
+  const reply = {
+    kind: "show-place",
+    place: "place-id",
+    revision: { incarnation: 1, epoch: 0, rev: 1 },
+  };
+  held.reply(reply);
+  expect(navigation.showPlace).not.toHaveBeenCalled();
+  beginOpen(frame.contentWindow).reply(reply);
+  expect(navigation.showPlace).toHaveBeenCalledTimes(1);
 });
 
 test("a Page whose folder is gone says so instead of framing the host's 404", () => {

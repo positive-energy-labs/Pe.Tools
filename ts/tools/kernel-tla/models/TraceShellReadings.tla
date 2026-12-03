@@ -91,7 +91,7 @@ InventoryLow(i) ==
         changed == {j \in 2..Len(history) : InventoryIdentityChanged(history[j - 1], history[j])}
         last == CHOOSE j \in changed \cup {1} : \A k \in changed : k <= j
     IN history[last].basis
-PlaceActs == {"open-place", "patch-place", "duplicate-place", "retarget-place", "close-place"}
+PlaceActs == {"open-place", "patch-place", "retarget-place", "close-place"}
 ActReads(kind) ==
     CASE kind \in PlaceActs -> {}
       [] kind = "select-thread" -> {"Threads"}
@@ -130,26 +130,25 @@ WithId(rows, id) ==
 
 PlaceMatches(input, result, old, after) ==
     LET rows == Places(old)
-        j == WithId(rows, input.id)
+        j == IF input.kind = "open-place" THEN 0 ELSE WithId(rows, input.id)
     IN IF input.kind = "close-place"
        THEN LET rest == SelectSeq(rows, LAMBDA row : row.id # input.id)
-                next == IF j = 0 \/ Len(rest) = 0 THEN JsonNull
-                        ELSE rest[IF j <= Len(rest) THEN j ELSE Len(rest)]
             IN /\ result.kind = "place-closed"
-               /\ result.next = next
                /\ Places(after) = rest
        ELSE /\ result.kind = "place-saved"
             /\ LET saved == result.place
                    k == WithId(rows, saved.id)
                IN /\ Places(after) = IF k = 0 THEN Append(rows, saved) ELSE [rows EXCEPT ![k] = saved]
                   /\ CASE input.kind = "open-place" ->
-                            /\ saved.route = input.route
-                            /\ (k = 0 => /\ saved.id = input.id /\ saved.at = input.at
-                                         /\ saved.document = input.document /\ saved.work = input.work)
-                            /\ (input.document # JsonNull => TargetRefusal(old, input.document, <<>>) = "")
-                       [] input.kind = "duplicate-place" ->
-                            /\ j # 0 /\ k = 0
-                            /\ saved = [rows[j] EXCEPT !.id = input.copy, !.at = input.at]
+                            LET dest == input.destination
+                            IN IF "copyOf" \in DOMAIN dest
+                               THEN LET original == WithId(rows, dest.copyOf)
+                                    IN /\ original # 0 /\ k = 0
+                                       /\ saved = [rows[original] EXCEPT !.id = input.requestId, !.at = saved.at]
+                               ELSE /\ saved.route = dest.route
+                                    /\ (k = 0 => /\ saved.id = input.requestId
+                                                 /\ saved.document = dest.document /\ saved.work = dest.work)
+                                    /\ (dest.document # JsonNull => TargetRefusal(old, dest.document, <<>>) = "")
                        [] input.kind = "retarget-place" ->
                             /\ j # 0 /\ k = j
                             /\ TargetRefusal(old, input.document, <<>>) = ""
@@ -170,7 +169,7 @@ ActRefusal(input, cut) ==
               THEN "missing" ELSE ""
       [] input.kind = "see" ->
            LET runs == cut.Runs.outcome.value
-           IN SeeRefusal(input.items, runs.rows, runs[input.mark])
+           IN SeeRefusal(input.items, runs.rows, runs.seen)
       [] OTHER -> "read-set"
 ActMatches(event, i) ==
     LET input == event.act
@@ -197,9 +196,7 @@ ActMatches(event, i) ==
                                  runs == after.Runs.outcome.value
                                  marks == [id \in {input.items[k].id : k \in 1..Len(input.items)} |->
                                      input.items[CHOOSE k \in 1..Len(input.items) : input.items[k].id = id].revision]
-                                 other == IF input.mark = "seen" THEN "delivered" ELSE "seen"
-                             IN /\ runs[input.mark] = marks @@ prior[input.mark]
-                                /\ runs[other] = prior[other]
+                             IN runs.seen = marks @@ prior.seen
                         [] OTHER -> FALSE
 
 DispatchMatches(event) ==

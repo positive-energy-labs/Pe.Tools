@@ -7,7 +7,7 @@ import { createShellState } from "../../../host/src/shell-state";
 import { shellReadings } from "#/host/resource-stream";
 import { searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
-import { createMemoryEntryHistory } from "./router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { createShellKernel } from "./kernel";
 import type { Landing } from "./places-navigation";
 
@@ -26,7 +26,7 @@ const owner = (places: Place[] = []) =>
       places: { places },
       selected: null,
       seen: {},
-      delivered: {},
+      replies: {},
       lineage: {},
     },
     persist() {},
@@ -61,7 +61,11 @@ function mountWindow(host: Host, sendPlace: Send, entry = "/duct-systems") {
   }
   const routeTree = createRootRoute({
     component: () => (
-      <ShellKernelRoot readings={readings} sendPlace={sendPlace}>
+      <ShellKernelRoot
+        readings={readings}
+        sendPlace={sendPlace}
+        placeTicket={async () => host.issuePlaceTicket()}
+      >
         <ShellNavigation>
           <Probe />
         </ShellNavigation>
@@ -118,13 +122,17 @@ test("a losing enrollment should converge when another window saved the same lin
 test("a field patch waits for the changed Place to draw without changing the address", async () => {
   const host = owner([tab]);
   const intents: Parameters<Send>[0][] = [];
-  const window = mountWindow(host, async (intent) => {
-    intents.push(intent);
-    const result = host.act(intent);
-    if (result.kind === "held") throw Error("Unexpected held Place act");
-    return result;
-  });
   const href = "/duct-systems?place=" + tab.id;
+  const window = mountWindow(
+    host,
+    async (intent) => {
+      intents.push(intent);
+      const result = host.act(intent);
+      if (result.kind === "held") throw Error("Unexpected held Place act");
+      return result;
+    },
+    href,
+  );
   await waitFor(() => expect(window.history.location.href).toBe(href));
   window.hold();
   let landing!: Promise<Landing>;

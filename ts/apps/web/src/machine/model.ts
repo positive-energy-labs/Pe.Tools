@@ -7,6 +7,7 @@ import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/sett
  */
 import {
   planWaits,
+  updateAppReady,
   updateInProgress,
   type Machine,
   type MachineSession,
@@ -24,9 +25,6 @@ export const settingsDestination = (section?: GroupKey, session?: string) =>
     ...(section === "revit" && session ? { session } : {}),
   });
 
-export const providerSettingsDestination = (lane: string) =>
-  routeAddress("settings").link({ section: "pea", lane });
-
 export const machineOf = (reading: Reading<Machine>): Machine | null =>
   reading.state === "ready"
     ? reading.observation
@@ -39,6 +37,10 @@ export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
 export function updateProgressWords(state: UpdateProgress) {
+  if (updateAppReady(state))
+    return "dialog" in state && state.dialog !== "blocking"
+      ? "Pe.Tools is updated and ready. Revit recovery is still unconfirmed."
+      : "Pe.Tools is updated and ready. Checking Revit recovery.";
   if ("dialog" in state && state.dialog !== "blocking")
     return "The update has not reported yet. Pe.Tools is still checking.";
   switch (state.state) {
@@ -112,6 +114,7 @@ export function chipText(reading: Reading<Machine>, fixture = false): string {
   const waiting = reading.state === "ready" && planWaits(reading.observation);
   const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
   const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;
+  if (status === "warning") return `${identity.text} · Update recovery incomplete`;
   if (status === "failed" || status === "refused")
     return identity.text + (status === "failed" ? " ? Update stopped" : " ? Update refused");
   return identity.text + (waiting ? ` · ${waiting.latest} ready` : "");

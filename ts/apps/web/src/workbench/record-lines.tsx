@@ -1,9 +1,11 @@
+import { Link } from "#/route/address-link";
+import { historyOf, captureVisit } from "#/route/address-transport";
 /**
  * The transcript's record lines for Pea's route work. No verbs: `open ›` hosts the owning route
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
  */
 import type { ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import type { ActionReceipt } from "@pe/agent-contracts";
 import type { PageRecord } from "@pe/agent-contracts/pea-session";
 import { oneName } from "@pe/web-kernel/route/typed-route";
@@ -28,6 +30,7 @@ const line = "flex min-w-0 items-baseline gap-2 t-small text-ink-2";
 /** `Pea changed {n} cells in {Route} · {Subject}`: counts are the call's own, never live Work. */
 export function ProposedLine({ record }: { record: ProposedRecord }) {
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const place = record.place;
   return (
     <div className={line} data-proposed={record.route}>
@@ -40,7 +43,15 @@ export function ProposedLine({ record }: { record: ProposedRecord }) {
         kind="quiet"
         label="open ›"
         refusal={place.ok ? null : place.refusal}
-        onClick={() => place.ok && void navigation?.open(place.route, place.page, place.carry)}
+        onClick={() =>
+          place.ok &&
+          void navigation?.open(
+            captureVisit(historyOf(router)),
+            place.route,
+            place.page,
+            place.carry,
+          )
+        }
       >
         open ›
       </Button>
@@ -62,6 +73,7 @@ export function ActionLine({
   told: boolean;
 }) {
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   const reading = useReading<ActionReceipt[]>({ kind: "receipts", id: call.id });
   const row = previousOf(reading)?.find((candidate) => candidate.id === call.id);
   // A control (`action.cancel`) names the original receipt; its key is the action's own.
@@ -92,7 +104,14 @@ export function ActionLine({
           <Button
             kind="quiet"
             label="open ›"
-            onClick={() => void navigation?.open(place.route, place.page, place.carry)}
+            onClick={() =>
+              void navigation?.open(
+                captureVisit(historyOf(router)),
+                place.route,
+                place.page,
+                place.carry,
+              )
+            }
           >
             open ›
           </Button>
@@ -160,6 +179,7 @@ function Detail({ text }: { text: string }) {
  */
 export function PageLine({ page }: { page: PageRecord }) {
   const navigation = useShellNavigation();
+  const router = useRouter({ warn: false });
   if ("unreadable" in page)
     return (
       <div role="status" className={line} data-page-state="unreadable">
@@ -179,7 +199,12 @@ export function PageLine({ page }: { page: PageRecord }) {
       kind="quiet"
       label={`Open Page ${title}`}
       onClick={() =>
-        void navigation?.open("page", { page: oneName(slug), query: {}, fragment: "" }, {})
+        void navigation?.open(
+          captureVisit(historyOf(router)),
+          "page",
+          { page: oneName(slug), query: {}, fragment: "" },
+          {},
+        )
       }
     >
       open ›

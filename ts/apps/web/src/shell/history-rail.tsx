@@ -80,6 +80,7 @@ export function RecordedPoints({
   snapshot?: HistorySnapshot;
   compare: boolean;
 }) {
+  const visitAtPress = useAddressVisit();
   const [loaded, setLoaded] = useState<HistoryReading | null>(null);
   const [captureFailure, setCaptureFailure] = useState<{
     document: DocumentKey;
@@ -140,11 +141,12 @@ export function RecordedPoints({
     }
   };
   const live = () => {
+    const visit = visitAtPress();
     const search = address.read();
     search.delete("at");
     search.delete("atInstance");
     search.delete("compare");
-    address.view(search);
+    address.view(search, visit);
   };
   const rows = listOf(reading ?? { state: "absent" }, (value) =>
     value.points.flatMap((point) => {
@@ -210,10 +212,11 @@ export function RecordedPoints({
             label="Compare to now"
             pressed={compare}
             onClick={() => {
+              const visit = visitAtPress();
               const search = address.read();
               if (compare) search.delete("compare");
               else search.set("compare", "now");
-              address.view(search);
+              address.view(search, visit);
             }}
           >
             Compare to now
@@ -240,3 +243,4 @@ export function RecordedPoints({
     </div>
   );
 }
+import { useAddressVisit } from "#/route/address-transport";

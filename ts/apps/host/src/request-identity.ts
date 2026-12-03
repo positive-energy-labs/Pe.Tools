@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
@@ -326,7 +327,7 @@ export async function readRequestIdentity(
               ...(headers[HOST_CONTEXT_HEADER]
                 ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
                 : {}),
-              ...(credential?.audience === "mcp"
+              ...(device && credential?.audience === "mcp"
                 ? { authorization: `Bearer ${credential.token}` }
                 : {}),
             },
@@ -499,14 +500,17 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           const evidence = body.success;
           if (options.telemetry && "toolName" in evidence && evidence.toolName) {
             const bound = callerOf(identity.principal, {
-              [HOST_CONTEXT_HEADER]: exchange.success.context,
+              [HOST_CONTEXT_HEADER]: reveal(exchange.success.context),
             });
             if ("caller" in bound)
               recordBoundMcpCall(options.telemetry, bound.caller, evidence.toolName);
           }
-          return HttpServerResponse.jsonUnsafe(exchange.success, {
-            headers: { "cache-control": "no-store" },
-          });
+          return HttpServerResponse.jsonUnsafe(
+            { context: reveal(exchange.success.context) },
+            {
+              headers: { "cache-control": "no-store" },
+            },
+          );
         }
         const admission = yield* Effect.try({
           try: () => admittedRequestIdentity(identity.caller, readSessionScope(request.headers)),

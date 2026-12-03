@@ -17,6 +17,7 @@ import {
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
 import { sessionConnectionAtom } from "../session-reading";
+import { useAcknowledgeShown } from "#/navigation/notice-feed";
 
 export function Lens({
   session,
@@ -88,6 +89,23 @@ export function Lens({
     awayFromTail,
   } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
+  // The completed run whose final reply the transcript drew last, older pages included. Never a
+  // prompt or output still arriving, and never run metadata alone, so a reply is never read before
+  // it is drawn whole.
+  const finals = useMemo(() => {
+    const done = new Map(
+      session?.runs.flatMap(({ ref, phase, ordinal }) =>
+        phase === "completed" ? [[ref.turn, ordinal] as const] : [],
+      ),
+    );
+    const last = new Map<string, string>();
+    for (const item of [...(older?.items ?? []), ...(session?.items ?? [])])
+      if (item.kind === "assistant" && !item.streaming && done.has(item.run.turn))
+        last.set(item.run.turn, item.ref);
+    return new Map([...last].map(([turn, ref]) => [ref, { turn, ordinal: done.get(turn)! }]));
+  }, [older, session]);
+  const tail = finals.get(displayed.findLast(({ id }) => finals.has(id))?.id ?? "");
+  const runEnd = useAcknowledgeShown(session?.ref);
   const turns = toTurns(moments);
   return (
     <div {...annotation("frame")} ref={frameRef}>
@@ -135,6 +153,14 @@ export function Lens({
             />
           </ProseSurfaceOf>
           {said}
+          {/* After the last thing the transcript rendered: in view, the run drawn last is read. */}
+          <div
+            ref={runEnd}
+            data-run-end={tail?.turn}
+            data-run-ordinal={tail?.ordinal}
+            aria-hidden
+            className="h-px"
+          />
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

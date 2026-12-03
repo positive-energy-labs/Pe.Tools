@@ -1,3 +1,4 @@
+import { historyOf, captureVisit } from "#/route/address-transport";
 import { createContext, useContext } from "react";
 import { routeFacingSchema, type RouteFacing } from "@pe/agent-contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -30,7 +31,8 @@ export function useFace() {
   });
   return {
     face,
-    toggle: (to: RouteFacing) => nav?.write(faced(rawQuery(router), to)),
+    toggle: (to: RouteFacing) =>
+      nav?.write(captureVisit(historyOf(router)), faced(rawQuery(router), to)),
   };
 }
 
@@ -72,6 +74,7 @@ export function useDeskAddress() {
     tool: !!nav?.route,
     down,
     /** Put down (true) or pick up (false); it replaces the history entry, adding no Back step. */
-    put: (next: boolean) => nav?.write(putDown(rawQuery(router), next)),
+    put: (next: boolean) =>
+      nav?.write(captureVisit(historyOf(router)), putDown(rawQuery(router), next)),
   };
 }

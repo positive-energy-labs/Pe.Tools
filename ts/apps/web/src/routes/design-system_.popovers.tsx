@@ -1,3 +1,4 @@
+import { Link } from "#/route/address-link";
 import { CATEGORY_OPTIONS } from "#/design-system/specimens-data";
 import { FieldOptionPicker, FieldOptionSelect, type FieldOption } from "#/host/field-options";
 import { previousOf, useInventory, useReading } from "#/host/resource-state";
@@ -18,7 +19,7 @@ import {
 import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
 import { Table } from "@pe/kit/table/table";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
 export const Route = createFileRoute("/design-system_/popovers")({ component: PopoverHarness });

@@ -1,5 +1,16 @@
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { onTestFinished } from "vite-plus/test";
-import { bindControl, mintContext, retireContext } from "../../src/control.ts";
+import {
+  bindControl,
+  mintContext as registeredMintContext,
+  retireContext,
+} from "../../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { testRegistry } from "../effect-test.ts";
 
 /** Real run registry and host-minted credentials for HTTP/MCP journeys across turns. */
@@ -15,7 +26,7 @@ export function peaTurns(): {
   bindControl({ runs });
   onTestFinished(() => {
     runs.closeAll();
-    for (const token of tokens) retireContext(token);
+    for (const token of tokens) retireContextFromHeader(token);
   });
   const active = new Map<string, { thread: string; turn: string }>();
   const newTurn = (thread: string, root?: { thread: string; turn: string }) => {

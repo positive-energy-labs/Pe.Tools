@@ -1,8 +1,8 @@
 import {
   stateKind,
   read,
-  stateValue,
   updateState,
+  StateOverLimit,
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
@@ -10,6 +10,7 @@ import type { AdmittedRoutes } from "@pe/agent-contracts";
 import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { MAX_SAVED_BYTES } from "./route-document-store.ts";
 import {
   addressSchema,
   bindWork,
@@ -94,48 +95,65 @@ const threadWork = stateKind({
   schema: z.record(z.string(), threadWorkContextSchema),
   segments: () => ["thread-work.json"],
   empty: () => ({}),
+  maxBytes: MAX_SAVED_BYTES,
 });
 
 export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
   const file = threadWork.in(root);
   const listeners = new Set<() => void>();
   return {
-    context: (threadId: string) => stateValue(read(file))?.[threadId] ?? emptyWorkContext(),
+    /** A chat's links; null when the links file could not be read (unavailable, including over
+     *  16 MiB), distinct from having none. A file that does not decode is absent, as every store reads it. */
+    context: (threadId: string): ThreadWorkContext | null => {
+      const saved = read(file);
+      return saved.kind === "unavailable"
+        ? null
+        : ((saved.kind === "ok" ? saved.value[threadId] : undefined) ?? emptyWorkContext());
+    },
     subscribe(notify: () => void) {
       listeners.add(notify);
       return () => void listeners.delete(notify);
     },
+    /** "over-limit": keeping these links would take the file past its limit, so nothing was kept
+     *  and the file stays readable as it was. */
     remember(
       threadId: string,
       links: readonly string[],
       titleOf?: Parameters<typeof rememberPlace>[3],
-    ) {
+    ): "kept" | "unchanged" | "over-limit" {
       let changed = false;
-      updateState(file, (stored) => {
-        const prior = stored?.[threadId] ?? emptyWorkContext();
-        let context = prior;
-        for (const link of links) {
-          const place = URL.parse(link, "http://place.invalid");
-          if (!place || place.origin !== "http://place.invalid") continue;
-          const route =
-            routeAt(place.pathname) ??
-            admittedRoutes().find(({ address }) => address === place.pathname)?.key;
-          if (!route) continue;
-          const registered = admittedRoutes().find(({ key }) => key === route);
-          const read = openerOf(route, place.searchParams, registered);
-          const canonical = read.ok && canonicalPlace(route, read.opener, registered);
-          if (read.ok && canonical && canonical.ok)
-            context = rememberPlace(
-              context,
-              route,
-              { ...read.opener, fields: canonical.fields },
-              titleOf,
-            );
-        }
-        changed = JSON.stringify(prior) !== JSON.stringify(context);
-        return changed ? { ...stored, [threadId]: context } : stored;
-      });
-      if (changed) listeners.forEach((notify) => notify());
+      try {
+        updateState(file, (stored) => {
+          const prior = stored?.[threadId] ?? emptyWorkContext();
+          let context = prior;
+          for (const link of links) {
+            const place = URL.parse(link, "http://place.invalid");
+            if (!place || place.origin !== "http://place.invalid") continue;
+            const route =
+              routeAt(place.pathname) ??
+              admittedRoutes().find(({ address }) => address === place.pathname)?.key;
+            if (!route) continue;
+            const registered = admittedRoutes().find(({ key }) => key === route);
+            const read = openerOf(route, place.searchParams, registered);
+            const canonical = read.ok && canonicalPlace(route, read.opener, registered);
+            if (read.ok && canonical && canonical.ok)
+              context = rememberPlace(
+                context,
+                route,
+                { ...read.opener, fields: canonical.fields },
+                titleOf,
+              );
+          }
+          changed = JSON.stringify(prior) !== JSON.stringify(context);
+          return changed ? { ...stored, [threadId]: context } : stored;
+        });
+      } catch (error) {
+        if (error instanceof StateOverLimit) return "over-limit";
+        throw error;
+      }
+      if (!changed) return "unchanged";
+      listeners.forEach((notify) => notify());
+      return "kept";
     },
   };
 }

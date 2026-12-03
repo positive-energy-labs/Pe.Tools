@@ -22,11 +22,16 @@ const { values } = parseArgs({
     suite: { type: "string", default: "chaos" },
     seed: { type: "string", default: "20261023" },
     test: { type: "string" },
+    "startup-timeout": { type: "string", default: "90000" },
+    "app-window": { type: "boolean" },
     require: { type: "string", default: "refresh,reconnect,worker" },
     revit: { type: "boolean" },
   },
 });
 const scenario = scenarios[values.suite!];
+const startupTimeout = Number(values["startup-timeout"]);
+if (!Number.isSafeInteger(startupTimeout) || startupTimeout <= 0)
+  throw Error("--startup-timeout must be a positive number of milliseconds");
 if (!scenario) throw Error("--suite must be " + Object.keys(scenarios).join(", "));
 if (values.revit && (!scenario.revit || !process.env.PE_TOOLS_PRODUCT_HOME))
   throw Error(
@@ -168,8 +173,15 @@ try {
     ])
       delete env[key];
     await mkdir(home, { recursive: true });
+    // Chrome writes installed-app icons deep inside its owned profile. Keep that path short on Windows.
+    if (values["app-window"]) env.PE_BROWSER_HOME = join(home, "browser");
     await mkdir(env.LOCALAPPDATA!, { recursive: true });
     await mkdir(env.APPDATA!, { recursive: true });
+    if (values.suite === "place-navigation") {
+      env[productPathNames.sharedRootVariable] = join(home, "fixture-firm");
+      const { seedPlaces } = await import("../journey-fixtures/places.fixture.ts");
+      await seedPlaces(home);
+    }
     if (conversation) {
       // A substituted inference run must never load the real firm's credentials or gateway.
       env[productPathNames.sharedRootVariable] = join(home, "fixture-firm");
@@ -233,7 +245,7 @@ try {
         }
       },
       "isolated no-Revit host service receipt",
-      90_000,
+      startupTimeout,
     );
     token = service.token;
     receipt.hostPort = service.port;
@@ -243,7 +255,7 @@ try {
         return /Browser: (http:\/\/127\.0\.0\.1:\d+)/.exec(hostLog)?.[1];
       },
       "source web origin",
-      90_000,
+      startupTimeout,
     );
     web = new URL(scenario.path({ revit: values.revit, thread: leaseThread }), web).href;
     receipt.web = web;
@@ -253,7 +265,7 @@ try {
     const documentStart = Date.now();
     documentAbort = new AbortController();
     const document = await fetch(web, {
-      signal: AbortSignal.any([AbortSignal.timeout(90_000), documentAbort.signal]),
+      signal: AbortSignal.any([AbortSignal.timeout(startupTimeout), documentAbort.signal]),
     });
     const html = await document.text();
     documentAbort = undefined;
@@ -271,19 +283,23 @@ try {
     )
       throw new Error(`Source document readiness failed: HTTP ${document.status}`);
     browser = await openBrowser({
-      mode: scenario.headless ? "headless" : "visible",
+      mode: scenario.headless && !values["app-window"] ? "headless" : "visible",
+      ...(values["app-window"] && { app: web, viewport: { width: 1280, height: 800 } }),
       home: env.PE_BROWSER_HOME,
       args: [
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows",
+        ...(values["app-window"] ? ["--force-device-scale-factor=1"] : []),
       ],
     });
     port = Number(new URL(browser.info.endpoint).port);
     receipt.browser = browser.info.id;
     receipt.browserInfo = browser.info;
     receipt.browserPort = port;
-    const ownedPage = await browser.page();
+    const ownedPage = await browser.page(
+      values["app-window"] ? { targetId: browser.info.targetId } : undefined,
+    );
     target = ownedPage.targetId;
     await ownedPage.release();
   }

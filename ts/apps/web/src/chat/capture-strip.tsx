@@ -5,7 +5,7 @@
 // image or file means is owed (agent ledger), so those carry no mention press.
 import { useEffect, useState } from "react";
 import { Check, Copy, FileText, Image as ImageIcon, Images } from "lucide-react";
-import { mentionToken, toolTitle, type Mention } from "@pe/agent-contracts";
+import { mentionToken, type Mention } from "@pe/agent-contracts";
 import {
   formatBytes,
   toolImageSrc,
@@ -48,9 +48,7 @@ export function threadAssets(messages: ChatMessage[]): ThreadAsset[] {
       if (part.type === "file") return [{ ...at, kind: "file", ...part }];
       if (part.type !== "tool-call") return [];
       const { call } = part;
-      const name = call.target
-        ? (call.target.split(/[\\/]/).at(-1) ?? call.target)
-        : toolTitle(call.title);
+      const name = call.target ? (call.target.split(/[\\/]/).at(-1) ?? call.target) : call.label;
       return call.images.map((image, index) => ({
         ...at,
         kind: "capture" as const,

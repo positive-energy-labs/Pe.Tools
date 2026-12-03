@@ -1,3 +1,4 @@
+import { browserAddress, historyOf, captureVisit } from "#/route/address-transport";
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -5,6 +6,7 @@ import {
   documentKeyCodec,
   navigationSnapshotSchema,
   routeOf,
+  placePolicy,
   shellWorkSchema,
   type Place,
 } from "@pe/agent-contracts";
@@ -172,8 +174,7 @@ function useLineValue(compact: boolean) {
   const allTools = publicRoutes.entries().flatMap(({ manifest }) => {
     const route = routeOf(manifest.key);
     return route &&
-      route !== "chat" &&
-      route !== "home" &&
+      placePolicy(route) !== "none" &&
       manifest.directory?.listed !== false &&
       manifest.directory?.exposure === "Main"
       ? [{ route, name: manifest.name, needs: manifest.needs }]
@@ -222,7 +223,7 @@ function useLineValue(compact: boolean) {
         // A sendable link from the shown Place's stored fields; a page that is no Place is its address.
         const shown = nav?.tabs.find((tab) => tab.id === nav.active?.id);
         const link = shown && linkOf(shown);
-        const url = link ? new URL(link, window.location.origin) : new URL(window.location.href);
+        const url = link ? new URL(link, browserAddress().origin) : browserAddress();
         // A fixture window's link opens the same fixture, never the host.
         const fixture = currentFixture();
         if (link && fixture !== null) url.searchParams.set("fixture", fixture);
@@ -301,25 +302,40 @@ function useLineValue(compact: boolean) {
       send({ kind: "walk", slot: next });
       return true;
     },
-    chooseDocument: (key: string) => void nav?.retarget(null, key),
+    chooseDocument: (key: string) => void nav?.retarget(captureVisit(historyOf(router)), null, key),
     documentsIn: (session: string) => {
       setPickerRevit(session);
       send({ kind: "walk", slot: "document" });
     },
     /** The person's stage pick: a field move on the shown Place. */
     chooseStage: (id: string) => void nav?.patch({ stage: id }),
-    select: (tab: Place) => arrive(() => nav?.select(tab)),
+    select: (tab: Place) => {
+      const visit = captureVisit(historyOf(router));
+      return arrive(() => nav?.select(visit, tab));
+    },
     closePlace: (tab: Place) => nav?.close(tab),
     /** Move a Place onto another open document; the fields that document owned reset. */
-    retarget: (tab: Place, key: string) => nav?.retarget(tab, key),
-    duplicate: () => void nav?.duplicate(),
+    duplicate: () => void nav?.duplicate(captureVisit(historyOf(router))),
+    canDuplicate: nav?.canDuplicate,
     /** Open a tool, on a document when it names one; a Page names its slug as the subject. */
-    openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string, page?: string) =>
-      arrive(() =>
+    openTool: (
+      route: NonNullable<ReturnType<typeof routeOf>>,
+      target?: string,
+      page?: string,
+      source: "plus" | "picker" | "find" = "picker",
+    ) => {
+      const needs = allTools.find((tool) => tool.route === route)?.needs;
+      const binding =
+        page || needs === "document" || needs === "project" || needs === "family"
+          ? { target: target ?? (source === "plus" || page ? undefined : picked?.key) }
+          : {};
+      const visit = captureVisit(historyOf(router));
+      return arrive(() =>
         page
-          ? nav?.open("page", { page: oneName(page) }, target ? { target } : undefined)
-          : nav?.open(route, undefined, target ? { target } : undefined),
-      ),
+          ? nav?.open(visit, "page", { page: oneName(page) }, binding, source)
+          : nav?.open(visit, route, undefined, binding, source),
+      );
+    },
   };
 }
 

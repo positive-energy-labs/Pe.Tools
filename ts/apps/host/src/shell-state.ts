@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
 import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type {
   DocumentActTarget,
@@ -12,6 +13,7 @@ import {
   shellActReads,
   shellDomains,
   type ShellAct,
+  type OpenPlaceAct,
   type ShellActRefusal,
   type ShellActResult,
   type ShellRuns,
@@ -27,6 +29,7 @@ import { placesFileSchema } from "@pe/agent-contracts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { applyPlaceIntent, type AdmittedRoutes } from "@pe/agent-contracts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import * as unread from "./replies.ts";
 
 export type ShellRoster = Readonly<{
   documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
@@ -39,8 +42,9 @@ type Threads = {
 };
 type Shared = {
   places: PlacesFile;
-  delivered: ShellRuns["delivered"];
   seen: ShellRuns["seen"];
+  /** Each chat's highest read run (`replies.ts`). */
+  replies: unread.Replies;
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
@@ -68,6 +72,7 @@ type Options = {
   load?: () => Shared;
   persist: (state: Shared, previous: Shared) => void;
   admittedRoutes?: AdmittedRoutes;
+  now?: () => string;
 };
 
 type MoveLineage = (
@@ -84,6 +89,11 @@ const refuse = (
   kind: "refused",
   reason,
 });
+type ShownPlace = (
+  route: string,
+  show: { thread: string; facing?: "tutorial" | "settings" },
+  id: string,
+) => void;
 const entries = <T>(read: (domain: ShellDomain) => T) => ({
   Machine: read("Machine"),
   Inventory: read("Inventory"),
@@ -108,8 +118,15 @@ function makeFrame<D extends ShellDomain>(
   domain: D,
   vector: ShellVector,
   outcome: Required<Update>[D],
+  hostStart: string,
 ): HostFrame<D> {
-  return immutable({ domain, basis: vector[domain], vector, outcome });
+  return immutable({
+    domain,
+    basis: vector[domain],
+    vector,
+    outcome,
+    ...(domain === "Places" && { hostStart }),
+  });
 }
 
 function value<T>(outcome: ReadingOutcome<T, string>): T {
@@ -138,8 +155,19 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, load, persist, admittedRoutes }: Options) {
+export function createShellState({
+  incarnation,
+  initial,
+  load,
+  persist,
+  admittedRoutes,
+  now,
+}: Options) {
+  const hostStart = randomUUID();
   let shared = immutable(initial);
+  const book = unread.replyBook();
+  /** What the person has read, as the Runs reading carries it. */
+  const marks = (replies = shared.replies) => ({ seen: shared.seen, ...book.list(replies) });
   let sequence = 0;
   let applyingLineage = false;
   /** Settles when the Save As store move in flight ends, committed or aborted. */
@@ -152,15 +180,10 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
     Work: { kind: "failure", error: "Work census has not published" },
-    Runs: ok({
-      rows: [],
-      delivered: shared.delivered,
-      seen: shared.seen,
-      delivery: { tray: false, looking: [] },
-    }),
+    Runs: ok({ rows: [], ...marks(), delivery: { tray: false, looking: [] } }),
     Threads: ok({ directory: [], selected: shared.selected }),
   };
-  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
+  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain], hostStart));
   const subscribers = new Set<Subscriber>();
   const trace = {};
   const lineageTrace = (outcome: ShellLineageOutcome) =>
@@ -236,7 +259,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
       : bases;
     const nextCut = cutOf((domain) =>
       changed.includes(domain)
-        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome)
+        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome, hostStart)
         : cut[domain],
     );
     if (next !== shared) {
@@ -268,6 +291,21 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     return committedBases;
   }
 
+  const opened = new Map<
+    number,
+    {
+      request: OpenPlaceAct;
+      result: ShellActResult;
+    }
+  >();
+  // Tickets are ordered when issued, so unused tickets in the last 512 can arrive out of order.
+  const ticketWindow = 512;
+  let lastTicket = 0;
+  const issuePlaceTicket = () => {
+    const ticket = ++lastTicket;
+    opened.delete(ticket - ticketWindow);
+    return { hostStart, ticket };
+  };
   const refresh = () => {
     if (!load || applyingLineage) return;
     let stored;
@@ -285,17 +323,52 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     commit({
       Places: ok(shared.places),
       Threads: ok({ ...value(cut.Threads.outcome), selected: shared.selected }),
-      Runs: ok({ ...value(cut.Runs.outcome), delivered: shared.delivered, seen: shared.seen }),
+      Runs: ok({ ...value(cut.Runs.outcome), ...marks() }),
     });
   };
 
-  function act(request: ShellAct) {
+  function act(request: ShellAct, showPlace?: ShownPlace) {
     const unavailable = refresh();
     if (unavailable) throw unavailable;
+    if (request.kind === "open-place") {
+      if (request.hostStart !== hostStart) return refuse("open-expired");
+      if (request.ticket <= lastTicket - ticketWindow || request.ticket > lastTicket)
+        return refuse("open-forgotten");
+      const previous = opened.get(request.ticket);
+      if (previous) {
+        if (!isDeepStrictEqual(previous.request, request)) return refuse("open-conflict");
+        const result = previous.result;
+        if (
+          result.kind === "place-saved" &&
+          !shared.places.places.some(({ id }) => id === result.place.id)
+        )
+          return refuse("missing");
+        return result;
+      }
+      if (
+        [...opened.values()].some(
+          ({ request: accepted }) => accepted.requestId === request.requestId,
+        )
+      )
+        return refuse("open-conflict");
+    }
     const before = bases;
     const result = apply(request);
-    if (result.kind !== "held")
+    if (result.kind !== "held") {
+      if (request.kind === "open-place") {
+        opened.set(request.ticket, {
+          request: immutable(structuredClone(request)),
+          result: immutable(result),
+        });
+        if (
+          result.kind === "place-saved" &&
+          "show" in request.destination &&
+          request.destination.show
+        )
+          showPlace?.(request.destination.route, request.destination.show, result.place.id);
+      }
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act: request, before, result }));
+    }
     return result;
   }
   function check(kind: keyof typeof shellActReads, reads: Partial<ShellVector>) {
@@ -332,7 +405,6 @@ export function createShellState({ incarnation, initial, load, persist, admitted
     if (applyingLineage) return HELD;
     switch (act.kind) {
       case "open-place":
-      case "duplicate-place":
       case "retarget-place":
       case "patch-place":
       case "close-place": {
@@ -342,6 +414,7 @@ export function createShellState({ incarnation, initial, load, persist, admitted
           shared.saveAs,
           inventory().map(({ key }) => key),
           admittedRoutes,
+          now,
         );
         if (result.kind === "refused") return result;
         const { places: rows, ...receipt } = result;
@@ -371,22 +444,30 @@ export function createShellState({ incarnation, initial, load, persist, admitted
       }
       case "see": {
         const runs = value(cut.Runs.outcome);
-        const records = new Map(Object.entries(shared[act.mark]));
+        const seen = { ...shared.seen };
         for (const { id, revision } of act.items) {
           if (!runs.rows.some((row) => row.key === id && row.revision === revision))
             return refuse("missing");
-          if ((records.get(id) ?? -1) >= revision) return refuse("stale-revision");
-          records.set(id, revision);
+          if ((seen[id] ?? -1) >= revision) return refuse("stale-revision");
+          seen[id] = revision;
         }
-        const mark = { [act.mark]: Object.fromEntries(records) };
         return {
           kind: "committed",
-          bases: commit({ Runs: ok({ ...runs, ...mark }) }, { ...shared, ...mark }),
+          bases: commit({ Runs: ok({ ...runs, seen }) }, { ...shared, seen }),
         };
+      }
+      case "read-replies": {
+        // Reading a reply is always right to record, whatever else moved: no basis to check.
+        const replies = book.read(shared.replies, act.thread, act.through);
+        const Runs = replies && ok({ ...value(cut.Runs.outcome), ...marks(replies) });
+        const next = Runs ? commit({ Runs }, { ...shared, replies }) : bases;
+        return { kind: "committed", bases: next };
       }
     }
   }
   return {
+    issuePlaceTicket,
+    hostStart,
     full: () => {
       refresh();
       return full();
@@ -431,21 +512,19 @@ export function createShellState({ incarnation, initial, load, persist, admitted
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
+        /** The whole chat roster, with each chat's runs (`replies.ts`); absent, chats stay as they are. */
+        chats?: readonly unread.ChatReplyView[];
       },
     ) {
       refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
-      commit({
-        Machine,
-        Work,
-        Threads: ok({ selected: shared.selected, directory }),
-        Runs: ok({
-          rows,
-          delivered: shared.delivered,
-          seen: shared.seen,
-          delivery,
-        }),
-      });
+      const replies = projection.chats
+        ? book.join(shared.replies, projection.chats)
+        : shared.replies;
+      const Threads = ok({ selected: shared.selected, directory });
+      const Runs = ok({ rows, ...marks(replies), delivery });
+      const next = replies === shared.replies ? shared : { ...shared, replies };
+      commit({ Machine, Work, Threads, Runs }, next);
     },
     async ingest(
       { documents, sessions, lineage }: ShellRoster,
@@ -565,10 +644,10 @@ export function createShellState({ incarnation, initial, load, persist, admitted
      * ends, committed or aborted, then runs on the rows it left (PlaceStore.tla, HostApplies): the
      * window never retries, and an edit is never dropped by a Save As.
      */
-    async answer(request: ShellAct): Promise<ShellActResult> {
+    async answer(request: ShellAct, showPlace?: ShownPlace): Promise<ShellActResult> {
       for (;;) {
         const ends = lineageEnds;
-        const result = act(request);
+        const result = act(request, showPlace);
         if (result.kind !== "held") return result;
         await ends;
       }

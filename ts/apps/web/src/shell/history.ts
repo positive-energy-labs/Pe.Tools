@@ -1,3 +1,4 @@
+import { browserAddress } from "#/route/address-transport";
 import {
   historyPointSchema,
   recordedWorkSchema,
@@ -38,7 +39,7 @@ export const publicationPose = (
   instance,
   route,
   page: { ...page },
-  href: `${window.location.pathname}${window.location.search}`,
+  href: `${browserAddress().pathname}${browserAddress().search}`,
 });
 
 /** A snapshot owns all Work inputs for this mount. No current feed or journal is acquired. */
@@ -88,7 +89,7 @@ export function recordedWorkDoor(snapshot: HistorySnapshot): WorkJournalDoor {
 export function pointHref(point: HistoryPoint, instance: string) {
   const pose = point.history.poses.find((p) => p.instance === instance);
   if (!pose) throw Error("This route was never published at this point");
-  const url = new URL(pose.href, window.location.origin);
+  const url = new URL(pose.href, browserAddress().origin);
   url.searchParams.set("at", point.id);
   url.searchParams.set("target", point.document);
   url.searchParams.set("atInstance", instance);

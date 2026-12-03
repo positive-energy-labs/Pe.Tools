@@ -9,6 +9,7 @@ export {
   peRead,
   publishPeaSkills,
   peaProductTools,
+  peaToolLabels,
   peaStandardSkillsRoot,
   resolvePeaProductHomePath,
 } from "./pea/index.ts";

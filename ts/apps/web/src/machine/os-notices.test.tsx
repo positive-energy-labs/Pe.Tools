@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { shellActSchema, type RegisterRow } from "@pe/agent-contracts";
+import { shellActSchema } from "@pe/agent-contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
-import { noticeRegister } from "./notice-register.test-support";
+import { chatView, noticeRegister, run } from "./notice-register.test-support";
 
 let register: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", async (actual) => ({
@@ -14,6 +15,8 @@ vi.mock("#/host/resource-stream", async (actual) => ({
 }));
 beforeEach(() => {
   register = noticeRegister();
+  // The host meets chat t1 before any of its runs completes.
+  register.publish([], false, [], [chatView("t1", [])]);
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
 });
 afterEach(() => {
@@ -100,23 +103,17 @@ test("a down host gets at most 7 presence beats in 85 seconds, then the 5 second
   }
 });
 
-const row: RegisterRow = {
-  key: "thread:t1",
-  group: "unread",
-  revision: 1,
-  verb: "done",
-  what: "Pipes",
-  where: "Assistant",
-  says: "Finished.",
-  at: null,
-  url: "/pea?thread=t1",
-  act: { kind: "reply", threadId: "t1" },
-  author: null,
-  basis: null,
-  target: null,
-  threadId: "t1",
-  delivery: "terminal",
-};
+/** Chat t1's completed replies, as the host sees them now. */
+const reply = (tray: boolean, looking: string[], ...runs: string[]) =>
+  act(
+    async () =>
+      void register.publish([], tray, looking, [
+        chatView(
+          "t1",
+          runs.map((id, at) => run(id, at + 1, at + 1)),
+        ),
+      ]),
+  );
 
 function fakeNotifications() {
   vi.stubGlobal("fetch", async (_url: string | URL | Request, init?: RequestInit) =>
@@ -145,42 +142,93 @@ function fakeNotifications() {
   return raised;
 }
 
-test("OS delivery starts only after the browser grants opt-in", async () => {
+test("OS notices start only after the browser grants opt-in", async () => {
   const raised = fakeNotifications();
-  render(<OsNotices />);
-  const publish = () => act(async () => void register.publish([row], false));
-  await publish();
+  render(<OsNotices history={createMemoryHistory({ initialEntries: ["/pea"] })} />);
+  await reply(false, [], "r1");
   expect(raised).not.toHaveBeenCalled();
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
-  await publish();
+  await reply(false, [], "r1", "r2");
   expect(raised).not.toHaveBeenCalled();
   await act(async () => expect(await setOsNotices(true)).toBe("on"));
-  await act(async () => void register.publish([], false));
-  await publish();
+  // What was already unread when the browser began following is not raised.
+  await reply(false, [], "r1", "r2", "r3");
   await waitFor(() =>
-    expect(raised).toHaveBeenCalledExactlyOnceWith("Pipes", { body: "Finished.", tag: row.key }),
+    expect(raised).toHaveBeenCalledExactlyOnceWith("Pipes", {
+      body: "r3 finished.",
+      tag: "thread:t1#r3",
+    }),
   );
 });
 
-test("mounted OS followers defer to the tray and attended threads, then claim delivery once", async () => {
+test("OS followers defer to the tray and attended chats, and each raises a new reply once", async () => {
   const raised = fakeNotifications();
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
   render(
     <>
-      <OsNotices />
-      <OsNotices />
+      <OsNotices history={history} />
+      <OsNotices history={history} />
     </>,
   );
   await act(async () => expect(await setOsNotices(true)).toBe("denied"));
   await act(async () => expect(await setOsNotices(true)).toBe("on"));
-  await act(async () => void register.publish([row], true));
-  await act(async () => void register.publish([row], false, ["t1"]));
+  await reply(true, [], "r1");
+  await reply(false, ["t1"], "r1", "r2");
   expect(raised).not.toHaveBeenCalled();
-  await act(async () => void register.publish([row], false));
-  await waitFor(() => expect(raised).toHaveBeenCalledTimes(1));
-  await act(async () => void register.publish([], false));
-  await act(async () => void register.publish([row], false));
-  expect(raised).toHaveBeenCalledTimes(1);
+  await reply(false, [], "r1", "r2", "r3");
+  // Each follower raises it once; the shared tag lets the system show one notification.
+  await waitFor(() => expect(raised).toHaveBeenCalledTimes(2));
+  expect(new Set(raised.mock.calls.map(([, options]) => options.tag))).toEqual(
+    new Set(["thread:t1#r3"]),
+  );
+  await reply(false, [], "r1", "r2", "r3");
+  expect(raised).toHaveBeenCalledTimes(2);
+  // Raising writes nothing: the chat is still unread at its latest reply.
   expect(register.read().Runs.outcome).toMatchObject({
-    value: { delivered: { [row.key]: row.revision }, seen: {} },
+    value: { replies: [{ run: "r3", ordinal: 3 }], unreadChats: 1 },
   });
+});
+
+test("a second notification click retires the first before either read finishes", async () => {
+  fakeNotifications();
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  const clicks: Array<() => void> = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor() {
+        clicks.push(() => this.onclick?.());
+      }
+      close() {}
+    },
+  );
+  const send = globalThis.fetch;
+  const pending: Array<() => void> = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const act = shellActSchema.parse(JSON.parse(String(init?.body)));
+    if (act.kind === "read-replies") await new Promise<void>((resolve) => pending.push(resolve));
+    return send(input, init);
+  });
+  await setOsNotices(true);
+  const history = createMemoryHistory({ initialEntries: ["/pea"] });
+  render(<OsNotices history={history} />);
+  const path = window.location.pathname + window.location.search;
+  window.history.replaceState(null, "", path);
+  const chat = (threadId: string, hash: string, runs = [run("r1", 1, 1, "Finished.")]) =>
+    chatView(threadId, runs, "Pipes", path + hash);
+  register.publish([], false, [], [chat("t1", "#old", []), chat("t2", "#new", [])]);
+  await act(
+    async () => void register.publish([], false, [], [chat("t1", "#old"), chat("t2", "#new")]),
+  );
+  await waitFor(() => expect(clicks).toHaveLength(2));
+  clicks[0]!();
+  clicks[1]!();
+  await waitFor(() => expect(pending).toHaveLength(2));
+  await act(async () => pending[0]!());
+  expect(window.location.hash).toBe("");
+  await act(async () => pending[1]!());
+  await waitFor(() => expect(window.location.hash).toBe("#new"));
+  window.history.replaceState(null, "", path);
 });

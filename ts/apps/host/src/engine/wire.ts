@@ -89,6 +89,7 @@ export const Providers = Schema.Array(
     displayName: optional(id),
     enabled: Schema.Boolean,
     availability: optional(Schema.Literals(["available", "unavailable"])),
+    checkedAt: optional(Schema.String),
     installed: optional(Schema.Boolean),
     version: optional(Schema.NullOr(Schema.String)),
     installedVersion: optional(Schema.NullOr(Schema.String)),
@@ -273,6 +274,8 @@ export const TurnItem = Schema.Struct({
   steps: optional(Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String }))),
   requestId: optional(id),
   toolName: optional(Schema.NullOr(Schema.String)),
+  /** Where the engine says a tool came from; `key` is `mcp:<server>` for an MCP server's tool. */
+  toolSource: optional(Schema.NullOr(Schema.Struct({ key: Schema.String }))),
   input: optional(Schema.Json),
   output: optional(Schema.Json),
   result: optional(Schema.Json),

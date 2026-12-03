@@ -1,3 +1,4 @@
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -46,9 +47,15 @@ import {
   admitCrossing,
   bindControl,
   callerOf,
-  mintContext,
+  mintContext as registeredMintContext,
   retireContext,
 } from "../../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 import { Refused } from "@pe/host-internal/refused";
 import { memoryLanding } from "@pe/runtime";
 import { servePeRoute } from "@pe/mcps/product-catalog";
@@ -469,7 +476,7 @@ test.each(["http", "stdio"])(
     } finally {
       for (const client of clients) await client.close();
       await door.close();
-      retireContext(peaToken);
+      retireContextFromHeader(peaToken);
       bindControl({ acquired: () => null, acquiredSession: () => null });
       backend.closeAllConnections();
       await new Promise<void>((resolve) => backend.close(() => resolve()));
@@ -494,7 +501,7 @@ test("a cached catalog still reads the open documents fresh: a closed one is gon
     return Response.json({ sessions: [{ sessionId: "b1", connected: true, openDocuments: open }] });
   });
   const source = createCapabilityCatalogSource({
-    machine: async () => machineFixture([{ session: "b1", documents: open }]),
+    machine: () => machineFixture([{ session: "b1", documents: open }]),
     hostBaseUrl: "http://127.0.0.1:19",
     registrations: [],
   });
@@ -515,6 +522,54 @@ const run = (tool: ExecutableTool, input: unknown, thread = "t1") =>
     () => tool.execute!(input as never, { agent: { toolCallId: "call-1" } } as never),
   );
 
+// Review probe (2026-12-01): a filtered document match said only the catalog's response time, so an
+// old census could pass a closed model off as open. Each match carries the census's own time.
+test.each([
+  ["2026-10-12T12:00:00.000Z", "2026-10-12T12:00:00.000Z"],
+  [null, "unknown"],
+] as const)(
+  "pe_find document matches carry the census observation time (%s)",
+  async (seen, said) => {
+    fakeRuntimeHost("http://127.0.0.1:19999");
+    const key = fixtureDocumentKey("project:unsaved:observed");
+    const machine = machineFixture([
+      {
+        session: "b1",
+        documents: [
+          {
+            openId: "o1",
+            key,
+            title: "Observed.rvt",
+            address: null,
+            isFamilyDocument: false,
+            isActive: true,
+          },
+        ],
+      },
+    ]);
+    const legs = {
+      ...machine.legs,
+      attachments: { ...machine.legs.attachments!, observedAtUtc: seen },
+    };
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname !== "/pe/capabilities") throw Error(`unexpected ${url}`);
+      const listed = {
+        ...catalog(),
+        at: "2026-12-01T00:00:00.000Z",
+        machine: { ...machine, legs },
+      };
+      listed.capabilities.push(...documentRows(listed));
+      return Response.json(listed);
+    });
+    const found = (await run(peFind, { query: "Observed" })) as {
+      matches: { kind: string; observedAt?: string }[];
+    };
+    expect(found.matches.filter((row) => row.kind === "document")).toEqual([
+      expect.objectContaining({ observedAt: said }),
+    ]);
+  },
+);
 test.each([false, true])(
   "C2: Page reads preserve file declarations and pass the cursor, unopened=%s",
   async (unopened) => {
@@ -1380,7 +1435,13 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
   const sets: unknown[] = [];
   const shell = createShellState({
     incarnation: 1,
-    initial: { places: { places: [] }, lineage: {}, selected: null, delivered: {}, seen: {} },
+    initial: {
+      places: { places: [] },
+      lineage: {},
+      selected: null,
+      seen: {},
+      replies: {},
+    },
     persist: () => {},
   });
   const app = createPeRoutes({
@@ -1397,6 +1458,7 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (pathname === "/pe/capabilities") return Response.json(catalog());
+    if (pathname === "/pe/places") return servePeRoute(request, app.fetch);
     if (pathname === "/pe/route-view/duct-systems/open") opens.push(await request.clone().json());
     else if (pathname === "/pe/route-view/duct-systems/set")
       sets.push(await request.clone().json());
@@ -1409,7 +1471,15 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
   const subject = { contextRadiusFt: 15 };
   const opened = await setView(subject);
   expect(opened).toMatchObject({ ok: true, result: { place: { fields: subject } } });
-  expect(opens).toEqual([{ thread: "t1", subject }]);
+  expect(opens).toEqual([
+    {
+      thread: "t1",
+      subject,
+      requestId: expect.any(String),
+      hostStart: shell.hostStart,
+      ticket: expect.any(Number),
+    },
+  ]);
   expect(sets).toEqual([]);
   const { id } = placeSchema.parse((opened as { result: { place: unknown } }).result.place);
   expect(shell.place(id)).toMatchObject({ route: "duct-systems", fields: subject });
@@ -1427,7 +1497,13 @@ test("route:duct-systems.set opens and patches a Place without a mounted view", 
     ok: true,
     result: { place: { id, fields: patch } },
   });
-  expect(opens[1]).toEqual({ thread: "t1", facing: "tutorial" });
+  expect(opens[1]).toEqual({
+    thread: "t1",
+    facing: "tutorial",
+    requestId: expect.any(String),
+    hostStart: shell.hostStart,
+    ticket: expect.any(Number),
+  });
   expect(await setView({ facing: "tutorial", place: id })).toMatchObject({ ok: false });
   expect(opens).toHaveLength(2);
   expect(sets).toHaveLength(1);

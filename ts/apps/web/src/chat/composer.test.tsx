@@ -113,7 +113,9 @@ function mount({
     environment: "fixture-env",
     lineage: { root: ref },
     model: { ...model, lane: { kind: "live", ...identity, id: model.lane } },
-    runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
+    runs: busy
+      ? [{ ref: run, ordinal: 1, phase: "running", startedAt: DateTime.makeUnsafe(0) }]
+      : [],
     delivery: busy ? { busy: true, run, attempt: "attempt" } : { busy: false },
     items: [],
     children: [],
@@ -131,7 +133,6 @@ function mount({
     agent,
     assets: { stage: async () => ({ ok: true, value: AssetRef.make("staged") }) },
     storage: { getItem: () => stored, setItem() {} },
-    onCreated() {},
   });
   const handle = { value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings } };
   function Box({ local }: { local: string }) {
@@ -208,6 +209,18 @@ test("two open unsent drafts show and send the same newly saved default", async 
     expect.objectContaining({ text: "Draft 1", model: saved }),
   );
   for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
+});
+
+test("a retired default leaves the composer asking for a setup and Enter sends nothing", async () => {
+  const { agent, message } = mount({ isNew: true, catalog: { lanes: [firstLane([firstModel])] } });
+  fireEvent.change(message, { target: { value: "Keep this" } });
+  expect(
+    (await screen.findByRole("button", { name: "Send" })).getAttribute("aria-description"),
+  ).toBe("Choose a setup before starting a chat.");
+  expect(screen.getByRole("button", { name: "Choose a model" })).toBeTruthy();
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(message.value).toBe("Keep this");
 });
 
 test("a draft's pick stays with that draft and never moves where new chats start", async () => {

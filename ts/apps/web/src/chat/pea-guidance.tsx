@@ -1,3 +1,4 @@
+import { useAddressVisit } from "#/route/address-transport";
 // When this chat cannot answer, Pea says why where the answer would have been, and the message
 // carries its fix. Derived from the lanes reading, the chat's own lane and its last turn; never
 // stored and never sent. Every sentence for a cause comes from the table in `#/host/agent-lanes`.
@@ -120,7 +121,7 @@ export function PeaGuidance({
   /** The chat's model, carried to a new chat when the way there offers it. */
   started?: string;
   /** Open a new chat carrying the unsent draft, on that way when one is given. */
-  onNewChat: (choice?: LaneChoice) => void;
+  onNewChat: (choice?: LaneChoice, chooseSetup?: boolean) => void;
   /** Point this draft at another way. */
   onUse: (choice: LaneChoice) => void;
   /** Open this chat's own model picker. */
@@ -129,6 +130,7 @@ export function PeaGuidance({
   newChatHeld?: string;
 }) {
   const go = useDestination();
+  const visit = useAddressVisit();
   switch (guidance.kind) {
     case "checking":
       return (
@@ -155,18 +157,27 @@ export function PeaGuidance({
           </p>
         </PeaSays>
       );
-    case "ended":
+    case "ended": {
+      const chooseSetup =
+        guidance.lane.kind === "retired" &&
+        (guidance.lane.pays === "firm-key" || guidance.lane.via.kind === "gateway");
+      const action = chooseSetup ? "Choose a setup" : "New chat";
       return (
         <PeaSays
           acts={
-            <Button label="New chat" refusal={newChatHeld} onClick={() => onNewChat()}>
-              New chat
+            <Button
+              label={action}
+              refusal={newChatHeld}
+              onClick={() => (chooseSetup ? onNewChat(undefined, true) : onNewChat())}
+            >
+              {action}
             </Button>
           }
         >
           <p className="m-0">{endedChatSentence(guidance.lane)}</p>
         </PeaSays>
       );
+    }
     case "blocked": {
       const { lane, alt, failed } = guidance;
       const firm = firmOnly(lane);
@@ -217,7 +228,7 @@ export function PeaGuidance({
             />
           ) : (
             <div className="flex">
-              <Button label="Open Settings" onClick={() => go(settingsDestination("pea"))}>
+              <Button label="Open Settings" onClick={() => go(settingsDestination("pea"), visit())}>
                 Settings
               </Button>
             </div>

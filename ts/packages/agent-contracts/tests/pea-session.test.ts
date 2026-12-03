@@ -1,3 +1,4 @@
+import { projectGatewayOrigin } from "../src/gateway.ts";
 import { Schema } from "effect";
 import { expect, test } from "vite-plus/test";
 import { Lane, SessionView } from "../src/pea-session.ts";
@@ -19,7 +20,7 @@ test("a chat requires the identity from its stored engine selection", () => {
     id: "old-gateway",
     engine: "codex",
     pays: "gateway-key",
-    via: { kind: "gateway", name: "gateway.test" },
+    via: { kind: "gateway", name: projectGatewayOrigin("https://gateway.test") },
   };
   expect(decode({ model: "example", lane })).toMatchObject({ _tag: "Some", value: { lane } });
   // A chat stored while lanes carried a display label still opens; the label is dropped.

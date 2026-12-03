@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { actionReceiptSchema } from "./action-receipts.ts";
-import { capabilityAssetPathSchema, doCapabilityKeySchema } from "./capability.ts";
-import { shellBasisSchema } from "./shell-state.ts";
+import { capabilityAssetPathSchema, doCapabilityKindOf } from "./capability.ts";
+import { placeOpenIdentitySchema, shellBasisSchema } from "./shell-state.ts";
 import { placeSchema } from "./places.ts";
 import { executionTargetSchema } from "./target.ts";
 
@@ -14,8 +14,7 @@ export const capabilityActSurfaceSchema = z.enum([
   "revit-pane",
   "revit-palette",
 ]);
-export const capabilityActRequestSchema = z.strictObject({
-  key: doCapabilityKeySchema,
+const capabilityActBody = z.strictObject({
   input: z.record(z.string(), z.json()).optional(),
   target: executionTargetSchema.optional(),
   /** Safe is ReadOnly. Full uses the declaration, or WriteTransaction if undeclared. */
@@ -24,6 +23,27 @@ export const capabilityActRequestSchema = z.strictObject({
   /** The caller may supply the existing journal admission ID for its attempt. */
   id: z.uuid().optional(),
 });
+export const capabilityOpensPlace = (key: string) => {
+  const kind = doCapabilityKindOf(key);
+  return kind === "page" || kind === "tool";
+};
+export const capabilityActRequestSchema = z.union([
+  capabilityActBody.extend({
+    key: z
+      .union([
+        z.templateLiteral(["route:", z.string(), ".open"]),
+        z.templateLiteral(["page:", z.string()]),
+      ])
+      .refine(capabilityOpensPlace, "Expected a tool or Page key"),
+    opening: placeOpenIdentitySchema,
+  }),
+  capabilityActBody.extend({
+    key: z
+      .templateLiteral([z.enum(["op", "script", "revit"]), ":", z.string()])
+      .refine((key) => doCapabilityKindOf(key) !== null, "Expected a command key"),
+    opening: z.never().optional(),
+  }),
+]);
 export type CapabilityActRequest = z.infer<typeof capabilityActRequestSchema>;
 
 export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [

@@ -358,9 +358,6 @@
    * Page), so a change is only ever a new answer: the Page's own event stream carries it as `catalog`.
    */
   const catalogListeners = new Set();
-  // The exact opening of the load's document, read once per catalog answer: a catalog change (a document reopened
-  // is one) reads it again. Null on a Page opened on no document, or while its document is not open.
-  let opening;
   const summary = () =>
     whenDiscovered(() =>
       client.response("page.call", doorInput({ key: "revit.context.summary", request: {} })),
@@ -376,21 +373,9 @@
         }
       : null;
   };
-  const currentOpening = () =>
-    (opening ??=
-      target === null
-        ? Promise.resolve(null)
-        : summary().then(
-            (r) => (r.ok ? openingOf(r) : null),
-            (error) => {
-              opening = undefined;
-              throw error;
-            },
-          ));
   // Each change starts a new catalog answer: rows read before it no longer stand in for a read (see `answeredFor`).
   const catalogChanged = () => {
     answeredFor = new WeakMap();
-    opening = undefined;
     for (const change of catalogListeners) change();
   };
   /** Calls `listener()` each time this Page's catalog changes; answers an unsubscribe function. */
@@ -405,10 +390,13 @@
   // Through this Page's own `find` door, which answers for the load's document (ADR 0062 rule 3).
   const readCatalog = async (query) => {
     const answers = answeredFor; // a change while this read is out leaves its rows in the replaced map
-    const [answer, opened] = await Promise.all([
-      whenDiscovered(() => client.response("page.find", { ...pageInput(), query })).then(json),
-      currentOpening(),
-    ]);
+    const response = await whenDiscovered(() =>
+      client.response("page.find", { ...pageInput(), query }),
+    );
+    const answer = await json(response);
+    // The find door names the opening it answered for. Unnamed (no open document, or it changed during the read),
+    // the rows hold no opening: asking Revit afterwards could stamp an older answer with a later opening.
+    const opened = openingOf(response);
     for (const row of answer.capabilities) answers.set(row, opened);
     return answer;
   };
@@ -433,45 +421,82 @@
       ),
     );
 
+  /** Reserve this request's visit with the frame owner before contacting the host. */
+  const beginFrameOpen = () => {
+    const { port1, port2 } = new MessageChannel();
+    const ready = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Error("The app did not answer this Page. Try again.")),
+        15000,
+      );
+      port1.onmessage = ({ data }) => {
+        if (data !== "ready") return;
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    window.parent.postMessage({ pe: "page", kind: "begin-open" }, location.origin, [port2]);
+    return {
+      ready,
+      finish(reply) {
+        port1.postMessage(reply);
+        port1.close();
+      },
+    };
+  };
+
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
-    const outcome = await json(
-      await sendAct(() =>
-        client.response(
-          "page.act",
-          doorInput({ key, input, expectedDocument, mode, id: crypto.randomUUID() }),
-        ),
-      ),
-    );
-    if (outcome.kind === "refused")
-      throw Object.assign(new Error(outcome.reason), { refusal: outcome });
-    if (outcome.kind === "opened") {
-      if (canOpen()) {
-        if (nativeSurface === "revit-strip" && window.top === window)
-          window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
-        else if (window.parent !== window)
-          window.parent.postMessage(
-            { pe: "page", kind: "show-place", place: outcome.place.id, revision: outcome.revision },
-            location.origin,
-          );
-      }
-      return { state: "succeeded", result: outcome };
-    }
-    if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
-    if (outcome.result.kind === "immediate")
-      return { state: "succeeded", result: outcome.result.data };
-    let row = outcome.result.receipt;
-    const id = row.id;
-    while (row.state === "running") {
-      await new Promise((ok) => setTimeout(ok, 250));
-      // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
-      [row = row] = await json(
-        await whenDiscovered(() =>
-          client.response("page.actions", { ...pageInput(), query: { id } }),
+    const requestId = crypto.randomUUID();
+    const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
+    const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
+    let reply = null;
+    try {
+      if (frameOpen) await frameOpen.ready;
+      const opening = opens
+        ? {
+            requestId,
+            ...(await json(
+              await client.response("page.state", { ...pageInput(), query: { opening: 1 } }),
+            )),
+          }
+        : undefined;
+      const outcome = await json(
+        await sendAct(() =>
+          client.response(
+            "page.act",
+            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
+          ),
         ),
       );
+      if (outcome.kind === "refused")
+        throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+      if (outcome.kind === "opened") {
+        if (canOpen()) {
+          if (nativeSurface === "revit-strip" && window.top === window)
+            window.chrome?.webview?.postMessage({ kind: "pe.pane-open", href: outcome.href });
+          else reply = { kind: "show-place", place: outcome.place.id, revision: outcome.revision };
+        }
+        return { state: "succeeded", result: outcome };
+      }
+      if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
+      if (outcome.result.kind === "immediate")
+        return { state: "succeeded", result: outcome.result.data };
+      let row = outcome.result.receipt;
+      const id = row.id;
+      while (row.state === "running") {
+        await new Promise((ok) => setTimeout(ok, 250));
+        // Polling a sent act's receipt is a read: a lost connection here is retried, never the act itself.
+        [row = row] = await json(
+          await whenDiscovered(() =>
+            client.response("page.actions", { ...pageInput(), query: { id } }),
+          ),
+        );
+      }
+      return row;
+    } finally {
+      frameOpen?.finish(reply);
     }
-    return row;
   };
 
   /**
@@ -957,6 +982,9 @@
         #seed = null;
         #seen = 0;
         #problem; // a refused read of this row: its source is not answering
+        // A press between a catalog change and its re-read: what was clicked (row id = key and exact opening, input,
+        // mode), run only if the re-read answers that same act.
+        #queued = null;
         #unfollow;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
@@ -1016,6 +1044,7 @@
             this.#unfollow = undefined;
             this.#seed = null;
             this.#row = null;
+            this.#queued = null;
             ++this.#seen;
           });
         }
@@ -1063,21 +1092,27 @@
             this.icon.hidden = true;
             this.#show("resolving", "");
           }
-          let catalog, target;
+          let catalog;
           try {
-            target = await currentOpening();
-            if (seen !== this.#seen) return;
-            // A seed read for this opening is the answer; any other opening reads the catalog.
-            catalog =
-              seed && pressKey(key, answeredFor.get(seed)) === pressKey(key, target)
-                ? { capabilities: [seed] }
-                : await readCatalog({ key, actions: "true" });
+            // A seed from the current answer is the answer; otherwise the catalog is read. Either way the opening
+            // is the one that answer was read for (`answeredFor`): no separate read of it from Revit.
+            if (!seed) {
+              // A page that mounts the element and then hands it a `pe.find` row in the same task reads nothing.
+              await null;
+              if (seen !== this.#seen) return;
+            }
+            catalog = seed ? { capabilities: [seed] } : await readCatalog({ key, actions: "true" });
           } catch (error) {
-            if (seen === this.#seen) this.#refuse(error.message);
+            if (seen !== this.#seen) return;
+            this.#queued = null;
+            this.#refuse(error.message);
             return;
           }
           if (seen !== this.#seen) return;
           const row = catalog.capabilities.find((r) => r.key === key);
+          const target = row && answeredFor.get(row);
+          const queued = this.#queued;
+          this.#queued = null;
           const sourceName = {
             revit: "Revit commands",
             script: "packages",
@@ -1094,6 +1129,16 @@
                   : `Nothing in the catalog is named ${key}`,
             );
           this.#render(row, target);
+          if (!queued) return;
+          // The held press runs only as clicked: the same key on the same opening, with the input it had then.
+          if (this.#row.id === queued.id) this.#start(queued);
+          else {
+            this.#receipt = {
+              state: "refused",
+              text: "Not run: the action changed before it could start.",
+            };
+            this.#ready();
+          }
         }
         #render(row, target) {
           const id = pressKey(row.key, target);
@@ -1143,26 +1188,39 @@
         press() {
           if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
-          // Only a row from the catalog's current answer: one read before the last change waits for its re-read.
-          if (
-            this.#blocked(opening) ||
-            !answeredFor.has(opening.row) ||
-            pendingPresses.has(opening.id)
-          )
+          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
+          const clicked = {
+            id: opening.id,
+            // By value: a press held for a re-read runs the input that was clicked, not a later edit of it.
+            input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
+            inputText: this.getAttribute("input"),
+            mode: this.getAttribute("mode"),
+          };
+          // Only a row from the catalog's current answer runs. A press on a row read before the last change is held
+          // (shown busy at once) and runs when the re-read lands, if it still answers the act that was clicked.
+          if (!answeredFor.has(opening.row)) {
+            this.#queued ??= clicked;
+            this.#show("running", "Running…", true);
             return undefined;
+          }
+          return this.#start(clicked);
+        }
+        #start(clicked) {
+          const opening = this.#row;
+          if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
           pendingPresses.set(opening.id, opening);
           this.#receipt = null;
           notifyPress(opening.id);
-          return { key: opening.row.key, settled: this.#run(opening) };
+          return { key: opening.row.key, settled: this.#run(opening, clicked) };
         }
-        async #run(opening) {
+        async #run(opening, clicked) {
           const { row, target, id } = opening;
           const isCurrent = () =>
             this.isConnected && this.#row === pendingPresses.get(id) && !this.#blocked(opening);
-          const mode = row.kind === "script" ? (this.getAttribute("mode") ?? undefined) : undefined;
+          const mode = row.kind === "script" ? (clicked.mode ?? undefined) : undefined;
           let detail;
           try {
-            const input = this.input ?? JSON.parse(this.getAttribute("input") ?? "{}");
+            const input = clicked.input ?? JSON.parse(clicked.inputText ?? "{}");
             let expectedDocument;
             if (row.needs !== "nothing") {
               if (target?.kind === "document" && target.fence)

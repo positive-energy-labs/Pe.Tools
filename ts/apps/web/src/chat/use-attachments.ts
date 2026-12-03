@@ -1,6 +1,12 @@
 // The draft's attachments, headless: admit by size and count, then stage through the composer.
 // Wire `fileInputProps` to a hidden input, `dropProps` to the drop box, `pasteHandler` to the field.
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent as ReactDragEvent,
+} from "react";
 
 // ponytail: our own ceiling, 5 MB a file and 10 a message; the model provider's limit is the real
 // authority. Raise these when a provider accepts more and users hit them.
@@ -27,7 +33,7 @@ function admitFiles(files: File[], held: number): { admitted: File[]; refusal?: 
   return { admitted, refusal: reasons.length ? `Not added: ${reasons.join("; ")}` : undefined };
 }
 
-const carriesFiles = (event: DragEvent) =>
+const carriesFiles = (event: ReactDragEvent) =>
   Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
 export function useFileIntake(held: number, accept: (files: File[]) => Promise<void> | void) {
@@ -43,7 +49,7 @@ export function useFileIntake(held: number, accept: (files: File[]) => Promise<v
 
   // A file dropped anywhere else must not navigate the tab to it.
   useEffect(() => {
-    const guard = (event: globalThis.DragEvent) => {
+    const guard = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
     };
     window.addEventListener("dragover", guard);
@@ -54,7 +60,7 @@ export function useFileIntake(held: number, accept: (files: File[]) => Promise<v
     };
   }, []);
 
-  const onDragOver = (event: DragEvent) => {
+  const onDragOver = (event: ReactDragEvent) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
     setDragging(true);
@@ -82,10 +88,10 @@ export function useFileIntake(held: number, accept: (files: File[]) => Promise<v
     dropProps: {
       onDragEnter: onDragOver,
       onDragOver,
-      onDragLeave: (event: DragEvent) => {
+      onDragLeave: (event: ReactDragEvent) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
       },
-      onDrop: (event: DragEvent) => {
+      onDrop: (event: ReactDragEvent) => {
         if (!carriesFiles(event)) return;
         event.preventDefault();
         setDragging(false);

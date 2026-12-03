@@ -41,7 +41,9 @@ const tool = (ref: string, turn: string, page?: PageRecord): Item => ({
   ref: ItemRef.make(ref),
   run: run(turn),
   call: CallRef.make(ref),
-  name: "pea.pe_do",
+  server: "pea",
+  name: "pe_do",
+  label: "Publish a Page",
   title: "pe_do",
   phase: "done",
   engineCallId: `call-${ref}`,
@@ -175,8 +177,9 @@ function chat() {
   const requests = vi.mocked(loadSessionItems);
   requests.mockReset();
   let deliver!: (frame: unknown) => void;
-  const follow = vi.spyOn(peReadings, "subscribe").mockImplementation((_, listener) => {
-    deliver = listener as (frame: unknown) => void;
+  // Only the session reading hears session frames; the shell reading (the read marker's) is quiet.
+  const follow = vi.spyOn(peReadings, "subscribe").mockImplementation((request, listener) => {
+    if (request.kind === "agent-session") deliver = listener as (frame: unknown) => void;
     return () => {};
   });
   const registry = AtomRegistry.make();

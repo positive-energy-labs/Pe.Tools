@@ -43,7 +43,7 @@ import { canonicalRouteInput, actionStatusSchema, shellWorkSchema } from "@pe/ag
 import "@pe/fans-web/mount";
 import { TypedShell } from "../../apps/web/src/shell/typed-shell.tsx";
 import { ShellKernelRoot, useKernelFrame } from "../../apps/web/src/shell/kernel-root.tsx";
-import { createMemoryEntryHistory } from "../../apps/web/src/shell/router-entry-history.ts";
+import { createMemoryEntryHistory } from "../../packages/web-kernel/src/shell/browser-address.ts";
 import { searchCodec } from "../../apps/web/src/route/address-transport.ts";
 import { module as fans } from "@pe/fans-web/route";
 import { routeRegistry } from "../../apps/web/src/route/registry.ts";

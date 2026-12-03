@@ -156,14 +156,15 @@ const waitingOutcome = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending"), evidence: updateEvidence.nullable() }),
   z.object({ status: z.literal("handoff"), evidence: updateEvidence }),
 ]);
-const failureEvidence = z.intersection(updateEvidence, z.object({ reason: z.string() }));
+const evidenceWithReason = z.intersection(updateEvidence, z.object({ reason: z.string() }));
 const finalOutcome = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ok"),
     evidence: z.intersection(updateEvidence, z.object({ reason: z.null() })),
   }),
-  z.object({ status: z.literal("failed"), evidence: failureEvidence }),
-  z.object({ status: z.literal("refused"), evidence: failureEvidence }),
+  z.object({ status: z.literal("failed"), evidence: evidenceWithReason }),
+  z.object({ status: z.literal("refused"), evidence: evidenceWithReason }),
+  z.object({ status: z.literal("warning"), evidence: evidenceWithReason }),
 ]);
 const updateOutcome = z.union([waitingOutcome, finalOutcome]);
 export type UpdateOutcome = z.infer<typeof updateOutcome>;
@@ -189,6 +190,14 @@ export const updateInProgress = (state: UpdateLifecycle): state is UpdateProgres
   state.state === "host-starting" ||
   state.state === "handing-off" ||
   state.state === "host-stopping";
+export function updateAppReady(state: UpdateProgress) {
+  const evidence = state.outcome.evidence;
+  return (
+    evidence?.kind === "attempted" &&
+    evidence.installation === "succeeded" &&
+    evidence.restart === "succeeded"
+  );
+}
 
 export const machineUpdateSchema = z
   .object({

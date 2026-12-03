@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import {
   createContext,
   useCallback,
@@ -33,9 +34,7 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
     dock = useContext(BandDestination);
   const primary = useIsPrimaryRoute(route);
   const target = dock ? dock.node : primary ? shell?.band : null;
-  const [host] = useState(() =>
-    typeof document === "undefined" ? null : document.createElement("div"),
-  );
+  const [host] = useState(() => (!browserHasDocument() ? null : document.createElement("div")));
   useLayoutEffect(() => {
     if (!target || !host) return;
     // Lease gate FIRST: attach the band host as a child of the route's
@@ -137,7 +136,7 @@ export function PrimaryRouteControls({
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const token = useRef(Symbol(route)).current;
   const [portalHost] = useState(() => {
-    if (typeof document === "undefined") return null;
+    if (!browserHasDocument()) return null;
     const element = document.createElement("div");
     element.className = "contents";
     return element;

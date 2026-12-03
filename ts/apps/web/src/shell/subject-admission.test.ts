@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { subjectRefCodeSchema } from "@pe/agent-contracts";
 import { openerAt } from "./route-address.test-support";

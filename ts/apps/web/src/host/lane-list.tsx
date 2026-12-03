@@ -68,7 +68,7 @@ export function laneHits(
     lane.state.is === "ready" ? [{ ...lane, state: lane.state }] : [],
   );
   const missing = new Set(
-    lanes.filter((lane) => laneNeed(lane)?.why === "not-installed").map(({ engine }) => engine),
+    lanes.filter((lane) => laneNeed(lane)?.act === "install").map(({ engine }) => engine),
   );
   const waiting = lanes.filter(
     (lane) =>
@@ -76,10 +76,9 @@ export function laneHits(
       (started || off || lane.state.is !== "off") &&
       // One row for a missing engine: its first not-installed lane stands for the rest.
       (!missing.has(lane.engine) ||
+        laneNeed(lane)?.why === "firm-key-unreadable" ||
         lane ===
-          lanes.find(
-            (row) => row.engine === lane.engine && laneNeed(row)?.why === "not-installed",
-          )),
+          lanes.find((row) => row.engine === lane.engine && laneNeed(row)?.act === "install")),
   );
   const kept = ready.length && !started ? waiting.slice(0, unready) : waiting;
   const extra = (lane: Lane): LaneHit[] => {
@@ -101,7 +100,7 @@ export function laneHits(
         })),
       ]),
       ...kept.flatMap((lane): LaneHit[] =>
-        missing.has(lane.engine)
+        laneNeed(lane)?.act === "install"
           ? [
               {
                 kind: "lane",

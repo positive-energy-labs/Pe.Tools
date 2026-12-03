@@ -9,6 +9,8 @@ import {
   persistActionReceipt,
 } from "./action-receipts.ts";
 import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
+import { routeKeys } from "./route-address.ts";
+import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
 const token = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
@@ -63,6 +65,7 @@ export const receiptFaultCodeSchema = z.enum([
   "process.uncaught",
   "process.unhandled-rejection",
   "bridge.failed",
+  "navigation",
 ]);
 export type ReceiptFaultCode = z.infer<typeof receiptFaultCodeSchema>;
 /** Why a request was refused: every closed admission code; `refused` when a door names none. */
@@ -175,6 +178,43 @@ const machineReadingLegSchema = z.enum([
 ]);
 export type MachineReadingLeg = z.infer<typeof machineReadingLegSchema>;
 
+export const navigationReceiptSchema = z.strictObject({
+  source: z.enum([
+    "address",
+    "link",
+    "history",
+    "plus",
+    "picker",
+    "find",
+    "typed",
+    "select",
+    "close",
+    "duplicate",
+    "work",
+    "page",
+    "pea",
+    "pane",
+    "chat",
+  ]),
+  destination: z.enum(routeKeys).nullable(),
+  history: z.enum(["push", "replace", "back", "forward", "none"]),
+  place: uuid.nullable(),
+  refusal: z
+    .enum([
+      ...shellRefusalCodes,
+      ...identityRefusalCodes,
+      ...refusalCodes,
+      "invalid-place-link",
+      "timeout",
+      "failed",
+      "refused",
+      "superseded",
+      "route.refused",
+    ])
+    .nullable(),
+});
+export type NavigationReceipt = z.infer<typeof navigationReceiptSchema>;
+
 const diagnosticReceipt = z.strictObject({
   kind: z.literal("diagnostic"),
   code: receiptFaultCodeSchema,
@@ -184,6 +224,7 @@ const diagnosticReceipt = z.strictObject({
   readingLeg: machineReadingLegSchema.optional(),
   streamKind: token.optional(),
   routeCode: token.optional(),
+  navigation: navigationReceiptSchema.optional(),
 });
 const usageReceipt = z.strictObject({
   kind: z.literal("usage"),

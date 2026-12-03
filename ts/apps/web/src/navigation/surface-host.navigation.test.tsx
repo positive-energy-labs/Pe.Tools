@@ -6,7 +6,6 @@ import { routeAddress } from "@pe/agent-contracts";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
-  createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -14,6 +13,7 @@ import {
   RouterContextProvider,
   RouterProvider,
 } from "@tanstack/react-router";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { peClient } from "#/host/pe-client";
 import { SurfaceHostProvider, useSurfaceHost } from "./surface-host";
 
@@ -35,7 +35,7 @@ test("A Page's Place hydrates and learns its pane surface from the Host record",
   );
   const router = createRouter({
     routeTree: root.addChildren([place]),
-    history: createMemoryHistory({ initialEntries: [href] }),
+    history: createMemoryEntryHistory({ initialEntries: [href] }),
   });
   await router.load();
   const page = (
@@ -106,7 +106,7 @@ test("the tray adapter keeps Pea local and hands router, ordinary-anchor and nat
   );
   const router = createRouter({
     routeTree: root.addChildren(routes),
-    history: createMemoryHistory({ initialEntries: ["/?shell=tray"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/?shell=tray"] }),
   });
   await router.load();
   render(<RouterProvider router={router} />);

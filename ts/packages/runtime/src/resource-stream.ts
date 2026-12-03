@@ -294,6 +294,7 @@ export function resourceResponse(
   if (connection && registry.has(connection))
     return Response.json({ error: "Connection already exists" }, { status: 409 });
   let controller: ReadableStreamDefaultController<Uint8Array>;
+  // Local readings preserve the protocol verbatim. Masking belongs at export boundaries.
   const encode = (frame: ReadingFrame) =>
     encoder.encode(
       `${"id" in frame && frame.id !== undefined ? `id: ${frame.id}\n` : ""}data: ${JSON.stringify(frame)}\n\n`,

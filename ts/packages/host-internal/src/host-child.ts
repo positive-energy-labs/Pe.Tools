@@ -37,7 +37,13 @@ export function execHostFile(
 export function runHostChild(
   command: string,
   args: readonly string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; windowsHide?: boolean; all?: boolean } = {},
+  options: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    windowsHide?: boolean;
+    all?: boolean;
+    input?: string;
+  } = {},
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -49,17 +55,17 @@ export function runHostChild(
               env: options.env,
               windowsHide: options.windowsHide ?? true,
               detached: process.platform !== "win32",
-              stdio: ["ignore", "pipe", "pipe"],
+              stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
             });
             let closed = false;
             let stdout = "";
             let output = "";
             let stderr = "";
-            child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+            child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
               stdout += chunk;
               if (options.all) output += chunk;
             });
-            child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+            child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
               if (options.all) output += chunk;
               stderr = (stderr + chunk).slice(-4096);
             });
@@ -81,6 +87,7 @@ export function runHostChild(
                 resolve({ stdout, output: options.all ? output : stdout, stderr, exitCode }),
               );
             });
+            child.stdin?.end(options.input);
             return { child, exited, needsCleanup: () => !closed, result };
           },
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),

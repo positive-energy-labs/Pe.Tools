@@ -1,3 +1,4 @@
+import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { browserSignOutPath, browserSignOutResult } from "@pe/agent-contracts/browser";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
@@ -186,7 +187,7 @@ function attachSharedTransport() {
       void fetchAgentSettings();
     });
   }
-  if (!listeningFocus && typeof window !== "undefined") {
+  if (!listeningFocus && browserHasDocument()) {
     listeningFocus = true;
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onWindowFocus);
@@ -203,7 +204,7 @@ function detachSharedTransport() {
   unsubscribeLanes = undefined;
   unsubscribeResync?.();
   unsubscribeResync = undefined;
-  if (listeningFocus && typeof window !== "undefined") {
+  if (listeningFocus && browserHasDocument()) {
     listeningFocus = false;
     window.removeEventListener("focus", onWindowFocus);
     document.removeEventListener("visibilitychange", onWindowFocus);
@@ -277,6 +278,8 @@ export function MachineAgentSettings({
   const { snapshot, error, stale: streamStale, apply } = useAgentSettings(remote);
   const defaultChoice = previousOf(useLaneReading(remote))?.default;
   if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
+  if (snapshot?.startup === "checking")
+    return <OutcomeLine kind="busy" label="Waiting for engine choices" />;
   if (!snapshot) {
     return error || snapshot === null ? (
       <OutcomeLine kind="error" label="Agent settings unavailable" />

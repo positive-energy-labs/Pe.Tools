@@ -1,3 +1,4 @@
+import { reveal } from "@pe/host-contracts/credential-read";
 import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -159,7 +160,7 @@ test("the host-owned /pe surface answers without Revit", async () => {
 
     await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { "x-pe-service-token": service.token },
+      headers: { "x-pe-service-token": reveal(service.token) },
     });
     // effect-edge: island, phase 5
     await Effect.runPromise(Fiber.join(fiber));
@@ -346,7 +347,7 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://fixture",
       registrations: [],
-      machine: async () => machine,
+      machine: () => machine,
     });
     const routes = createPeRoutes({
       registrations: [],
@@ -406,7 +407,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://catalog.test",
     registrations: [],
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     content: content.read,
   });
   const scope = { bridgeSessionId: "fixture", documentKey: fixtureDocumentKey("withdrawal") };
@@ -492,7 +493,7 @@ test.each([
         return {
           packages: listing.packages.flatMap((pod) => {
             if (pod.id !== "recovering") return [pod];
-            return failure === "failed Pod" ? [{ ...pod, discoveryFailure: reason }] : [];
+            return failure === "failed Pod" ? [{ ...pod, rereadFailure: reason }] : [];
           }),
           unreadable:
             failure === "unreadable folder" ? [{ folder: "recovering", message: reason }] : [],
@@ -505,7 +506,10 @@ test.each([
     });
     try {
       await owner.lifecycle.ready;
+      // A failed re-read of an admitted Pod keeps its last good Page and reports nothing.
+      const kept = failure === "failed Pod";
       const expectPages = async (recover: boolean) => {
+        recover ||= kept;
         const result = await owner.pages(pointer);
         expect(result.rows.map(({ key }) => key)).toEqual(
           recover
@@ -521,7 +525,8 @@ test.each([
       await expectPages(false);
       failed = false;
       await owner.lifecycle.refresh();
-      if (!pointer) {
+      // Clearing only the retry marker changes no admitted bytes, so nothing rebuilds.
+      if (!pointer && !kept) {
         const pending = await owner.pages();
         const status = { state: "unknown", reason: "Checking Pages again." };
         expect(pending.status).toEqual(status);
@@ -608,7 +613,7 @@ test("a pending global Page rebuild publishes cached rows as unknown until admis
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    machine: async () => machineFixture(),
+    machine: () => machineFixture(),
     content: content.read,
   });
   const key = "page:@retained/pages/report";

@@ -14,6 +14,7 @@ import {
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { ThreadWorkContext } from "./thread-work-context.ts";
+import { workFileName } from "./route-document-store.ts";
 
 const documentSchema = z.object({
   key: documentKeySchema.nullable(),
@@ -25,12 +26,39 @@ export interface NavigationSources {
   subscribe?(notify: () => void): () => void;
 }
 
+/**
+ * Work records that could not be read this host session. The read that finds one removes it from
+ * the census, so its chat keeps saying so from here until the host restarts.
+ */
+const unreadWork = new Set<string>();
+function rememberUnread(id: string) {
+  unreadWork.add(id);
+  // ponytail: a bounded memory; the Desk's notice is the durable record.
+  const [oldest] = unreadWork;
+  if (unreadWork.size > 500 && oldest !== undefined) unreadWork.delete(oldest);
+}
+function gapsOf(context: ThreadWorkContext | null, unparsed: ReadonlySet<string>) {
+  const lost =
+    context?.works.filter(
+      ({ key }) =>
+        unreadWork.has(workKey(key)) || unparsed.has(workFileName(workKey(key), key.route)),
+    ).length ?? 0;
+  return context === null || lost ? { gaps: { links: context === null, unreadable: lost } } : {};
+}
+
+let loggedGaps = "";
+function logGaps(gaps: readonly string[]) {
+  const line = gaps.join("; ");
+  if (line === loggedGaps) return;
+  loggedGaps = line;
+  if (line) console.warn(`Work discovery is incomplete: ${line}.`);
+}
+
 /** Joins existing Work to remembered connections. No body read, carry-over, or native authority. */
 export async function readThreadWork(
   workspace: RouteWorkspace,
   sources?: NavigationSources,
 ): Promise<ThreadWorkSnapshot> {
-  const observations: string[] = [];
   const [workResult, contextResult, documentResult] = await Promise.allSettled([
     workspace.instances(),
     Promise.resolve().then(() => sources?.contexts?.() ?? null),
@@ -39,31 +67,26 @@ export async function readThreadWork(
   const census = workResult.status === "fulfilled" ? workResult.value : null;
   const contexts = contextResult.status === "fulfilled" ? contextResult.value : null;
   const documents = documentResult.status === "fulfilled" ? documentResult.value : null;
-  if (!contexts) observations.push("Remembered thread connections are unavailable.");
-  if (!census?.available) observations.push("Persisted Work discovery is unavailable.");
-  if (census?.unindexed)
-    observations.push(`${census.unindexed} stored Work files have no discoverable identity.`);
-  const unreadable =
-    (census?.unreadable ?? 0) + (census?.works.filter((w) => w.state !== "ready").length ?? 0);
-  if (unreadable)
-    observations.push(
-      `${unreadable} saved Work records could not be inspected; they were left unchanged.`,
-    );
-  if (!documents) observations.push("Current document availability is unknown.");
-  if (contexts?.some(({ context }) => context?.documents.some((doc) => doc.name === null)))
-    observations.push(
-      "Some older document connections have no remembered name; their conversation titles are retained.",
-    );
-  if (contexts?.some(({ context }) => context === null))
-    observations.push(
-      "Some remembered thread connections could not be read; they were left unchanged.",
-    );
+  // A chat's own gaps are drawn on its row (`gaps`); the rest, which no chat owns and a person
+  // cannot act on, goes to the host log once per change.
+  for (const work of census?.works ?? []) if (work.state === "unreadable") rememberUnread(work.id);
+  // A file that does not parse names no Work; its name is the store's address for a linked one.
+  const unparsed = new Set(census?.unreadableFiles ?? []);
+  const unreadable = census?.unreadable ?? 0;
+  logGaps(
+    [
+      !contexts && "remembered chat connections are unavailable",
+      !census?.available && "saved Work could not be listed",
+      unreadable && `${unreadable} saved Work files could not be read and were left unchanged`,
+      !documents && "which documents are open is unknown",
+      (census?.truncated || (contexts?.length ?? 0) > 200) && "the Work list was cut short",
+    ].filter((gap): gap is string => typeof gap === "string"),
+  );
   const snapshot: ThreadWorkSnapshot = {
     observedAt: new Date().toISOString(),
-    observations,
-    truncated: Boolean(census?.truncated || (contexts?.length ?? 0) > 200),
     threads: (contexts ?? []).slice(0, 200).map(({ threadId, context }) => ({
       threadId,
+      ...gapsOf(context, unparsed),
       ...(context?.works.at(-1) ? { place: context.works.at(-1)!.key.route } : {}),
       documents: (context?.documents ?? []).flatMap((doc) =>
         doc.name === null
@@ -102,17 +125,10 @@ export async function readThreadWork(
   let remaining = READING_MAX_FRAME_BYTES - 8192;
   snapshot.threads = snapshot.threads.filter((thread) => {
     const bytes = Buffer.byteLength(JSON.stringify(thread));
-    if (bytes > remaining) {
-      snapshot.truncated = true;
-      return false;
-    }
+    if (bytes > remaining) return false;
     remaining -= bytes;
     return true;
   });
-  if (snapshot.truncated)
-    observations.push(
-      "This is a bounded Work snapshot; additional stored items were not included.",
-    );
   return snapshot;
 }
 
@@ -175,7 +191,6 @@ export async function readWorkCensus(workspace: RouteWorkspace) {
     works,
     truncated: census.truncated || census.works.length > 200,
     observations: [
-      ...(census.unindexed ? ["Some older Work files have no discoverable identity."] : []),
       ...(census.unreadable ? ["Some Work files could not be read or verified."] : []),
     ],
   };

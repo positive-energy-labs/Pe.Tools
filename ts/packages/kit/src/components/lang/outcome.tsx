@@ -8,6 +8,8 @@
 import {
   Ban,
   Check,
+  Circle,
+  Hand,
   Minus,
   Info,
   LoaderCircle,
@@ -117,6 +119,57 @@ export function StepMark({ state }: { state: StepMarkState }) {
       data-state={state}
       data-tone={state === "queued" ? undefined : OUTCOME_TONE[state]}
     />
+  );
+}
+
+export type RunState = "working" | "waiting" | "failed" | "stopped" | "unread" | "done";
+
+const RUN: Record<RunState, { says: string; mark: StepMarkState | LucideIcon; tone?: string }> = {
+  working: { says: "Working", mark: "busy" },
+  waiting: { says: "Waiting for you", mark: Hand, tone: "caution" },
+  failed: { says: "Stopped with a problem", mark: "error" },
+  stopped: { says: "Stopped", mark: "queued" },
+  unread: { says: "Finished, not yet read", mark: Circle, tone: "done" },
+  done: { says: "Finished", mark: "receipt" },
+};
+
+export const runSays = (state: RunState) => RUN[state].says;
+
+/** A run's state from its phase; `unread` is the host's read fact for a finished run. */
+export function runState(phase: string, unread = false): RunState | null {
+  if (phase === "queued" || phase === "starting" || phase === "running") return "working";
+  if (phase === "waiting") return "waiting";
+  if (phase === "failed") return "failed";
+  if (phase === "interrupted" || phase === "cancelled" || phase === "rolled_back") return "stopped";
+  if (phase === "completed" || phase === "done") return unread ? "unread" : "done";
+  return null;
+}
+
+/**
+ * A run's state as one mark, never a word (owner, 2026-12-01: "completed should not be a word, it
+ * should be icon"). Every surface that reports a run (thread rows, the chat head, the Desk, tool
+ * rows) draws this, so a state looks the same wherever it appears. The words are its accessible
+ * name and hover. `null` holds the place empty, so a row that settles moves nothing beside it.
+ */
+export function RunMark({ state, says }: { state: RunState | null; says?: string }) {
+  const run = state && RUN[state];
+  const label = run && (says ?? run.says);
+  return (
+    <span
+      data-run-mark={state ?? undefined}
+      className="inline-flex size-[1.2em] shrink-0 items-center justify-center"
+      {...(label ? { role: "img", "aria-label": label, title: label } : {})}
+    >
+      {!run ? null : typeof run.mark === "string" ? (
+        <StepMark state={run.mark} />
+      ) : (
+        <run.mark
+          aria-hidden
+          data-tone={run.tone}
+          className={state === "unread" ? "size-[7px] fill-current" : "size-[11px]"}
+        />
+      )}
+    </span>
   );
 }
 

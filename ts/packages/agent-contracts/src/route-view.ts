@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jsonValue, type JsonValue } from "./places.ts";
+import { placeOpenIdentitySchema } from "./shell-state.ts";
 import {
   routeAddress,
   routeViewRoutes,
@@ -126,7 +127,7 @@ export type RouteFacing = z.infer<typeof routeFacingSchema>;
  * else a new one, on `subject` when given) and answers with it. No window is needed; a window
  * showing this conversation is then told which Place to show.
  */
-export const routeViewOpenSchema = z.strictObject({
+export const routeViewOpenSchema = placeOpenIdentitySchema.extend({
   thread: z.string().min(1).max(256),
   target: z.string().max(8192).optional(),
   /** What the tool opens on, as values (the `view.set` patch): a builtin only. */

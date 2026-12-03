@@ -4,7 +4,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  executionTargetSchema,
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   type RetainedOriginalTarget,
@@ -30,6 +29,8 @@ test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop re
       input: { pod: "original", archivePath: "original.zip" },
       caller: { kind: "human", via: "cli" },
       basis: null,
+      effects: [],
+      consumes: [],
       steps: [],
       prepared: { state: "unprepared" },
       recovery: [],

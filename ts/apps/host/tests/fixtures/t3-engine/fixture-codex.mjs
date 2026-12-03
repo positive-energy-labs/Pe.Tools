@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
+const cliVersion = process.env.PE_TEST_CODEX_VERSION ?? "0.159.0";
 const activeTurns = new Map();
 const orchestration = new Map();
 async function browserPolicyFixture(threadId) {
@@ -284,7 +285,7 @@ const thread = (id) => ({
   status: { type: "idle" },
   path: null,
   cwd,
-  cliVersion: "0.159.0",
+  cliVersion,
   source: "cli",
   agentNickname: null,
   agentRole: null,
@@ -356,7 +357,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   switch (method) {
     case "initialize":
       reply({
-        userAgent: "pe-fixture-codex/0.159.0",
+        userAgent: `pe-fixture-codex/${cliVersion}`,
         codexHome: cwd,
         platformFamily: process.platform === "win32" ? "windows" : "unix",
         platformOs: process.platform === "win32" ? "windows" : "linux",
@@ -579,6 +580,30 @@ for await (const line of createInterface({ input: process.stdin })) {
                                 : "PEA_FIXTURE";
           const text = browserResult ?? defaultText;
           if (activeTurns.get(threadId)?.id !== turn.id) return;
+          // Tool rows as the engine names them (`server.tool`): Pea's own, the engine's, a stranger's.
+          if (hasCommand("fixture-tool-rows"))
+            for (const [server, tool] of [
+              ["pea", "pe_find"],
+              ["t3-code", "t3_thread_read"],
+              ["t3-code", "html_render"],
+              ["acme-tools", "sync_sheet_index"],
+            ]) {
+              const call = { id: randomUUID(), type: "mcpToolCall", server, tool, arguments: {} };
+              notify(threadId, "item/started", {
+                turnId: turn.id,
+                item: { ...call, status: "inProgress" },
+                startedAtMs: Date.now(),
+              });
+              notify(threadId, "item/completed", {
+                turnId: turn.id,
+                item: {
+                  ...call,
+                  status: "completed",
+                  result: { content: [{ type: "text", text: "ok" }] },
+                },
+                completedAtMs: Date.now(),
+              });
+            }
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
           notify(threadId, "item/started", { turnId: turn.id, item });

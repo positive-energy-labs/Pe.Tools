@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { projectGatewayOrigin } from "@pe/agent-contracts/gateway";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
@@ -30,6 +31,7 @@ import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
 import { useDestination } from "#/navigation/state";
+import { useAddressVisit } from "#/route/address-transport";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
@@ -111,9 +113,10 @@ test.each(["saved address", "saved Settings address", "held action link"])(
       }),
       component: () => {
         const go = useDestination();
+        const visit = useAddressVisit();
         return (
           <>
-            <button onClick={() => go(link)}>Open held action chat</button>
+            <button onClick={() => go(link, visit())}>Open held action chat</button>
             <Outlet />
           </>
         );
@@ -364,7 +367,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
         };
       publish({
         delivery: { busy: true, run, attempt: "attempt" },
-        runs: [{ ref: run, phase: "running" }],
+        runs: [{ ref: run, ordinal: 1, phase: "running" }],
         children,
         background: [{ id: "task", title: "Review", phase: "waiting" }],
       });
@@ -387,7 +390,10 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     }
     if (id === "agent-session.cancel") {
       expect(body).toEqual({ session: parent, target: { run, attempt: "attempt" } });
-      publish({ delivery: { busy: false }, runs: [{ ref: run, phase: "interrupted" }] });
+      publish({
+        delivery: { busy: false },
+        runs: [{ ref: run, ordinal: 2, phase: "interrupted" }],
+      });
       return { ok: true, value: { stopped: [run] } };
     }
     throw Error(`Unexpected door ${id}`);
@@ -461,9 +467,11 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
     fireEvent.keyDown(message, { key: "Enter" });
     expect(await screen.findByText("Working on the design")).toBeTruthy();
-    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
-      true,
-    );
+    expect(
+      screen
+        .getAllByRole("status")
+        .some((status) => status.querySelector('[data-run-mark="working"]')),
+    ).toBe(true);
     expect(screen.getByText("Review").nextElementSibling?.textContent).toBe("waiting");
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
@@ -594,7 +602,7 @@ test("running thread and pending/failed first send keep composer and Stop when n
     lineage: { root: runningThread },
     model: { ...initialModel, lane: { kind: "live", ...identity } },
     delivery: { busy: true, run, attempt: "attempt" },
-    runs: [{ ref: run, phase: "running" }],
+    runs: [{ ref: run, ordinal: 3, phase: "running" }],
     items: [],
     children: [],
     background: [],
@@ -642,7 +650,9 @@ test("running thread and pending/failed first send keep composer and Stop when n
     if (id === "agent-settings.get") {
       return {
         spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
-        values: { inferenceGateway: gatewayUnreachable ? "https://bad.invalid" : "" },
+        values: {
+          inferenceGateway: gatewayUnreachable ? projectGatewayOrigin("https://bad.invalid") : "",
+        },
         instances: [],
         providers: [
           {

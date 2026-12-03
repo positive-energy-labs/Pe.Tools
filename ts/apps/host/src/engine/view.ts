@@ -14,7 +14,7 @@ import {
   type SessionView,
   type SessionLane,
 } from "@pe/agent-contracts/pea-session";
-import { engineDiagnostics } from "./diagnostic.ts";
+import { toolFields, toolItemTypes } from "./tool-label.ts";
 import { creditRefusal } from "./lanes.ts";
 import * as Wire from "./wire.ts";
 
@@ -66,7 +66,11 @@ const effectiveSnooze = (thread: ShellThread, now: number) => {
 };
 
 // T3's sidebar also wakes a parent when a local side chat or subagent needs the person.
-export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: number) {
+export function sessionRows(
+  threads: ReadonlyMap<SessionRef, ShellThread>,
+  now: number,
+  engineOf: (instanceId: string) => SessionRow["engine"],
+) {
   const parentsWithRequests = new Set<SessionRef>();
   for (const child of threads.values()) {
     const request = child.pendingRuntimeRequest;
@@ -102,6 +106,7 @@ export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: 
     sessionRow(
       thread,
       parentsWithRequests.has(thread.id) ? undefined : effectiveSnooze(thread, now),
+      engineOf(thread.modelSelection.instanceId),
     ),
   );
 }
@@ -109,7 +114,11 @@ export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: 
 const sessionKind = (thread: Thread): SessionRow["kind"] =>
   thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread");
 
-const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined): SessionRow => {
+const sessionRow = (
+  thread: ShellThread,
+  snoozedUntil: DateTime.Utc | undefined,
+  engine: SessionRow["engine"],
+): SessionRow => {
   const runtime = thread.activityRunStatus ?? thread.status;
   const archiveBlocked =
     runtime === "preparing" ||
@@ -124,6 +133,7 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
     kind: sessionKind(thread),
     phase: thread.status === "idle" ? "idle" : phase(thread.status),
     updatedAt: thread.updatedAt,
+    ...(engine ? { engine } : {}),
     archived: thread.archivedAt !== null,
     pinned: thread.pinnedAt != null,
     shelf: snoozedUntil ? "snoozed" : thread.settledOverride === "settled" ? "settled" : "active",
@@ -167,20 +177,10 @@ const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => 
 
 const inProgress = (status: TurnItem["status"]) =>
   status === "pending" || status === "running" || status === "waiting" || status === "idle";
-const tools = new Set([
-  "command_execution",
-  "dynamic_tool",
-  "mcp_tool_call",
-  "file_change",
-  "web_search",
-  "file_search",
-  "subagent",
-]);
-
 const providerDiagnostic = (text: string) =>
   /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
-function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): Item | undefined {
+function transcriptItem(item: TurnItem): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -214,7 +214,7 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
       kind: item.type === "reasoning" ? "reasoning" : "assistant",
       ref,
       run,
-      text: diagnostics.redact(item.text ?? ""),
+      text: item.text ?? "",
       streaming: item.streaming ?? inProgress(item.status),
     };
   if (item.type === "proposed_plan" || item.type === "todo_list")
@@ -226,7 +226,7 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
         item.steps?.map(({ text, status }) => ({ text, done: status === "completed" })) ??
         (item.markdown ? [{ text: item.markdown, done: false }] : []),
     };
-  if (!tools.has(item.type)) return;
+  if (!toolItemTypes.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
   return {
@@ -234,8 +234,7 @@ function transcriptItem(item: TurnItem, diagnostics: typeof engineDiagnostics): 
     ref,
     run,
     call: CallRef.make(item.id),
-    name: item.toolName ?? item.type,
-    title: item.title ?? item.toolName ?? item.type,
+    ...toolFields(item),
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
@@ -267,10 +266,7 @@ export class ThreadView {
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(
-    projection: Projection,
-    private readonly diagnostics = engineDiagnostics,
-  ) {
+  constructor(projection: Projection) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -397,7 +393,7 @@ export class ThreadView {
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item, this.diagnostics);
+    const projected = transcriptItem(item);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };
@@ -541,6 +537,7 @@ export class ThreadView {
       runs: runs.map((run) => {
         return {
           ref: runRef(ref, run.id),
+          ordinal: run.ordinal,
           phase: phase(run.status),
           ...(run.startedAt ? { startedAt: run.startedAt } : {}),
           // T3 v0.1.13 replaces completedAt with the rewind time when it rolls a run back.

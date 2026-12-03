@@ -1,12 +1,18 @@
 import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { commitAddress, rawQuery } from "#/route/address-transport";
+import { browserAddress, commitAddress, rawQuery, type Visit } from "#/route/address-transport";
 import { navigationSnapshotSchema, withoutWindowKeys } from "@pe/agent-contracts";
 import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
 import { useShellCut } from "./notice-feed";
 import { peReadings } from "#/host/resource-stream";
 import { admittedDestination } from "./model";
 import { useSurfaceHost } from "./surface-host";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    pePlaceSource?: "link" | "internal";
+  }
+}
 
 export function useNavigation() {
   const cut = useShellCut();
@@ -37,10 +43,11 @@ export function useDestination() {
   const router = useRouter();
   const host = useSurfaceHost();
   return useCallback(
-    (destination: string) => {
-      const admitted = admittedDestination(destination, window.location.origin);
+    (destination: string, visit: Visit) => {
+      if (!visit.current()) return false;
+      const admitted = admittedDestination(destination, browserAddress().origin);
       if (!admitted) return false;
-      const url = new URL(admitted, window.location.origin);
+      const url = new URL(admitted, browserAddress().origin);
       const query = withoutWindowKeys(url.searchParams);
       const current = rawQuery(router);
       // Tool entry neither creates nor switches a conversation: it carries the selected `?thread`
@@ -49,10 +56,11 @@ export function useDestination() {
       for (const key of ["thread", "work", "fixture"])
         if (!query.has(key) && current.has(key)) query.set(key, current.get(key)!);
       if (host.surface === "tray") query.set("shell", "tray");
-      void commitAddress(router, url.pathname, query, {
-        state: {},
+      const options = {
+        state: { pePlaceSource: "link" },
         hash: url.hash,
-      });
+      };
+      void commitAddress(visit, router, url.pathname, query, options);
       return true;
     },
     [router, host],

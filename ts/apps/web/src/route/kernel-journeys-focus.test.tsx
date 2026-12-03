@@ -36,7 +36,7 @@ import {
 import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { ShellKernelRoot as KernelRoot } from "../shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
@@ -47,6 +47,7 @@ import {
   familiesRouteState,
   address,
   workFingerprintSchema,
+  shellRefusalText,
   type WorkJournalDoor,
 } from "@pe/agent-contracts";
 import { ReviewSurface } from "../shell/review-surface";
@@ -1981,11 +1982,11 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     await screen.findByText("Families body");
     fireEvent.click(screen.getByRole("button", { name: /^Tool: / }));
     fireEvent.click(screen.getByRole("button", { name: "Open another Place on this route" }));
-    await screen.findByText("This machine keeps 12 Places; close one first.");
+    await screen.findByText(shellRefusalText("place-limit"));
     fireEvent.click(screen.getByRole("button", { name: /^Tool: / }));
     fireEvent.click(screen.getAllByRole("button", { name: "Close Families" })[11]!);
     await waitFor(() => expect(placesHost.read()).toHaveLength(11));
-    expect(screen.queryByText("This machine keeps 12 Places; close one first.")).toBeNull();
+    expect(screen.queryByText(shellRefusalText("place-limit"))).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open another Place on this route" }));
     await waitFor(() => expect(placesHost.read()).toHaveLength(12));
   } finally {

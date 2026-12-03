@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createCapabilityCatalogSource } from "@pe/mcps";
@@ -33,6 +34,10 @@ const openingReply = (opening: Opening) =>
     },
   );
 
+/** A find answer as the host's find door sends it: the rows, and the opening they were read for. */
+const foundFor = (opening: Opening, body: unknown) =>
+  Response.json(body, { headers: openingReply(opening).headers });
+
 /**
  * The served pe.js in a real DOM at /pages/todo/ (on `document` when given: its address's target), with the host's
  * answers and every request recorded. `catalog()` sends `catalog` on the Page's own event stream.
@@ -52,6 +57,7 @@ function page(
   }: { framed?: boolean; html?: string; document?: string; setup?: (window: Window) => void } = {},
 ) {
   const address = `http://127.0.0.1:5180/pages/todo/${document ? `?target=${encodeURIComponent(document)}` : ""}`;
+  const openTicket = { hostStart: crypto.randomUUID(), ticket: 1 };
   const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
     url: address,
     runScripts: "outside-only",
@@ -70,6 +76,8 @@ function page(
       url: url.pathname + url.search,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     });
+    if (url.pathname === "/pages/todo/state" && url.searchParams.get("opening") === "1")
+      return Response.json(openTicket);
     return (await answer(url, init)) ?? new Response(null, { status: 404 });
   };
   const streams: { url: string; listeners: Map<string, () => void> }[] = [];
@@ -77,6 +85,7 @@ function page(
     Response,
     Headers,
     Request,
+    MessageChannel,
     EventSource: class {
       listeners = new Map<string, () => void>();
       constructor(readonly url: string) {
@@ -92,7 +101,18 @@ function page(
   Object.defineProperty(window, "crypto", { value: globalThis.crypto });
   // `top` and `parent` are unforgeable in a window, so a framed Page sees them through its own `window`.
   const frame = {
-    postMessage: (message: unknown, origin: string) => parent.push({ message, origin }),
+    postMessage: (message: unknown, origin: string, [opening]: MessagePort[] = []) => {
+      if (!opening) {
+        parent.push({ message, origin });
+        return;
+      }
+      expect(message).toEqual({ pe: "page", kind: "begin-open" });
+      opening.on("message", (reply) => {
+        if (reply) parent.push({ message: reply, origin });
+        opening.close();
+      });
+      opening.postMessage("ready");
+    },
     get location(): never {
       throw Error("A sandboxed Page cannot navigate its parent");
     },
@@ -119,6 +139,130 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 describe("<pe-do>", () => {
+  // Review 65b5d841 #1: a held press keeps what was clicked; a different act on the re-read runs nothing.
+  it.each(["key", "opening"])(
+    "a held press does not run when its %s changed before the re-read",
+    async (change) => {
+      const key = "script:@witness/src/Witness.cs";
+      const other = "script:@witness/src/Other.cs";
+      let fence = { incarnationId: "s1", openId: "open", keyEpoch: 0 };
+      let reread: PromiseWithResolvers<void> | undefined;
+      const { document, sent, catalog } = page(
+        async (url) => {
+          if (url.pathname === "/pages/todo/find") {
+            await reread?.promise;
+            const reply = openingReply({ key: "C:/model.rvt", fence });
+            return Response.json(
+              {
+                capabilities: [row(key, { needs: "document" }), row(other, { needs: "document" })],
+              },
+              { headers: reply.headers },
+            );
+          }
+          if (url.pathname === "/pages/todo/act")
+            return Response.json({
+              kind: "executed",
+              result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+            });
+        },
+        { document: "C:/model.rvt" },
+      );
+      document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+      const element = document.querySelector<HTMLElement>("pe-do")!;
+      await until(() => element.dataset.state === "ready");
+      reread = Promise.withResolvers<void>();
+      catalog();
+      await settle();
+      element.querySelector("button")!.click();
+      expect(element.dataset.state).toBe("running");
+      if (change === "key") element.setAttribute("key", other);
+      else fence = { ...fence, openId: "reopened" };
+      reread.resolve();
+      await until(() => element.dataset.state !== "running");
+      await settle();
+      expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(0);
+    },
+  );
+  // 2026-12-01 field run: a press between a catalog change and its re-read did nothing, and every
+  // change read the Page's opening from Revit (`revit.context.summary`) once per button.
+  it("holds a press made while its row re-reads and runs it once on the new answer, reading no opening from Revit", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const target = {
+      key: "C:/model.rvt",
+      fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
+    };
+    let reread: PromiseWithResolvers<void> | undefined;
+    const { document, sent, catalog } = page(
+      async (url) => {
+        if (url.pathname === "/pages/todo/find") {
+          await reread?.promise;
+          const reply = openingReply(target);
+          return Response.json(
+            { capabilities: [row(key, { needs: "document" })] },
+            { headers: reply.headers },
+          );
+        }
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({
+            kind: "executed",
+            result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+          });
+        if (url.pathname === "/pages/todo/actions")
+          return Response.json([{ id: "r1", state: "succeeded", result: { status: "Succeeded" } }]);
+      },
+      { document: target.key },
+    );
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+    const element = document.querySelector<HTMLElement>("pe-do")!;
+    const button = element.querySelector("button")!;
+    const input = { level: "clicked" };
+    (element as HTMLElement & { input: unknown }).input = input;
+    await until(() => element.dataset.state === "ready");
+    reread = Promise.withResolvers<void>();
+    catalog();
+    await settle();
+    const settled = new Promise<CustomEvent>((ok) =>
+      element.addEventListener("pe-do", (event) => ok(event as CustomEvent)),
+    );
+    button.click();
+    input.level = "edited after the click"; // review 706593a1 #2: the held press keeps what was clicked
+    expect(element.dataset.state).toBe("running");
+    expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(0);
+    reread.resolve();
+    const { detail } = await settled;
+    expect(detail.error ?? null).toBeNull();
+    expect(detail).toMatchObject({ key, state: "succeeded" });
+    expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(1);
+    expect(sent.find(({ url }) => url === "/pages/todo/act")!.body).toMatchObject({
+      expectedDocument: target,
+      input: { level: "clicked" },
+    });
+    expect(sent.filter(({ url }) => url === "/pages/todo/call")).toHaveLength(0);
+  });
+  // Review 706593a1 #3: a find that names no opening leaves its rows unnamed; asking Revit afterwards could stamp
+  // the older answer with a later opening.
+  it("refuses a row whose find named no opening instead of borrowing one from Revit", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const { document, sent } = page(
+      async (url) => {
+        if (url.pathname === "/pages/todo/find")
+          return Response.json({ capabilities: [row(key, { needs: "document" })] });
+        if (url.pathname === "/pages/todo/act")
+          return Response.json({
+            kind: "executed",
+            result: { kind: "receipt", receipt: { id: "r1", state: "running" } },
+          });
+      },
+      { document: "C:/model.rvt" },
+    );
+    document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
+    const element = document.querySelector<HTMLElement>("pe-do")!;
+    await until(() => element.dataset.state === "ready");
+    element.querySelector("button")!.click();
+    await until(() => element.dataset.state === "refused");
+    expect(sent.filter(({ url }) => url === "/pages/todo/call")).toHaveLength(0);
+    expect(sent.filter(({ url }) => url === "/pages/todo/act")).toHaveLength(0);
+  });
   it("draws the catalog's Lucide glyph and falls back when the key is unknown", async () => {
     const { document } = page((url) =>
       url.pathname === "/pages/todo/find"
@@ -148,9 +292,8 @@ describe("<pe-do>", () => {
     let title = `Title of ${key}`;
     const { document, sent, native, catalog } = page(
       async (url) => {
-        if (url.pathname === "/pages/todo/call") return openingReply(target);
         if (url.pathname === "/pages/todo/find")
-          return Response.json({
+          return foundFor(target, {
             capabilities: [row(`${key}x`), row(key, { title, needs: "document" })],
           });
         if (url.pathname === "/pages/todo/act")
@@ -420,9 +563,8 @@ describe("<pe-do>", () => {
     let current = second;
     const { document, sent, catalog } = page(
       (url) => {
-        if (url.pathname === "/pages/todo/call") return openingReply(current);
         if (url.pathname === "/pages/todo/find")
-          return Response.json({
+          return foundFor(current, {
             capabilities: [
               row(key, { title: `Line in ${current.fence.incarnationId}`, needs: "document" }),
             ],
@@ -532,7 +674,7 @@ it("a framed Page asks its owner to open the Host-admitted destination", async (
   await until(() => parent.length === 1);
   expect(parent).toEqual([
     {
-      message: { pe: "page", kind: "show-place", place: place.id, revision },
+      message: { kind: "show-place", place: place.id, revision },
       origin: window.location.origin,
     },
   ]);
@@ -661,7 +803,7 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     return Response.json({ result: { recents: [] } });
   });
   vi.stubGlobal("fetch", transport);
-  const machine = vi.fn(async () => machineFixture());
+  const machine = vi.fn(() => machineFixture());
   const source = createCapabilityCatalogSource({
     hostBaseUrl: "http://catalog.test",
     registrations: [],
@@ -680,14 +822,13 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     capabilityCatalog: source,
   });
   const { window, document, sent } = page(
-    (url) => {
-      if (url.pathname === "/pages/todo/call") return openingReply(target);
+    async (url) => {
       if (url.pathname === "/pages/todo/find") {
         // As the host's find door crosses: the load's document, in the session it is open in.
         const crossed = new URL(`http://catalog.test/pe/capabilities${url.search}`);
         crossed.searchParams.set("target", key);
         crossed.searchParams.set("session", target.session);
-        return routes.fetch(new Request(crossed));
+        return foundFor(target, await (await routes.fetch(new Request(crossed))).json());
       }
     },
     { html: body, document: key },

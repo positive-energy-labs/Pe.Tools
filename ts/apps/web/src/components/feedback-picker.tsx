@@ -1,3 +1,4 @@
+import { browserAddress } from "#/route/address-transport";
 import { useSelectionPage } from "#/shell/selection-page";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -70,7 +71,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
     );
     return sendFeedback({
       comment: note.trim(),
-      url: location.href,
+      url: browserAddress().href,
       selector: context.selector,
       component: context.componentName,
       components: context.stack.map((f) => f.functionName).filter((n): n is string => !!n),

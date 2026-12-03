@@ -1,5 +1,10 @@
 import type { ActionReceipt } from "@pe/agent-contracts";
-import type { Item, PageCard, PageOutcome } from "@pe/agent-contracts/pea-session";
+import {
+  PE_TOOL_SERVER,
+  type Item,
+  type PageCard,
+  type PageOutcome,
+} from "@pe/agent-contracts/pea-session";
 import { pagePublicationSchema, pageRefusalCodes } from "@pe/host-contracts/pe-api";
 import { z } from "zod";
 import type { ActionJournal } from "./action-journal.ts";
@@ -115,8 +120,9 @@ export type PageCardSource = ReturnType<typeof observePageCards>;
 export const readPageCards = async (journal: Pick<ActionJournal, "readProjected">) =>
   byCall(await journal.readProjected(pageCardOf));
 
-/** Pea's `pe_do` tool, by the name either engine gives it (`pea.pe_do`, `mcp__pea__pe_do`). */
-const isPeDo = (item: Extract<Item, { kind: "tool" }>) => /(?:^|[._])pe_do$/.test(item.name);
+/** Pea's own `pe_do`: a name counts only together with the server that offered it. */
+const isPeDo = (item: Extract<Item, { kind: "tool" }>) =>
+  item.server === PE_TOOL_SERVER && item.name === "pe_do";
 const pageAsk = z.object({ kind: z.literal("page") });
 /** A tool call that asked to publish a Page, by its own input: where an unreadable journal says so. */
 const publishesPage = (item: Extract<Item, { kind: "tool" }>) =>

@@ -41,10 +41,10 @@ import { hostOwnership, hostState } from "./host-ownership.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
-import { hostMachineFace, machineForRead, type MachineOptions, machineSources } from "./machine.ts";
+import { hostMachineFace, type MachineOptions, machineSources } from "./machine.ts";
 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
-import { buildRuns, type NoticeSources } from "./runs.ts";
+import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
 import { bindPageCatalog } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
@@ -136,12 +136,16 @@ function* hostPeRoutes(
     },
   });
   bindPackageLifecycle(content.lifecycle);
-  const admittedRoutes: AdmittedRoutes = () => routes.workspace.admittedRoutes();
+  // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
+  const admittedRoutes: AdmittedRoutes = () => hostWork?.workspace.admittedRoutes() ?? [];
   let rows: readonly SessionRow[] = [];
   const pointers = openThreadPointers(hostState(), (id) => rows.some(({ ref }) => ref === id));
   const threadWork = openThreadWork(hostState(), admittedRoutes);
   hostWork?.pointers?.bind(pointers);
   let rosterReady = false;
+  /** Chats whose view has been read once, or failed to; `viewsTried` latches once all have. */
+  const tried = new Set<SessionRef>();
+  let viewsTried = false;
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
@@ -219,7 +223,7 @@ function* hostPeRoutes(
       );
     },
   };
-  const shell = openShellState(hostState(), admittedRoutes);
+  const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
     inputs: Partial<ShellVector>;
@@ -291,15 +295,29 @@ function* hostPeRoutes(
         ? { kind: "success", value: work }
         : { kind: "failure", error: "Work census is awaiting current sources" },
       Machine: census && { kind: "success", value: discoveryMachine(census.value) },
+      // Only a roster the engine actually gave, once every chat in it had its view read once (or
+      // failed), so the first reply reading a surface takes as its baseline is complete.
+      ...((viewsTried ||= rosterReady && snapshot.every(({ ref }) => tried.has(ref)))
+        ? { chats: chatReplies(snapshot, sessionViews) }
+        : {}),
     });
     if (census) committedMachine = census;
   }
 
+  let registerFailing = false;
   function changed() {
     if (!following) return;
     timer ??= setTimeout(() => {
       timer = undefined;
-      commitRegister();
+      // A Register that cannot commit this time keeps what it shows and tries again on the next
+      // change; it never takes the host down.
+      try {
+        commitRegister();
+        registerFailing = false;
+      } catch (error) {
+        if (!registerFailing) console.warn("Register: could not commit", error);
+        registerFailing = true;
+      }
     }, 50);
   }
 
@@ -397,6 +415,8 @@ function* hostPeRoutes(
                 Effect.ensuring(
                   Effect.sync(() => {
                     if (current()) pendingViews.delete(row.ref);
+                    tried.add(row.ref);
+                    changed();
                   }),
                 ),
               ),
@@ -563,7 +583,7 @@ function* hostPeRoutes(
     revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
     // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
-    machine: () => machineForRead(hostMachineFace.current(), () => hostMachineFace.refresh()),
+    machine: () => hostMachineFace.current(),
     content: async () => {
       return content.read();
     },
@@ -597,7 +617,7 @@ function* hostPeRoutes(
               });
           } else if (kind === "event" && event.eventName === "document-changed") {
             void catalog.changed({
-              kind: "documents",
+              kind: "edits",
               sessionId,
               documentKeys: event.changedDocuments ?? event.documents,
             });
@@ -683,6 +703,8 @@ function* hostPeRoutes(
         : Promise.resolve(null),
     ),
     telemetry,
+    navigationLog: (receipt, join) =>
+      log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
     reportContext: (thread) => {
       const view = sessionViews.get(decodeSession(thread));
       const provider = view ? sessionLaneEngine(view.model.lane) : undefined;
@@ -728,13 +750,20 @@ function* hostPeRoutes(
                 const documents = sessions.flatMap(({ connected, state }) =>
                   connected ? (state?.openDocuments ?? []) : [],
                 );
-                threadWork.remember(result.value.session, workLinks, (key) => {
+                return threadWork.remember(result.value.session, workLinks, (key) => {
                   const titles = new Set(
                     documents.filter((doc) => doc.key === key).map(({ title }) => title),
                   );
                   return titles.size === 1 ? [...titles][0] : undefined;
                 });
               }),
+            ),
+            Effect.flatMap((kept) =>
+              kept === "over-limit"
+                ? Effect.logWarning(
+                    "Thread Work link not kept: the saved links file is at its 16 MiB limit",
+                  )
+                : Effect.void,
             ),
             Effect.catch((error) => Effect.logWarning("Thread Work link could not be kept", error)),
           );

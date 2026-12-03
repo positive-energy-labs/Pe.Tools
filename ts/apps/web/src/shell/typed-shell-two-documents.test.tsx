@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import { RouterProvider, createRootRoute, createRouter } from "@tanstack/react-router";
-import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { appAtomRegistry } from "#/shell/owner";
 import { peReadings } from "#/host/resource-stream";
 import { readingAtom } from "#/host/resource-state";

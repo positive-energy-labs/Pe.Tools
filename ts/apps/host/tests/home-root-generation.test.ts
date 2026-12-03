@@ -60,8 +60,14 @@ test.each([false, true])(
       await vi.advanceTimersByTimeAsync(
         packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs - 1_000,
       );
-      if (recovered) expect(() => requireIndexedPackageAvailable("b", homes)).not.toThrow();
-      else expect(() => requireIndexedPackageAvailable("b", homes)).toThrow(/Home work exceeded/);
+      // A hung home marks its Pods for retry but never refuses their last good admission.
+      expect(() => requireIndexedPackageAvailable("b", homes)).not.toThrow();
+      // A newer read that completed serves B fresh; a home that stayed blocked past its bound serves
+      // B as its last good copy, marked for a retry.
+      const b = (recovered ? await second : await first)?.packages.find((pod) => pod.id === "b");
+      expect(b).toBeDefined();
+      if (recovered) expect(b?.rereadFailure).toBeUndefined();
+      else expect(b?.rereadFailure).toMatch(/Home work exceeded/);
     } finally {
       stopPackageDiscovery();
       release.resolve();

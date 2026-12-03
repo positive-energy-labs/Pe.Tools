@@ -1,23 +1,9 @@
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { appRouteMount } from "@pe/agent-contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { fullWindowDestination, nativeNavigationHistory } from "./surface-host";
+import { fullWindowDestination } from "./surface-host";
 
 describe("surface host admission", () => {
-  it("accepts explicit native history booleans and refuses partial or coerced capabilities", () => {
-    expect(
-      nativeNavigationHistory({ type: "navigation-history", canGoBack: true, canGoForward: false }),
-    ).toEqual({ canGoBack: true, canGoForward: false });
-    for (const message of [
-      null,
-      [],
-      { type: "other", canGoBack: true, canGoForward: true },
-      { type: "navigation-history", canGoBack: 1, canGoForward: false },
-      { type: "navigation-history", canGoBack: false },
-      { type: "navigation-history", canGoBack: false, canGoForward: "false" },
-    ])
-      expect(nativeNavigationHistory(message)).toBeNull();
-  });
   it("hands off the same explicit resource while dropping only tray presentation", () => {
     const target = fixtureDocumentKey("a/b");
     const source = new URL("/families", "https://tools.example");

@@ -8,7 +8,10 @@ import {
  * the document picker and the typed mount, over one fixture host per document. Recorded: the
  * census (inventory and machine), the native boundary, and the command door.
  */
-import { createMemoryEntryHistory, createRouterEntryHistory } from "#/shell/router-entry-history";
+import {
+  createMemoryEntryHistory,
+  createRouterEntryHistory,
+} from "@pe/web-kernel/shell/browser-address";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RegistryContext } from "@effect/atom-react";
@@ -354,7 +357,7 @@ export async function targetJourney(
       const nav = navigation!;
       const tab = nav.tabs.find(({ id }) => id === nav.active?.id);
       if (!tab) throw Error("The active Place has no host row");
-      await act(() => navigation!.retarget(tab, pin(doc)));
+      await act(() => navigation!.retarget(captureVisit(history), tab, pin(doc)));
       expect(navigation!.failure).toBeNull();
     },
     /** An address somebody else wrote: Pea, a shared link, or a history entry. */
@@ -565,3 +568,4 @@ export async function backRestores(product: TargetProduct) {
     await j.close();
   }
 }
+import { captureVisit } from "#/route/address-transport";

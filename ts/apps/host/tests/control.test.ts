@@ -1,9 +1,10 @@
+import { currentDiagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,6 +20,9 @@ import {
   mintContext,
   mintT3RunContext,
   retireContext,
+  mintPageLoad,
+  pageLoadOf,
+  mintBrowserContext,
   consentedRead,
   readsOnly,
   validateFootprintCaller,
@@ -28,6 +32,7 @@ import { Refused } from "@pe/host-internal/refused";
 import {
   HOST_CONTEXT_HEADER,
   HOST_ENGINE_CALL_HEADER,
+  HOST_RUNTIME_SERVICE_HEADER,
   productPathNames,
 } from "@pe/host-contracts/contracts";
 import type { RunRegistry } from "../src/run-registry.ts";
@@ -67,7 +72,7 @@ test("a script needs authority over its target alone, whatever else is open besi
   const device: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
   const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
-    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
+    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(minted.token) });
     if ("refusal" in identity) throw Error(identity.refusal.detail);
     for (const caller of [identity.caller]) {
       const footprint = admitScript(caller, docA, "/actions", false);
@@ -171,10 +176,10 @@ test("an engine's call id names a call only inside a T3 run's own context", () =
   const t3 = mintT3RunContext({ kind: "pea", thread: "t1", run }, open);
   const other = mintContext({ kind: "pea", thread: "t1", run });
   try {
-    const call = (token: string) =>
+    const call = (token: ReturnType<typeof mintContext>) =>
       callerOf(
         { kind: "local" },
-        { [HOST_CONTEXT_HEADER]: token, [HOST_ENGINE_CALL_HEADER]: "c9" },
+        { [HOST_CONTEXT_HEADER]: reveal(token), [HOST_ENGINE_CALL_HEADER]: "c9" },
       );
     expect(call(t3)).toEqual({
       caller: {
@@ -189,7 +194,7 @@ test("an engine's call id names a call only inside a T3 run's own context", () =
     const named = call(t3);
     expect("caller" in named && originOf(named.caller)).toMatchObject({ run, root: run });
     expect("caller" in named && originOf(named.caller).run).not.toHaveProperty("engineCallId");
-    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: t3 })).not.toHaveProperty(
+    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(t3) })).not.toHaveProperty(
       "caller.run.engineCallId",
     );
   } finally {
@@ -202,14 +207,14 @@ test("a page native read keeps only its minted door through request admission", 
   bind();
   const minted = mintPageDoor("page:@pages/pin", "/pages/pin/act");
   try {
-    const transport = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: minted.token });
+    const transport = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(minted.token) });
     if ("refusal" in transport) throw Error(transport.refusal.detail);
     const identity = admittedRequestIdentity(transport.caller, {});
     expect(identity.caller).toBe(transport.caller);
     expect(Object.isFrozen(identity.caller)).toBe(true);
     expect(Reflect.set(transport.caller, "page", "page:@pages/other")).toBe(false);
     expect(originOf(identity.caller).caller).toEqual({ kind: "page", page: "page:@pages/pin" });
-    expect(JSON.stringify(originOf(identity.caller))).not.toContain(minted.token);
+    expect(JSON.stringify(originOf(identity.caller))).not.toContain(reveal(minted.token));
     expect(admitCrossing(identity.caller, act(docA), "/call", true)).toBeNull();
     const unminted = admittedRequestIdentity({ kind: "page", page: "page:@pages/pin" }, {});
     expect(refusal(() => admitCrossing(unminted.caller, act(docA), "/call", true))).toBe(
@@ -233,4 +238,63 @@ test("request admission preserves a human caller's native authority", () => {
   ).toEqual({
     kind: "human",
   });
+});
+
+test("one thousand refused caller headers leave the credential inventory unchanged", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_000; i++) {
+    expect(
+      callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: `fixture-refused-context-${i}` }),
+    ).toMatchObject({ refusal: { code: "context.unknown" } });
+  }
+  expect(currentDiagnosticSecrets().size).toBe(before);
+});
+
+test("retiring one thousand Page requests releases their credentials", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_000; i++) {
+    const request = mintPageDoor("page:@pages/fixture", "/pages/fixture/act");
+    expect(currentDiagnosticSecrets().has(reveal(request.token))).toBe(true);
+    request.retire();
+  }
+  expect(currentDiagnosticSecrets().size).toBe(before);
+});
+
+test("browser navigations without a presented cookie leave no registered credentials", () => {
+  const before = currentDiagnosticSecrets().size;
+  for (let i = 0; i < 1_100; i++) mintBrowserContext({ kind: "local" });
+  expect(currentDiagnosticSecrets().size).toBe(before);
+});
+
+test("a presented browser cookie masks only until its context expires", () => {
+  vi.useFakeTimers();
+  try {
+    const principal = { kind: "local" } as const;
+    const [cookie] = mintBrowserContext(principal).split(";", 1);
+    if (!cookie) throw new Error("Missing fixture cookie");
+    const value = cookie.slice(cookie.indexOf("=") + 1);
+    const headers = {
+      cookie,
+      "sec-fetch-site": "same-origin",
+      referer: "http://fixture/pea",
+      [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+    };
+    expect(currentDiagnosticSecrets().has(value)).toBe(false);
+    expect(callerOf(principal, headers)).toEqual({ caller: { kind: "human", via: "local" } });
+    expect(currentDiagnosticSecrets().has(value)).toBe(true);
+    vi.advanceTimersByTime(24 * 60 * 60_000);
+    expect(currentDiagnosticSecrets().has(value)).toBe(false);
+    expect(callerOf(principal, headers)).toEqual({ caller: { kind: "anonymous" } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an expired Page load releases its credential as well as its authority", () => {
+  const now = Date.now();
+  const token = mintPageLoad("page:@pages/fixture", null, now);
+  const value = reveal(token);
+  expect(currentDiagnosticSecrets().has(value)).toBe(true);
+  expect(pageLoadOf(token, now + 24 * 60 * 60_000)).toBeNull();
+  expect(currentDiagnosticSecrets().has(value)).toBe(false);
 });

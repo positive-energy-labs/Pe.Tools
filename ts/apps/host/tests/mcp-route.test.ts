@@ -1,3 +1,4 @@
+import { findCredential, reveal } from "@pe/host-contracts/credential-read";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -22,7 +23,13 @@ import { requestIdentityLayer, type IdentityOptions } from "../src/request-ident
 import { withInvocationContext } from "@pe/runtime/context";
 import { createServer, request as httpRequest } from "node:http";
 import { once } from "node:events";
-import { callerOf, mintContext, retireContext } from "../src/control.ts";
+import { callerOf, mintContext as registeredMintContext, retireContext } from "../src/control.ts";
+function retireContextFromHeader(header: string) {
+  const token = findCredential(header);
+  if (token) retireContext(token);
+}
+const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
+  reveal(registeredMintContext(...args));
 
 const base = "http://127.0.0.1:5180";
 const version = "2025-11-25";
@@ -34,7 +41,7 @@ const asPea = (headers: Record<string, string>) => {
     thread: `test-${headers["tailscale-user-login"] ?? "local"}`,
   });
   dispose.push(async () => {
-    retireContext(token);
+    retireContextFromHeader(token);
   });
   return { ...headers, "x-pe-context": token };
 };
@@ -82,7 +89,10 @@ const dispose: Array<() => Promise<void>> = [];
 test("access-084/086: revoke refuses the next HTTP request of a paired MCP session", async () => {
   const f = await fixture();
   const claimed = devices.claim(devices.pair("mcp").code, "Laptop MCP", "tailnet", "one");
-  const session = await f.init({ ...remote("one"), authorization: `Bearer ${claimed.token}` });
+  const session = await f.init({
+    ...remote("one"),
+    authorization: `Bearer ${reveal(claimed.token)}`,
+  });
   const message = { jsonrpc: "2.0", id: 2, method: "tools/list" };
   expect((await f.send(message, session)).status).toBe(200);
   expect(devices.list().sessions.find((row) => row.id === claimed.session.id)?.transports).toEqual([
@@ -333,8 +343,8 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
       caller: { kind: "pea", thread: "own-thread" },
     });
   } finally {
-    retireContext(token);
-    retireContext(terminal);
+    retireContextFromHeader(token);
+    retireContextFromHeader(terminal);
   }
 });
 
@@ -353,8 +363,8 @@ test("an MCP session cannot borrow another thread's context on the same local pr
       ).status,
     ).toBe(403);
   } finally {
-    retireContext(first);
-    retireContext(second);
+    retireContextFromHeader(first);
+    retireContextFromHeader(second);
   }
 });
 
