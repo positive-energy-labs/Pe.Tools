@@ -13,6 +13,12 @@ test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials",
       Map(_, map) {
         const env = map.get("env", true);
         const variables = isAlias(env) ? env.resolve(document) : env;
+        if (isMap(variables) && variables.has("MSBUILDDISABLENODEREUSE")) {
+          expect(
+            variables.get("MSBUILDDISABLENODEREUSE"),
+            `${name} must disable MSBuild node reuse in every environment that sets it`,
+          ).toBe("1");
+        }
         if (
           isMap(variables) &&
           variables.items.some(

@@ -35,6 +35,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Test offload placement and transport
+        run: python .agents/skills/execute/place.py selftest
+
       - name: Configure SDK feed
         run: python .agents/skills/execute/place.py sdk-feed
 
