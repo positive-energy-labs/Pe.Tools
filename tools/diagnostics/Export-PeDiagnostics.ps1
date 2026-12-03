@@ -183,20 +183,25 @@ function Export-TextFile([string]$source, [string]$relative, [long]$limit, [swit
   try { $output.Write($safe, $offset, $safe.Length - $offset) } finally { $output.Dispose() }
 }
 
-function Export-NamedText([string]$source, [string]$relative, [string]$names, [long]$limit = $MaxFileBytes, [string]$LogKind) {
+function Export-NamedText([string]$source, [string]$relative, [string]$names, [long]$limit = $MaxFileBytes,
+    [string]$LogKind, [int]$MaxFiles = [int]::MaxValue, [long]$MaxSourceBytes = [long]::MaxValue) {
   $directory = Resolve-DiagnosticPath $source $collectionRoots
   if (!$directory -or $directory -ine [IO.Path]::GetFullPath($source)) { return }
   $index = 0
   foreach ($item in Get-ChildItem -LiteralPath $directory -File -Force) {
-    if ($item.Name -match $names -and $item.LastWriteTime -ge $since -and
+    if ($item.Name -match $names -and $item.LastWriteTime -ge $since -and $item.Length -le $MaxSourceBytes -and
         !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      $index++
       if ($LogKind -and !$credentialInventory.verified) {
-        $index++
         $target = Protect-ExportPath (Join-Path $stage (Join-Path $relative ("withheld-{0}-{1:D3}.txt" -f $LogKind, $index)))
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         [IO.File]::WriteAllText($target, "withheld: credential inventory could not be verified for $LogKind`r`n")
       } else {
         Export-TextFile $item.FullName (Join-Path $relative $item.Name) $limit
+      }
+      if ($index -ge $MaxFiles) {
+        Note "Reached the file limit for $relative."
+        break
       }
     }
   }
@@ -223,6 +228,7 @@ Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.
 # The relay log is excluded because raw Cloudflare connector output can contain URL credentials.
 Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
+Export-NamedText (Join-Path $state 'service') 'state\service' '^host\.json\.(?:[0-9]+\.(?:unpack|revit)|[a-f0-9-]{36}\.renderer)\.json$' -LogKind 'host startup observations'
 Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
 Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
 Export-NamedText (Join-Path $state 'install') 'state\install' '^(?:receipt|install)\.json$'
@@ -230,6 +236,14 @@ Export-NamedText (Join-Path $state 'msi-bootstrap') 'installer\bootstrap' '^[\w.
 $updates = Join-Path $local 'Pe.Revit.Sdk\sessions\receipts\_update'
 Export-NamedText $updates 'update-receipts\dir' '^[a-f0-9-]+[.\d-]*\.(?:started|done|failed|waiting|handoff)\.json(?:\.(?:timings\.json|legs\.jsonl))?$'
 Export-NamedText $updates 'installer\update' '^[a-f0-9-]+[.\d-]*\.started\.json\.msi\.log$' $MaxFullTextBytes -LogKind 'installer logs'
+$receiptDirectory = Resolve-DiagnosticPath $updates $collectionRoots
+if ($receiptDirectory -and $receiptDirectory -ieq $updates) {
+  foreach ($steps in Get-ChildItem -LiteralPath $receiptDirectory -Directory -Filter '*.started.json.legs' -Force) {
+    if ($steps.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        $steps.Name -notmatch '^[a-f0-9-]{36}\.[0-9]+-[0-9]+\.started\.json\.legs$') { continue }
+    Export-NamedText $steps.FullName (Join-Path 'update-receipts\dir' $steps.Name) '^[0-9]{10}\.json$' -MaxFiles 1024 -MaxSourceBytes 128KB
+  }
+}
 
 $browser = Resolve-DiagnosticPath (Join-Path $state 'browser') $collectionRoots
 if ($browser -and $browser -ieq (Join-Path $state 'browser')) {
