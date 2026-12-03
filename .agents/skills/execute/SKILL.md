@@ -67,6 +67,13 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - **Memory admission.** Use `python .agents/skills/execute/machine.py run <kind> -- <command>` for bounded heavy work. It reserves memory when the command stays on the desk. Use `machine.py admit <kind>` for Revit work, which stays under SDK custody. Focused tests, installs, and single compiles need no admission. Delegated children need an assigned suite and `--owns-suite`. Stop everything your checkout started.
 - **Placement.** Suites, codegen checks and headless browser runs default to Blacksmith Linux. Use `--needs windows` for Windows-only commands, `--needs anywhere` for portable work, and `--here` for local writes or desk dependencies. Revit stays on the desk under SDK custody. `--plan` shows the choice without starting work.
 - Offload publishes tracked changes and the command on a short-lived public `offload/<id>` branch. It lists omitted untracked files. Use `git add -N <file>` to include a new file. Keep credentials out of the snapshot and command. Write reports under `PE_OFFLOAD_DIR` to retrieve them in `.artifacts/offload/<id>/` with the runner receipt. Compare failures with known reds in the active run's BACKLOG. Use `place.py sweep --plan` and `place.py sweep` to clean up branches left by interrupted runs after two hours.
+- Use a warm Testbox to rerun one or a few Linux test files on uncommitted edits, and use push offload for full suites and proof runs.
+  From the checkout root in WSL or Linux, warm `host-testbox.yml` at the same commit, then use the box ID and the job's SSH host and port.
+  ```bash
+  python3 .agents/skills/execute/testbox-sync.py "$box_id" "$host" "$ssh_port" -- \
+    bash -c 'cd ts/apps/host && vp test run tests/ducts/product-home.test.ts --maxWorkers=4'
+  blacksmith testbox stop --id "$box_id"
+  ```
 - Regenerate tracked generated artifacts in the commit that changes their source; checks never regenerate tracked files.
 - Write source files with edit tools or git—never PowerShell `Set-Content`/`Out-File`/pipes (BOM/CRLF/codepage corruption).
 - Don't fast-forward `main` in the root checkout while the user's dev session is running there unless asked.
