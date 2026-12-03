@@ -474,7 +474,7 @@ def selftest_collect_failures(root, outside, built, reports):
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
             assert execute() == 1
         assert "command exit 17" in stderr.getvalue()
-        assert f"{EXIT_MARK}1" in stdout.getvalue()
+        assert f"{EXIT_MARK}1" in stdout.getvalue().splitlines()
         assert f"reports={Path(staging).as_posix()}" in output.read_text("utf-8")
         assert (Path(staging) / "result.txt").read_bytes() == b"result"
         assert not (Path(staging) / ".hidden.txt").exists()
