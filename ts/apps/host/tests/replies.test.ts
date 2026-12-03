@@ -50,19 +50,23 @@ test("reading moves the chat's number up, never down, and never past its latest 
   expect(book.read(later, "elsewhere", 1), "a chat the host has no view of").toBeUndefined();
 });
 
-// Review (7f7a2c3b): a deleted chat stayed unread for good.
-test("a chat that leaves the roster leaves with its read number, and the total drops", () => {
+// Reviews (7f7a2c3b, e0d6351e): a deleted chat stayed unread for good, and then dropping its read
+// number let a brief gap in the roster clear or restore read state. A chat missing from the roster
+// is left out of the unread chats and their count, and keeps its read number.
+test("a chat missing from the roster drops out of the count and comes back as it was", () => {
   const book = replyBook();
   let replies = book.join({}, [chat("a"), chat("b")]);
   replies = book.join(replies, [chat("a", done("r", 1)), chat("b", done("r", 1))]);
   expect(book.list(replies).unreadChats).toBe(2);
   replies = book.join(replies, [chat("a", done("r", 1))]);
-  expect(replies).toEqual({ a: 0 });
-  expect(book.list(replies).unreadChats).toBe(1);
+  expect(replies).toEqual({ a: 0, b: 0 });
+  expect(unread(book, replies)).toEqual(["a:r"]);
+  replies = book.join(replies, [chat("a", done("r", 1)), chat("b", done("r", 1))]);
+  expect(book.list(replies).unreadChats, "b is back, still unread").toBe(2);
   // A chat still in the roster whose view the host lacks keeps its number and its last view.
-  replies = book.join(replies, [{ ...chat("a"), runs: null }]);
-  expect(replies).toEqual({ a: 0 });
-  expect(book.list(replies).unreadChats).toBe(1);
+  replies = book.join(replies, [{ ...chat("a"), runs: null }, chat("b", done("r", 1))]);
+  expect(replies).toEqual({ a: 0, b: 0 });
+  expect(book.list(replies).unreadChats).toBe(2);
 });
 
 test("the unread count is null until the roster is read, so no surface baselines before it", () => {

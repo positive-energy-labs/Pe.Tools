@@ -78,8 +78,9 @@ export function Lens({
     awayFromTail,
   } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
-  // The completed run whose final reply the transcript drew last. Never a prompt or output still
-  // arriving, and never run metadata alone, so a reply is never read before it is drawn whole.
+  // The completed run whose final reply the transcript drew last, older pages included. Never a
+  // prompt or output still arriving, and never run metadata alone, so a reply is never read before
+  // it is drawn whole.
   const finals = useMemo(() => {
     const done = new Map(
       session?.runs.flatMap(({ ref, phase, ordinal }) =>
@@ -87,11 +88,11 @@ export function Lens({
       ),
     );
     const last = new Map<string, string>();
-    for (const item of session?.items ?? [])
+    for (const item of [...(older?.items ?? []), ...(session?.items ?? [])])
       if (item.kind === "assistant" && !item.streaming && done.has(item.run.turn))
         last.set(item.run.turn, item.ref);
     return new Map([...last].map(([turn, ref]) => [ref, { turn, ordinal: done.get(turn)! }]));
-  }, [session]);
+  }, [older, session]);
   const tail = finals.get(displayed.findLast(({ id }) => finals.has(id))?.id ?? "");
   const runEnd = useAcknowledgeShown(session?.ref);
   const turns = toTurns(moments);

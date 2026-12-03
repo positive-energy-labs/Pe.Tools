@@ -37,21 +37,23 @@ const latestReply = (chat: Seen | undefined) =>
 /**
  * The latest view of each chat in the roster, and what is unread from it. A chat met for the first
  * time is read through its latest completed reply, so its history never floods in; a run then in
- * flight has the highest number and is unread when it completes. A chat that leaves the roster
- * (deleted) leaves with its read number.
+ * flight has the highest number and is unread when it completes. A chat missing from the roster is
+ * left out of the unread chats and their count but keeps its read number, so a chat the roster
+ * drops for a moment comes back exactly as read as it was.
  */
 export function replyBook() {
   const chats = new Map<string, Seen>();
   let met = false;
   return {
-    /** Takes the whole chat roster; returns `replies` itself unless a chat came or went. */
+    /**
+     * Takes the whole chat roster, each chat's view loaded at least once (`pe-services.ts`);
+     * returns `replies` itself unless a chat was met for the first time.
+     */
     join(replies: Replies, roster: readonly ChatReplyView[]): Replies {
       met = true;
       const present = new Set(roster.map(({ threadId }) => threadId));
       for (const id of chats.keys()) if (!present.has(id)) chats.delete(id);
-      let next = Object.keys(replies).every((id) => present.has(id))
-        ? replies
-        : Object.fromEntries(Object.entries(replies).filter(([id]) => present.has(id)));
+      let next = replies;
       for (const chat of roster) {
         if (!chat.runs) continue;
         const seen = { ...chat, runs: chat.runs };
@@ -63,7 +65,9 @@ export function replyBook() {
     },
     /**
      * The most recent unread chats, oldest first, and how many chats are unread in all: null until
-     * the roster has been read, so a surface never takes a reading from before then as its baseline.
+     * the roster and every chat's view have been read once, so a surface's baseline is complete.
+     * A restored reply outside the first `UNREAD_CHATS_SHOWN` may still pop once when it enters
+     * the list later; accepted.
      */
     list(replies: Replies): { replies: UnreadReply[]; unreadChats: number | null } {
       const unread = [...chats.values()].flatMap((chat): UnreadReply[] => {

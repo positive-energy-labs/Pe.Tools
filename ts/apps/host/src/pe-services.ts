@@ -141,6 +141,9 @@ function* hostPeRoutes(
   const threadWork = openThreadWork(hostState(), admittedRoutes);
   hostWork?.pointers?.bind(pointers);
   let rosterReady = false;
+  /** Chats whose view has been read once, or failed to; `viewsTried` latches once all have. */
+  const tried = new Set<SessionRef>();
+  let viewsTried = false;
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
@@ -290,8 +293,11 @@ function* hostPeRoutes(
         ? { kind: "success", value: work }
         : { kind: "failure", error: "Work census is awaiting current sources" },
       Machine: census && { kind: "success", value: discoveryMachine(census.value) },
-      // Only a roster the engine actually gave: a chat that leaves it leaves with its read number.
-      ...(rosterReady ? { chats: chatReplies(snapshot, sessionViews) } : {}),
+      // Only a roster the engine actually gave, once every chat in it had its view read once (or
+      // failed), so the first reply reading a surface takes as its baseline is complete.
+      ...((viewsTried ||= rosterReady && snapshot.every(({ ref }) => tried.has(ref)))
+        ? { chats: chatReplies(snapshot, sessionViews) }
+        : {}),
     });
     if (census) committedMachine = census;
   }
@@ -407,6 +413,8 @@ function* hostPeRoutes(
                 Effect.ensuring(
                   Effect.sync(() => {
                     if (current()) pendingViews.delete(row.ref);
+                    tried.add(row.ref);
+                    changed();
                   }),
                 ),
               ),

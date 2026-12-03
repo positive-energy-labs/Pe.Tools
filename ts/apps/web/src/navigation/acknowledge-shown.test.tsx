@@ -131,6 +131,26 @@ test("a chat not among the unread chats the reading carries is still read", asyn
   expect(throughs()).toEqual([2]);
 });
 
+// Review (e0d6351e): the transcript drew run 12 before the host's reply reading had it; the host
+// held the read to run 11 and answered committed, and the hook never sent run 12 again.
+test("a read the host held short is sent again once the reading shows the newer reply", async () => {
+  markOrdinal = 12;
+  publish("run-a", 11);
+  render(<Transcript />);
+  await settle();
+  expect(throughs()).toEqual([12]);
+  // The host read the chat through run 11, the latest it had: read, until run 12 reaches it.
+  publish(undefined, 0, 0);
+  await settle(3_000);
+  expect(throughs()).toEqual([12]);
+  publish("run-b", 12);
+  await settle();
+  expect(throughs()).toEqual([12, 12]);
+  publish(undefined, 0, 0);
+  await settle(3_000);
+  expect(throughs(), "read now: nothing more is sent").toEqual([12, 12]);
+});
+
 test("a chat every unread chat is listed without is read already: nothing is sent", async () => {
   publish(undefined, 2, 0);
   render(<Transcript />);

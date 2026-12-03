@@ -116,24 +116,29 @@ export function useAcknowledgeShown(thread: string | undefined) {
     if (!mark || !thread) return;
     const readings = shellReadings();
     let sending = false;
-    // The furthest run this mount has read, so each reply is sent once.
+    // The furthest run this mount has asked the host to read, and the reading it asked from. The
+    // host holds a read to the replies it has, so a transcript ahead of it can be read short: once
+    // a later reading still shows this chat unread at or below that run, it is sent again.
     let sent = -1;
+    let sentFrom = "";
     const attempt = () => {
       if (sending) return;
       const through = Number(mark.dataset.runOrdinal ?? NaN);
-      if (!Number.isInteger(through) || through <= sent) return;
-      // Every unread chat is listed and this one is not: it is read already, nothing to send.
+      if (!Number.isInteger(through)) return;
       const register = currentRegister(readings.read());
-      if (
-        register &&
-        register.unreadChats === register.replies.length &&
-        !register.replies.some((reply) => reply.threadId === thread)
-      )
-        return;
+      const listed = register?.replies.find((reply) => reply.threadId === thread);
+      const from = JSON.stringify(register?.basis ?? null);
+      const short = listed !== undefined && listed.ordinal <= through && from !== sentFrom;
+      if (through <= sent && !short) return;
+      // Every unread chat is listed and this one is not: it is read already, nothing to send.
+      if (register && register.unreadChats === register.replies.length && !listed) return;
       if (!isReplySeen(mark)) return;
       sending = true;
       void readReplies(thread, through)
-        .then(() => (sent = Math.max(sent, through)), console.error)
+        .then(() => {
+          sent = Math.max(sent, through);
+          sentFrom = from;
+        }, console.error)
         .finally(() => (sending = false));
     };
     const timer = setInterval(attempt, 1_000);
