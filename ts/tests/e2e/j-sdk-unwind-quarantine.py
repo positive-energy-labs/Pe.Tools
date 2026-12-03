@@ -1,65 +1,53 @@
-"""Check that scoped default quarantine prevents the Revit 2026 unsigned add-in prompt."""
+"""Check that the foreground checkout's default prevents the Revit 2026 unsigned add-in prompt."""
 
 import json
+import os
 import subprocess
 from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree
 
-from sdk_unwind_support import acceptance_state, journey, load_acceptance, read_json, require
+from sdk_unwind_support import CHECKOUT, acceptance_state, journey, load_acceptance, read_json, require
 
 PROMPT = "Security - Unsigned Add-In"
 BOOT_LOG_LIMIT = 20000
+PARTNERS = CHECKOUT.parent / "Pe.Tools" / ".artifacts" / "runs" / "sdk-unwind-20261202" / "PARTNERS.md"
 
 
 def validate_plan(plan):
-    shape = plan.get("result", {}).get("shape", {})
-    require(plan.get("exitCode") == 0 and plan["result"]["phase"] == "planned"
-            and shape.get("quarantine") is True and shape.get("quarantineScope") == "process",
-            "The SDK plan has not certified process-only default quarantine")
-    # Wave 2 must expose the effective isolated add-in discovery directory before we can stage a fixture.
-    root = shape.get("addinDiscoveryRoot")
-    require(root and PureWindowsPath(root).name == "2026", "The plan must name Revit 2026's add-in discovery directory")
-    return root
+    result = plan.get("result") or {}
+    shape = result.get("shape") or {}
+    require(plan.get("exitCode") == 0 and result.get("phase") == "planned"
+            and shape.get("payload") == "checkout" and shape.get("posture") == "foreground"
+            and shape.get("quarantine") is True,
+            "The SDK did not plan default quarantine for a foreground checkout")
+    require(not any(row.get("code") == "session.quarantined" for row in plan.get("diagnostics", [])),
+            "The default boot would join an existing quarantine")
 
 
-def stage_addin(manifest, root, home, hash_file):
-    home = home.resolve(strict=True)
-    root = root.resolve()
-    require(root != home and root.is_relative_to(home), "Add-in discovery would write outside acceptance custody")
-    require(manifest.suffix.casefold() == ".addin", "Supply a Revit .addin manifest")
+def observe_registered_addin(manifest, root, hash_file):
+    root = root.resolve(strict=True)
+    manifest = manifest.resolve(strict=True)
+    require(manifest.parent == root and manifest.suffix.casefold() == ".addin",
+            "Use a fixture already registered in the Revit 2026 add-in directory")
     entries = ElementTree.parse(manifest).getroot().findall("AddIn")
     require(len(entries) == 1, "Use a manifest for exactly one unsigned fixture add-in")
     entry = entries[0]
-    dll_name = (entry.findtext("Assembly") or "").strip()
     name = (entry.findtext("Name") or "").strip()
-    require(name and PureWindowsPath(dll_name).name == dll_name and dll_name.casefold().endswith(".dll"),
-            "Use a named fixture whose Assembly is one sibling DLL")
-    assembly = manifest.with_name(dll_name)
-    files = {"manifest": manifest, "assembly": assembly}
-    evidence = {"discoveryRoot": str(root), "name": name}
-    for role, source in files.items():
-        require(source.is_file(), f"Missing fixture {role}: {source}")
-        target = root / source.name
-        require(target.resolve().parent == root and not target.is_symlink(), "Fixture destination leaves the discovery directory")
-        evidence[f"{role}Path"] = str(target)
-        evidence[f"{role}Sha256"] = hash_file(source)
-    root.mkdir(parents=True, exist_ok=True)
-    # A previous control boot may have staged these exact bytes. Never replace files in the discovery directory.
-    for role in ("assembly", "manifest"):
-        target = Path(evidence[f"{role}Path"])
-        if not target.exists():
-            with target.open("xb") as file:
-                file.write(files[role].read_bytes())
-        require(hash_file(target) == evidence[f"{role}Sha256"], f"Discovered {role} differs from the approved fixture")
-    return evidence
+    assembly = (root / (entry.findtext("Assembly") or "").strip()).resolve(strict=True)
+    require(name and assembly.is_file() and assembly.suffix.casefold() == ".dll",
+            "Use a named fixture with a discoverable DLL")
+    return {"discoveryRoot": str(root), "name": name, "manifestPath": str(manifest),
+            "manifestSha256": hash_file(manifest), "assemblyPath": str(assembly),
+            "assemblySha256": hash_file(assembly)}
 
 
 def require_control_plan(plan, discovery_root):
-    shape = plan.get("result", {}).get("shape", {})
-    require(plan.get("exitCode") == 0 and plan["result"]["phase"] == "planned"
-            and shape.get("quarantine") is False and shape.get("addinDiscoveryRoot")
-            and PureWindowsPath(shape["addinDiscoveryRoot"]) == discovery_root,
-            "Control must boot without quarantine from the same discovery directory")
+    result = plan.get("result") or {}
+    shape = result.get("shape") or {}
+    require(plan.get("exitCode") == 0 and result.get("phase") == "planned"
+            and shape.get("payload") == "checkout" and shape.get("posture") == "foreground"
+            and shape.get("quarantine") is False and discovery_root.name == "2026",
+            "Control must have an effective quarantine-off plan for a foreground Revit 2026 checkout")
 
 
 def require_control(control, fixture, discovery_root):
@@ -80,12 +68,14 @@ def require_control(control, fixture, discovery_root):
 
 
 def check(observe):
-    discovery_root = PureWindowsPath(validate_plan(observe("j3-plan")))
+    validate_plan(observe("j3-plan"))
+    require(observe("j3-seat-slot")["agreement"].strip(), "Missing recorded J3 slot")
     fixture = observe("j3-fixture")
-    require(PureWindowsPath(fixture["discoveryRoot"]) == discovery_root and all(
-        PureWindowsPath(fixture[f"{role}Path"]).parent == discovery_root and fixture[f"{role}Sha256"]
-        for role in ("manifest", "assembly")
-    ), "Fixture was not staged in Revit's planned add-in discovery directory")
+    discovery_root = PureWindowsPath(fixture["discoveryRoot"])
+    require(discovery_root.parts[-4:] == ("Autodesk", "Revit", "Addins", "2026")
+            and PureWindowsPath(fixture["manifestPath"]).parent == discovery_root
+            and fixture["manifestSha256"] and fixture["assemblySha256"],
+            "Missing the registered Revit 2026 fixture bytes")
     control = observe("j3-positive-control")
     require_control(control, fixture, discovery_root)
     stop = observe("j3-control-stop")
@@ -98,6 +88,8 @@ def check(observe):
             "The default did not boot a controlled Revit 2026 process")
     require(active["shape"]["quarantine"] is True and active["id"] != control["start"]["result"]["id"],
             "Use a fresh boot under default quarantine")
+    require(not any(row.get("code") == "session.quarantined" for row in start.get("diagnostics", [])),
+            "The default boot joined another session's quarantine")
     dialogs = observe("j3-dialogs")
     require(dialogs["exitCode"] == 0 and dialogs["result"]["id"] == active["id"]
             and dialogs["result"]["pid"] == active["process"]["pid"],
@@ -112,8 +104,17 @@ def check(observe):
             "The controlled start showed the unsigned add-in prompt")
 
 
+def require_slot(agreement):
+    require(agreement and "2026" in agreement and "J3" in agreement
+            and agreement in PARTNERS.read_text(encoding="utf8").splitlines(),
+            "Supply the PARTNERS.md line recording the seat root's J3 Revit 2026 slot agreement")
+
+
 def native(args, verify):
-    require(args.fixture_addin, "Supply the approved unsigned fixture .addin manifest")
+    require(args.fixture_addin, "Supply the approved registered unsigned fixture .addin manifest")
+    require_slot(args.seat_slot)
+    require(not os.environ.get("PE_REVIT_ADDINS_ROOT"), "Use Revit's actual add-in discovery directory")
+    root = Path(os.environ["APPDATA"]) / "Autodesk" / "Revit" / "Addins" / "2026"
     accept = load_acceptance()
     state = acceptance_state(accept, args.run)
     require(state["hostOnly"] and not state["sessions"], "Use a fresh host-only acceptance run")
@@ -125,16 +126,16 @@ def native(args, verify):
     )
     require(locked.stdout.strip() == "0", "Display blocked")
     sid = f"acc-{args.run}"
-    argv = ["session", "start", "--id", sid, "--year", "2026", "--background"]
-    root = validate_plan(accept.sdk(args.run, "j3-plan", [*argv, "--plan"]))
+    argv = ["session", "start", "--id", sid, "--year", "2026"]
     control_id = f"{sid}-control"
-    # The Wave 2 opt-out and discovery fields must be confirmed by the two public plans before either boot.
-    control_argv = ["session", "start", "--id", control_id, "--year", "2026", "--background", "--no-quarantine"]
+    control_argv = ["session", "start", "--id", control_id, "--year", "2026", "--no-quarantine"]
+    staged = observe_registered_addin(args.fixture_addin, root, accept.sha256_file)
+    (ev / "j3-fixture.json").write_text(json.dumps(staged), encoding="utf8")
+    (ev / "j3-seat-slot.json").write_text(json.dumps({"agreement": args.seat_slot}), encoding="utf8")
+    accept.require_setup_admission("revit-drive", args.wait_admission)
+    require_slot(args.seat_slot)
     plan = accept.sdk(args.run, "j3-control-plan", [*control_argv, "--plan"])
     require_control_plan(plan, PureWindowsPath(root))
-    staged = stage_addin(args.fixture_addin, Path(root), Path(state["home"]), accept.sha256_file)
-    (ev / "j3-fixture.json").write_text(json.dumps(staged), encoding="utf8")
-    accept.require_setup_admission("revit-drive", args.wait_admission)
     state["sessions"].append(control_id)
     accept.save(args.run, state)
     try:
@@ -149,9 +150,11 @@ def native(args, verify):
                                                        "--unsaved", "discard", "--force"])
         require(stop.get("exitCode") == 0 and stop.get("result", {}).get("phase") == "stopped",
                 "Control did not stop. Preserve custody and use acceptance teardown")
-    require(stage_addin(args.fixture_addin, Path(root), Path(state["home"]), accept.sha256_file) == staged,
+    require(observe_registered_addin(args.fixture_addin, root, accept.sha256_file) == staged,
             "The fixture changed between control and default boots")
     accept.require_setup_admission("revit-drive", args.wait_admission)
+    require_slot(args.seat_slot)
+    validate_plan(accept.sdk(args.run, "j3-plan", [*argv, "--plan"]))
     state = acceptance_state(accept, args.run)
     state["sessions"].remove(control_id)
     state["sessions"].append(sid)
@@ -166,7 +169,8 @@ def native(args, verify):
 
 def configure(parser):
     parser.add_argument("--run", help="Fresh host-only acceptance run")
-    parser.add_argument("--fixture-addin", type=Path, help="Approved .addin manifest with a sibling DLL")
+    parser.add_argument("--fixture-addin", type=Path, help="Approved manifest already registered in Revit 2026")
+    parser.add_argument("--seat-slot", help="Exact PARTNERS.md line recording the seat root's J3 slot agreement")
     parser.add_argument("--wait-admission", type=float, default=15)
 
 
@@ -174,8 +178,9 @@ def fixture():
     root = "C:/isolated-profile/Autodesk/Revit/Addins/2026"
     addin = {"discoveryRoot": root, "name": "Fixture add-in", "manifestPath": root + "/Fixture.addin",
              "manifestSha256": "manifest", "assemblyPath": root + "/Fixture.dll", "assemblySha256": "assembly"}
-    shape = {"quarantine": True, "quarantineScope": "process", "addinDiscoveryRoot": root}
+    shape = {"quarantine": True, "payload": "checkout", "posture": "foreground"}
     return {
+        "j3-seat-slot": {"agreement": "Fixture J3 Revit 2026 slot agreed by seat root"},
         "j3-fixture": addin,
         "j3-positive-control": {
             "fixture": addin,
