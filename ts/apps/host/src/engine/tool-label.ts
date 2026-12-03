@@ -112,7 +112,7 @@ const PLAIN_SERVERS: ReadonlyMap<string, string> = new Map(
 const LABEL_MAX = 60;
 const CAPTION_MAX = 120;
 /** Cut at a length, with an ellipsis: every label and caption is bounded where it is made. */
-export const bounded = (text: string, max: number) =>
+const bounded = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
 /**

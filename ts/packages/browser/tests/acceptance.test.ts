@@ -191,7 +191,11 @@ async function ownedSurvivors() {
   );
 }
 async function launch(options: Parameters<typeof openBrowser>[0] = {}) {
-  const session = await openBrowser({ home, ...options });
+  const session = await openBrowser({
+    home,
+    ...(options.mode === "visible" && { viewport: { width: 960, height: 640 } }),
+    ...options,
+  });
   sessions.add(session);
   await remember(session.info);
   return session;
@@ -1205,7 +1209,7 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
 test("A8 route adapter uses the frozen API; live route replay remains an independent gate", async () => {
   // tests/e2e type-checks this helper. A non-literal path keeps it out of this package's declaration
   // check, where TypeScript 7 refuses to write out the 250-line inferred return type of `connect`.
-  const helperPath = "../../../tests/e2e/cdp.ts";
+  const helperPath = new URL("../../../tests/e2e/cdp.ts", import.meta.url).href;
   const helper: { connect(port: number, targetId?: string): Promise<any> } = await import(
     helperPath
   );

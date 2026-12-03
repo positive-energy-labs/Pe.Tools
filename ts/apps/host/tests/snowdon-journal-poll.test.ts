@@ -3,15 +3,19 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { validateNativeInput } from "../src/native-input.ts";
-test("Snowdon journal polls use native input fields and the last returned row", async () => {
+async function journalPollSource() {
   const html = await readFile(
     new URL("../../../../examples/pods/snowdon-ducts/pages/tour/index.html", import.meta.url),
     "utf8",
   );
-  const source = html.slice(
-    html.indexOf("  // One poll at a time"),
-    html.indexOf("  pe.target().catch"),
-  );
+  const start = html.indexOf("  // One poll at a time");
+  const end = html.indexOf("\n})();", start);
+  if (start < 0 || end < 0) throw new Error("Could not locate the Snowdon journal poll");
+  return html.slice(start, end);
+}
+
+test("Snowdon journal polls use native input fields and the last returned row", async () => {
+  const source = await journalPollSource();
   let tick: () => Promise<void> = async () => {};
   const requests: any[] = [];
   let seq = 0;
@@ -44,14 +48,7 @@ test("Snowdon journal polls use native input fields and the last returned row", 
   expect(error.textContent).toBe("");
 });
 test("overlapping journal ticks do not append the same rows twice", async () => {
-  const html = await readFile(
-    new URL("../../../../examples/pods/snowdon-ducts/pages/tour/index.html", import.meta.url),
-    "utf8",
-  );
-  const source = html.slice(
-    html.indexOf("  // One poll at a time"),
-    html.indexOf("  pe.target().catch"),
-  );
+  const source = await journalPollSource();
   let tick: () => Promise<void> = async () => {};
   const pending: ((value: any) => void)[] = [];
   const requests: any[] = [];
@@ -78,7 +75,7 @@ test("overlapping journal ticks do not append the same rows twice", async () => 
   });
   const first = tick(),
     second = tick();
-  // Both requests were made before either body completed. Let the first update settle before the second body.
+  // Resolve the first request after the second tick has already been attempted.
   pending[0]?.({ rows: [{ line: 1, text: "row1" }] });
   await first;
   pending[1]?.({ rows: [{ line: 1, text: "row1" }] });

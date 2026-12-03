@@ -58,7 +58,7 @@ export function navigateAddress(visit: Visit, router: AnyRouter, options: Addres
 }
 
 /** For immediate handlers that do not perform asynchronous work before navigating. */
-export function pressAddress(router: AnyRouter, options: AddressOptions) {
+function pressAddress(router: AnyRouter, options: AddressOptions) {
   return navigateAddress(captureVisit(historyOf(router)), router, options);
 }
 

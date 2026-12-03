@@ -89,7 +89,7 @@ function* hostPeRoutes(
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
   const callbacks = yield* FiberSet.make();
   const forkCallback = yield* FiberSet.runtime(callbacks)();
-  const runCallback = yield* FiberSet.runtimePromise(callbacks)();
+  const runRouteEffect = yield* FiberSet.runtimePromise(callbacks)();
   const log = (entry: Effect.Effect<void>) => {
     forkCallback(entry);
   };
@@ -152,7 +152,7 @@ function* hostPeRoutes(
       message: "Session engine is unavailable",
     });
   const readSession = (ref: SessionRef) =>
-    runCallback(
+    runRouteEffect(
       (engine?.readSession(ref) ?? Effect.fail(sessionUnavailable())).pipe(
         Effect.mapError((error) => (error instanceof InvalidRead ? error : sessionUnavailable())),
       ),
@@ -165,7 +165,7 @@ function* hostPeRoutes(
     telemetry,
     engine,
     threadWork,
-    runCallback,
+    runRouteEffect,
   });
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
@@ -450,7 +450,7 @@ function* hostPeRoutes(
     content,
     hostWork,
     registrationsFactory,
-    runCallback,
+    runRouteEffect,
   });
   contributionChanged = () => {
     contributionPublication = catalog.changed({ kind: "content" });
@@ -477,7 +477,7 @@ function* hostPeRoutes(
     turnElementNames: (request) =>
       readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
-        return runCallback(
+        return runRouteEffect(
           bridge.invoke(
             operation,
             input,

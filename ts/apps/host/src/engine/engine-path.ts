@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Effect, Option, Schema, Stream } from "effect";
-import { ChildProcess } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isolatedEngineDiscovery, nativeClaudeDirectory } from "@pe/host-contracts/product-paths";
 import { engineDiagnostics } from "./diagnostic.ts";
 
@@ -99,29 +97,37 @@ export const registryPath = Effect.fn("EnginePath.expandRegistry")(function* (
   return rejected || !path ? defaults.get("PATH") : mergePath(defaults.get("PATH"), path);
 });
 
-export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?: string) {
+const freshWindowsPath = Effect.fn("EnginePath.read")(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  scratch?: string,
+) {
   if (scratch) return join(scratch, "engine-fixtures");
   if (process.platform !== "win32") return process.env.PATH;
-  return yield* Effect.tryPromise((signal) =>
-    promisify(execFile)(
-      join(
-        process.env.SystemRoot ?? "C:/Windows",
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-      ),
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(readEnvironment, "utf16le").toString("base64"),
-      ],
-      { signal, windowsHide: true, encoding: "utf8" },
+  const command = ChildProcess.make(
+    join(
+      process.env.SystemRoot ?? "C:/Windows",
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
     ),
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(readEnvironment, "utf16le").toString("base64"),
+    ],
+    { windowsHide: true, stderr: "ignore" },
+  );
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const child = yield* spawner.spawn(command);
+      const stdout = yield* Stream.mkString(Stream.decodeText(child.stdout));
+      const code = yield* child.exitCode;
+      return code === 0 ? yield* decode(stdout) : yield* Effect.fail(code);
+    }),
   ).pipe(
-    Effect.flatMap(({ stdout }) => decode(stdout)),
     Effect.flatMap(({ machine, user }) => registryPath(machine, user, process.env)),
     Effect.timeout("4 seconds"),
     Effect.catch(() =>
@@ -132,10 +138,13 @@ export const freshWindowsPath = Effect.fn("EnginePath.read")(function* (scratch?
   );
 });
 
-export const engineDiscovery = Effect.fn("EnginePath.roots")(function* (scratch: string) {
+export const engineDiscovery = Effect.fn("EnginePath.roots")(function* (
+  scratch: string,
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+) {
   const isolated = isolatedEngineDiscovery();
   const native = isolated ? join(scratch, "claude-bin") : nativeClaudeDirectory();
-  const path = mergePath(yield* freshWindowsPath(isolated ? scratch : undefined), native);
+  const path = mergePath(yield* freshWindowsPath(spawner, isolated ? scratch : undefined), native);
   if (isolated) yield* engineDiagnostics.event("engine-discovery", { path, source: "fixture" });
   return validPath(path) ? path : "";
 });

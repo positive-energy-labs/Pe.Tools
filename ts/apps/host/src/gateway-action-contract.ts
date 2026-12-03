@@ -62,7 +62,7 @@ export const stepCheck = (key: string, input: unknown) => (value: unknown) => {
       );
   }
 };
-export const isTemporary = (key: string) =>
+const isTemporary = (key: string) =>
   key === "family.temporary.acquire" || key === "document.temporary.release";
 function temporarySucceeded(value: unknown): boolean {
   const status = value && typeof value === "object" && "status" in value ? value.status : undefined;

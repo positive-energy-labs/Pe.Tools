@@ -2,6 +2,7 @@ import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-cont
 import { randomBytes } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schedule, Schema, Semaphore } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import { effectDecoder } from "@pe/host-contracts/decoders";
 import { sharedKeysAsync } from "@pe/host-contracts/shared-keys";
 import { read, stateKind, updateState } from "@pe/host-contracts/kinds";
@@ -128,12 +129,14 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const claudeHome = join(machine.state, "t3-provider-homes", "claude");
   const probeProgram = yield* makeProgramProbe();
   const managedCodex = yield* makeManagedCodex(managedRoot, removeRetired, probeProgram);
-  const startupPath = yield* engineDiscovery(machine.state);
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const discoverPath = () => engineDiscovery(machine.state, spawner);
+  const startupPath = yield* discoverPath();
   const path = mergePath(dirname(managedCodex.binary), startupPath);
   const sidecarEnv = { PATH: path, [T3_CONTEXT_SECRET_VARIABLE]: reveal(exchangeSecret) };
   const programBindings = programBindingsKind.in(machine);
   const programs = yield* enginePrograms(
-    machine.state,
+    discoverPath,
     baseDir,
     programBindings,
     managedCodex,

@@ -23,18 +23,18 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
   content,
   hostWork,
   registrationsFactory,
-  runCallback,
+  runRouteEffect,
 }: {
   hostBaseUrl: string;
   bridge?: RevitBridge["Service"];
   content: ReturnType<typeof createContributionContent>;
   hostWork?: HostWork;
   registrationsFactory: typeof createRouteRegistrations;
-  runCallback: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
+  runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
 }) {
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
   const catalogDocument = (scope: HostSessionScope) =>
-    runCallback(
+    runRouteEffect(
       targetHomeDocument(
         {
           list: (bridge?.list ?? Effect.succeed([])).pipe(
@@ -98,7 +98,7 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     const opening = { ...act, session: sessionId };
     const operation = "revit.read.commands.list";
     try {
-      const data = await runCallback(
+      const data = await runRouteEffect(
         readBridge(bridge, opening, operation, {}).pipe(
           Effect.provideService(CatalogCommand, "route:capabilities.find"),
           Effect.map((value) => nativeResponseSchema(operation).parse(value)),

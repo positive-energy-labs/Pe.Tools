@@ -94,7 +94,7 @@ function outcomeOf(row: Readonly<ActionReceipt>): PageOutcome {
 
 const ambiguous = Object.freeze({ ambiguous: true as const });
 /** A call's card, or the mark that more than one journal row claims that call. */
-export type CallCard = PageCard | typeof ambiguous;
+type CallCard = PageCard | typeof ambiguous;
 /** The journal's cards by call, or `undefined` while the journal on disk cannot be read. */
 export type CallCards = ReadonlyMap<string, CallCard> | undefined;
 /**

@@ -24,6 +24,26 @@ import {
 const visible = `(e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'`;
 const hostRuntimeUrl = `/@fs/${fileURLToPath(import.meta.resolve("@pe/web-kernel/host/runtime")).replaceAll("\\", "/")}`;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+async function connectConversation(): Promise<Page> {
+  const page = await connect();
+  try {
+    // Keep the desktop layout independent of the space available to the real Chrome window.
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1600,
+      height: 900,
+      mobile: false,
+      deviceScaleFactor: 1,
+    });
+    await page.until(
+      () => page.read<boolean>("innerWidth === 1600 && innerHeight === 900"),
+      "1600×900 desktop viewport",
+    );
+    return page;
+  } catch (error) {
+    await page.close();
+    throw error;
+  }
+}
 const git = (...args: string[]) =>
   execFileSync("git", args, {
     cwd: resolve(import.meta.dirname, "../../.."),
@@ -52,7 +72,7 @@ test("chat delivery queues, resumes and interrupts with fresh Pea authority", as
   if (!dir || !base || !CDP_PORT || !CDP_TARGET)
     throw Error("Use the owned conversation-work launcher");
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
-  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const p = await connectConversation();
   const message = 'textarea[aria-label="Message"]';
   const transcript = () => p.textOf("[data-chat-transcript]");
   const header = '[data-pane-id="chat"] [data-slot="pane-actions"]';
@@ -255,7 +275,7 @@ async function pickerJourney() {
   expect(custody.hostSource).toMatchObject({ commit: git("rev-parse", "HEAD"), productDirty: "" });
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
   const draftUrl = new URL(seed.workUrl, base).href;
-  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const p = await connectConversation();
   try {
     const message = 'textarea[aria-label="Message"],input[aria-label="Message"]';
     const composerVisible = () =>
@@ -632,7 +652,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     const initial = await workEvidence(seed.productHome);
     expect(initial).toEqual(seed.evidence);
     expect(seed.unfinished).toBe(3);
-    page = await connect();
+    page = await connectConversation();
     const p = page;
     const visibilityTransitions: { at: number; state: string }[] = [];
     receipt.coverage.visibilityTransitions = visibilityTransitions;
@@ -1626,7 +1646,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
     custody.browserPort !== Number(process.env.CDP_PORT)
   )
     throw Error("PRECONDITION: HTTP mutation requires this launcher's owned source custody");
-  const page = await connect();
+  const page = await connectConversation();
   const checkpoints: unknown[] = [];
   const target = fixtureDocumentKey("C:/Models/Office.rvt");
   const other = fixtureDocumentKey("C:/Models/Annex.rvt");
@@ -1830,7 +1850,7 @@ async function linkJourney() {
   if (!dir || !base || !CDP_PORT || !CDP_TARGET)
     throw Error("PRECONDITION: use the owned conversation-work launcher");
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
-  const p = await connect(Number(CDP_PORT), CDP_TARGET);
+  const p = await connectConversation();
   const transcript = "[data-chat-transcript]";
   const message = 'textarea[aria-label="Message"],input[aria-label="Message"]';
   const composerVisible = () =>
@@ -2023,14 +2043,14 @@ async function linkJourney() {
     });
 
     for (const width of [1366, 388]) {
+      await p.send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        mobile: false,
+        deviceScaleFactor: 1,
+      });
+      await p.until(() => p.read<boolean>(`innerWidth === ${width}`), `${width}px viewport`);
       if (width !== 1366) {
-        await p.send("Emulation.setDeviceMetricsOverride", {
-          width,
-          height: 900,
-          mobile: false,
-          deviceScaleFactor: 1,
-        });
-        await p.until(() => p.read<boolean>(`innerWidth === ${width}`), `${width}px viewport`);
         // A narrow window opens on the chat when only one pane fits, as a person reopening it sees.
         await p.open(parentUrl);
         await reveal();
@@ -2125,7 +2145,7 @@ test("Pea admits a local chat turn to its browser tools", async () => {
   const dir = process.env.CONVERSATION_WORK_ARTIFACT_DIR!;
   const base = process.env.WEB_BASE_URL!;
   const seed = JSON.parse(await readFile(join(dir, "seed.json"), "utf8"));
-  const chat = await connect();
+  const chat = await connectConversation();
   const field = 'textarea[aria-label="Message"],input[aria-label="Message"]';
   try {
     await chat.open(new URL(seed.workUrl, base).href);
