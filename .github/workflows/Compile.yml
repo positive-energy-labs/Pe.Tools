@@ -3,30 +3,39 @@ name: Compile solution
 on:
   push:
     branches:
-      - "*"
-  pull_request:
+      - "**"
+      - "!place/**"
+
+# Run on repository pushes so fork pull requests do not receive the private SDK feed.
+permissions:
+  contents: read
+  packages: read
 
 jobs:
   windows:
     name: blacksmith-windows-2025
     runs-on: blacksmith-4vcpu-windows-2025
+    env:
+      NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
 
-      - name: Cache packages
-        uses: actions/cache@v5
+      - name: Setup Python
+        uses: actions/setup-python@v6
         with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'eng/sdk-feed/*.nupkg') }}
-          restore-keys: ${{ runner.os }}-nuget-
+          python-version: "3.13"
+
+      - name: Configure SDK feed
+        run: python .agents/skills/execute/place.py sdk-feed
 
       # Same triage a human runs locally: env, SDK pin reachability, lock-step pins.
       - name: pe-revit doctor
