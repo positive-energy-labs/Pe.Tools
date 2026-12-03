@@ -1590,8 +1590,7 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
         evaluate<string | null>(
           registry,
           `(() => {
-            const json = document.querySelector('web-app-internals-app')?.shadowRoot
-              ?.querySelector('#json')?.textContent;
+            const json = document.querySelector('pre#json')?.textContent;
             const installed = json && JSON.parse(json).InstalledWebApps;
             return installed ? JSON.stringify(installed) : null;
           })()`,

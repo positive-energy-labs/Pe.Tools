@@ -133,7 +133,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
       }),
     ),
   );
-  const retainedPage = "15";
+  const retainedPage = 15;
   const at = new Date().toISOString();
   const officePlace = {
     id: "cac00000-0000-4000-8000-000000000011",
