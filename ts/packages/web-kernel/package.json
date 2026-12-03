@@ -56,7 +56,7 @@
     "./test-setup": "./src/test-setup.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit"
+    "check": "vp exec tsrs --noEmit --singleThreaded"
   },
   "dependencies": {
     "@effect/atom-react": "4.0.2",
