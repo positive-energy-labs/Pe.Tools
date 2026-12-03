@@ -459,8 +459,14 @@ def run_command(argv, cwd, env):
     if os.name == "nt":
         with chdir(cwd):
             executable = shutil.which(executable, path=env["PATH"])
+        if executable and Path(executable).suffix.casefold() in (".cmd", ".bat"):
+            # Windows starts batch files through cmd.exe, which can reinterpret arguments.
+            for arg in argv[1:]:
+                if any(char in arg for char in '&|<>^%"\r\n!'):
+                    print(f"place: refusing cmd-shim argument with shell metacharacter: {arg!r}",
+                          file=sys.stderr, flush=True)
+                    return 2
         if executable:
-            # CreateProcess starts a resolved .cmd shim through Windows' batch handler.
             argv = [str(cwd / executable), *argv[1:]]
     try:
         if executable:
@@ -579,18 +585,25 @@ def selftest_collect_failures(root, outside, built, reports):
 
     large_exit = 0xE0434352 if os.name == "nt" else 17
     missing = "pe-offload-no-such-command"
-    cases = [([sys.executable, "-c", f"raise SystemExit({large_exit})"], large_exit), ([missing], 127)]
+    cases = [
+        ([sys.executable, "-c", f"raise SystemExit({large_exit})"], large_exit, ""),
+        ([missing], 127, f"place: command not found: {missing!r}"),
+    ]
     if os.name == "nt":
         (root / "exit.cmd").write_text("@exit /b -532462766\n", encoding="ascii")
-        cases.append(([r".\exit"], large_exit))
-    for argv, expected in cases:
+        cases.append(([r".\exit"], large_exit, ""))
+        cases.append(([r".\exit", "a|b"], 2, "place: refusing cmd-shim argument with shell metacharacter: 'a|b'"))
+    for argv, expected, diagnostic in cases:
         clean_request = dict(needs="windows", cwd=".", argv=argv)
         with (patch.dict(globals(), git=lambda *_: json.dumps(clean_request)),
               patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
+              patch.object(subprocess, "call", wraps=subprocess.call) as spawn,
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
             assert execute(root) == expected
         assert f"{EXIT_MARK}{expected}" in stdout.getvalue().splitlines()
-        assert ("command not found" in stderr.getvalue()) == (argv == [missing])
+        assert stderr.getvalue().strip() == diagnostic
+        if expected == 2:
+            spawn.assert_not_called()
 
 
 def selftest():
