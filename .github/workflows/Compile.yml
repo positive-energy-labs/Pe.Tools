@@ -3,8 +3,16 @@ name: Compile solution
 on:
   push:
     branches:
-      - "*"
-  pull_request:
+      - "**"
+      - "!offload/**"
+
+# Run on repository pushes so fork pull requests do not receive the private SDK feed.
+permissions:
+  contents: read
+  packages: read
+
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
 
 jobs:
   windows:
@@ -15,35 +23,41 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
 
-      - name: Cache packages
-        uses: actions/cache@v5
+      - name: Setup Python
+        uses: actions/setup-python@v6
         with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'eng/sdk-feed/*.nupkg') }}
-          restore-keys: ${{ runner.os }}-nuget-
+          python-version: "3.13"
 
-      # Same triage a human runs locally: env, SDK pin reachability, lock-step pins.
-      - name: pe-revit doctor
+      - name: Configure SDK feed
+        run: python .agents/skills/execute/place.py sdk-feed
+
+      - name: Restore SDK and solution packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool restore
-          dotnet pe-revit doctor
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
+          dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
+          dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
       # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
       - name: Compile Debug.R25
-        run: dotnet build Pe.Tools.slnx -c Debug.R25 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Debug.R25 --no-restore -v:q -nologo
 
       - name: Compile Debug.R23 (net48)
-        run: dotnet build Pe.Tools.slnx -c Debug.R23 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Debug.R23 --no-restore -v:q -nologo
 
       - name: Compile Release.R25
-        run: dotnet build Pe.Tools.slnx -c Release.R25 -v:q -nologo
+        run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
       # The one proof of a ts change: the same `pnpm verify` a human runs (ts/scripts/verify.ts).
       - name: Setup pnpm
@@ -58,16 +72,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: ts/pnpm-lock.yaml
 
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21.0.10+7"
-
       - name: verify
         env:
-          PE_TLA_USE_JAVA_HOME: "1"
+          VITEST_MAX_WORKERS: "4"
+          NODE_OPTIONS: --max-old-space-size=4096
         working-directory: ts
         run: |
           pnpm install --frozen-lockfile
+          $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
           pnpm verify

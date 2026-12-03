@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Newtonsoft.Json.Linq;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Execution;
@@ -78,19 +77,12 @@ public sealed class ShippedPodCompilationTests {
     );
 
     private static IReadOnlyList<MetadataReference> MetadataReferences() {
-        var root = FindRepositoryRoot();
-        var assets = JObject.Parse(File.ReadAllText(Path.Combine(
-            root, ".artifacts", "obj", "Pe.Revit.Scripting", "Debug", "project.assets.json"
-        )));
-        var packages = assets["project"]!["restore"]!["packagesPath"]!.Value<string>()!;
-        string PackageReference(string library, string assembly) => Path.Combine(
-            packages, assets["libraries"]![library]!["path"]!.Value<string>()!, "ref", "net8.0-windows7.0", assembly
-        );
+        var testDirectory = TestContext.CurrentContext.TestDirectory;
         var runtimePaths = new[] {
-            Path.Combine(TestContext.CurrentContext.TestDirectory, "Pe.Revit.Scripting.dll"),
-            Path.Combine(TestContext.CurrentContext.TestDirectory, "Pe.Shared.RevitData.dll"),
-            PackageReference("Nice3point.Revit.Api.RevitAPI/2025.4.50", "RevitAPI.dll"),
-            PackageReference("Nice3point.Revit.Api.RevitAPIUI/2025.4.50", "RevitAPIUI.dll")
+            Path.Combine(testDirectory, "Pe.Revit.Scripting.dll"),
+            Path.Combine(testDirectory, "Pe.Shared.RevitData.dll"),
+            Path.Combine(testDirectory, "revit-refs", "RevitAPI.dll"),
+            Path.Combine(testDirectory, "revit-refs", "RevitAPIUI.dll")
         };
         return runtimePaths.Concat(AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => !assembly.IsDynamic && !string.IsNullOrWhiteSpace(assembly.Location))

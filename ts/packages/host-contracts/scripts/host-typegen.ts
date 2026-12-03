@@ -98,8 +98,8 @@ if (raw === null) {
 const catalog = JSON.parse(raw) as {
   operations: CatalogEntry[];
   constants?: CatalogConstants;
-  nativeHomes?: typeof nativeHomes;
-  operationWrites?: typeof operationWrites;
+  nativeHomes?: Record<string, Record<string, string>>;
+  operationWrites?: Record<string, string[]>;
   commands?: string[];
 };
 const nativeCommands = catalog.commands;

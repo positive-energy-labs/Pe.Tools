@@ -1,0 +1,12 @@
+# Tool pins for machines that are not the owner's desk: cloud boxes and Revit VMs.
+# The desk keeps its own tooling until the substrate rulings land (docs/features/substrate/LEDGER.md).
+[tools]
+node = "24"
+pnpm = "11.13.1"   # ts/package.json packageManager
+java = "temurin-21"
+python = "3.13"
+dotnet = ["10.0", "8.0"]   # global.json pins the 10 SDK; 8 is the runtime the net8 tests run on
+
+[tasks.setup]
+description = "Restore the pinned pe-revit tool and solution packages from the SDK feed"
+run = "python .agents/skills/execute/place.py setup"

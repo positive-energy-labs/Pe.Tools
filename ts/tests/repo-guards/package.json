@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "vp test",
-    "ratchets:tighten": "node src/unification-2-census.ts --tighten && node src/tighten-effect-islands.ts && node src/test-casts-census.ts --tighten && node src/health-census.ts --tighten && node src/route-closure-census.ts --tighten"
+    "ratchets:tighten": "node src/unification-2-census.ts --tighten && node src/tighten-effect-islands.ts && node src/test-casts-census.ts --tighten && node src/health-census.ts --tighten && node src/route-closure-census.ts --tighten && node src/sdk-state-census.ts --tighten"
   },
   "dependencies": {
     "@pe/agent-contracts": "workspace:*"
@@ -16,6 +16,7 @@
     "@pe/web": "workspace:*",
     "@types/node": "^25.6.2",
     "typescript": "^6.0.3",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "yaml": "^2.9.1"
   }
 }

@@ -1,0 +1,372 @@
+"""Send heavy commands to Blacksmith or leave them with local admission.
+
+    python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] -- <command>
+    python place.py sweep [--plan]   remove idle offload branches older than two hours
+    python place.py sdk-feed    configure NuGet for the private SDK feed
+    python place.py setup       restore the SDK tool and solution packages
+
+The public offload branch includes tracked changes. Use git add -N to include
+a new file. Keep credentials out of the snapshot and command arguments. The
+output arrives when Actions finishes. Write reports inside PE_OFFLOAD_DIR to
+bring them back.
+"""
+import datetime as dt
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.parse import urlencode
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+REPO = "positive-energy-labs/Pe.Tools"
+WORKFLOW = ".github/workflows/place.yml"
+PREFIX = "refs/heads/offload/"
+REPORTS = ".artifacts/offload"
+ARTIFACT = "offload-reports"
+EXIT_MARK = "::place-exit::"
+MACHINE_NEEDS = ("anywhere", "windows", "revit", "desk")
+SDK_FEED_NAME = "PeRevitSdkGitHub"
+SDK_FEED_URL = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
+
+
+def validate_needs(needs):
+    if needs not in MACHINE_NEEDS:
+        raise ValueError(f"expected one of: {', '.join(MACHINE_NEEDS)}; got {needs!r}")
+
+
+def decide(kind, needs=None, here=False):
+    """Return the runner label (if available) and the reason for this placement."""
+    table = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))
+    if needs is None:
+        needs = table["kinds"].get(kind, "desk")
+    validate_needs(needs)
+    if here:
+        return None, "--here"
+    if needs == "desk":
+        return None, "needs this desk"
+    runner = table["machines"][needs]
+    return (runner, f"needs {needs}") if runner else (None, f"the {needs} lane is not set up")
+
+
+def route(argv):
+    """Print a plan, run on Blacksmith, or pass the command to local admission."""
+    split = argv.index("--") if "--" in argv else len(argv)
+    head, command = argv[:split], argv[split + 1:]
+    needs = None
+    if "--needs" in head:
+        i = head.index("--needs")
+        needs = head[i + 1] if i + 1 < len(head) else ""
+        try:
+            validate_needs(needs)
+        except ValueError as error:
+            print(f"--needs: {error}", file=sys.stderr)
+            return 2, None
+        del head[i:i + 2]
+    here, plan = "--here" in head, "--plan" in head
+    head = [a for a in head if a not in ("--here", "--plan")]
+    kind = next((a for a in head if not a.startswith("-")), None)
+    local = (None, head + ["--"] + command)
+    kinds = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))["kinds"]
+    if kind not in kinds or (not plan and not command):
+        return local  # the local runner owns the usage error
+    needs = needs or kinds[kind]
+    if kind.startswith("revit-"):
+        needs = "revit"
+    runner, why = decide(kind, needs, here)
+    message = f"place {kind}: {runner or 'this desk'} ({why})"
+    if plan:
+        print(message)
+        return 0, None
+    print(message, file=sys.stderr)
+    if not runner:
+        return local
+    if (kind == "suite" and "--owns-suite" not in head
+            and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:")):
+        print("REFUSE suite: a delegated child needs an assigned suite and --owns-suite", file=sys.stderr)
+        return 4, None
+    return offload(kind, needs, runner, command), None
+
+
+def git(*args, env=None):
+    return subprocess.run(["git", *args], cwd=ROOT, env=env, check=True,
+                          capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
+
+
+def gh(*args):
+    result = subprocess.run(["gh", *args], cwd=ROOT, check=True, timeout=90,
+                            capture_output=True, encoding="utf-8", errors="replace")
+    return result.stdout
+
+
+def check_origin():
+    allowed = {f"https://github.com/{REPO}.git", f"https://github.com/{REPO}",
+               f"git@github.com:{REPO}.git", f"ssh://git@github.com/{REPO}.git"}
+    for urls in (git("remote", "get-url", "--all", "origin"),
+                 git("remote", "get-url", "--all", "--push", "origin")):
+        if len(urls.splitlines()) != 1 or urls not in allowed:
+            raise ValueError(f"offload requires origin to point to github.com/{REPO}")
+
+
+def snapshot(request):
+    # Keep the index (including its stat cache), working tree and stash untouched.
+    with tempfile.TemporaryDirectory(prefix="pe-offload-") as scratch:
+        index = Path(scratch) / "index"
+        shutil.copy(ROOT / git("rev-parse", "--git-path", "index"), index)
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        git("add", "-u", env=env)
+        tree = git("write-tree", env=env)
+        omitted = git("ls-files", "--others", "--exclude-standard", env=env)
+    if omitted:
+        print(f"place: omitted untracked files (git add -N <file> to include it)\n{omitted}",
+              file=sys.stderr, flush=True)
+    return git("commit-tree", tree, "-p", "HEAD", "-m", json.dumps(request))
+
+
+def push(refspec):
+    git("push", "--no-follow-tags", "-q", "origin", refspec)
+
+
+def runs(branch, workflow=False, **filters):
+    query = urlencode(dict(branch=branch, per_page=100, **filters))
+    scope = "/workflows/place.yml" if workflow else ""
+    return gh("api", "--paginate", f"repos/{REPO}/actions{scope}/runs?{query}",
+              "--jq", ".workflow_runs[] | [.id,.status,.html_url,.created_at] | @tsv")
+
+
+def wait_for_run(branch, commit):
+    deadline = time.monotonic() + 10 * 60
+    run_id = None
+    completed = False
+    filters = dict(workflow=True, head_sha=commit, event="push")
+    try:
+        while time.monotonic() < deadline:
+            rows = runs(branch, **filters).splitlines()
+            if rows:
+                current, status, url, created = rows[0].split("\t")
+                if run_id is None:
+                    run_id = current
+                    print(f"place: {url}", file=sys.stderr)
+                    deadline = time.monotonic() + 110 * 60
+                if status == "completed":
+                    completed = True
+                    return current, url, created
+            time.sleep(10)
+        raise TimeoutError(f"timed out waiting for {branch}")
+    finally:
+        if not completed:
+            try:
+                if run_id is None:
+                    rows = runs(branch, **filters).splitlines()
+                    if rows:
+                        current, status, *_ = rows[0].split("\t")
+                        if status != "completed":
+                            run_id = current
+                    else:
+                        print(f"place: no run found to cancel for {branch}", file=sys.stderr)
+                if run_id:
+                    gh("run", "cancel", run_id, "--repo", REPO)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"place: could not cancel {run_id or branch}: {error}", file=sys.stderr)
+
+
+def read_result(run_id, url, created, needs, runner, reports):
+    endpoint = f"repos/{REPO}/actions/runs/{run_id}"
+    jobs = json.loads(gh("api", f"{endpoint}/jobs"))["jobs"]
+    job = next((job for job in jobs if job["name"] == needs), None)
+    runner_name = (job or {}).get("runner_name") or ""
+    if not runner_name.startswith("blacksmith-"):
+        raise ValueError(f"{url} expected a Blacksmith runner, got {runner_name!r}")
+    queue_seconds = (dt.datetime.fromisoformat(job["started_at"]) - dt.datetime.fromisoformat(created)).total_seconds()
+    print(f"place: runner {runner_name} ({runner}), queued {queue_seconds:g}s", file=sys.stderr)
+    log = gh("run", "view", run_id, "--repo", REPO, "--log")
+    code, output = None, []
+    for line in log.splitlines():
+        columns = line.split("\t", 2)
+        if len(columns) != 3 or columns[0] != needs or columns[1] != "Run offloaded command":
+            continue
+        message = columns[2].partition(" ")[2]
+        if message.startswith(EXIT_MARK):
+            code = int(message[len(EXIT_MARK):])
+        else:
+            output.append(message)
+    print("\n".join(output) if output else log)
+    if code is None:
+        raise ValueError(f"the command in {url} did not report an exit code")
+    reports.mkdir(parents=True, exist_ok=True)
+    artifacts = gh("api", f"{endpoint}/artifacts", "--jq", ".artifacts[].name").splitlines()
+    if ARTIFACT in artifacts:
+        gh("run", "download", run_id, "--repo", REPO, "--name", ARTIFACT, "--dir", str(reports))
+    receipt = dict(url=url, runner_label=runner, runner_name=runner_name, queue_seconds=queue_seconds, exit_code=code)
+    (reports / ".run.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(f"place: exit {code}, results in {reports}", file=sys.stderr)
+    return code
+
+
+def offload(kind, needs, runner, command):
+    try:
+        check_origin()
+        if not (ROOT / WORKFLOW).is_file():
+            raise ValueError(f"this checkout has no {WORKFLOW}")
+        cwd = Path.cwd().resolve().relative_to(ROOT.resolve()).as_posix()
+        command = list(command)
+        if command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
+            command[0] = command[0][:-4]
+        request = dict(kind=kind, needs=needs, cwd=cwd, argv=command)
+        commit = snapshot(request)
+        offload_id = uuid.uuid4().hex
+        ref = PREFIX + offload_id
+        print(f"place: publishing checkout snapshot on public offload/{offload_id}", file=sys.stderr)
+        try:
+            push(f"{commit}:{ref}")
+            run_id, url, created = wait_for_run(f"offload/{offload_id}", commit)
+            return read_result(run_id, url, created, needs, runner, ROOT / REPORTS / offload_id)
+        finally:
+            try:
+                push(f":{ref}")
+            except subprocess.CalledProcessError:
+                print(f"place: could not delete {ref}; run place.py sweep after two hours", file=sys.stderr)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as error:
+        print(f"place: {getattr(error, 'stderr', None) or error}", file=sys.stderr)
+        return 1
+
+
+def sweep(plan):
+    check_origin()
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2)
+    count = 0
+    for entry in git("ls-remote", "--heads", "origin", PREFIX + "*").splitlines():
+        sha, ref = entry.split("\t")
+        committed = gh("api", f"repos/{REPO}/git/commits/{sha}", "--jq", ".committer.date").strip()
+        if dt.datetime.fromisoformat(committed) >= cutoff:
+            continue
+        if any(row.split("\t")[1] != "completed" for row in runs(ref.removeprefix("refs/heads/")).splitlines()):
+            continue
+        if git("ls-remote", "--heads", "origin", ref) != entry:
+            continue
+        print(f"{'Would delete' if plan else 'Deleting'} {ref}")
+        if not plan:
+            push(f":{ref}")
+        count += 1
+    if not count:
+        print("No idle offload branches older than two hours.")
+
+
+def configure_sdk_feed():
+    """Replace the desk source on the runner. NuGet reads credentials in the restore step."""
+    config = ROOT / "nuget.config"
+    tree = ET.parse(config, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    for source in tree.findall("./packageSources/add"):
+        if source.get("key") in ("pe-revit-sdk", SDK_FEED_NAME):
+            source.set("key", SDK_FEED_NAME)
+            source.set("value", SDK_FEED_URL)
+            tree.write(config, encoding="utf-8", xml_declaration=True)
+            return
+    raise SystemExit("nuget.config is missing the pe-revit-sdk source")
+
+
+def setup():
+    configure_sdk_feed()
+    subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=ROOT)
+    subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=ROOT)
+
+
+def execute():
+    request = json.loads(git("log", "-1", "--format=%B"))
+    offload_id = os.environ["GITHUB_REF_NAME"].removeprefix("offload/")
+    reports = ROOT / REPORTS / offload_id
+    reports.mkdir(parents=True, exist_ok=True)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print(f"reports={reports.as_posix()}", file=output)
+    env = {**os.environ, "PE_OFFLOAD_DIR": reports.as_posix(),
+           "PATH": str(ROOT / "ts" / "node_modules" / ".bin") + os.pathsep + os.environ["PATH"]}
+    command = shlex.join(request["argv"])
+    print(f"place: {request['kind']} in {request['cwd']}: {command}", flush=True)
+    code = subprocess.call(["bash", "-c", command], cwd=ROOT / request["cwd"], env=env)
+    print(f"{EXIT_MARK}{code}", flush=True)
+
+
+def selftest():
+    from contextlib import redirect_stderr
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
+    assert decide("suite", "windows") == ("blacksmith-16vcpu-windows-2025", "needs windows")
+    assert decide("revit-test")[0] is None
+    assert decide("suite", here=True) == (None, "--here")
+    assert decide("light") == (None, "needs this desk")
+
+    with tempfile.TemporaryDirectory(prefix="pe-offload-test-") as scratch:
+        root = Path(scratch)
+        with patch.dict(globals(), ROOT=root):
+            git("init", "-q")
+            git("config", "user.name", "Offload Selftest")
+            git("config", "user.email", "offload@example.invalid")
+            (root / "tracked.txt").write_text("base", encoding="utf-8")
+            git("add", "tracked.txt")
+            git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-m", "base"))
+            (root / "tracked.txt").write_text("updated", encoding="utf-8")
+            (root / "omitted.txt").write_text("untracked", encoding="utf-8")
+            (root / "included.txt").write_text("new tracked file", encoding="utf-8")
+            git("add", "-N", "included.txt")
+            index = (root / ".git/index").read_bytes()
+            with redirect_stderr(StringIO()) as stderr:
+                commit = snapshot({})
+            assert git("ls-tree", "--name-only", commit).splitlines() == ["included.txt", "tracked.txt"]
+            assert git("show", f"{commit}:included.txt") == "new tracked file"
+            assert git("show", f"{commit}:tracked.txt") == "updated"
+            assert (root / ".git/index").read_bytes() == index
+            assert stderr.getvalue().splitlines()[1:] == ["omitted.txt"]
+            assert "git add -N <file> to include it" in stderr.getvalue()
+
+        for name in ("GitHub Actions 2", ""):
+            job = dict(name="windows", runner_name=name, started_at="2026-12-03T00:00:00Z")
+            fake_gh = Mock(return_value=json.dumps({"jobs": [job]}))
+            with patch.dict(globals(), gh=fake_gh):
+                try:
+                    read_result("1", "test run", job["started_at"], "windows", "blacksmith-test", root)
+                except ValueError as error:
+                    assert "expected a Blacksmith runner" in str(error)
+                else:
+                    raise AssertionError("accepted a non-Blacksmith runner")
+            fake_gh.assert_called_once_with("api", f"repos/{REPO}/actions/runs/1/jobs")
+
+    for error in (subprocess.CalledProcessError(1, "gh"), subprocess.TimeoutExpired("gh", 90)):
+        fake_runs = Mock(side_effect=["1\tin_progress\ttest run\tcreated", error])
+        cancel = Mock()
+        with patch.dict(globals(), runs=fake_runs, gh=cancel), patch.object(time, "sleep"), redirect_stderr(StringIO()):
+            try:
+                wait_for_run("offload/test", "test-commit")
+            except type(error) as raised:
+                assert raised is error
+            else:
+                raise AssertionError("the poll error was lost")
+        cancel.assert_called_once_with("run", "cancel", "1", "--repo", REPO)
+    print("ok")
+
+
+if __name__ == "__main__":
+    verb = sys.argv[1] if len(sys.argv) > 1 else ""
+    if verb == "setup":
+        sys.exit(setup())
+    if verb == "sdk-feed":
+        sys.exit(configure_sdk_feed())
+    if verb == "exec":
+        sys.exit(execute())
+    if sys.argv[1:] in (["sweep"], ["sweep", "--plan"]):
+        sys.exit(sweep("--plan" in sys.argv))
+    if verb == "selftest":
+        sys.exit(selftest())
+    print(__doc__)
+    sys.exit(2)
