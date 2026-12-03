@@ -64,4 +64,14 @@
         <ProjectReference Include="..\Pe.Shared.Scripting\Pe.Shared.Scripting.csproj" />
         <ProjectReference Include="..\Pe.Shared.StorageRuntime\Pe.Shared.StorageRuntime.csproj" />
     </ItemGroup>
+    <!-- The shipped Pod compiler tests consume the same Revit references as this build. -->
+    <Target Name="CopyShippedPodCompilerReferences" AfterTargets="CopyFilesToOutputDirectory">
+        <ItemGroup>
+            <_ShippedPodCompilerReference Include="@(ReferencePath->WithMetadataValue('Filename', 'RevitAPI'))" />
+            <_ShippedPodCompilerReference Include="@(ReferencePath->WithMetadataValue('Filename', 'RevitAPIUI'))" />
+        </ItemGroup>
+        <Copy SourceFiles="@(_ShippedPodCompilerReference)" DestinationFolder="$(TargetDir)revit-refs" SkipUnchangedFiles="true">
+            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+        </Copy>
+    </Target>
 </Project>

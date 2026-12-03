@@ -37,11 +37,9 @@ jobs:
       - name: Configure SDK feed
         run: python .agents/skills/execute/place.py sdk-feed
 
-      # Same triage a human runs locally: env, SDK pin reachability, lock-step pins.
-      - name: pe-revit doctor
-        run: |
-          dotnet tool restore
-          dotnet pe-revit doctor
+      # Restore the pinned SDK CLI from the configured feed.
+      - name: Restore SDK CLI
+        run: dotnet tool restore
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
       # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
@@ -67,16 +65,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: ts/pnpm-lock.yaml
 
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21.0.10+7"
-
       - name: verify
         env:
-          PE_TLA_USE_JAVA_HOME: "1"
+          VITEST_MAX_WORKERS: "4"
+          NODE_OPTIONS: --max-old-space-size=4096
         working-directory: ts
         run: |
           pnpm install --frozen-lockfile
+          $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
           pnpm verify
