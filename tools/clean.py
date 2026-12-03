@@ -11,7 +11,7 @@ A tree a process still holds open cannot be renamed and is deleted in place. A g
 it has uncommitted or untracked files, detached commits nothing else points to, a lock, or a
 state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
-or a sibling checkout named Pe.Tools-*, which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
+or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
 """
 
 import json, os, re, shutil, stat, subprocess, sys, tempfile, uuid
@@ -22,6 +22,9 @@ TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # tools/git-hooks/post-checkout locks every new worktree with this reason: git worktree remove follows the
 # node_modules links into pnpm's shared store and empties packages every checkout uses. This tool does not.
+# Sibling checkouts this tool may remove whole: this repo's scratch copies, and the SDK repo's worktrees,
+# which agents make beside this checkout and otherwise could only remove with git worktree remove.
+SIBLING_REPOS = ('Pe.Revit.Sdk',)
 STORE_LOCK = 'node_modules links into the shared pnpm store; remove with python tools/clean.py <path>'
 
 
@@ -38,13 +41,14 @@ def roots():
     main = main_checkout()
     found = [Path.home() / '.t3' / 'worktrees', main / '.artifacts', CHECKOUT / '.artifacts',
              Path(tempfile.gettempdir())]
-    found += [p for p in main.parent.glob(main.name + '-*') if p.is_dir()]  # sibling checkouts
+    found += [p for p in main.parent.iterdir() if p.is_dir() and sibling(p.resolve())]
     return [p.resolve() for p in found]
 
 
 def sibling(path):
     main = main_checkout()
-    return path.parent == main.parent.resolve() and path.name.startswith(main.name + '-')
+    prefixes = tuple(f'{name.lower()}-' for name in (main.name, *SIBLING_REPOS))
+    return path.parent == main.parent.resolve() and path.name.lower().startswith(prefixes)
 
 
 def refusal(path, allowed):
