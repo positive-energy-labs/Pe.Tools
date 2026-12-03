@@ -21,7 +21,7 @@ internal static class PrivateFixtures
         return path;
     }
 
-    private static string RepoRoot([System.Runtime.CompilerServices.CallerFilePath] string sourcePath = "")
+    internal static string RepoRoot([System.Runtime.CompilerServices.CallerFilePath] string sourcePath = "")
     {
         // Not AppContext.BaseDirectory: the R25 harness bases that on the Revit install dir and copies
         // the test payload to temp. Walk up from the assembly dir and cwd, then from this file's
