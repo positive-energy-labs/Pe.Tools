@@ -61,6 +61,7 @@
     "ts/packages/host-contracts/src/service-identity.ts": 2,
     "ts/packages/mcps/src/shared/host-config.ts": 3,
     "ts/packages/mcps/tests/host-config.test.ts": 1,
+    "ts/tests/e2e/j-page-card.ts": 1,
     "ts/tests/e2e/j-shell-rooms-save-as.py": 1,
     "ts/tests/e2e/j-toolbar-3.py": 1,
     "ts/tests/e2e/route-chaos-launch.ts": 1,
@@ -72,7 +73,7 @@
     "update-receipts": 42,
     "vendored-client-calls": 32,
     "session-descriptor": 35,
-    "service-files": 78,
+    "service-files": 79,
     "receipt-roots": 10
   },
   "vendor": {
