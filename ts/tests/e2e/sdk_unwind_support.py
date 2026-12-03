@@ -133,6 +133,10 @@ class OwnedDrive:
         (row,) = census["result"]["sessions"]
         require(census["exitCode"] == 0 and row["id"] == self.session
                 and row["case"] == "controlled-active", "Session is outside controlled custody")
+        plan = read_json(self.ev / "session-start-plan.json")
+        require(plan["exitCode"] == 0 and plan["result"]["phase"] == "planned"
+                and plan["result"]["shape"]["quarantine"] is False and row["shape"]["quarantine"] is False,
+                "Use acceptance setup --no-quarantine with an effective unquarantined plan and session")
         self.process = row["process"]
         self.accept.refuse_owner(self.state, self.process["pid"])
 
