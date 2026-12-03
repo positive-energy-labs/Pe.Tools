@@ -50,9 +50,6 @@ export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
   programEnv: NodeJS.ProcessEnv,
 ) {
   const children = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const discoverPath = engineDiscovery(state).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, children),
-  );
   const pathProbes = yield* Semaphore.make(4);
   const unresolved = (name: Engine) => join(baseDir, "unresolved-programs", name + ".exe");
   const initial = (name: Engine): Observation => ({
@@ -119,7 +116,11 @@ export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
     if (!selected.length) return [];
     const bindings = saved();
     if (!bindings) return [];
-    const path = options?.startupPath ?? (yield* discoverPath);
+    const path =
+      options?.startupPath ??
+      (yield* engineDiscovery(state).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, children),
+      ));
     return yield* Effect.forEach(
       selected,
       ({ name, generation }) => {

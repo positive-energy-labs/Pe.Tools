@@ -19,7 +19,13 @@ beforeAll(async () => {
     server: { host: "127.0.0.1", port: 0 },
   });
   await server.listen();
-  browser = await openBrowser({ mode: "headless" });
+  browser = await openBrowser({
+    mode: "headless",
+    // Injected mouse events do not change the pointer capabilities Chrome reports to CSS.
+    args: [
+      "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    ],
+  });
   page = await browser.page();
   const errors: unknown[] = [];
   page.subscribe((event) => {
@@ -369,6 +375,7 @@ test.each([1440, 900, 526])(
 
 test("the dock gutter reveals its marks for hover, keyboard focus and a captured drag", async () => {
   await openDock(900, "open");
+  expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(true);
   const measure = () =>
     page.evaluate(() => {
       const handle = document.querySelector(
