@@ -1,5 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
-import { Clock, Deferred, Effect, Fiber, FileSystem, Schedule } from "effect";
+import { execHostFile } from "@pe/host-internal/host-child";
+import { Clock, Deferred, Effect, Fiber, FileSystem, Option, Schedule } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
@@ -74,12 +75,51 @@ for (const allStalled of [false, true]) {
           console.info("PATH discovery bound", { allStalled, elapsed, peak, started });
           expect(peak).toBe(4);
           expect(live).toBe(0);
+          const occupied: { pid: number; stampedAt: number; checkedAt: number }[] = [];
           for (const stamp of stamps) {
             const file = stamp + ".pid";
             if (!(yield* fs.exists(file))) continue;
             const pid = Number(yield* fs.readFileString(file));
             expect(pid).toBeGreaterThan(0);
-            expect(() => process.kill(pid, 0)).toThrow();
+            const checkedAt = yield* Clock.currentTimeMillis;
+            try {
+              process.kill(pid, 0);
+            } catch (error) {
+              if (error instanceof Error && "code" in error && error.code === "ESRCH") continue;
+              throw error;
+            }
+            const stampedAt = Option.getOrThrow((yield* fs.stat(file)).mtime).getTime();
+            occupied.push({ pid, stampedAt, checkedAt });
+          }
+          if (occupied.length > 0) {
+            // Accept PID reuse only when the new process already owned the PID at our liveness check.
+            const { stdout } = yield* Effect.tryPromise(() =>
+              execHostFile(
+                "powershell.exe",
+                [
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  `$ErrorActionPreference = 'Stop'
+                  $rows = @(foreach ($processId in ${occupied.map(({ pid }) => pid).join(",")}) {
+                    $process = Get-Process -Id $processId
+                    try {
+                      $null = $process.Handle
+                      @{ pid = $process.Id; startedAt = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds() }
+                    } finally { $process.Dispose() }
+                  })
+                  ConvertTo-Json -InputObject $rows -Compress`,
+                ],
+                { timeout: 4_000, windowsHide: true },
+              ),
+            );
+            const births: { pid: number; startedAt: number }[] = JSON.parse(stdout);
+            for (const { pid, stampedAt, checkedAt } of occupied) {
+              const startedAt = births.find((birth) => birth.pid === pid)?.startedAt;
+              expect(startedAt, `Probe PID ${pid}`).toBeGreaterThan(stampedAt);
+              expect(startedAt, `Probe PID ${pid}`).toBeLessThan(checkedAt);
+              console.info("PATH probe PID was reused", { pid, stampedAt, startedAt, checkedAt });
+            }
           }
           if (allStalled) {
             expect(result).toBeUndefined();
