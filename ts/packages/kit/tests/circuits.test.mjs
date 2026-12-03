@@ -103,7 +103,7 @@ test("versioned replay selects real facts, keeps overrides per circuit and inval
       reading: {
         source: "test",
         at: 123,
-        document: { session: "s", openId: "o", title: "Model" },
+        document: { key: "fixture:model", title: "Model" },
         rows,
       },
     },
@@ -115,7 +115,7 @@ test("versioned replay selects real facts, keeps overrides per circuit and inval
   assert.equal(state.selectedId, 91);
   assert.equal(state.overrides[92].size, "10");
   assert.equal(state.overrides[91], undefined);
-  assert.equal(state.reading.document.openId, "o");
+  assert.equal(state.reading.document.key, "fixture:model");
   assert.equal(
     circuitReduce(
       { ...state, proposal: {} },
@@ -142,14 +142,14 @@ test("overrides and selection cannot cross into another document with reused ele
   const rows = adaptCircuits(catalog, values);
   const state = {
     ...initialCircuitState,
-    reading: { document: { session: "s", openId: "one" }, rows },
+    reading: { document: { key: "fixture:one" }, rows },
     selectedId: 91,
     overrides: { 91: { size: "10" } },
   };
   const next = circuitReduce(state, {
     v: SCHEMA_VERSION,
     type: "reading",
-    reading: { document: { session: "s", openId: "two" }, rows },
+    reading: { document: { key: "fixture:two" }, rows },
   });
   assert.equal(next.selectedId, null);
   assert.deepEqual(next.overrides, {});

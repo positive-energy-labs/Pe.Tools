@@ -371,9 +371,10 @@ test("a sole document appearing while Machine is pending needs an explicit pick"
 });
 
 test.each(["chadds", "snowdon"] as const)(
-  "a pinned opener on %s does not inherit fields from the saved Place",
+  "a pinned opener on %s only reuses a saved Place on its own document",
   async (doc) => {
-    const remembered = roomsEntry("chadds", FLOOR);
+    const remembered = roomsEntry("chadds");
+    remembered.set("view", FLOOR);
     remembered.set("contextRadiusFt", "19");
     remembered.set("selected", JSON.stringify([{ kind: "focus", id: code(1) }]));
     const j = await targetJourney(module, rooms.reads, rooms.native, {
@@ -384,13 +385,19 @@ test.each(["chadds", "snowdon"] as const)(
     });
     try {
       const live = await j.bound(doc, false);
-      expect(live.page.read()).toMatchObject({
-        view: "",
-        selected: [],
-        contextRadiusFt: 10,
+      const sameDocument = doc === "chadds";
+      await waitFor(() => {
+        const place = j.routerSearch().get("place");
+        expect(place).toBeTruthy();
+        expect(place === "00000000-0000-4000-8000-000000000001").toBe(sameDocument);
       });
-      expect(j.search().has("view")).toBe(false);
-      expect(j.search().has("selected")).toBe(false);
+      expect(live.page.read()).toMatchObject(
+        sameDocument
+          ? { view: FLOOR, selected: [{ kind: "focus", id: code(1) }], contextRadiusFt: 19 }
+          : { view: "", selected: [], contextRadiusFt: 10 },
+      );
+      expect(j.search().has("view")).toBe(sameDocument);
+      expect(j.search().has("selected")).toBe(sameDocument);
     } finally {
       await j.close();
     }
