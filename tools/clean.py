@@ -144,9 +144,9 @@ def clean(raw, allowed, force=False):
                 where = '' if tree == path else f' in {tree}'
                 return dict(path=str(path), removed=False, refused=f'{risk}{where}; pass --force to delete anyway')
     # Each tree's owning repo, read before the tree moves, so the registration can be dropped after.
-    owners = {git('rev-parse', '--path-format=absolute', '--git-common-dir', at=t).stdout.strip() for t in trees}
-    for tree in trees:
-        git('worktree', 'unlock', str(tree), at=tree)  # the store lock, or --force; prune skips locked entries
+    # A half-deleted worktree has lost its .git file; it was found in this repo's list, so this repo owns it.
+    common = lambda at=None: git('rev-parse', '--path-format=absolute', '--git-common-dir', at=at).stdout.strip()
+    owners = {t: common(t) or common() for t in trees}
     registered = path in worktrees()
     deleting = 'nothing'
     if path.exists():
@@ -164,10 +164,11 @@ def clean(raw, allowed, force=False):
             else:
                 purge(trash)
                 deleting = 'in place'
-    for owner in owners:
-        if owner and Path(owner).exists():
-            # The folder is gone from its path, so git drops the registration.
-            subprocess.run(['git', '--git-dir', owner, 'worktree', 'prune'], capture_output=True, creationflags=QUIET)
+    # Unlock only once the folder is gone: a half-deleted worktree keeps its lock, so plain git still refuses it.
+    for tree, owner in owners.items():
+        if owner and Path(owner).exists() and not tree.exists():
+            for step in (['unlock', str(tree)], ['prune']):  # prune skips locked entries
+                subprocess.run(['git', '--git-dir', owner, 'worktree', *step], capture_output=True, creationflags=QUIET)
     return dict(path=str(path), removed=not path.exists(), worktree=registered, deleting=deleting)
 
 
