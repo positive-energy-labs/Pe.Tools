@@ -120,7 +120,7 @@ test("a current Places file round-trips unchanged", () => {
 test("startup prunes only the Places that no longer fit their declarations", () => {
   const root = machine();
   const file = placesKind.in(root);
-  const surviving = { ...places[0]!, fields: { contextRadiusFt: 15, stage: "calc" } };
+  const surviving = { ...places[0]!, fields: { actionId: "fixture-action" } };
   const stored = { ...current, places: [surviving] };
   mkdirSync(root.state);
   writeFileSync(
