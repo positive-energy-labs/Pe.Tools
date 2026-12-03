@@ -11,7 +11,7 @@ import {
 import { pagesRoute } from "../src/pages-route.ts";
 import { readProjectCatalogs } from "./project-home-fixture.ts";
 import { projectFixture } from "./project-home-fixture.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { serveRoutes } from "./real-server.ts";

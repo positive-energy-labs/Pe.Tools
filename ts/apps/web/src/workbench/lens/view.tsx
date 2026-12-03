@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useAtomValue } from "@effect/atom-react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
@@ -15,6 +16,8 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, type ChatMessage } from "../transcript";
 import { loadSessionItems } from "../session-ports";
+import { sessionConnectionAtom } from "../session-reading";
+import { useAcknowledgeShown } from "#/navigation/notice-feed";
 
 export function Lens({
   session,
@@ -28,12 +31,17 @@ export function Lens({
 }) {
   const [history, setHistory] = useState<{
     anchor: string | undefined;
+    connection: number;
     page: typeof SessionItemsPage.Type;
   }>();
+  // Earlier pages belong to the stream they were read under; a reopened stream pages them again.
+  const connection = useAtomValue(sessionConnectionAtom(session?.ref));
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
   const older =
-    history && (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
+    history &&
+    history.connection === connection &&
+    (!history.anchor || session?.items.some(({ ref }) => ref === history.anchor))
       ? history.page
       : undefined;
   const displayed = useMemo(() => {
@@ -56,7 +64,11 @@ export function Lens({
     setFailure(false);
     try {
       const page = await loadSessionItems(session.ref, before);
-      setHistory({ anchor, page: { ...page, items: [...page.items, ...(older?.items ?? [])] } });
+      setHistory({
+        anchor,
+        connection,
+        page: { ...page, items: [...page.items, ...(older?.items ?? [])] },
+      });
     } catch {
       setFailure(true);
     } finally {
@@ -77,6 +89,25 @@ export function Lens({
     awayFromTail,
   } = useLensModel(displayed);
   const laneRef = useRef<HTMLDivElement>(null);
+  // The completed run whose final reply the transcript drew last, older pages included. Never a
+  // prompt or output still arriving, and never run metadata alone, so a reply is never read before
+  // it is drawn whole.
+  const finals = useMemo(() => {
+    const done = new Map(
+      session?.runs.flatMap(({ ref, phase, ordinal }) =>
+        phase === "completed" ? [[ref.turn, ordinal] as const] : [],
+      ),
+    );
+    const last = new Map<string, { ref: string; ordinal: number }>();
+    for (const item of [...(older?.items ?? []), ...(session?.items ?? [])]) {
+      if (item.kind !== "assistant" || item.streaming) continue;
+      const ordinal = done.get(item.run.turn);
+      if (ordinal !== undefined) last.set(item.run.turn, { ref: item.ref, ordinal });
+    }
+    return new Map([...last].map(([turn, { ref, ordinal }]) => [ref, { turn, ordinal }]));
+  }, [older, session]);
+  const tail = finals.get(displayed.findLast(({ id }) => finals.has(id))?.id ?? "");
+  const runEnd = useAcknowledgeShown(session?.ref);
   const turns = toTurns(moments);
   return (
     <div {...annotation("frame")} ref={frameRef}>
@@ -124,6 +155,14 @@ export function Lens({
             />
           </ProseSurfaceOf>
           {said}
+          {/* After the last thing the transcript rendered: in view, the run drawn last is read. */}
+          <div
+            ref={runEnd}
+            data-run-end={tail?.turn}
+            data-run-ordinal={tail?.ordinal}
+            aria-hidden
+            className="h-px"
+          />
         </div>
       </div>
       {/* The lane: outside the scroller, so only the transcript scrolls. It spans the chat's

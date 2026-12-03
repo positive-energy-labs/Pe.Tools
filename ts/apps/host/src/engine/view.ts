@@ -1,30 +1,31 @@
-import { DateTime, Effect, Schema } from "effect";
 import {
   CallRef,
+  isActiveRun,
   ItemRef,
   LaneId,
-  isActiveRun,
   MessageRef,
-  type Delivery,
   type AssetRef,
+  type Delivery,
   type Item,
   type RunRef,
-  type SessionRef,
-  type SessionRow,
-  type SessionView,
   type SessionLane,
+  type SessionRef,
+  type SessionView,
 } from "@pe/agent-contracts/pea-session";
+import { Effect, Schema } from "effect";
 import { creditRefusal } from "./lanes.ts";
+import { unavailablePicture, type ReadPicture } from "./picture.ts";
+import { phase, sessionKind } from "./session-roster.ts";
+import { isEngineToolServer, toolFields, toolItemTypes } from "./tool-label.ts";
 import * as Wire from "./wire.ts";
+export { phase, sessionRows } from "./session-roster.ts";
 
 type Thread = typeof Wire.Thread.Type;
-type ShellThread = typeof Wire.ShellThread.Type;
 type Projection = typeof Wire.Projection.Type;
 type Run = typeof Wire.Run.Type;
 type TurnItem = typeof Wire.TurnItem.Type;
 type Message = typeof Wire.Message.Type;
 
-export const phase = (status: Run["status"]) => (status === "preparing" ? "starting" : status);
 const active = (status: Run["status"]) => status === "preparing" || isActiveRun(status);
 const runRef = (thread: SessionRef, turn: string): RunRef => ({ thread, turn });
 export function historicalLane(instanceId: string): SessionLane {
@@ -41,96 +42,6 @@ export function historicalLane(instanceId: string): SessionLane {
 }
 const childKind = (origin: typeof Wire.Subagent.Type.origin) =>
   origin === "app_owned" ? ("delegated" as const) : ("subagent" as const);
-
-// T3 v0.1.13 ThreadSettlementService.isSnoozed. A new request or failure can wake a thread
-// before its deadline, without clearing the stored snooze.
-const effectiveSnooze = (thread: ShellThread, now: number) => {
-  const { snoozedAt, snoozedUntil, pendingRuntimeRequest: request, latestRunCompletedAt } = thread;
-  if (!snoozedUntil || DateTime.toEpochMillis(snoozedUntil) <= now) return;
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return;
-  if (
-    request &&
-    (request.kind !== "user_input" ||
-      !snoozedAt ||
-      DateTime.isGreaterThan(request.createdAt, snoozedAt))
-  )
-    return;
-  const failedAt = latestRunCompletedAt === undefined ? thread.updatedAt : latestRunCompletedAt;
-  if (
-    (thread.activityRunStatus ?? thread.status) === "failed" &&
-    (!snoozedAt || (failedAt && DateTime.isGreaterThan(failedAt, snoozedAt)))
-  )
-    return;
-  return snoozedUntil;
-};
-
-// T3's sidebar also wakes a parent when a local side chat or subagent needs the person.
-export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: number) {
-  const parentsWithRequests = new Set<SessionRef>();
-  for (const child of threads.values()) {
-    const request = child.pendingRuntimeRequest;
-    let parent = child.lineage.parentThreadId;
-    if (!request || !parent || request.kind === "auth_refresh") continue;
-    if (child.lineage.sideChat) {
-      parentsWithRequests.add(parent);
-      continue;
-    }
-    const live =
-      child.activityRunStatus === undefined
-        ? child.status !== "idle" && active(child.status)
-        : child.activityRunStatus !== null;
-    if (
-      child.lineage.relationshipToParent !== "subagent" ||
-      child.creationSource === "provider" ||
-      !live ||
-      (request.kind === "user_input" && !request.userOnly)
-    )
-      continue;
-    const seen = new Set([child.id]);
-    while (parent && !seen.has(parent)) {
-      seen.add(parent);
-      parentsWithRequests.add(parent);
-      const lineage: ShellThread["lineage"] | undefined = threads.get(parent)?.lineage;
-      parent =
-        lineage?.relationshipToParent === "subagent" || lineage?.sideChat
-          ? lineage.parentThreadId
-          : null;
-    }
-  }
-  return Array.from(threads.values(), (thread) =>
-    sessionRow(
-      thread,
-      parentsWithRequests.has(thread.id) ? undefined : effectiveSnooze(thread, now),
-    ),
-  );
-}
-
-const sessionKind = (thread: Thread): SessionRow["kind"] =>
-  thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread");
-
-const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined): SessionRow => {
-  const runtime = thread.activityRunStatus ?? thread.status;
-  const archiveBlocked =
-    runtime === "preparing" ||
-    runtime === "starting" ||
-    runtime === "running" ||
-    (runtime === "queued" && thread.activeRunId !== null);
-  return {
-    ref: thread.id,
-    title: thread.title,
-    root: thread.lineage.rootThreadId,
-    ...(thread.lineage.parentThreadId ? { parent: thread.lineage.parentThreadId } : {}),
-    kind: sessionKind(thread),
-    phase: thread.status === "idle" ? "idle" : phase(thread.status),
-    updatedAt: thread.updatedAt,
-    archived: thread.archivedAt !== null,
-    pinned: thread.pinnedAt != null,
-    shelf: snoozedUntil ? "snoozed" : thread.settledOverride === "settled" ? "settled" : "active",
-    ...(snoozedUntil ? { snoozedUntil } : {}),
-    autoSettle: thread.autoSettleDisabledAt == null,
-    ...(archiveBlocked ? { archiveBlocked: true } : {}),
-  };
-};
 
 const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
   new Map(records.map((record) => [record.id, record]));
@@ -166,20 +77,10 @@ const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => 
 
 const inProgress = (status: TurnItem["status"]) =>
   status === "pending" || status === "running" || status === "waiting" || status === "idle";
-const tools = new Set([
-  "command_execution",
-  "dynamic_tool",
-  "mcp_tool_call",
-  "file_change",
-  "web_search",
-  "file_search",
-  "subagent",
-]);
-
 const providerDiagnostic = (text: string) =>
   /^API Error:/i.test(text.trimStart()) || creditRefusal.test(text.trimStart());
 
-function transcriptItem(item: TurnItem): Item | undefined {
+function transcriptItem(item: TurnItem, readPicture?: ReadPicture): Item | undefined {
   const ref = ItemRef.make(item.id);
   const run = item.runId ? runRef(item.threadId, item.runId) : undefined;
   const boundRun = run ? { run } : {};
@@ -225,19 +126,29 @@ function transcriptItem(item: TurnItem): Item | undefined {
         item.steps?.map(({ text, status }) => ({ text, done: status === "completed" })) ??
         (item.markdown ? [{ text: item.markdown, done: false }] : []),
     };
-  if (!tools.has(item.type)) return;
+  if (!toolItemTypes.has(item.type)) return;
   const input = item.input ?? item.fileName;
   const output = item.output ?? item.diffStr ?? item.result;
+  const fields = toolFields(item);
+  if (
+    fields.name === "html_render" &&
+    isEngineToolServer(fields.server) &&
+    !inProgress(item.status)
+  ) {
+    const picture = item.status === "completed" ? readPicture?.(item.threadId, output) : undefined;
+    return { kind: "picture", ref, run, ...(picture ?? unavailablePicture) };
+  }
   return {
     kind: "tool",
     ref,
     run,
     call: CallRef.make(item.id),
-    name: item.toolName ?? item.type,
-    title: item.title ?? item.toolName ?? item.type,
+    ...fields,
     phase: inProgress(item.status) ? "running" : item.status === "completed" ? "done" : "failed",
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
+    // The provider's id for the call: the one a Page publication's journal row records.
+    ...(item.nativeItemRef?.nativeId ? { engineCallId: item.nativeItemRef.nativeId } : {}),
   };
 }
 
@@ -264,7 +175,10 @@ export class ThreadView {
   private readonly local = new Map<string, number>();
   private readonly localOffset: number;
 
-  constructor(projection: Projection) {
+  constructor(
+    projection: Projection,
+    private readonly readPicture?: ReadPicture,
+  ) {
     this.thread = projection.thread;
     this.runs = byId(projection.runs);
     this.messages = byId(projection.messages);
@@ -391,7 +305,7 @@ export class ThreadView {
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
-    const projected = transcriptItem(item);
+    const projected = transcriptItem(item, this.readPicture);
     if (!projected) return unchanged;
     this.items.set(item.id, { order, item: projected });
     return { kind: "item", ordinal: order, item: projected };
@@ -535,6 +449,7 @@ export class ThreadView {
       runs: runs.map((run) => {
         return {
           ref: runRef(ref, run.id),
+          ordinal: run.ordinal,
           phase: phase(run.status),
           ...(run.startedAt ? { startedAt: run.startedAt } : {}),
           // T3 v0.1.13 replaces completedAt with the rewind time when it rolls a run back.

@@ -1,5 +1,7 @@
 import {
   applyPlaceIntent,
+  documentFields,
+  documentKeySchema,
   shellDomains,
   type DocumentKey,
   type Place,
@@ -9,6 +11,8 @@ import {
 } from "@pe/agent-contracts";
 import { basis } from "@pe/runtime/basis";
 import type { Readings } from "#/host/resource-stream";
+
+const demoDocument = documentKeySchema.parse("fixture:demo");
 
 /**
  * A window's own Places, kept in memory and changed by the host's act rules (`applyPlaceIntent`).
@@ -69,9 +73,20 @@ export function localPlaces(options: { documents?: () => readonly DocumentKey[] 
     dirty: () => {},
   };
   const sendPlace = async (act: PlaceAct): Promise<ShellActResult> => {
-    // A fixture's documents are its own: with no roster given, the document an act names is open.
-    const named = "document" in act && act.document ? [act.document] : [];
-    const result = applyPlaceIntent(places, act, [], options.documents?.() ?? named);
+    const supplied = options.documents?.();
+    let request = act;
+    let named = "document" in act ? act.document : null;
+    if (act.kind === "open-place" && "route" in act.destination) {
+      const destination = act.destination;
+      named = destination.document;
+      // Demo tools need a document before they can save document-owned fields.
+      if (!supplied && !named && documentFields(destination.route).length) {
+        request = { ...act, destination: { ...destination, document: demoDocument } };
+      }
+    }
+    const roster =
+      supplied ?? (named && named !== demoDocument ? [demoDocument, named] : [demoDocument]);
+    const result = applyPlaceIntent(places, request, [], roster);
     if (result.kind === "refused") return result;
     const { places: next, ...receipt } = result;
     if (next !== places) replace(next);

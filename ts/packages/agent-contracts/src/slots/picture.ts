@@ -56,6 +56,7 @@ export interface Mark {
  */
 export interface ModelPictureSlot<C = unknown> {
   readonly mode?: "model";
+  readonly compareDigests?: boolean;
   readonly scope: "subject" | { derive(ctx: C): PictureScope };
   marks?(ctx: C): readonly Mark[];
 }

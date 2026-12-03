@@ -1,7 +1,12 @@
-import { soleOpening, type CapabilityCatalog, type DocumentKey } from "@pe/agent-contracts";
+import {
+  pagesOf,
+  soleOpening,
+  type CapabilityCatalog,
+  type DocumentKey,
+  type PageCatalog,
+} from "@pe/agent-contracts";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { inventoryOf, previousOf, useInventory, useReading } from "#/host/resource-state";
-import { pagesOf } from "./pages-of";
 
 /** The open documents an inventory reports, as the opener rule reads them. */
 const openDocumentsOf = (sessions: ReturnType<typeof inventoryOf>) =>
@@ -19,7 +24,7 @@ const openDocumentsOf = (sessions: ReturnType<typeof inventoryOf>) =>
  */
 export const pageOpening = (
   slug: string,
-  catalog: CapabilityCatalog | undefined,
+  catalog: PageCatalog | undefined,
   open: readonly { key: string; family: boolean }[],
 ) =>
   soleOpening(

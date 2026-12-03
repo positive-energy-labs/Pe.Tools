@@ -68,8 +68,8 @@ export function linkTarget(
   const thread = THREAD_LINK.exec(raw);
   if (thread) {
     const [, environment, id] = thread;
-    return environment === undefined || environment === scope.environment
-      ? chat(id!, scope)
+    return id && (environment === undefined || environment === scope.environment)
+      ? chat(id, scope)
       : text(raw);
   }
   // Mail clients split recipients on "," and ";": a list is text, never one chip.
@@ -117,7 +117,11 @@ const CARRIED = ["thread", "work", "fixture", "shell"] as const;
 function app(destination: URL, scope: LinkScope): LinkTarget {
   const query = new URLSearchParams(destination.search);
   const here = new URL(scope.frontend).searchParams;
-  if (scope.inPlace) for (const key of CARRIED) if (here.has(key)) query.set(key, here.get(key)!);
+  if (scope.inPlace)
+    for (const key of CARRIED) {
+      const carried = here.get(key);
+      if (carried !== null) query.set(key, carried);
+    }
   return { kind: "app", href: addressHref(destination.pathname, query) };
 }
 
@@ -143,8 +147,10 @@ function text(raw: string): LinkTarget {
   if (!HIDDEN.test(shown)) return { kind: "text", text: shown, copy: true };
   return { kind: "text", text: raw.replace(HIDDEN_ALL, escape), copy: false };
 }
-const escape = (char: string) =>
-  `\\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`;
+const escape = (char: string) => {
+  const code = char.codePointAt(0);
+  return code === undefined ? "" : `\\u{${code.toString(16).toUpperCase().padStart(4, "0")}}`;
+};
 
 function safeDecode(value: string) {
   try {

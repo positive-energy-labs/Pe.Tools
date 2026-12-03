@@ -6,7 +6,14 @@ import { MACHINE_SEEDS } from "../machine/open-examples";
 export function environmentExample(name: string, slot: string): Reading<unknown> {
   if (slot === "machine") {
     const seed = Object.entries(MACHINE_SEEDS).find(([key]) => key === name)?.[1];
-    return seed ?? { state: "failed", message: `Unknown fixture: ${name}` };
+    // A chat fixture's composer reads the Machine its own seed was built on.
+    const chat = Object.entries(CHAT_SEEDS).find(([key]) => key === name)?.[1].readings.machine;
+    return (
+      seed ??
+      (chat
+        ? { state: "ready", observation: chat }
+        : { state: "failed", message: `Unknown fixture: ${name}` })
+    );
   }
   const key = browserHasDocument() && browserAddress().pathname !== "/pea" ? "attach" : name;
   const seed = CHAT_SEEDS[key as keyof typeof CHAT_SEEDS];

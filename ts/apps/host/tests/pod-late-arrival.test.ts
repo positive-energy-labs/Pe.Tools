@@ -20,7 +20,7 @@ import {
 } from "../src/package-lifecycle.ts";
 import * as packages from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { createPluginsHandler } from "../src/plugins-handler.ts";
 import { contentRootsRefreshMs } from "../src/content-roots.ts";
 import { exportPod, installArchive, writeZip } from "../src/pod-transfer.ts";

@@ -6,11 +6,8 @@ export type ChatReadingHandle = {
   value: { state: ChatHandle["value"]["state"]; value: unknown };
 };
 
-/** Drawing projection only. Both fields come from the one host context Value. */
-export function chatReading<T = unknown>(
-  owner: ChatReadingHandle,
-  id: "machine" | "capabilities",
-): Reading<T> {
+/** Drawing projection only. It comes from the one host context Value. */
+export function chatReading<T = unknown>(owner: ChatReadingHandle, id: "capabilities"): Reading<T> {
   const state = owner.value,
     value = readRecord(state.value)?.[id] as T | undefined;
   if (state.state === "ready" && value !== undefined) return { state: "ready", observation: value };

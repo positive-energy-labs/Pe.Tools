@@ -43,15 +43,15 @@ export function rosterRow(
   key: DocumentKey,
   fence?: OpenFence,
 ) {
-  const rows = sessions.flatMap((session) =>
-    session.connected && session.sessionId
-      ? (session.state?.openDocuments ?? [])
+  const rows = sessions.flatMap(({ connected, sessionId, state }) =>
+    connected && sessionId
+      ? (state?.openDocuments ?? [])
           .filter(
             (document) =>
               document.key === key &&
               (!fence || (!!document.fence && sameOpenFence(document.fence, fence))),
           )
-          .map((document) => ({ sessionId: session.sessionId!, document }))
+          .map((document) => ({ sessionId, document }))
       : [],
   );
   return rows.length === 1 ? rows[0] : undefined;

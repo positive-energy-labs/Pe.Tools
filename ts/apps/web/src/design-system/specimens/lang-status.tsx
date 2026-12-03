@@ -3,21 +3,38 @@ import { FactChip } from "@pe/kit/lang/chip";
 import { CoverageBar, coverageBarRecipe } from "@pe/kit/lang/coverage-bar";
 import { EdgeGauge } from "@pe/kit/lang/edge-gauge";
 import { EmptyState, emptyStateRecipe } from "@pe/kit/lang/empty";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
   OutcomeLine,
   outcomeLineRecipe,
+  RunMark,
+  runSays,
   StepMark,
   stepMarkRecipe,
   type OutcomeKind,
-  type StepMarkState,
+  type RunState,
 } from "@pe/kit/lang/outcome";
 import { Provenance, Section, sectionRecipe } from "@pe/kit/lang/section";
 import { Switcher, switcherRecipe } from "@pe/kit/lang/switcher";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
+const RUN_STATES: readonly RunState[] = [
+  "working",
+  "waiting",
+  "failed",
+  "stopped",
+  "unread",
+  "done",
+];
+
 const noop = () => {};
+const isOutcome = (state: unknown): state is OutcomeKind =>
+  state === "busy" ||
+  state === "receipt" ||
+  state === "refused" ||
+  state === "advisory" ||
+  state === "error";
 
 export function LangStatusSpecimens() {
   return (
@@ -51,7 +68,7 @@ export function LangStatusSpecimens() {
         recipe={emptyStateRecipe}
         render={(props) => (
           <EmptyState
-            story={props.state as "scope" | "filter"}
+            story={props.state === "scope" ? "scope" : "filter"}
             exit={props.state === "scope" ? "run capture on this level" : "clear the filter"}
           >
             {props.state === "scope" ? "no zones on this level" : "0 of 124 areas match"}
@@ -95,7 +112,7 @@ export function LangStatusSpecimens() {
         recipe={outcomeLineRecipe}
         render={(props) => (
           <OutcomeLine
-            kind={props.state as OutcomeKind}
+            kind={isOutcome(props.state) ? props.state : "advisory"}
             label={props.state === "receipt" ? "42 parameters written" : `${props.state} outcome`}
             says="fixture result"
           />
@@ -105,8 +122,22 @@ export function LangStatusSpecimens() {
         name="StepMark"
         importPath="@pe/kit/lang/outcome"
         recipe={stepMarkRecipe}
-        render={(props) => <StepMark state={props.state as StepMarkState} />}
+        render={(props) => (
+          <StepMark
+            state={props.state === "queued" || isOutcome(props.state) ? props.state : "queued"}
+          />
+        )}
       />
+      <SpecimenFrame name="RunMark" importPath="@pe/kit/lang/outcome">
+        <div className="flex flex-wrap gap-4 t-small">
+          {RUN_STATES.map((state) => (
+            <span key={state} className="inline-flex items-center gap-1 text-ink-2">
+              <RunMark state={state} />
+              {runSays(state)}
+            </span>
+          ))}
+        </div>
+      </SpecimenFrame>
       <RecipeGrid
         name="Section · Provenance"
         importPath="@pe/kit/lang/section"

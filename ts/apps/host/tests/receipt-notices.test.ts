@@ -13,8 +13,11 @@ import {
   registerRowSchema,
   persistedActionReceiptSchema,
   routeAddress,
+  UNREAD_CHATS_SHOWN,
 } from "@pe/agent-contracts";
-import { buildRuns, type NoticeSources } from "../src/runs.ts";
+import { buildRuns, chatReplies, type NoticeSources } from "../src/runs.ts";
+import { createShellState } from "../src/shell-state.ts";
+import { READING_MAX_FRAME_BYTES } from "../../../packages/agent-contracts/src/reading.ts";
 import { Effect, Schema } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { detachedBridge, testJournal } from "./effect-test.ts";
@@ -48,7 +51,15 @@ const view = (row: SessionRow, reason?: string, reply?: string) => {
       lane: { kind: "legacy", id: LaneId.make("codex"), engine: "codex" },
       model: "fixture",
     },
-    runs: [{ ref: run, phase: row.phase, ...(reason ? { reason } : {}) }],
+    runs: [
+      {
+        ref: run,
+        ordinal: 1,
+        phase: row.phase,
+        ...(reason ? { reason } : {}),
+        ...(row.phase === "running" ? {} : { endedAt: at }),
+      },
+    ],
     delivery: { busy: false },
     children: [],
     background: [],
@@ -211,15 +222,17 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   const cut = thread("cut", "interrupted");
   const died = thread("died", "failed");
   const done = thread("done", "completed");
+  const views = new Map([
+    [cut.ref, view(cut, "The host restarted during this turn.")],
+    [died.ref, view(died, "The run failed.")],
+    [done.ref, view(done, undefined, "Resized 41 of 43.")],
+  ]);
+  const threads = [thread("run", "running"), cut, died, done];
   const rows = buildRuns(
     {
       ...none,
-      threads: [thread("run", "running"), cut, died, done],
-      views: new Map([
-        [cut.ref, view(cut, "The host restarted during this turn.")],
-        [died.ref, view(died, "The run failed.")],
-        [done.ref, view(done, undefined, "Resized 41 of 43.")],
-      ]),
+      threads,
+      views,
       receipts: [
         receipt("a1", "failed", 3, "Revit never answered"),
         receipt("a2", "unknown"),
@@ -237,21 +250,86 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     "waits",
     "working",
   ]);
-  expect(by["thread:cut:u1"]?.act).toEqual({ kind: "resume", threadId: "cut" });
-  expect(by["thread:died:u1"]).toMatchObject({
+  // One row per chat, keyed by the chat; the run it describes is its own field.
+  expect(by["thread:cut"]).toMatchObject({
+    act: { kind: "resume", threadId: "cut" },
+  });
+  expect(by["thread:died"]).toMatchObject({
     verb: "failed",
     says: "The run failed",
   });
-  expect(by["thread:done:u1"]).toMatchObject({
+  expect(by["thread:done"]).toMatchObject({
     verb: "done",
     says: "Resized 41 of 43.",
     act: { kind: "reply", threadId: "done" },
+    // Its notice is the chat's unread reply below, so the row itself never pops.
+    delivery: "quiet",
   });
+  // Only a completed run with Pea's words carries a reply; a chat the host has no view of is in the
+  // roster with no runs, so it keeps what it had.
+  const ended = { id: "u1", ordinal: 1, reply: null };
+  expect(chatReplies(threads, views)).toEqual([
+    { threadId: "run", what: "thread run", url: "/pea?thread=run", runs: null },
+    { threadId: "cut", what: "thread cut", url: "/pea?thread=cut", runs: [ended] },
+    { threadId: "died", what: "thread died", url: "/pea?thread=died", runs: [ended] },
+    {
+      threadId: "done",
+      what: "thread done",
+      url: "/pea?thread=done",
+      runs: [{ ...ended, reply: { at: Date.parse(at), says: "Resized 41 of 43." } }],
+    },
+  ]);
   expect(by["action:a1"]).toMatchObject({ group: "failed", revision: 3, where: "Pea" });
   expect(by["action:a2"]).toMatchObject({ group: "waits", verb: "unknown" });
   expect(by["action:a3"]).toBeUndefined();
   // Every row is the contract's.
   registerRowSchema.array().parse(rows);
+});
+
+// Reviews (31aa3915, bb09bfa2): whole reply texts, then thousands of unread replies, outgrew one
+// reading frame. The reply part of the Runs reading carries one bounded opening per unread chat,
+// for the most recent `UNREAD_CHATS_SHOWN` chats, and the count of all of them. This bounds that
+// part only: the activity rows beside it are one per chat and unbounded (ledger, Owed).
+test("the reply part of the reading for 5,000 unread chats stays well inside one frame", () => {
+  const text = "Resized the riser and rechecked every branch. ".repeat(40);
+  const threads = Array.from({ length: 5_000 }, (_, i) => thread(`t${i}`, "completed"));
+  const views = new Map(threads.map((row) => [row.ref, view(row, undefined, text)] as const));
+  const chats = chatReplies(threads, views);
+  const shell = createShellState({
+    incarnation: 1,
+    initial: { places: { places: [] }, seen: {}, replies: {}, selected: null, lineage: {} },
+    persist() {},
+  });
+  const project = (seen: typeof chats) =>
+    shell.project({ rows: [], directory: [], delivery: { tray: false, looking: [] }, chats: seen });
+  project(chats.map((chat) => ({ ...chat, runs: [] })));
+  project(chats);
+  const reading = shell.read().Runs;
+  const { replies, unreadChats } = (
+    reading.outcome as { value: { replies: { says: string | null }[]; unreadChats: number } }
+  ).value;
+  const part = Buffer.byteLength(JSON.stringify({ replies, unreadChats }));
+  expect(unreadChats).toBe(5_000);
+  expect(replies).toHaveLength(UNREAD_CHATS_SHOWN);
+  for (const { says } of replies) {
+    expect(says!.length).toBeLessThanOrEqual(280);
+    expect(says).toMatch(/\S…$/);
+    expect(text.startsWith(says!.slice(0, -1))).toBe(true);
+  }
+  expect(part).toBeLessThan(READING_MAX_FRAME_BYTES / 8);
+});
+
+// Review (7f7a2c3b): a completed run with none of Pea's words was an unread reply with nothing to say.
+test("a completed run with none of Pea's words is not a reply", () => {
+  const silent = thread("silent", "completed");
+  expect(chatReplies([silent], new Map([[silent.ref, view(silent)]]))).toEqual([
+    {
+      threadId: "silent",
+      what: "thread silent",
+      url: "/pea?thread=silent",
+      runs: [{ id: "u1", ordinal: 1, reply: null }],
+    },
+  ]);
 });
 
 test("a held model act is one row that waits on the person, in held words", () => {

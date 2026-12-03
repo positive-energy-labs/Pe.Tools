@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
+import { personHasControl } from "@pe/agent-contracts/browser";
+import { SessionRef } from "@pe/agent-contracts/pea-session";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { expect, test, vi } from "vite-plus/test";
-import type { ChatBrowser as ChatBrowserService } from "../../../host/src/chat-browser";
 import { BrowserHandoffControl } from "./browser-handoff";
 
 async function checkHandoffAfterRestart(renews: boolean) {
@@ -22,19 +22,28 @@ async function checkHandoffAfterRestart(renews: boolean) {
     const server = createServer();
     const address = () => (server.address() as AddressInfo).port;
     const scope = Scope.makeUnsafe();
+    const unused = () => {
+      throw Error("Unexpected browser operation");
+    };
     const reading = active
-      ? {
-          state: "the person has control",
-          request: { thread, handoff, state: "the person has control", reason: "sign-in" },
-        }
-      : { state: "closed" };
+      ? ({
+          state: personHasControl,
+          request: { thread, handoff, state: personHasControl, reason: "sign-in" },
+        } as const)
+      : ({ state: "closed" } as const);
     const routes = Layer.merge(
       HttpRouter.add("GET", "/", HttpServerResponse.html("<title>Fixture</title>")),
       chatBrowserRoutes.pipe(
         Layer.provide(
           Layer.succeed(ChatBrowser, {
             handoffStatus: async () => reading,
-          } as unknown as ChatBrowserService["Service"]),
+            signOut: unused,
+            closeThread: unused,
+            shutdown: unused,
+            human: unused,
+            prepareHandback: unused,
+            agent: unused,
+          }),
         ),
       ),
     ).pipe(

@@ -112,8 +112,8 @@ export const offeredLabel = (path: string, value: string) =>
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const knobAt = (path: string) => {
   const parts = path.split(".");
-  if (parts.length !== 3 || parts.some((part) => !part)) return undefined;
-  const [module, group, name] = parts as [string, string, string];
+  const [module, group, name] = parts;
+  if (parts.length !== 3 || !module || !group || !name) return undefined;
   const spec = modules.get(module)?.spec;
   if (!spec || !Object.hasOwn(spec, group)) return undefined;
   const knobs = spec[group]!;

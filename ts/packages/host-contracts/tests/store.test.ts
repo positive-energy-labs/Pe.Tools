@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { stateTree } from "../src/service-identity.ts";
@@ -21,6 +22,7 @@ import {
   StateRejected,
   homeKind,
   read,
+  readAsync,
   readState,
   readLines,
   sha256Hex,
@@ -38,6 +40,10 @@ vi.mock("node:fs", async (original) => {
     renameSync: vi.fn(fs.renameSync),
     writeFileSync: vi.fn(fs.writeFileSync),
   };
+});
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, readFile: vi.fn(fs.readFile) };
 });
 const schema = z.strictObject({ name: z.string() });
 const valueKind = stateKind({
@@ -336,4 +342,25 @@ test("a cache reuses only a decoded projection of identical content", async () =
   seed(file, '{"name":"new"}');
   expect(await cache.readAsync()).toEqual({ kind: "ok", value: "new" });
   expect(project).toHaveBeenCalledTimes(2);
+});
+
+// Verifier finding (fb7a6124): the async reader loaded a bounded kind's whole file and only then
+// compared its size. A kind that declares a limit reads through the one bounded handle read.
+test("a bounded kind's async read never loads the whole file", async () => {
+  const bounded = stateKind({
+    schema: z.string(),
+    parse: (text) => text,
+    place: () => "State",
+    segments: () => ["bounded.txt"],
+    maxBytes: 8,
+  });
+  const file = bounded.in(machine);
+  seed(file, "123456789");
+  vi.mocked(readFile).mockClear();
+  vi.mocked(readFileSync).mockClear();
+  expect(await readAsync(file)).toMatchObject({ kind: "unavailable" });
+  expect(readFile).not.toHaveBeenCalled();
+  expect(readFileSync).not.toHaveBeenCalled();
+  seed(file, "12345678");
+  expect(await readAsync(file)).toMatchObject({ kind: "ok", value: "12345678" });
 });

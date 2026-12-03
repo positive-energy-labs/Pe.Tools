@@ -9,7 +9,8 @@ import { capturePackage, listPackages } from "../src/packages.ts";
 import { rememberCaptureRoots, stopPackageDiscovery } from "../src/pod-capture.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { createContributionContent, createPeRoutes } from "../src/pe-routes.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { freezeScript } from "../src/operation-script.ts";
 
 vi.mock("node:fs/promises", async (original) => ({

@@ -15,7 +15,6 @@ import { lstatSync, statSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { filesystemPath, productPath, windowsPath } from "./windows-path.ts";
 import { productIdentity, productPathNames } from "./contracts/product.ts";
-import manifest from "../../../../product.payloads.json" with { type: "json" };
 import { homesConfigSchema, type HomesConfig } from "./homes-config.ts";
 import { createStateCache, stateValue, stateKind, type StoredFile } from "./kinds.ts";
 import { stableProjectSegment } from "./project-pointer.ts";
@@ -27,8 +26,6 @@ export {
   type HomesConfig,
   type HomesStatus,
 } from "./homes-config.ts";
-
-export const t3Payload = manifest.payloads.find(({ name }) => name === "t3")!;
 
 const userShellFolders =
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";

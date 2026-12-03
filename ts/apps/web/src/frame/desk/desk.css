@@ -101,16 +101,6 @@
 }
 
 /* -- the rail: per document, its name on the group's edge, its Places as spines -------------- */
-[data-desk-run] {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-  padding-block: 6px;
-  overflow: auto;
-  scrollbar-width: none;
-}
 [data-desk-group] {
   display: grid;
   grid-template-columns: 14px 1fr;
@@ -328,20 +318,17 @@
 }
 [data-run-row] {
   display: grid;
-  grid-template-columns: minmax(8rem, 1.2fr) minmax(4rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
+  grid-template-columns: minmax(8rem, 1.2fr) minmax(6rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
   align-items: center;
   gap: var(--gutter);
   border-bottom: 1px solid var(--pe-line);
 }
-[data-unread-word] {
-  margin-inline-start: var(--gutter);
-  color: var(--pe-ink-2);
-}
 @container (max-width: 720px) {
+  /* The place word drops; a chat run's provider logo stays beside its mark. */
   [data-run-row] {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  [data-run-row] > :nth-child(3) {
+  [data-run-row] > :nth-child(3):not([data-provider]) {
     display: none;
   }
   [data-run-row] > :nth-child(4) {

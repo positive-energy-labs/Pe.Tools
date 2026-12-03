@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { ROOT } from "./import-census.ts";
@@ -22,7 +22,10 @@ export function workspaceFiles(root: string, dir: string) {
 function workspaceNames(root: string, dir: string) {
   return new Set(
     readdirSync(join(root, dir), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
+      // A workspace is a folder with a package.json; ignored tool caches (node_modules/.vite) are not.
+      .filter(
+        (entry) => entry.isDirectory() && existsSync(join(root, dir, entry.name, "package.json")),
+      )
       .map(
         (entry) =>
           JSON.parse(readFileSync(join(root, dir, entry.name, "package.json"), "utf8"))

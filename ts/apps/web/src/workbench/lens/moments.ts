@@ -1,4 +1,3 @@
-import { toolTitle } from "@pe/agent-contracts";
 import type { ChatMessage } from "../transcript";
 import type { Moment } from "./scale";
 
@@ -53,7 +52,7 @@ function previewOf(message: ChatMessage): string | undefined {
     .trim();
   // A turn that only called tools previews as its calls.
   const calls = message.parts.flatMap((part) =>
-    part.type === "tool-call" ? [toolTitle(part.call.title)] : [],
+    part.type === "tool-call" ? [part.call.label] : [],
   );
   if (!flat) return calls.length ? `⌗ ${calls.join(" · ")}`.slice(0, PREVIEW_CHARS) : undefined;
   return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS).trimEnd()}…` : flat;

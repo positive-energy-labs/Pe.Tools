@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { pageKeyOf, pageOpenUrl } from "@pe/agent-contracts";
-import { command, io, StepFailure } from "@pe/host-internal/command-executor";
+import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/command-executor";
+import { Effect } from "effect";
+import { engineDiagnostics } from "./engine/diagnostic.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
@@ -8,7 +10,11 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { connectCdp, openBrowser, type BrowserSession, type CdpClient } from "@pe/browser";
 import type { PictureCaptures } from "./captures-route.ts";
-import { pagePublicationSchema, type PagePublication } from "@pe/host-contracts/pe-api";
+import {
+  pagePublicationSchema,
+  pageRefusalCodes,
+  type PagePublication,
+} from "@pe/host-contracts/pe-api";
 import { PAGE_MEDIA, validatePageHtml } from "./page-artifacts.ts";
 import { scratchPageDirectory, scratchPageDescriptors, type PagesRoots } from "./page-libraries.ts";
 import { writeHome, homeKind } from "@pe/host-contracts/kinds";
@@ -49,6 +55,25 @@ async function ordinaryPath(path: string) {
     });
     if (info?.isSymbolicLink()) throw Error(`Page publication refuses a symlink: ${current}`);
     if (dirname(current) === current) return;
+  }
+}
+
+/**
+ * A refusal before any file changed names the phase that refused it, so the journal row (and the
+ * chat's Page card read from it) can say where publication stopped. Save is not tagged: the journal's own `prepared: ready` already says
+ * capture finished, and a failed write is no refusal.
+ */
+async function refusedIn<A>(phase: "check" | "capture", run: () => Promise<A>) {
+  try {
+    return await run();
+  } catch (error) {
+    // A refusal that already names its own reason (a claimed name) keeps it.
+    if (error instanceof CommandRejected) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new CommandRejected(
+      { kind: "domain", code: pageRefusalCodes[phase], message },
+      error instanceof StepFailure ? error.status : 422,
+    );
   }
 }
 
@@ -342,16 +367,16 @@ export type PagesSource = PagesRoots | (() => PagesRoots);
 async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> {
   const roots = typeof source === "function" ? source() : source;
   const found = await scratchPageDirectory(slug, roots);
-  if (!found)
-    throw new StepFailure(
-      (await scratchPageDescriptors(roots)).find(
-        (page) => page.slug.toLowerCase() === slug.toLowerCase(),
-      )?.reason ??
-        `Page '${slug}' has no unique folder or valid key; none is published until the name is unique.`,
-      409,
-      "refused",
-    );
-  return dirname(found.dir);
+  if (found) return dirname(found.dir);
+  const named = (await scratchPageDescriptors(roots)).filter(
+    (page) => page.slug.toLowerCase() === slug.toLowerCase(),
+  );
+  const message =
+    named.find((page) => page.reason)?.reason ??
+    `Page '${slug}' has no unique folder or valid key; none is published until the name is unique.`;
+  if (named.length > 1)
+    throw new CommandRejected({ kind: "domain", code: pageRefusalCodes.claimed, message }, 409);
+  throw new StepFailure(message, 409, "refused");
 }
 
 /** Keep the exact authored HTML and existing .state; candidate capture precedes atomic replacement. */
@@ -363,19 +388,21 @@ export async function preparePagePublication(
   captures: Pick<PictureCaptures, "adopt">,
 ) {
   const input = pagePublicationSchema.parse(raw);
-  validatePageHtml(input.html);
-  library("/pages/pe.js"); // The host's own Page client must render before any browser starts.
-  const root = await pageHomeRoot(source, input.slug);
-  const directory = join(root, input.slug);
-  const index = join(directory, "index.html");
-  await ordinaryPath(index);
-  const names = await readdir(root).catch((error) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+  await refusedIn("check", async () => {
+    validatePageHtml(input.html);
+    library("/pages/pe.js"); // The host's own Page client must render before any browser starts.
+    const root = await pageHomeRoot(source, input.slug);
+    await ordinaryPath(join(root, input.slug, "index.html"));
+    const names = await readdir(root).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    });
+    if (
+      names.some((name) => name !== input.slug && name.toLowerCase() === input.slug.toLowerCase())
+    )
+      throw Error("Page folder differs only by case from an existing Page");
   });
-  if (names.some((name) => name !== input.slug && name.toLowerCase() === input.slug.toLowerCase()))
-    throw Error("Page folder differs only by case from an existing Page");
-  const captured = await capturePage(input, origin, library);
+  const captured = await refusedIn("capture", () => capturePage(input, origin, library));
   const sha256 = await captures.adopt(Buffer.from(captured.data, "base64"));
   const capture = { ...captured, sha256, url: `${origin}/captures/${sha256}.png` };
   return { input, capture, origin };
@@ -412,10 +439,13 @@ export async function commitPagePublication(
     input.slug,
   );
   if (!writeHome(file, input.html, expectedVersion).ok)
-    throw new StepFailure(
-      "Page changed after submission; read it and submit a new command",
+    throw new CommandRejected(
+      {
+        kind: "domain",
+        code: pageRefusalCodes.changed,
+        message: "Page changed after submission; read it and submit a new command",
+      },
       409,
-      "refused",
     );
   return {
     ok: true as const,
@@ -482,13 +512,16 @@ export const pagePublicationExecutor = (
         const input = context.admission.input;
         const page = pageKeyOf(input.slug);
         if (!page) throw Error(`Invalid Page slug '${input.slug}'`);
-        const version = await pageVersion(root, input.slug);
+        const { version, home } = await refusedIn("check", async () => ({
+          version: await pageVersion(root, input.slug),
+          home: await pageHomeRoot(root, input.slug),
+        }));
         return {
           effects: [{ kind: "publication", page }],
           consumes: [
             {
               kind: "file",
-              probe: { path: join(await pageHomeRoot(root, input.slug), input.slug, "index.html") },
+              probe: { path: join(home, input.slug, "index.html") },
               expected: version,
             },
           ],
@@ -510,7 +543,17 @@ export const pagePublicationExecutor = (
           "publication",
           "page.publish",
           { slug: frozen.publication.input.slug },
-          () => io(() => commitPagePublication(root, frozen.publication, frozen.version)),
+          () =>
+            io(() => commitPagePublication(root, frozen.publication, frozen.version)).pipe(
+              // One line per Page moment (published here; opened, loaded, refused from its frame).
+              Effect.tap((page) =>
+                engineDiagnostics.event("page", {
+                  stage: "published",
+                  page: page.key,
+                  capture: page.capture.sha256,
+                }),
+              ),
+            ),
         );
       },
     },

@@ -1,14 +1,9 @@
 // With Vite running: node scripts/layout-proof.ts http://127.0.0.1:5197 [before|after] [width]
 import assert from "node:assert/strict";
-import { appendFile, mkdir, readdir } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { appendFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { chromium } from "playwright-core";
 
-const require = createRequire(import.meta.url);
-const store = resolve(import.meta.dirname, "../../../node_modules/.pnpm");
-const installed = (await readdir(store)).find((name) => name.startsWith("playwright-core@"));
-assert(installed, "playwright-core must already be installed in the workspace");
-const { chromium } = require(resolve(store, installed, "node_modules/playwright-core"));
 const origin = process.argv[2] ?? "http://127.0.0.1:5197";
 const phase = process.argv[3] ?? "after";
 const run = new Date().toISOString();

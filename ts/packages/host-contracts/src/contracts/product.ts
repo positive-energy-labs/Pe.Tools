@@ -7,6 +7,11 @@ export const HOST_RUNTIME_SERVICE_HEADER = "x-pe-runtime-service";
 export const HOST_RUNTIME_SERVICE_QUERY = "peRuntimeService";
 /** A host-minted caller context token (ADR 0017 D2); the host derives the principal from it. */
 export const HOST_CONTEXT_HEADER = "x-pe-context";
+/**
+ * The engine's id for the tool call a T3-bound Pea request belongs to. It labels the call within
+ * the run the context token already proves, and the host reads it for no other caller.
+ */
+export const HOST_ENGINE_CALL_HEADER = "x-pe-engine-call";
 /** The env var a harness child and its shell carry their context token in. */
 export const HOST_CONTEXT_VARIABLE = "PE_CONTEXT";
 export { productInstallLayout } from "../vendor/generated/product.g.ts";

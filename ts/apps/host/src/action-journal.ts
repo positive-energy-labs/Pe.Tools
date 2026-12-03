@@ -15,7 +15,7 @@ import {
   io,
   refused,
 } from "@pe/host-internal/command-executor";
-import { readJournalSnapshot } from "./journal-snapshot.ts";
+import { journalSnapshotSchema, readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
@@ -134,7 +134,11 @@ const decodeJournal = (bytes: Buffer) => {
 };
 class JournalChanged extends Error {}
 export const journalKind = fenceKind({
-  schema: z.custom<ReturnType<typeof decodeJournal>>(),
+  schema: z.strictObject({
+    snapshot: journalSnapshotSchema,
+    size: z.int().nonnegative(),
+    needsNewline: z.boolean(),
+  }),
   parseBytes: decodeJournal,
   place: (_name: string) => "Action journal",
   segments: (name: string) => [name],
@@ -316,7 +320,8 @@ const patchSnapshot = (snapshot: unknown, patch: RouteStatePatch): void => {
     if (!child || typeof child !== "object") parent[segment] = {};
     parent = parent[segment] as Record<string | number, unknown>;
   }
-  const key = patch.path.at(-1)!;
+  const key = patch.path.at(-1);
+  if (key === undefined) throw Error("A Work patch must name a field");
   if (patch.value === undefined) delete parent[key];
   else parent[key] = structuredClone(patch.value);
 };
@@ -780,6 +785,7 @@ export class ActionJournal implements ReceiptReader {
    * reset, a first commit, a compaction) writes it again.
    */
   private discarded: string | null = null;
+  private unreadable = false;
   private blockedActions = new Set<string>();
   private headerLine(): string {
     return `${JSON.stringify({ version: 8, ...(this.discarded ? { discarded: this.discarded } : {}), ...(this.blockedActions.size ? { blocked: [...this.blockedActions] } : {}) })}\n`;
@@ -1079,6 +1085,54 @@ export class ActionJournal implements ReceiptReader {
       ),
     );
   }
+  /**
+   * Each committed row through `project`, in journal (append) order, again after every change. No
+   * row is copied: `project` reads the live row and must build a value that shares none of it, so
+   * a reader that wants a few fields never pays for a row's results (a Page capture's bytes). While
+   * the journal on disk cannot be read, the listener is told `undefined`: the rows held are not
+   * ones it can vouch for.
+   */
+  observeProjected<T>(
+    project: (row: Readonly<ActionReceipt>) => T | undefined,
+    listener: (values: T[] | undefined) => void,
+  ): () => void {
+    let live = true;
+    let loaded = false;
+    // A change notice means the rows are already current (an install notifies after it indexed
+    // them), so it projects without loading: a load from inside an install's notice would read and
+    // install the file again before the first install finished. Nothing is told before the first
+    // load settles, so a listener is never called before its subscriber holds the release.
+    const emit = () => {
+      if (live && loaded) listener(this.unreadable ? undefined : this.projected(project));
+    };
+    this.listeners.add(emit);
+    void this.load()
+      .catch((error) =>
+        // An unreadable journal is told as such below; the journal's own readers report why.
+        console.error("Action journal projection could not read the journal", error),
+      )
+      .finally(() => {
+        // Told even when the read failed: a reader waiting on the first answer is never left so.
+        loaded = true;
+        emit();
+      });
+    return () => {
+      live = false;
+      this.listeners.delete(emit);
+    };
+  }
+  /** The committed rows through `project` once, as the journal on disk now stands; rejects when
+   *  the journal cannot be read. */
+  async readProjected<T>(project: (row: Readonly<ActionReceipt>) => T | undefined): Promise<T[]> {
+    await this.load();
+    return this.projected(project);
+  }
+  private projected<T>(project: (row: Readonly<ActionReceipt>) => T | undefined): T[] {
+    return [...this.rows.values()].flatMap((row) => {
+      const value = project(row);
+      return value === undefined ? [] : [value];
+    });
+  }
   observe(
     target: DocumentKey | undefined,
     id: string | undefined,
@@ -1209,7 +1263,8 @@ export class ActionJournal implements ReceiptReader {
   }
   private async waitForTurn(id: string) {
     for (;;) {
-      const row = this.rows.get(id)!;
+      const row = this.rows.get(id);
+      if (!row) throw Error(`Action ${id} disappeared before dispatch`);
       await this.gate(row, "turn");
       const earlier = [...this.rows.values()].slice(0, [...this.rows.keys()].indexOf(id));
       const blocked = earlier.find(
@@ -2320,7 +2375,8 @@ export class ActionJournal implements ReceiptReader {
       !(held && "error" in held && held.error === recoveredOnly);
     if (!steps.length && !resettle) return;
     await this.serial(async () => {
-      const current = this.rows.get(id)!;
+      const current = this.rows.get(id);
+      if (!current) throw Error(`Action ${id} disappeared before retirement publication`);
       const next = actionReceiptSchema.parse({
         ...(via === "recovery"
           ? {
@@ -2654,11 +2710,25 @@ export class ActionJournal implements ReceiptReader {
   private async load(): Promise<void> {
     if (this.diskWrite) await this.diskWrite.catch(() => {});
     const read = this.saved.read();
+    if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) {
+      this.readable(false);
+      throw read.error;
+    }
+    this.readable(true);
     if (read.kind === "ok") return;
-    if (read.kind === "unavailable" && !(read.error instanceof StateRejected)) throw read.error;
     if (this.header || (read.kind === "unavailable" && !this.discarded))
       this.discarded = new Date(this.now()).toISOString();
+    // A journal that is gone takes its rows with it: readers hear so, as they hear any change.
+    const held = this.rows.size > 0;
     this.clearProjection();
+    if (held) this.notify();
+  }
+
+  /** Whether the journal on disk could be read at its last load; projection readers hear a change. */
+  private readable(now: boolean): void {
+    if (this.unreadable !== now) return;
+    this.unreadable = !now;
+    this.notify();
   }
 
   private clearProjection(): void {

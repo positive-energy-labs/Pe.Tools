@@ -161,8 +161,6 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     placesKind.in(machine).path,
     JSON.stringify({
       places: [officePlace, takeoffsPlace, unsavedPlace],
-      delivered: {},
-      seen: {},
       selected: null,
       lineage: {},
       lineageThrough: {},

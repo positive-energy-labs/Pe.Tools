@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
+import { shellReadings } from "#/host/resource-stream";
+import { searchCodec } from "#/route/address-transport";
+import { placesFileSchema, type Place } from "@pe/agent-contracts";
+import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
-import { placesFileSchema, type Place } from "@pe/agent-contracts";
 import { createShellState } from "../../../host/src/shell-state";
-import { shellReadings } from "#/host/resource-stream";
-import { searchCodec } from "#/route/address-transport";
-import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
-import { createMemoryEntryHistory } from "@pe/web-kernel/shell/browser-address";
 import { createShellKernel } from "./kernel";
+import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
 import type { Landing } from "./places-navigation";
 
 const tab: Place = {
   id: "00000000-0000-4000-8000-000000000001",
-  route: "duct-systems",
+  route: "space",
   document: null,
   work: null,
   fields: {},
@@ -26,7 +26,7 @@ const owner = (places: Place[] = []) =>
       places: { places },
       selected: null,
       seen: {},
-      delivered: {},
+      replies: {},
       lineage: {},
     },
     persist() {},
@@ -42,7 +42,7 @@ function saved(shell: Host) {
   const frame = shell.read().Places.outcome;
   return placesFileSchema.parse(frame.kind === "success" && frame.value);
 }
-function mountWindow(host: Host, sendPlace: Send, entry = "/duct-systems") {
+function mountWindow(host: Host, sendPlace: Send, entry = "/space") {
   let hold = false;
   const held: (() => void)[] = [];
   const readings = shellReadings({
@@ -122,7 +122,7 @@ test("a losing enrollment should converge when another window saved the same lin
 test("a field patch waits for the changed Place to draw without changing the address", async () => {
   const host = owner([tab]);
   const intents: Parameters<Send>[0][] = [];
-  const href = "/duct-systems?place=" + tab.id;
+  const href = "/space?place=" + tab.id;
   const window = mountWindow(
     host,
     async (intent) => {
@@ -137,7 +137,7 @@ test("a field patch waits for the changed Place to draw without changing the add
   window.hold();
   let landing!: Promise<Landing>;
   await act(async () => {
-    landing = window.read().patch({ system: JSON.stringify({ kind: "ids", ids: [] }) });
+    landing = window.read().patch({ mode: "top" });
   });
   expect(intents[0]).toMatchObject({ kind: "patch-place", id: tab.id, on: null });
   expect(window.read().tabs).toEqual([tab]);
@@ -173,7 +173,7 @@ test("a delayed close receipt cannot reopen its already closed neighbor", async 
   const other = {
     ...tab,
     id: "00000000-0000-4000-8000-000000000002",
-    route: "fans",
+    route: "ops",
   };
   const host = owner([tab, other]);
   let acknowledge: (() => void) | undefined;

@@ -10,6 +10,7 @@ import { leaf, read } from "./reads/evaluator.ts";
 import {
   readingRequestSchema,
   chatValue,
+  discoveryMachineSchema,
   openData,
   opsData,
   inventoryData,
@@ -21,7 +22,7 @@ const resource = <O>(output: z.ZodType<O>) => ({
   content: (value: O, args: z.output<typeof readingRequestSchema>) => resourceContent(args, value),
 });
 export const resources = {
-  machine: resource(chatValue.shape.machine),
+  machine: resource(discoveryMachineSchema),
   capabilities: resource<CapabilityCatalog>(chatValue.shape.capabilities),
   inventory: resource(inventoryData),
   recents: resource(openData.shape.recents),

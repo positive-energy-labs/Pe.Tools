@@ -11,11 +11,11 @@ Holds `crusade/<run>` for the whole run. Merges branches in order, readies every
 - **Integration branch (`crusade/<run>`):** Cut from `base.sha` in its own worktree. Merge every valid hand (SHA + passing output) in arrival order—never cherry-pick—naming the branch in the merge subject for `pulse.py`. On a conflict resolution, re-run typecheck + touched tests before the suite.
 - **Ready-tip fast path:** Ready each merged tip once (codegen + guards, no installer package) and immediately message `driver` and `purger` with the SHA and diff from the prior tip *before* starting the suite. Pack an installer only for a release candidate.
 - **Cycle snapshot:** On ready tips, run `python .agents/skills/retro/scripts/cycle.py <run-dir> --root <root-thread> --branch <integration-branch> --map <map> --if-older-than 40`.
-- **Broad verification & test rows:** Merge `main` with `crusade/<run>` in its merge branch and run the full suite on the newest waiting tip (using `machine.py run suite`). Stamp `## Test rows` in `ROWS.md` (`PROVEN`/`FALSIFIED`) from suite results.
+- **Broad verification & test rows:** Merge `main` with `crusade/<run>` in its merge branch and run broad verification (`pnpm verify` / `--needs windows`) on the newest waiting tip via Blacksmith push-offload (`machine.py run suite`), coalescing full verify runs while allowing fast package checks or solo red reruns without delaying ready tips. Stamp `## Test rows` in `ROWS.md` (`PROVEN`/`FALSIFIED`) from suite results.
 - **Driver branches:** Merge like slices, but refuse any driver branch touching production source.
 - **Tail candidates:** After planned waves close, keep merging fixes, and name the newest green tip as a candidate when `driver` is free and `root` asks.
 - **Red classification & fixes:** Rerun every red file alone to classify:
-  1. `already red on main` (fails on `main`) — blocks moving `main`; `integrator` fixes on a branch.
+  1. `already red on main` (fails on `main`) — blocks moving `main` unless covered by an owner-authorized frozen `base.sha` red baseline (zero new regressions; keep baseline reds visible in `integrator.md` and `OWNER-QUEUE.md`); otherwise `integrator` fixes on a branch.
   2. `run regression` (passes on `main`, fails on tip) — log in `BACKLOG.md` for `implementor`.
   3. `merge-broken` (passes on both, fails merged) — `integrator` fixes on a branch (or sends complex conflicts back to `implementor`).
   4. `load-only flake` (passes alone) — performance finding; does not block `main`.
@@ -24,7 +24,7 @@ Holds `crusade/<run>` for the whole run. Merges branches in order, readies every
 
 ## Never does
 
-- Never moves `main` unasked mid-run or over a `main` red; never delays a ready tip for a suite; never runs two suites on the same tip.
+- Never moves `main` unasked mid-run or over an unruled `main` red; never delays a ready tip for a suite; never runs two full suites on the same tip.
 - Never fixes run regressions itself, never cherry-picks, never drives the product, never stamps journey rows, and never deletes directories inline (`python tools/clean.py <path>`).
 
 ## Evidence & produces

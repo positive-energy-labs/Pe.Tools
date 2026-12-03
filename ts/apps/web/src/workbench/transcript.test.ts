@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { CHAT_SEEDS } from "#/design-system/chat-examples";
+import { CallRef, ItemRef } from "@pe/agent-contracts/pea-session";
 import { sessionMessages, toolImageSrc } from "./transcript";
 
 const sha256 = "a".repeat(64);
@@ -7,8 +8,19 @@ const imagesOf = (output: unknown) => {
   const [message] = sessionMessages({
     ...CHAT_SEEDS.new.work,
     items: [
-      { kind: "tool", ref: "i", call: "c", name: "t", title: "t", phase: "done", output },
-    ] as never,
+      {
+        kind: "tool",
+        ref: ItemRef.make("i"),
+        call: CallRef.make("c"),
+        run: { thread: CHAT_SEEDS.new.work.ref, turn: "u" },
+        name: "t",
+        label: "Take a screenshot",
+        title: "t",
+        phase: "done",
+        // The payload under test is any JSON a tool returned; only it is loosely typed.
+        output: output as never,
+      },
+    ],
   });
   const part = message!.parts[0]!;
   return part.type === "tool-call" ? part.call.images.map(toolImageSrc) : [];

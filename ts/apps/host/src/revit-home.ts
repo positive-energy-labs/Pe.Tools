@@ -43,6 +43,7 @@ export async function homeSdkRequest(recentsFile: string, args: readonly string[
   const command = args[commandAt];
   const verb = args[commandAt + 1];
   const selector = args.findIndex((arg) => /^recent:/i.test(arg));
+  const recent = args[selector];
   const listing = args.includes("--recent");
   const yearAt = args.findIndex((arg) => arg === "--year" || arg === "-y");
   const year = yearAt === -1 ? undefined : args[yearAt + 1];
@@ -57,11 +58,11 @@ export async function homeSdkRequest(recentsFile: string, args: readonly string[
       },
     };
   }
-  if (!listing && selector >= 0 && (command === "open" || (command === "doc" && verb === "open"))) {
+  if (!listing && recent && (command === "open" || (command === "doc" && verb === "open"))) {
     if (args.includes("--reload")) return { kind: "sdk" as const, args };
     if (args.slice(selector + 1).some((arg) => /^recent:/i.test(arg)))
       throw Error("Expected one recent selector.");
-    const source = await resolveHomeRecent(recentsFile, args[selector]!, year);
+    const source = await resolveHomeRecent(recentsFile, recent, year);
     return {
       kind: "sdk" as const,
       args: args.map((arg, index) => (index === selector ? source : arg)),

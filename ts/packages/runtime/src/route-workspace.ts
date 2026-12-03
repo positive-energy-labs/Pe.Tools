@@ -113,8 +113,9 @@ export interface RouteDocumentStore {
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
-    unindexed: number;
     unreadable: number;
+    /** The store's own names for the unreadable files, so a caller holding a link can match it. */
+    unreadableFiles?: string[];
     truncated: boolean;
   }>;
 }
@@ -535,7 +536,13 @@ export class RouteWorkspace {
     return this.#serialized(async () => {
       await this.ready;
       if (this.options.recorded || !this.#store.listState)
-        return { works: [], unindexed: 0, unreadable: 0, truncated: false, available: false };
+        return {
+          works: [],
+          unreadable: 0,
+          unreadableFiles: [],
+          truncated: false,
+          available: false,
+        };
       const census = await this.#store.listState();
       let invalidIdentities = 0;
       const works = (
@@ -559,7 +566,20 @@ export class RouteWorkspace {
               : "unregistered";
             if (spec) {
               const decoded = await this.#decodeStored(record.targetKey, spec, record.value);
-              if (!decoded) return [];
+              // A record that did not decode was set aside just now; it stays in this census as
+              // `unreadable`, so the chat it was linked to can say so.
+              if (!decoded)
+                return [
+                  {
+                    id: workKey(scope),
+                    scope,
+                    route: record.route,
+                    title: spec.title,
+                    revision,
+                    state,
+                    unfinished,
+                  },
+                ];
               revision = decoded.envelope.revision;
               ({ unfinished } = workCounts(decoded.envelope.doc, spec.editable ?? []));
               state = "ready";
@@ -580,8 +600,8 @@ export class RouteWorkspace {
       ).flat();
       return {
         works,
-        unindexed: census.unindexed,
         unreadable: census.unreadable + invalidIdentities,
+        unreadableFiles: census.unreadableFiles ?? [],
         truncated: census.truncated,
         available: true,
       };

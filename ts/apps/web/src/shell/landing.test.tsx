@@ -25,7 +25,7 @@ import type { Landing } from "./places-navigation";
 
 const tab: Place = {
   id: "00000000-0000-4000-8000-000000000001",
-  route: "duct-systems",
+  route: "versions",
   document: null,
   work: null,
   fields: {},
@@ -34,7 +34,7 @@ const tab: Place = {
 const other: Place = {
   ...tab,
   id: "00000000-0000-4000-8000-000000000002",
-  route: "fans",
+  route: "families",
 };
 const owner = (places: Place[]) =>
   createShellState({
@@ -43,12 +43,12 @@ const owner = (places: Place[]) =>
       places: { places },
       selected: null,
       seen: {},
-      delivered: {},
+      replies: {},
       lineage: {},
     },
     persist() {},
   });
-const fansHref = "/fans?place=" + other.id;
+const familiesHref = "/families?place=" + other.id;
 type Host = ReturnType<typeof owner>;
 const saved = (host: Host) => {
   const frame = host.read().Places.outcome;
@@ -157,12 +157,12 @@ test.each(["while the tray shows Settings", "while the tray restores its last UR
       await act(async () => {
         closing = full.read().close(settings);
       });
-      expect(await closing).toMatchObject({ kind: "landed", href: fansHref });
+      expect(await closing).toMatchObject({ kind: "landed", href: familiesHref });
       if (restoring) {
         expect(history.location.href).toBe(href);
         await act(async () => {
           // The tray learns of the close as the browser lands on a nonlocal entry.
-          history.push(fansHref + "&shell=tray", {}, { ignoreBlocker: true });
+          history.push(familiesHref + "&shell=tray", {}, { ignoreBlocker: true });
           tray.resume();
         });
       }
@@ -188,12 +188,18 @@ test("a verb settles in the commit whose sibling layout effect first reads its a
   await act(async () => {
     landing = await window.settle(window.read().select(window.visit(), other));
   });
-  expect(landing).toMatchObject({ kind: "landed", href: fansHref });
-  await waitFor(() => expect(window.log).toContain(`painted ${fansHref} [1,2]`));
+  expect(landing).toMatchObject({ kind: "landed", href: familiesHref });
+  await waitFor(() => expect(window.log).toContain(`painted ${familiesHref} [1,2]`));
   // The sibling drew the address, the verb settled, and only then could that commit paint.
   expect(
-    window.log.filter((line) => line.endsWith(`${fansHref} [1,2]`) || line.startsWith("settled")),
-  ).toEqual([`commit ${fansHref} [1,2]`, `settled ${fansHref}`, `painted ${fansHref} [1,2]`]);
+    window.log.filter(
+      (line) => line.endsWith(`${familiesHref} [1,2]`) || line.startsWith("settled"),
+    ),
+  ).toEqual([
+    `commit ${familiesHref} [1,2]`,
+    `settled ${familiesHref}`,
+    `painted ${familiesHref} [1,2]`,
+  ]);
 });
 
 test("close settles only once the Places basis it was acknowledged at has committed", async () => {
@@ -252,7 +258,7 @@ test.each(["back", "forward", "reload"] as const)(
       const shell = mountWindow(host, history);
       await waitFor(() => expect(shell.read().ready).toBe(true));
       if (arrival !== "reload") await act(() => window.history[arrival]());
-      const fallback = arrival === "reload" ? "/pea?thread=T" : `${fansHref}&thread=T`;
+      const fallback = arrival === "reload" ? "/pea?thread=T" : `${familiesHref}&thread=T`;
       await waitFor(() => expect(history.location.href).toBe(fallback));
       expect(window.location.pathname + window.location.search).toBe(fallback);
       expect(window.history.state.peRouterEntry).toEqual(closedEntry);
@@ -281,11 +287,11 @@ test("two drawn selections each settle at their own address", async () => {
   await act(async () => {
     first = window.read().select(window.visit(), tab);
   });
-  expect(await first).toMatchObject({ kind: "landed", href: "/duct-systems?place=" + tab.id });
+  expect(await first).toMatchObject({ kind: "landed", href: "/versions?place=" + tab.id });
   await act(async () => {
     second = window.read().select(window.visit(), other);
   });
-  expect(await second).toMatchObject({ kind: "landed", href: fansHref });
+  expect(await second).toMatchObject({ kind: "landed", href: familiesHref });
 });
 
 test("an earlier selection settles superseded when a later address draws first", async () => {
@@ -304,7 +310,7 @@ test("an earlier selection settles superseded when a later address draws first",
       second = window.read().select(window.visit(), other);
     });
     expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
-    expect(await second).toMatchObject({ kind: "landed", href: fansHref });
+    expect(await second).toMatchObject({ kind: "landed", href: familiesHref });
   } finally {
     commit.mockRestore();
   }
@@ -320,7 +326,7 @@ test("a second click retires the first selection before either address can draw"
     second = window.read().select(window.visit(), other);
   });
   expect(await first).toEqual({ kind: "stayed", reason: "superseded" });
-  expect(await second).toMatchObject({ kind: "landed", href: fansHref });
+  expect(await second).toMatchObject({ kind: "landed", href: familiesHref });
 });
 
 test("an address already drawn resolves unchanged at once", async () => {

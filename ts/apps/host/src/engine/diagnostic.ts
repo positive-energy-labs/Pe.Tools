@@ -1,4 +1,5 @@
 import { minimumKnownCredentialLength } from "@pe/host-contracts/credential-read";
+import type { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { stripVTControlCharacters } from "node:util";
 import { Brand, Effect, Option, Schema } from "effect";
 import type { Lane, LaneIdentity, LaneNeed, SendDelivery } from "@pe/agent-contracts/pea-session";
@@ -122,7 +123,15 @@ type DiagnosticFields = {
     | "registry-unavailable"
     | "ready";
   durationMs?: number;
-  stage?: "read-back" | "apply";
+  stage?: "read-back" | "apply" | "published" | "opened" | "loaded" | "refused";
+  /**
+   * A Page's moment, canonical values only: its key (`pageKeyShape`), capture hash, the surface
+   * that drew it, and a known refusal code. Never its title or a path.
+   */
+  page?: string;
+  capture?: string;
+  surface?: "web" | "pwa" | "tray" | "revit-strip" | "revit-pane";
+  code?: (typeof pageSeenCodes)[number] | "other";
   pid?: number;
   exitCode?: number | null;
   modelCount?: number;
@@ -151,7 +160,8 @@ type DiagnosticEvent =
   | "setup-lifecycle"
   | "gateway-reading"
   | "setup-operation"
-  | "sidecar";
+  | "sidecar"
+  | "page";
 export const safeKeyFingerprint = (value: string | undefined): KeyFingerprint | "unknown" =>
   value && /^[0-9a-f]{16}$/i.test(value) ? keyFingerprint(value.toLowerCase()) : "unknown";
 

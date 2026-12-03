@@ -130,7 +130,7 @@ function installing(): SampleMachine {
     ],
     { lane: LaneId.make("claude-sub"), model: "claude-sonnet-5-5" },
   );
-  const providers = sample.snapshot.providers!.map((row) =>
+  const providers = (sample.snapshot.providers ?? []).map((row) =>
     row.mark === "codex"
       ? {
           ...row,

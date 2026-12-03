@@ -11,7 +11,7 @@ A tree a process still holds open cannot be renamed and is deleted in place. A g
 it has uncommitted or untracked files, detached commits nothing else points to, a lock, or a
 state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
-or a sibling checkout named Pe.Tools-*, which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
+or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
 """
 
 import json, os, re, shutil, stat, subprocess, sys, tempfile, uuid
@@ -20,6 +20,12 @@ from pathlib import Path
 CHECKOUT = Path(__file__).resolve().parents[1]
 TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# tools/git-hooks/post-checkout locks every new worktree with this reason: git worktree remove follows the
+# node_modules links into pnpm's shared store and empties packages every checkout uses. This tool does not.
+# Sibling checkouts this tool may remove whole: this repo's scratch copies, and the SDK repo's worktrees,
+# which agents make beside this checkout and otherwise could only remove with git worktree remove.
+SIBLING_REPOS = ('Pe.Revit.Sdk',)
+STORE_LOCK = 'node_modules links into the shared pnpm store; remove with python tools/clean.py <path>'
 
 
 def git(*args, at=None):
@@ -35,13 +41,14 @@ def roots():
     main = main_checkout()
     found = [Path.home() / '.t3' / 'worktrees', main / '.artifacts', CHECKOUT / '.artifacts',
              Path(tempfile.gettempdir())]
-    found += [p for p in main.parent.glob(main.name + '-*') if p.is_dir()]  # sibling checkouts
+    found += [p for p in main.parent.iterdir() if p.is_dir() and sibling(p.resolve())]
     return [p.resolve() for p in found]
 
 
 def sibling(path):
     main = main_checkout()
-    return path.parent == main.parent.resolve() and path.name.startswith(main.name + '-')
+    prefixes = tuple(f'{name.lower()}-' for name in (main.name, *SIBLING_REPOS))
+    return path.parent == main.parent.resolve() and path.name.lower().startswith(prefixes)
 
 
 def refusal(path, allowed):
@@ -100,7 +107,8 @@ def at_risk(tree):
         return unreadable
     if not held.stdout.strip():
         return 'detached commits no branch or tag points to'
-    if (Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked').exists():
+    lock = Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked'
+    if lock.exists() and lock.read_text(errors='replace').strip() != STORE_LOCK:
         return 'a locked worktree'
     return None
 
@@ -140,9 +148,9 @@ def clean(raw, allowed, force=False):
                 where = '' if tree == path else f' in {tree}'
                 return dict(path=str(path), removed=False, refused=f'{risk}{where}; pass --force to delete anyway')
     # Each tree's owning repo, read before the tree moves, so the registration can be dropped after.
-    owners = {git('rev-parse', '--path-format=absolute', '--git-common-dir', at=t).stdout.strip() for t in trees}
-    for tree in trees:
-        git('worktree', 'unlock', str(tree), at=tree)  # only --force reaches here with a lock; prune skips locked entries
+    # A half-deleted worktree has lost its .git file; it was found in this repo's list, so this repo owns it.
+    common = lambda at=None: git('rev-parse', '--path-format=absolute', '--git-common-dir', at=at).stdout.strip()
+    owners = {t: common(t) or common() for t in trees}
     registered = path in worktrees()
     deleting = 'nothing'
     if path.exists():
@@ -160,10 +168,11 @@ def clean(raw, allowed, force=False):
             else:
                 purge(trash)
                 deleting = 'in place'
-    for owner in owners:
-        if owner and Path(owner).exists():
-            # The folder is gone from its path, so git drops the registration.
-            subprocess.run(['git', '--git-dir', owner, 'worktree', 'prune'], capture_output=True, creationflags=QUIET)
+    # Unlock only once the folder is gone: a half-deleted worktree keeps its lock, so plain git still refuses it.
+    for tree, owner in owners.items():
+        if owner and Path(owner).exists() and not tree.exists():
+            for step in (['unlock', str(tree)], ['prune']):  # prune skips locked entries
+                subprocess.run(['git', '--git-dir', owner, 'worktree', *step], capture_output=True, creationflags=QUIET)
     return dict(path=str(path), removed=not path.exists(), worktree=registered, deleting=deleting)
 
 

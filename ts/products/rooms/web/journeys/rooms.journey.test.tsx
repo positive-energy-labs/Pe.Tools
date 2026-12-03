@@ -88,7 +88,7 @@ test("Rooms: choose one of two plans of one name, stage a field and submit the s
     choose(FLOOR);
     await j.ready();
     // The plan is saved by its UniqueId in one field patch.
-    expect(j.search().get("view")).toContain(FLOOR);
+    expect(j.search().get("view")).toBe(FLOOR);
     expect(j.patches.filter(({ view }) => view === FLOOR)).toHaveLength(1);
     expect(j.nativeCalls).toContainEqual({ key: "rooms.snapshot", input: { view: FLOOR } });
     // Locked and stale are two facts of one room.
@@ -167,11 +167,12 @@ test("Rooms: a link to a plan that left the document holds its bytes and offers 
   try {
     render(<Screen mount={j.mount} />);
     await waitFor(() => expect(j.mount.targetFieldsPending()).toBe(false));
+    const picker = await screen.findByRole("combobox", { name: "Plan" });
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
     expect(j.search().get("view")).toBe(GONE);
     expect(j.nativeCalls.some(({ key }) => key === "rooms.snapshot")).toBe(false);
-    expect(plan()).toHaveProperty("value", "");
+    expect(picker).toHaveProperty("value", "");
     // The same document still lists its plans, and choosing one recovers.
-    await waitFor(() => expect(within(plan()).getAllByRole("option")).toHaveLength(3));
     choose(FLOOR);
     await j.ready();
     expect(await screen.findByRole("option", { name: /^Room Office/ })).toBeTruthy();

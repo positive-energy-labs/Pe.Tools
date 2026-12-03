@@ -4,7 +4,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createMemoryHistory, type RouterHistory } from "@tanstack/react-router";
-import { PageFrame, type PageFrameMessage } from "./mount";
+import { PublishedPage, PageFrame, type PageFrameMessage } from "./mount";
 
 const navigation = vi.hoisted(() => ({ showPlace: vi.fn() }));
 let history: RouterHistory;
@@ -151,4 +151,15 @@ test("Back retires a held open from a Page frame that stays mounted", () => {
   expect(navigation.showPlace).not.toHaveBeenCalled();
   beginOpen(frame.contentWindow).reply(reply);
   expect(navigation.showPlace).toHaveBeenCalledTimes(1);
+});
+
+test("a Page whose folder is gone says so instead of framing the host's 404", () => {
+  const draw = (pages: readonly { slug: string }[]) => (
+    <PublishedPage slug="field-card" target={null} query={{}} fragment="" pages={pages} />
+  );
+  const { rerender } = render(draw([{ slug: "field-card" }]));
+  expect(screen.getByTitle("Page field-card")).toBeTruthy();
+  rerender(draw([]));
+  expect(screen.queryByTitle("Page field-card")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Page field-card no longer exists.");
 });

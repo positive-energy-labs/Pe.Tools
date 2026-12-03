@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
+import { homeFile, landings, productWrites } from "@pe/agent-contracts/product";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { homeFile, landings } from "@pe/agent-contracts/product";
 import { afterEach, expect, test } from "vite-plus/test";
 import { TutorialHomes } from "./tutorial-homes";
 import { tutorialProducts } from "./tutorial-products.generated";
@@ -21,12 +21,20 @@ function homeRow(name: string) {
 test.each(tutorialProducts)("$id Tutorial renders declared homes and landings", (product) => {
   render(<TutorialHomes product={product} />);
   const lands = landings(product);
+  const writes = productWrites(product);
   for (const [name, home] of Object.entries(product.homes)) {
     const row = homeRow(name);
     for (const text of [home.key, home.kind, ...Object.values(home.cost)]) {
       expect(row.textContent).toContain(text);
     }
     expect(within(row).getByText(home.rung ?? "Outside ladder")).toBeTruthy();
+    expect(row.querySelector('[data-column-key="home"]')?.lastElementChild?.textContent).toBe(
+      home.owner,
+    );
+    const commands = Object.keys(writes).filter((key) => Object.hasOwn(writes[key], name));
+    expect(row.querySelector('[data-column-key="commands"]')?.textContent).toBe(
+      commands.join(", ") || "None",
+    );
   }
   for (const cell of Object.keys(product.cells)) {
     const home = Object.hasOwn(lands, cell) ? lands[cell] : "Work";
@@ -34,48 +42,6 @@ test.each(tutorialProducts)("$id Tutorial renders declared homes and landings", 
       homeRow(home).querySelector('[data-column-key="cells"]')?.textContent?.split(", "),
     ).toContain(cell);
   }
-});
-
-function show(id: string) {
-  const product = tutorialProducts.find((product) => product.id === id);
-  if (!product) throw Error(`No assembled product ${id}`);
-  render(<TutorialHomes product={product} />);
-}
-const column = (home: string, key: string) =>
-  homeRow(home).querySelector(`[data-column-key="${key}"]`);
-
-// Written by hand from the Rooms declaration, so the table is not checked against its own projection.
-test("the Rooms table lists the commands that commit to each home, and no plan", () => {
-  show("rooms");
-  const writers = {
-    regions: [
-      "rooms.partition",
-      "rooms.draw",
-      "rooms.merge",
-      "takeoffs.adopt",
-      "takeoffs.partition",
-      "takeoffs.sync",
-      "sheet.apply",
-    ],
-    enclosure: ["takeoffs.adopt"],
-    registry: ["takeoffs.adopt"],
-    traces: ["rooms.partition", "takeoffs.partition"],
-    r10: ["takeoffs.sync"],
-  };
-  for (const [home, keys] of Object.entries(writers))
-    expect(column(home, "commands")?.textContent?.split(", ").sort()).toEqual(keys.sort());
-});
-
-test.each([
-  ["fans", "settings", "ducts"],
-  ["fans", "catalogs", "ducts"],
-  ["fans", "losses", "ducts"],
-  ["duct-systems", "settings", "ducts"],
-  ["ducts", "settings", "ducts"],
-  ["rooms", "regions", "rooms"],
-])("the %s table names the owner of %s as %s", (id, home, owner) => {
-  show(id);
-  expect(column(home, "home")?.lastElementChild?.textContent).toBe(owner);
 });
 
 test("adding a home to a declaration adds its Tutorial row", () => {

@@ -39,6 +39,7 @@
     "effect": "4.0.2",
     "jiti": "^2.7.0",
     "knip": "catalog:",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",
     "zod": "catalog:"

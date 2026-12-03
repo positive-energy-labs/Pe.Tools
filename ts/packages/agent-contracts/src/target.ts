@@ -86,7 +86,7 @@ export function bridgeSessionFor(
     (attachment) =>
       attachment.connected && attachment.sessionId && attachment.sdkSessionId === session,
   );
-  return named.length === 1 ? named[0]!.sessionId! : session;
+  return named.length === 1 ? (named[0]?.sessionId ?? session) : session;
 }
 
 export const documentRequestSchema = z.strictObject({

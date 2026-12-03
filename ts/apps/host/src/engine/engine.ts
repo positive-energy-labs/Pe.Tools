@@ -26,6 +26,7 @@ import {
   SessionRef,
   resolveLaneChoice,
   laneNeedAct,
+  sessionLaneEngine,
   type AgentHandle,
   type Lane,
   type LaneNeed,
@@ -74,6 +75,7 @@ import { startSidecar } from "./sidecar.ts";
 import { LocalBrowserSend, type RunRegistry } from "../run-registry.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { historicalLane, sessionRows, ThreadView, type ViewChange } from "./view.ts";
+import { pictureReader } from "./picture.ts";
 import * as Wire from "./wire.ts";
 import { deliveryReceipts, missingFile } from "./delivery-receipts.ts";
 
@@ -84,6 +86,7 @@ export interface EngineOptions {
     "allowBrowserMessage" | "revokeBrowserMessage"
   >;
   readonly baseDir: string;
+  readonly receiptRoot: import("@pe/host-contracts/kinds").StateDirectory;
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly defaultChoice?: LaneChoice;
@@ -332,7 +335,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let archiveSequence = -1;
   let rosterReady = false;
   let cancelWake: (() => void) | undefined;
-  const roster = () => sessionRows(threads, clock.currentTimeMillisUnsafe());
+  // Rows are read only once the handle is built, after `sessionLane` below is defined.
+  const roster = () =>
+    sessionRows(threads, clock.currentTimeMillisUnsafe(), (id) =>
+      sessionLaneEngine(sessionLane(id)),
+    );
   const broadcast = () => {
     for (const update of parentTitleObservers) update();
     cancelWake?.();
@@ -597,6 +604,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     rpc["orchestration.getThreadProjection"]({ threadId }).pipe(Effect.timeout("10 seconds"));
   const projection = (threadId: SessionRef) =>
     readProjection(threadId).pipe(Effect.mapError(readFailure));
+  const readPicture = pictureReader(options.baseDir);
   const view = (ref: SessionRef) =>
     projection(ref).pipe(Effect.map((state) => new ThreadView(state)));
   const chatActs = new Set<SessionRef>();
@@ -801,7 +809,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           Effect.fnUntraced(function* (frame) {
             if (frame.kind === "synchronized") return;
             if (frame.kind === "snapshot") {
-              current = new ThreadView(frame.projection);
+              current = new ThreadView(frame.projection, readPicture);
               afterSequence = frame.snapshotSequence;
               publish(current);
               return;
@@ -930,8 +938,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return life.lastReport;
     if (known === undefined || (life.lastReport && programReportKey(life.lastReport) !== key)) {
       life.programReports.set(key, reportOrder);
-      if (life.programReports.size > 8)
-        life.programReports.delete(life.programReports.keys().next().value!);
+      const oldest = life.programReports.keys().next();
+      if (life.programReports.size > 8 && !oldest.done) life.programReports.delete(oldest.value);
     }
     if (!life.lastReport || probeReportKey(life.lastReport) !== probeReportKey(row))
       life.reportOrder = reportOrder;
@@ -1717,14 +1725,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         "Pea could not confirm this message. Check the chat before sending it again.",
         "delivery-unconfirmed",
       );
-    const receipts = deliveryReceipts(options.baseDir, stableId(session));
+    const receipts = deliveryReceipts(options.receiptRoot, stableId(session));
     const entries = yield* receipts.read();
     const prior = entries.find(({ id }) => id === messageId);
     const accepted = <E>(runId: Effect.Effect<string | undefined, E>) =>
       Effect.gen(function* () {
         const run = yield* runId;
         if (!prior?.accepted)
-          yield* receipts.write(entries, messageId, {
+          yield* receipts.write(messageId, {
             id: messageId,
             digest,
             accepted: true,
@@ -1895,10 +1903,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       let pendingPersisted = false;
       let refused: PreDispatchRefusal | undefined;
       let stopWatching: Effect.Effect<void> = Effect.void;
-      const clear = receipts.write(entries, messageId);
+      const clear = receipts.write(messageId);
       let declined: Outcome<never> | undefined;
       const beforeDispatch = Effect.gen(function* () {
-        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false }).pipe(
+        yield* receipts.write(messageId, { id: messageId, digest, accepted: false }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               pendingPersisted = true;
@@ -2328,7 +2336,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       };
     },
     readSession: (session: SessionRef) =>
-      view(session).pipe(
+      projection(session).pipe(
+        Effect.map((state) => new ThreadView(state, readPicture)),
         Effect.map((value) => snapshotOf(value, parentTitleOf(value))),
         Effect.mapError(
           ({ refusal, detail }) =>

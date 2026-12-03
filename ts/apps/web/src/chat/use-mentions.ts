@@ -86,18 +86,31 @@ function mentionQuery(text: string, caret: number): { start: number; query: stri
  * recent ones less whatever the inventory says is open now. */
 export function liveCatalog(
   catalog: CapabilityCatalog,
-  machine: Machine | DiscoveryMachine,
+  machine: Machine | DiscoveryMachine | undefined,
+  fresh = true,
 ): CapabilityCatalog {
+  // No census yet (the first one failed or is pending): tools and ops still list; no model is open.
+  if (!machine) fresh = false;
+  const census = machine ?? catalog.machine;
   const live = {
     ...catalog,
-    at: machine.observedAtUtc,
-    machine: discoveryMachine(machine),
+    at: census.observedAtUtc,
+    machine: discoveryMachine(census),
+  };
+  // A census that is out of date may name models since closed: none is called open, and each
+  // stays findable as a recent document until the census is current again.
+  const unknown = {
+    ...live,
+    machine: {
+      ...live.machine,
+      revit: { ...live.machine.revit, sessions: [], unclassifiedAttachments: [] },
+    },
   };
   return {
     ...live,
     capabilities: [
-      ...documentRows(live),
-      ...recentRows(live),
+      ...(fresh ? documentRows(live) : []),
+      ...recentRows(fresh ? live : unknown),
       ...catalog.capabilities.filter((row) => row.kind !== "document" && row.kind !== "recent"),
     ],
   };
@@ -159,6 +172,8 @@ export function useMentions(
   area: HTMLTextAreaElement | null,
   /** Another menu owns the composer (the slash menu): this one stays shut. */
   blocked: boolean,
+  /** The list may be missing open models: the menu stays open with no matches, to say so. */
+  explaining = false,
 ) {
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -169,7 +184,7 @@ export function useMentions(
     () => (catalog && query !== undefined ? mentionRows(catalog, query) : []),
     [catalog, query],
   );
-  const open = !dismissed && !blocked && rows.length > 0;
+  const open = !dismissed && !blocked && query !== undefined && (rows.length > 0 || explaining);
 
   return {
     open,

@@ -74,7 +74,8 @@ test("subagents and delegated children stay out of the roster and its search whi
   );
   const titles = () => screen.getAllByRole("option").map((item) => item.textContent);
   const expected = [
-    expect.stringContaining("Projectidle"),
+    // The parent row: its title then its age, no status word.
+    expect.stringMatching(/^Project\d+d$/),
     expect.stringContaining("Project fork"),
     expect.stringContaining("Project stand-alone delegate"),
   ];

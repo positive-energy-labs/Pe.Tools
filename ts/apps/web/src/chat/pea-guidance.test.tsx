@@ -35,7 +35,7 @@ import { laneActLabel } from "#/machine/provider-model";
 import { PaneActionSlots } from "#/shell/contributions";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { ChatDrawing } from "./chat-drawing";
-import { guidanceOf, PeaGuidance, type Guidance } from "./pea-guidance";
+import { guidanceOf, PeaGuidance } from "./pea-guidance";
 
 const door = vi.hoisted(() => vi.fn());
 const openSettings = vi.hoisted(() => vi.fn());
@@ -153,12 +153,12 @@ test("retired, from before lanes, unknown, and withdrawn chats all end with New 
 test("a refused turn is the one Pea's message explains; a turn that never failed is not", () => {
   const broke = needs("claude-firm", "claude", "firm-key", "out-of-credit");
   const started = { kind: "live", ...identity(broke) } as const;
-  const failed = chatOn(started, { runs: [{ ref: run, phase: "failed" }] });
+  const failed = chatOn(started, { runs: [{ ref: run, ordinal: 1, phase: "failed" }] });
   expect(guidanceOf({ lanes: [broke], session: failed })).toMatchObject({
     kind: "blocked",
     failed: run,
   });
-  const done = chatOn(started, { runs: [{ ref: run, phase: "completed" }] });
+  const done = chatOn(started, { runs: [{ ref: run, ordinal: 2, phase: "completed" }] });
   expect(guidanceOf({ lanes: [broke], session: done })).not.toHaveProperty("failed");
 });
 
@@ -170,13 +170,14 @@ test("nothing ready leads with the person's quickest own fix and lists every oth
     needs("codex-sub", "codex", "subscription", "not-installed"),
     needs("claude-sub", "claude", "subscription", "not-signed-in"),
   ];
-  const order = (choice?: string) =>
-    (
-      guidanceOf({
-        lanes,
-        ...(choice && { choice: { lane: LaneId.make(choice), model: "x" } }),
-      }) as Extract<Guidance, { kind: "setup" }>
-    ).lanes.map(({ id }) => id);
+  const order = (choice?: string) => {
+    const guidance = guidanceOf({
+      lanes,
+      ...(choice && { choice: { lane: LaneId.make(choice), model: "x" } }),
+    });
+    if (guidance?.kind !== "setup") throw Error(`Expected setup guidance, got ${guidance?.kind}`);
+    return guidance.lanes.map(({ id }) => id);
+  };
   expect(order()).toEqual(["claude-sub", "codex-sub", "codex-key", "codex-off", "claude-firm"]);
   // The draft's own pick leads when the person can fix it.
   expect(order("codex-key")[0]).toBe("codex-key");
@@ -474,7 +475,7 @@ test("a turn refused for credit reads as that cause once, not as an engine probl
     session: chatOn(
       { kind: "live", ...identity(broke) },
       {
-        runs: [{ ref: run, phase: "failed" }],
+        runs: [{ ref: run, ordinal: 3, phase: "failed" }],
         items: [
           {
             kind: "user",

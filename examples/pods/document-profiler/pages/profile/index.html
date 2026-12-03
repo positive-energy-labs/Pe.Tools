@@ -122,6 +122,7 @@ const kernel = pe.state({ reduce, base, render, describe });
 const showDoc = async () => {
   try {
     const doc = await pe.target();
+    if (!doc) throw new Error("Open this Page on a document to run the profiler.");
     $("doc").className = "";
     $("doc").textContent = `Bound to ${doc.title}.`;
     return doc;

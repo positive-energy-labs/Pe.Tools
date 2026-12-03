@@ -1,26 +1,24 @@
-import { LaneId } from "@pe/agent-contracts/pea-session";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { fixture } from "./host-read-graph.test-support.ts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { NodeServices } from "@effect/platform-node";
 import {
-  bindWork,
   actionReceiptSchema,
-  held,
+  bindWork,
   documentKeySchema,
+  held,
+  shellTimelineSchema,
   subjectCode,
-  type HostLogEntry,
   workWriteSchema,
+  type HostLogEntry,
   type ShellTimeline,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
-import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
+import { LaneId, SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 import { RouteWorkspace } from "@pe/runtime";
-import { NodeServices } from "@effect/platform-node";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
@@ -29,16 +27,17 @@ import { ThreadView } from "../src/engine/view.ts";
 import { Projection } from "../src/engine/wire.ts";
 import { hostMachineFace } from "../src/machine.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
-import { createReceiptExport } from "../src/receipt-export.ts";
-import { ActionJournalService } from "../src/receipt-services.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { inputPort } from "../src/reads/inputs.ts";
-import { effectTest } from "./effect-test.ts";
 import {
   peaSessionPort,
   projectShellTimeline,
   shellTimelineLogFact,
 } from "../src/reads/shell-timeline.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { effectTest } from "./effect-test.ts";
+import { fixture } from "./host-read-graph.test-support.ts";
 
 const document = documentKeySchema.parse("model-a");
 const other = documentKeySchema.parse("model-b");
@@ -276,15 +275,17 @@ it("refreshes both subscribers through the read door and replays to a new subscr
 
 describe("the Pea lane", () => {
   const thread = "thread-a";
+  let ordinal = 0;
   const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
     ref: { thread, turn },
+    ordinal: ++ordinal,
     phase,
     ...(startedAt ? { startedAt } : {}),
     ...(endedAt ? { endedAt } : {}),
   });
   const view = Schema.decodeUnknownSync(SessionView)({
     ref: thread,
-    title: "Balance the ducts",
+    title: "Check the model",
     environment: "fixture-env",
     lineage: { root: thread },
     model: {
@@ -432,7 +433,10 @@ describe("the Pea lane", () => {
             emit = listener;
             return () => {};
           },
-        } as SessionEnginePort,
+          observeSession: () => () => {},
+          observeLanes: () => () => {},
+          observeCommands: () => () => {},
+        },
       );
       yield* Effect.addFinalizer(() => Effect.promise(host.plugins.close));
       const machine = vi.spyOn(hostMachineFace, "observe").mockReturnValue(() => {});
@@ -454,9 +458,13 @@ describe("the Pea lane", () => {
         publish: (value: SessionRow) => Effect.sync(() => emit([value])),
         read: (key = document) =>
           Effect.promise(async () =>
-            pea((await port.take("shell-timeline", { document: key })) as ShellTimeline),
+            pea(shellTimelineSchema.parse(await port.take("shell-timeline", { document: key }))),
           ),
         subscribe: peaSessions.subscribe,
+        /** The unread-reply count the Runs reading carries (null: not yet complete). */
+        unreadChats: () =>
+          (host.shell.read().Runs.outcome as { value: { unreadChats: number | null } }).value
+            .unreadChats,
       };
     }).pipe(
       Effect.provide(HostDocumentMarks.none),
@@ -499,6 +507,36 @@ describe("the Pea lane", () => {
         expect((yield* host.read(other)).map(({ run }) => run.turn)).toEqual([]);
         expect(yield* host.read()).toEqual([]);
       }),
+  );
+
+  // Review (e0d6351e): the roster published a complete-looking reply reading before any chat's view
+  // had loaded, so a surface took it as its baseline and the replies restored next popped again.
+  const commits = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 150)));
+  effectTest(
+    "the reply reading stays incomplete until each chat in the roster had its view read",
+    () =>
+      Effect.gen(function* () {
+        const gate = Promise.withResolvers<void>();
+        const host = yield* openLane(() =>
+          Effect.promise(() => gate.promise).pipe(Effect.as(view)),
+        );
+        yield* host.publish(row);
+        yield* commits;
+        expect(host.unreadChats(), "roster read, view still loading").toBeNull();
+        gate.resolve();
+        yield* commits;
+        expect(host.unreadChats()).toBe(0);
+      }),
+  );
+
+  effectTest("a chat whose view could not be read does not hold the reply reading back", () =>
+    Effect.gen(function* () {
+      const host = yield* openLane(() => Effect.fail("offline" as never));
+      yield* host.publish(row);
+      yield* TestClock.adjust("2 seconds");
+      yield* commits;
+      expect(host.unreadChats()).toBe(0);
+    }),
   );
 
   effectTest(

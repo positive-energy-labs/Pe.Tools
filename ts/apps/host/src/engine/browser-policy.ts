@@ -63,6 +63,7 @@ export async function stageDisabledEngineBrowser(baseDir: string) {
       },
     }),
   };
+  // Publish the pinned engine's own settings before it can start reading or writing the file.
   await mkdir(directory, { recursive: true });
   const temporary = join(directory, `settings.${randomUUID()}.tmp`);
   try {

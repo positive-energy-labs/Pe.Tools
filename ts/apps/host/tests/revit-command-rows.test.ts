@@ -30,7 +30,7 @@ const owner = (read: (session: string) => Promise<ListData>) =>
   createCapabilityCatalogSource({
     hostBaseUrl: "http://fixture",
     registrations: [],
-    machine: async () => {
+    machine: () => {
       throw Error("Ribbon search does not read the machine.");
     },
     revitCommands: async ({ bridgeSessionId }) =>

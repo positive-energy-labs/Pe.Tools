@@ -8,17 +8,17 @@ Takes one wave from briefed to merged, then exits cleanly (keeping context fresh
 
 ## Owns
 
-- **Wave fan-out:** Launch one writer per slice in parallel (disjoint file sets, own worktrees, `crusade` writer proof bar). Prefix every child title (including fix threads) with its slice ID for retro attribution.
+- **Wave fan-out:** Launch one writer per slice in parallel (disjoint file sets, own worktrees, `crusade` writer proof bar, plus the 5-Line Seam Contract from `delegate` on slices touching state, lifecycle, or shared contracts). Prefix every child title (including fix threads) with its slice ID for retro attribution.
 - **Time & line boxes:** Set each writer's box (`2×` map hours, plus line target) in the brief. If a slice hits its box or `2×` lines, checkpoint and split only if it lowers coordination cost; update the map's `Estimate:` line.
 - **Verified fix briefs:** For driven findings, verify every premise in the code and settle open choices before briefing; include journey command, repo guards, and finished user-visible state (`red at base → green on fix`).
-- **Handing to integrator:** Forward any branch with a commit SHA and passing typecheck/touched-test output in one message (`branch`, `SHA`, `test output`). Send incomplete reports back to the writer.
+- **Handing to integrator:** Forward any branch with a commit SHA and passing typecheck/touched-test output directly to `integrator` in one message (`branch`, `SHA`, `test output`)—never hold it behind a per-slice pre-merge review gate. Send incomplete reports back to the writer. If a slice hits 2 structural holds on the same seam, stop patching and escalate to `root` for a zoomed-out cold read.
 - **Backlog triage:** Own backlog lines on this wave plus any carried open from earlier waves (except lane faults the `driver` already marked `[fixing]`). Assign a fix thread or `[owed?]` proposal before the next wake; classify each as `run-introduced`, `pre-existing`, or `journey/test-only`; update status `[fixing]` (branch) → `[fixed]` (merged SHA) or `[owed?]` (reason for `root`).
 - **Wave report:** Before exiting, write `wave/<n>.md` in the run directory: per-slice estimated vs. actual hours/lines, fix rounds, any remaining open backlog lines with context, and handoff notes for the next wave.
 
 ## Never does
 
 - Never merges or touches `crusade/<run>`, never writes slices/fixes itself, never runs full suites, and never relays raw child messages.
-- Never launches/retires partners, rules lines Owed, messages the owner (use `OWNER-QUEUE.md`), or adds extra gates.
+- Never launches/retires partners, rules lines Owed, messages the owner (use `OWNER-QUEUE.md`), or adds extra gates (including per-slice pre-merge reviews—`purger` owns tip review).
 - Never outlives its wave: once all slices merge and backlog items are fixed, proposed Owed, or handed off in `wave/<n>.md`, send `root` one closing line and stop.
 
 ## Evidence & produces

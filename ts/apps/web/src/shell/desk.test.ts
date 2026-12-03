@@ -24,18 +24,18 @@ test("pressing a face shows it, pressing the shown face returns to the tool, and
 });
 
 test("a face never reaches a stored Place", () => {
-  const checked = canonicalPlace("fans", openerAt("fans", at("facing=tutorial")));
+  const checked = canonicalPlace("versions", openerAt("versions", at("facing=tutorial")));
   expect(checked.ok && Object.hasOwn(checked.fields, "facing")).toBe(false);
 });
 
 test("putting the tool down is one window key, and picking it up removes only that key", () => {
-  const search = at("stage=inputs&facing=tutorial");
+  const search = at("section=pea&facing=tutorial");
   const down = putDown(search, true);
   expect(isDown(down)).toBe(true);
-  expect(String(down)).toBe("stage=inputs&facing=tutorial&desk=whole");
-  expect(String(putDown(down, false))).toBe("stage=inputs&facing=tutorial");
+  expect(String(down)).toBe("section=pea&facing=tutorial&desk=whole");
+  expect(String(putDown(down, false))).toBe("section=pea&facing=tutorial");
   expect(isDown(at("desk=rail"))).toBe(false);
-  const checked = canonicalPlace("fans", openerAt("fans", down));
+  const checked = canonicalPlace("settings", openerAt("settings", down));
   expect(checked.ok && Object.hasOwn(checked.fields, "desk")).toBe(false);
 });
 

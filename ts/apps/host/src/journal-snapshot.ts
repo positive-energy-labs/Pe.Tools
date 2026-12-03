@@ -1,5 +1,19 @@
 import { z } from "zod";
-import { persistedReceiptSchema, projectReceipt, type Receipt } from "@pe/agent-contracts";
+import {
+  persistedReceiptSchema,
+  projectReceipt,
+  receiptSchema,
+  type Receipt,
+} from "@pe/agent-contracts";
+
+export const journalSnapshotSchema = z.strictObject({
+  receipts: z.array(receiptSchema),
+  mappings: z.array(z.tuple([z.string(), z.uuid()])),
+  lines: z.int().nonnegative(),
+  discarded: z.iso.datetime().nullable(),
+  blocked: z.array(z.string()),
+  dropped: z.int().nonnegative(),
+});
 
 /**
  * Decode only the current epoch. Unsupported journals grant no retained or resumed authority.

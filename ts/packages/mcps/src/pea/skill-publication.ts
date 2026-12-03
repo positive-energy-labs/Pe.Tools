@@ -90,19 +90,21 @@ export async function publishPeaSkills(
   const canonicalRoot = join(home, "Skills");
   const personal = new Map<string, SkillFile[]>();
   const notices: string[] = [];
-  /** Folders per root whose bytes equal the product's receipt: the only ones the product may delete. */
-  const proven = roots.map(() => new Set<string>());
   for (const name of await personalSkillDirectories(home))
     personal.set(name, await capture(join(canonicalRoot, name)));
-  const managed = roots.map((root) => {
+  const projections = roots.map((root) => {
     const result = readStoredFile(projectionReceiptKind.in(root));
-    return result.kind === "ok" ? result.value : {};
+    return {
+      root,
+      managed: result.kind === "ok" ? result.value : {},
+      // Only folders whose bytes match the product receipt may be removed.
+      proven: new Set<string>(),
+    };
   });
-  for (const [i, root] of roots.entries()) {
+  for (const { root, managed, proven } of projections) {
     for (const name of await directories(root.path)) {
-      const receipt = managed[i]![name];
-      if (receipt && receipt === signature(await capture(join(root.path, name))))
-        proven[i]!.add(name);
+      const receipt = managed[name];
+      if (receipt && receipt === signature(await capture(join(root.path, name)))) proven.add(name);
       else if (retiredPeaSkillNames.includes(name))
         notices.push(
           `Skill folder ${join(root.path, name)} carries a retired product name but no matching product receipt, so it was left untouched; delete it if it is not yours.`,
@@ -129,20 +131,20 @@ export async function publishPeaSkills(
     destinations.set(name.toLowerCase(), skill);
   }
   // Admission completes before any destination changes.
-  for (const [i, root] of roots.entries()) {
+  for (const { root, managed, proven } of projections) {
     await mkdir(root.path, { recursive: true });
     const receipt: Record<string, string> = {};
     for (const [name, skill] of destinations) {
       receipt[name] = signature(skill.files);
       // A proven folder already holds exactly the receipt's bytes; the same receipt needs no write.
-      if (proven[i]!.has(name) && managed[i]![name] === receipt[name]) continue;
+      if (proven.has(name) && managed[name] === receipt[name]) continue;
       await rm(join(root.path, name), { recursive: true, force: true });
       await writeFiles(stateDirectory(root, name), skill.files);
     }
-    for (const name of proven[i]!)
+    for (const name of proven)
       if (!destinations.has(name))
         await rm(join(root.path, name), { recursive: true, force: true });
-    if (canonical(receipt) !== canonical(managed[i]!))
+    if (canonical(receipt) !== canonical(managed))
       updateState(projectionReceiptKind.in(root), () => receipt);
   }
   return { skills, notices };

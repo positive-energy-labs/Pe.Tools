@@ -36,7 +36,7 @@ test("outlines require the latest Source and match each placement of its linked 
     linkInstanceId: null,
     uniqueId: "element-a",
     categoryId: null,
-    category: "Ducts",
+    category: "Walls",
     focus: true,
     firstVertex: 0,
     vertexCount: 3,

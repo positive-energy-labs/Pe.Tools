@@ -483,7 +483,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           ? Ref.getUnsafe(session.state).openDocuments.filter((row) => row.key === key)
           : [],
       );
-      return rows.length === 1 ? rows[0]!.address : undefined;
+      return rows.length === 1 ? rows[0]?.address : undefined;
     };
     const setHolder = (session: Session, holder: QueueHolder) => {
       session.holder = holder;

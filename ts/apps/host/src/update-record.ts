@@ -1,0 +1,168 @@
+import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/agent-contracts";
+import { sdkSchema } from "@pe/host-contracts/decoders";
+import { fenceKind } from "@pe/host-contracts/kinds";
+import { type UpdatePlan } from "@pe/host-contracts/pe-revit-contract";
+import { z } from "zod";
+
+const blocker = z.object({ code: z.string(), detail: z.string() });
+const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string().nullable() });
+const step = z.object({
+  observedAtUtc: z.string(),
+  detail: z.string().nullable(),
+  exitCode: z.number().int().nullable(),
+  argument: z.null(),
+});
+// The pinned SDK projects the journal's stop and reopen arguments into separate fields.
+export const leg = z.union([
+  step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
+  step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
+  step.extend({
+    name: z.literal("stop"),
+    argument: z.string().regex(/^\d+$/),
+    status: z.enum(["ok", "failed"]),
+  }),
+  step.extend({ name: z.literal("failure"), status: z.literal("failed") }),
+  step.extend({ name: z.literal("handoff"), status: z.literal("ok") }),
+  step.extend({
+    name: z.literal("install"),
+    status: z.enum(["none", "started", "ok", "failed", "refused", "unobserved"]),
+  }),
+  step.extend({ name: z.literal("relaunch"), status: z.enum(["waiting", "ok", "failed"]) }),
+  step.extend({
+    name: z.literal("reopen"),
+    argument: z.string().min(1),
+    status: z.enum(["ok", "failed"]),
+  }),
+  step.extend({ name: z.literal("successor"), status: z.enum(["ok", "failed", "unproven"]) }),
+  step.extend({ name: z.literal("restore"), status: z.enum(["ok", "incomplete"]) }),
+  step.extend({ name: z.literal("timings"), status: z.literal("failed") }),
+  step.extend({ name: z.literal("done"), status: z.enum(["ok", "warning"]) }),
+]);
+const sdkReceipt = sdkSchema("UpdateReceipt").shape;
+const receiptSchema = z.object({
+  state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
+  requestId: z.string().min(1),
+  planId: z.string().min(1),
+  receiptPath: z.string().min(1),
+  reopen: z.array(z.string()),
+  restartYears: z.array(z.number().int()),
+  legs: z.array(leg),
+  // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
+  stub: processIdentity.nullable(),
+  outcome: sdkReceipt.outcome,
+  timings: sdkReceipt.timings,
+  timingsStatus: sdkReceipt.timingsStatus,
+});
+export type Receipt = z.infer<typeof receiptSchema>;
+export type ReceiptLeg = Receipt["legs"][number];
+const planSchema: z.ZodType<UpdatePlan> = z.object({
+  installedRoot: z.string(),
+  available: z.boolean(),
+  blockers: z.array(blocker),
+  current: z.string(),
+  effects: z.object({
+    close: z.array(processIdentity),
+    reopen: z.array(z.string()),
+    restartYears: z.array(z.number().int()),
+  }),
+  feed: z.string(),
+  latest: z.string().nullable(),
+  msi: z
+    .object({ digest: z.string(), name: z.string(), size: z.number(), url: z.string() })
+    .nullable(),
+  observedAtUtc: z.string(),
+  planId: z.string().min(1),
+  product: z.string(),
+  quiet: z.boolean(),
+  revits: z.array(
+    z.object({
+      ...processIdentity.shape,
+      answering: z.boolean(),
+      blockers: z.array(blocker),
+      custody: z.string(),
+      documents: z.array(
+        z.object({
+          central: z.string().nullable(),
+          isModified: z.boolean(),
+          openId: z.string().nullable(),
+          path: z.string().nullable(),
+          persistence: z.string().nullable(),
+          reopenSource: z.string().nullable(),
+          title: z.string().nullable(),
+        }),
+      ),
+      idle: z.boolean(),
+      modal: z.unknown().nonoptional().nullable(),
+      queue: z.unknown().nonoptional().nullable(),
+      sessionId: z.string().nullable(),
+      unknown: z.boolean(),
+      year: z.number().int(),
+    }),
+  ),
+});
+
+/** Validate without projecting: all confirmed SDK fields survive unchanged. */
+function assertUpdatePlan(value: unknown): asserts value is UpdatePlan {
+  const plan = planSchema.parse(value);
+  if (plan.available && !isOfferedUpdate(plan))
+    throw Error("An available update must name its version.");
+}
+export function validateUpdatePlan(value: unknown): UpdatePlan {
+  assertUpdatePlan(value);
+  return value;
+}
+export function validateReceipt(value: unknown, requestId: string, planId: string): Receipt {
+  const receipt = receiptSchema.parse(value);
+  if (receipt.requestId !== requestId || receipt.planId !== planId)
+    throw Error("Update receipt does not match the admitted request and plan.");
+  return receipt;
+}
+
+export const unreadLeg = (): MachineLeg => ({
+  observedAtUtc: null,
+  attemptedAtUtc: null,
+  error: null,
+});
+const admissionSchema = z.object({
+  requestId: z.uuid(),
+  planId: z.string().min(1),
+  admittedAtUtc: z.iso.datetime(),
+  deadlineAtUtc: z.iso.datetime(),
+  port: z.number().int().min(1).max(65535).nullable(),
+  revits: z.array(z.object({ pid: z.number(), label: z.string() })),
+  reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
+  receiptObservedAtUtc: z.string().nullable(),
+  bannerShownAtUtc: z.iso.datetime().nullable(),
+  receipt: receiptSchema.nullable(),
+  receiptError: z.string().nullable(),
+  /** The version this request installs, read from the plan it was admitted against. */
+  candidate: z.string().nullable(),
+  source: updateSourceSchema,
+  /** A confirmed failure before the SDK could create an operation receipt. */
+  launchFailure: z.string().nullable(),
+  /** When an earlier record at this path was discarded; every later record carries it forward. */
+  discardedAtUtc: z.string().nullable(),
+});
+export type Admission = z.infer<typeof admissionSchema>;
+const validAdmission = (stored: Admission) => {
+  if (stored.receipt) validateReceipt(stored.receipt, stored.requestId, stored.planId);
+  return true;
+};
+const historyEntry = z.object({
+  record: admissionSchema.refine(validAdmission),
+  abandoned: z.boolean(),
+});
+export type HistoryEntry = z.infer<typeof historyEntry>;
+const updateHistory = {
+  pausedVersion: z.string().nullable().optional(),
+  previous: z.array(historyEntry).optional(),
+};
+/** A discard watermark prevents replay of a plan this host did not check. */
+const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
+const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
+export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
+export const updateAdmissionKind = fenceKind<StoredUpdate, [name?: string]>({
+  schema: z.union([storedAdmissionSchema, discardedSchema]),
+  place: (_name: string = "host-update.json") => "Update status",
+  segments: (name: string = "host-update.json") => [name],
+});

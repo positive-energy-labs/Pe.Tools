@@ -3,11 +3,11 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { expect, test } from "vite-plus/test";
-import { ROOT, imports } from "./import-census.ts";
-import { importsWorkspace, workspaceReferences } from "./workspace-boundary.ts";
-import owed from "./product-names.baseline.json" with { type: "json" };
 import { productAssemblyPaths } from "../../../apps/web/scripts/product-assembly.ts";
 import { routeDirectory } from "../../../packages/agent-contracts/src/generated/route-directory.ts";
+import { ROOT, imports } from "./import-census.ts";
+import owed from "./product-names.baseline.json" with { type: "json" };
+import { importsWorkspace, workspaceReferences } from "./workspace-boundary.ts";
 
 const folders = (root: string) =>
   readdirSync(resolve(ROOT, root), { withFileTypes: true })
@@ -82,6 +82,8 @@ const exceptions = [
 const keptLiterals: Record<string, string> = {
   // The directory of kept readings on every machine: a rename silently drops them.
   "apps/host/src/observation-store.ts": '"takeoff-captures"',
+  // The root lint config selects files to check. The glob does not load product code.
+  "vite.config.ts": '"products/*/web/src/**"',
 };
 const excepted = (file: string) =>
   registration.has(file) ||
@@ -122,9 +124,10 @@ test("generic code leaves product names and imports to product homes", () => {
           .map(({ module }) => `${file} -> ${module}`),
       );
     if (excepted(file)) continue;
+    const checkedSource = source.replace(keptLiterals[file] ?? /$^/, "");
     const matches = new Set([
-      ...(`${file}\n${source.replace(keptLiterals[file] ?? /$^/, "")}`.match(names) ?? []),
-      ...workspaceReferences(file, source).filter(
+      ...(`${file}\n${checkedSource}`.match(names) ?? []),
+      ...workspaceReferences(file, checkedSource).filter(
         (specifier) =>
           importsWorkspace(file, specifier, "products", packages) ||
           products.some((id) => specifier.startsWith(`@pe/${id}-`)),

@@ -22,8 +22,9 @@ export function openAct(
   key: string | null | undefined,
 ) {
   const held = key ? (documents?.filter((doc) => doc.key === key) ?? []) : [];
-  return held.length === 1
-    ? documentActTargetSchema.safeParse({ key, fence: held[0]!.fence }).data
+  const [document] = held;
+  return held.length === 1 && document
+    ? documentActTargetSchema.safeParse({ key, fence: document.fence }).data
     : undefined;
 }
 

@@ -19,7 +19,7 @@ import {
   packagePodWorkTimeoutMs,
   stopPackageDiscovery,
 } from "../src/pod-capture.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { serveRoutes } from "./real-server.ts";

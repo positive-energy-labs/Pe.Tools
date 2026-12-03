@@ -45,7 +45,6 @@ export interface PicturePaneContext {
   readonly slot: PictureSlot<any> & { overlay?(props: PictureOverlayProps<any>): unknown };
   /** The route's name: what a retained read is labelled with. */
   readonly name: string;
-  readonly compareDigests?: boolean;
   /** The Page field holding the route subject, for `scope: "subject"`. */
   readonly subjectField?: string;
   /** The document's findings Work, as the mount read it. */
@@ -275,7 +274,7 @@ function KernelPicture({
           actions: (
             <>
               {content.furniture?.actions}
-              {ctx.compareDigests && doc && (
+              {slot.compareDigests && doc && (
                 <DigestChanges
                   key={doc}
                   documentKey={doc}

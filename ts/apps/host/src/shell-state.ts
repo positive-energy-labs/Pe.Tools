@@ -1,69 +1,52 @@
-import { isDeepStrictEqual } from "node:util";
-import { randomUUID } from "node:crypto";
-import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type {
   DocumentActTarget,
   DocumentKey,
   DocumentLineageEvent,
-  OpenFence,
-  PlacesFile,
   NavigationThread,
+  PlacesFile,
 } from "@pe/agent-contracts";
+import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/agent-contracts";
+import { StateUnavailable } from "@pe/host-contracts/kinds";
+import { basis, compareBasis } from "@pe/runtime/basis";
+import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   shellActReads,
   shellDomains,
-  type ShellAct,
   type OpenPlaceAct,
+  type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
-  type ShellRuns,
-  shellWorkSchema,
   type ShellDispatchFence,
   type ShellDomain,
-  type ShellFrame,
+  type ShellRuns,
   type ShellTransfer,
   type ShellVector,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
-import type { z } from "zod";
-import { placesFileSchema } from "@pe/agent-contracts";
-import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { applyPlaceIntent, type AdmittedRoutes } from "@pe/agent-contracts";
-import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import * as unread from "./replies.ts";
+import {
+  cutOf,
+  entries,
+  immutable,
+  inventoryIdentity,
+  makeFrame,
+  value,
+  type ShellRoster,
+  type Update,
+} from "./shell-publication.ts";
+export type { ShellRoster } from "./shell-publication.ts";
 
-export type ShellRoster = Readonly<{
-  documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
-  sessions: unknown;
-  lineage: readonly DocumentLineageEvent[];
-}>;
-type Threads = {
-  selected: string | null;
-  directory: readonly NavigationThread[];
-};
 type Shared = {
   places: PlacesFile;
-  delivered: ShellRuns["delivered"];
   seen: ShellRuns["seen"];
+  /** Each chat's highest read run (`replies.ts`). */
+  replies: unread.Replies;
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
   saveAs?: readonly DocumentLineageEvent[];
 };
-type Update = Partial<{
-  Machine: ReadingOutcome<unknown, string>;
-  Inventory: ReadingOutcome<
-    Omit<ShellRoster, "lineage"> & { saveAs: readonly DocumentLineageEvent[] },
-    string
-  >;
-  Places: ReadingOutcome<PlacesFile, string>;
-  Work: ReadingOutcome<z.infer<typeof shellWorkSchema>, string>;
-  Runs: ReadingOutcome<ShellRuns, string>;
-  Threads: ReadingOutcome<Threads, string>;
-}>;
-type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outcome"> & {
-  domain: D;
-  outcome: Required<Update>[D];
-};
-type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
 type Options = {
   incarnation: number;
   initial: Shared;
@@ -92,61 +75,6 @@ type ShownPlace = (
   show: { thread: string; facing?: "tutorial" | "settings" },
   id: string,
 ) => void;
-const entries = <T>(read: (domain: ShellDomain) => T) => ({
-  Machine: read("Machine"),
-  Inventory: read("Inventory"),
-  Places: read("Places"),
-  Work: read("Work"),
-  Runs: read("Runs"),
-  Threads: read("Threads"),
-});
-
-function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
-  return Object.freeze({
-    Machine: frame("Machine"),
-    Inventory: frame("Inventory"),
-    Places: frame("Places"),
-    Work: frame("Work"),
-    Runs: frame("Runs"),
-    Threads: frame("Threads"),
-  });
-}
-
-function makeFrame<D extends ShellDomain>(
-  domain: D,
-  vector: ShellVector,
-  outcome: Required<Update>[D],
-  hostStart: string,
-): HostFrame<D> {
-  return immutable({
-    domain,
-    basis: vector[domain],
-    vector,
-    outcome,
-    ...(domain === "Places" && { hostStart }),
-  });
-}
-
-function value<T>(outcome: ReadingOutcome<T, string>): T {
-  if (outcome.kind === "failure") throw Error(outcome.error);
-  return outcome.value;
-}
-
-// Own the published postimage, including nested arrays and records the source may later mutate.
-const immutable = <T>(value: T): T => {
-  const copy = structuredClone(value);
-  function freeze(node: unknown) {
-    if (node === null || typeof node !== "object" || Object.isFrozen(node)) return;
-    for (const child of Object.values(node)) freeze(child);
-    Object.freeze(node);
-  }
-  freeze(copy);
-  return copy;
-};
-
-// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
-const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
-  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;
@@ -163,6 +91,9 @@ export function createShellState({
 }: Options) {
   const hostStart = randomUUID();
   let shared = immutable(initial);
+  const book = unread.replyBook();
+  /** What the person has read, as the Runs reading carries it. */
+  const marks = (replies = shared.replies) => ({ seen: shared.seen, ...book.list(replies) });
   let sequence = 0;
   let applyingLineage = false;
   /** Settles when the Save As store move in flight ends, committed or aborted. */
@@ -175,12 +106,7 @@ export function createShellState({
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
     Work: { kind: "failure", error: "Work census has not published" },
-    Runs: ok({
-      rows: [],
-      delivered: shared.delivered,
-      seen: shared.seen,
-      delivery: { tray: false, looking: [] },
-    }),
+    Runs: ok({ rows: [], ...marks(), delivery: { tray: false, looking: [] } }),
     Threads: ok({ directory: [], selected: shared.selected }),
   };
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain], hostStart));
@@ -323,7 +249,7 @@ export function createShellState({
     commit({
       Places: ok(shared.places),
       Threads: ok({ ...value(cut.Threads.outcome), selected: shared.selected }),
-      Runs: ok({ ...value(cut.Runs.outcome), delivered: shared.delivered, seen: shared.seen }),
+      Runs: ok({ ...value(cut.Runs.outcome), ...marks() }),
     });
   };
 
@@ -444,18 +370,24 @@ export function createShellState({
       }
       case "see": {
         const runs = value(cut.Runs.outcome);
-        const records = new Map(Object.entries(shared[act.mark]));
+        const seen = { ...shared.seen };
         for (const { id, revision } of act.items) {
           if (!runs.rows.some((row) => row.key === id && row.revision === revision))
             return refuse("missing");
-          if ((records.get(id) ?? -1) >= revision) return refuse("stale-revision");
-          records.set(id, revision);
+          if ((seen[id] ?? -1) >= revision) return refuse("stale-revision");
+          seen[id] = revision;
         }
-        const mark = { [act.mark]: Object.fromEntries(records) };
         return {
           kind: "committed",
-          bases: commit({ Runs: ok({ ...runs, ...mark }) }, { ...shared, ...mark }),
+          bases: commit({ Runs: ok({ ...runs, seen }) }, { ...shared, seen }),
         };
+      }
+      case "read-replies": {
+        // Reading a reply is always right to record, whatever else moved: no basis to check.
+        const replies = book.read(shared.replies, act.thread, act.through);
+        const Runs = replies && ok({ ...value(cut.Runs.outcome), ...marks(replies) });
+        const next = Runs ? commit({ Runs }, { ...shared, replies }) : bases;
+        return { kind: "committed", bases: next };
       }
     }
   }
@@ -506,21 +438,19 @@ export function createShellState({
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
+        /** The whole chat roster, with each chat's runs (`replies.ts`); absent, chats stay as they are. */
+        chats?: readonly unread.ChatReplyView[];
       },
     ) {
       refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
-      commit({
-        Machine,
-        Work,
-        Threads: ok({ selected: shared.selected, directory }),
-        Runs: ok({
-          rows,
-          delivered: shared.delivered,
-          seen: shared.seen,
-          delivery,
-        }),
-      });
+      const replies = projection.chats
+        ? book.join(shared.replies, projection.chats)
+        : shared.replies;
+      const Threads = ok({ selected: shared.selected, directory });
+      const Runs = ok({ rows, ...marks(replies), delivery });
+      const next = replies === shared.replies ? shared : { ...shared, replies };
+      commit({ Machine, Work, Threads, Runs }, next);
     },
     async ingest(
       { documents, sessions, lineage }: ShellRoster,

@@ -66,7 +66,7 @@ const rooms: TargetProduct = {
     fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^Room ${name}`) }, slow));
     expect(await screen.findByRole("textbox", { name: `Name of ${name}` }, slow)).toBeTruthy();
     await waitFor(() => expect(j.search().get("room")).toContain(code(room)));
-    expect(j.search().get("view")).toContain(view);
+    expect(j.search().get("view")).toBe(view);
   },
   shows: (doc) => new RegExp(models[doc].name),
 };
@@ -156,10 +156,10 @@ test.each([
       open: [from],
       machinePending,
       sentence: true,
-      search: new URLSearchParams({
-        target: pin(from),
-        [field]: typeof selection === "string" ? selection : JSON.stringify(selection),
-      }),
+      search:
+        route === "Rooms"
+          ? roomsEntry(from, view)
+          : new URLSearchParams({ target: pin(from), views: JSON.stringify([view]) }),
     });
     try {
       const first = await j.bound(from, false);
@@ -190,7 +190,7 @@ test("Rooms: an existing Place keeps its plan when the same document reopens", a
     open: ["again"],
     navigation: true,
     search: new URLSearchParams({ place: "00000000-0000-4000-8000-000000000001" }),
-    remembered: new URLSearchParams({ target: pin("chadds"), view: FLOOR }),
+    remembered: roomsEntry("chadds", FLOOR),
   });
   try {
     const live = await j.bound("again", false);
@@ -202,7 +202,7 @@ test("Rooms: an existing Place keeps its plan when the same document reopens", a
 });
 
 const roomsEntry = (doc: JourneyDoc, view?: string) =>
-  new URLSearchParams({ target: pin(doc), ...(view ? { view: view } : {}) });
+  new URLSearchParams({ target: pin(doc), ...(view ? { view } : {}) });
 
 function delayedSnowdonPlans() {
   let hold = Promise.withResolvers<void>();
@@ -374,7 +374,7 @@ test("a sole document appearing while Machine is pending needs an explicit pick"
 });
 
 test.each(["chadds", "snowdon"] as const)(
-  "a pinned opener on %s does not inherit fields from the saved Place",
+  "a pinned opener on %s only reuses a saved Place on its own document",
   async (doc) => {
     const remembered = roomsEntry("chadds", FLOOR);
     remembered.set("contextRadiusFt", "19");
@@ -387,13 +387,19 @@ test.each(["chadds", "snowdon"] as const)(
     });
     try {
       const live = await j.bound(doc, false);
-      expect(live.page.read()).toMatchObject({
-        view: "",
-        selected: [],
-        contextRadiusFt: 10,
+      const sameDocument = doc === "chadds";
+      await waitFor(() => {
+        const place = j.routerSearch().get("place");
+        expect(place).toBeTruthy();
+        expect(place === "00000000-0000-4000-8000-000000000001").toBe(sameDocument);
       });
-      expect(j.search().has("view")).toBe(false);
-      expect(j.search().has("selected")).toBe(false);
+      expect(live.page.read()).toMatchObject(
+        sameDocument
+          ? { view: FLOOR, selected: [{ kind: "focus", id: code(1) }], contextRadiusFt: 19 }
+          : { view: "", selected: [], contextRadiusFt: 10 },
+      );
+      expect(j.search().has("view")).toBe(sameDocument);
+      expect(j.search().has("selected")).toBe(sameDocument);
     } finally {
       await j.close();
     }

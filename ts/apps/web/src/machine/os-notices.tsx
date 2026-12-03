@@ -65,8 +65,7 @@ export function useThreadPresence(thread: string | null) {
   }, [thread]);
 }
 
-import { markSeen } from "#/navigation/notice-feed";
-import { cardOf, followNotices } from "./notice-follow";
+import { followNotices, type Due } from "./notice-follow";
 const ENABLED = "pe.notices.os";
 const BODY = 240;
 
@@ -81,8 +80,8 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-async function openNotice(visit: Visit, notice: ReturnType<typeof cardOf>) {
-  await markSeen(notice.id, notice.revision).catch(console.error);
+async function openNotice(visit: Visit, { notice, see }: Due) {
+  await see().catch(console.error);
   const { href } = notice;
   if (href && visit.current()) followExternalAddress(visit, href);
 }
@@ -105,8 +104,8 @@ export function OsNotices({ history }: { history: AddressHistory }) {
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
     if (!follows) return;
-    return followNotices("browser", (row) => {
-      const notice = cardOf(row);
+    return followNotices("browser", (due) => {
+      const { notice } = due;
       const os = new Notification(notice.title, {
         body: notice.body.slice(0, BODY),
         tag: notice.id,
@@ -114,7 +113,7 @@ export function OsNotices({ history }: { history: AddressHistory }) {
       os.onclick = () => {
         const visit = captureVisit(history);
         window.focus();
-        void openNotice(visit, notice);
+        void openNotice(visit, due);
         os.close();
       };
     });

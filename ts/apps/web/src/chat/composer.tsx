@@ -8,17 +8,14 @@ import { useDeskDoor } from "#/shell/desk";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square, X } from "lucide-react";
-import { documentKeySchema, type Machine } from "@pe/agent-contracts";
+import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square } from "lucide-react";
+import { documentKeySchema } from "@pe/agent-contracts";
 import {
   type SendDelivery,
   type SessionRef,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { emptyListState, useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
-import { Scroll } from "@pe/kit/lang/scroll";
 import { chordLabel, invokeAction, type ActionDefinition } from "@pe/kit/keys";
 import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -30,6 +27,7 @@ import type { ChatDraft } from "#/workbench/prompt";
 import type { useComposer } from "#/workbench/use-composer";
 import { organizeSession } from "#/workbench/session-ports";
 import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-strip";
+import { QueuedMessages } from "./queued-messages";
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
@@ -42,7 +40,8 @@ import {
 import { laneTitle } from "#/host/agent-lanes";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { type ChatReadingHandle } from "./owner-ports";
+import { useMachine } from "#/machine/use-machine";
 import { previousOf } from "#/host/resource-state";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
@@ -95,7 +94,7 @@ export function ComposerDrawing({
   const viewerKey = documentKeySchema.safeParse(
     new URLSearchParams(browserAddress().search).get("target"),
   ).data;
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
+  const machine = previousOf(useMachine().reading);
   const viewerTitles = new Set(
     viewerKey
       ? machine?.revit.sessions
@@ -168,9 +167,9 @@ export function ComposerDrawing({
     // The menu's own close runs in this press; the control opens after it, or it would close too.
     queueMicrotask(() =>
       setOpened(
-        name in PICKER_RUNG
-          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG], query }
-          : { kind: name as "context" | "subagents" | "captures" },
+        name === "context" || name === "subagents" || name === "captures"
+          ? { kind: name }
+          : { kind: "picker", rung: PICKER_RUNG[name], query },
       ),
     );
   };
@@ -557,58 +556,5 @@ export function ComposerDrawing({
         onOpenChange={toggle("captures")}
       />
     </ComposerFrame>
-  );
-}
-
-type Queued = ReturnType<typeof useComposer>["view"]["queued"][number];
-
-const queuedLabel = ({ text, attachments, context }: Queued) =>
-  text.trim() ||
-  context.mentions?.map(({ title }) => title).join(", ") ||
-  (attachments.length
-    ? `${attachments.length} attachment${attachments.length === 1 ? "" : "s"}`
-    : "Message");
-
-/** Messages waiting behind the running reply; each can be cancelled before it sends. */
-function QueuedMessages({
-  queued,
-  pending,
-  cancel,
-}: {
-  queued: readonly Queued[];
-  pending: boolean;
-  cancel: (run: Queued["run"]) => void;
-}) {
-  const list = useList({
-    items: queued,
-    keyOf: ({ run }) => String(run.turn),
-    search: (item) => ({ text: [queuedLabel(item)] }),
-    state: emptyListState(),
-  });
-  return (
-    <Scroll maxHeight="calc(var(--item-h) * 4)" className="hairline-t">
-      <PlainList
-        list={list}
-        aria-label="Queued messages"
-        empty={{ message: "No queued messages", exit: "Send while Pea is running to queue one" }}
-        row={(item) => {
-          const label = queuedLabel(item);
-          return {
-            label,
-            meta: item.held ? "Paused" : "Queued",
-            persistentActions: true,
-            actions: (
-              <Button
-                kind="quiet"
-                icon={X}
-                label={`Cancel queued message: ${label.slice(0, 80)}`}
-                refusal={pending ? "Waiting for the host" : undefined}
-                onClick={() => cancel(item.run)}
-              />
-            ),
-          };
-        }}
-      />
-    </Scroll>
   );
 }

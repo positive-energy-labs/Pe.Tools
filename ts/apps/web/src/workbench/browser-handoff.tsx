@@ -1,24 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  browserHandbackPath,
-  browserHandoffPath,
-  browserHandoffReading,
-  browserHandoffState,
-  handedBack,
-  personHasControl,
-  type BrowserHandoff,
-} from "@pe/agent-contracts/browser";
+import { handedBack, personHasControl, type BrowserHandoff } from "@pe/agent-contracts/browser";
 import type { RunRef } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { hostFetch, isMissingHostContext } from "@pe/web-kernel/host/runtime";
-import type { ToolCall } from "./transcript";
+import { actOnBrowserHandoff, readBrowserHandoff } from "#/shell/browser";
+import { peTool, type ToolCall } from "./transcript";
 
 export function browserHandoffOf(call: ToolCall) {
-  if (
-    call.status !== "completed" ||
-    !["pea.browser_takeover", "mcp__pea__browser_takeover"].includes(call.title)
-  )
-    return undefined;
+  if (call.status !== "completed" || peTool(call) !== "browser_takeover") return undefined;
   // The engine's live transcript can omit tool output. The completed request identifies its run.
   return call.run;
 }
@@ -42,20 +30,15 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
       const current = revision.current;
       try {
         const lookup = new URLSearchParams(handoff ? { thread, handoff } : { thread, turn });
-        const url = `${browserHandoffPath}?${lookup}`;
-        const response = await hostFetch(url, { signal: abort.signal });
-        if (!response.ok) {
-          if (await isMissingHostContext(response)) {
-            // hostFetch already renewed and retried this poll before returning the refusal.
-            if (++failedRenewals === 3) {
-              if (!abort.signal.aborted) setUnreachable(true);
-              return;
-            }
-            throw Error("Couldn't reach Pe.Tools. Retrying.");
+        const result = await readBrowserHandoff(lookup, abort.signal);
+        if (result.kind === "unreachable") {
+          if (++failedRenewals === 3) {
+            if (!abort.signal.aborted) setUnreachable(true);
+            return;
           }
-          throw Error("This handoff is available on the computer with the browser.");
+          throw Error("Couldn't reach Pe.Tools. Retrying.");
         }
-        const reading = browserHandoffReading.parse(await response.json());
+        const { reading } = result;
         if (!abort.signal.aborted) {
           retry = 1000;
           if (revision.current === current) {
@@ -94,20 +77,7 @@ export function BrowserHandoffControl({ run }: { run: RunRef }) {
     setBusy(true);
     setError(undefined);
     try {
-      const handback = action === "handback";
-      const response = await hostFetch(handback ? browserHandbackPath : browserHandoffPath, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ thread, handoff, ...(!handback && { action }) }),
-      });
-      const payload = await response.json();
-      if (!response.ok)
-        throw Error(
-          typeof payload?.text === "string"
-            ? payload.text
-            : "Could not complete the browser action. Try again.",
-        );
-      const result = browserHandoffState.parse(payload);
+      const result = await actOnBrowserHandoff(thread, handoff, action);
       setState(result.state);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not complete the browser handoff.");

@@ -1,12 +1,24 @@
 import { laneRoute } from "../../../src/engine/lanes.ts";
 import { inferenceDerivations } from "../../../src/engine/inference-secrets.ts";
 import { execFile } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { access, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+
+/**
+ * `root`, ready to stand in as a child's USERPROFILE. Windows PowerShell started without
+ * LOCALAPPDATA (the T3 sidecar's keep-awake child) finds its local app data under USERPROFILE and,
+ * when that folder is missing, writes `Microsoft/Windows/PowerShell/ModuleAnalysisCache` into its
+ * working directory: the checkout. With the folder in place the cache stays in the temp root.
+ */
+export function fixtureHome(root: string) {
+  mkdirSync(join(root, "AppData", "Local"), { recursive: true });
+  return root;
+}
 const fixture = (name: string) => fileURLToPath(new URL(`./${name}`, import.meta.url));
 const fixtureDerivations = inferenceDerivations(Buffer.alloc(32, 42));
 export const fixtureGatewayLane = (
@@ -94,7 +106,7 @@ export async function fixtureProvider(root: string, binary = "fixture-codex") {
       // The fake launcher uses Node by absolute path. Fixture MCP writes also need Git.
       PATH: [root, ...toolPaths].join(delimiter),
       HOME: root,
-      USERPROFILE: root,
+      USERPROFILE: fixtureHome(root),
       CODEX_HOME: join(root, "isolated-codex"),
       CLAUDE_CONFIG_DIR: join(root, "isolated-claude"),
       npm_config_offline: "true",

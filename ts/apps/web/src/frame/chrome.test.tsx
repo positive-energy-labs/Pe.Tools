@@ -116,7 +116,7 @@ const cases: Case[] = [
     pea: true,
     core: "refused",
     folded: ["threads", "chat"],
-    says: "Pea couldn’t load connection information.",
+    says: "Pea couldn’t load its list of tools.",
     detail: "read failed",
   },
   {
@@ -131,10 +131,10 @@ const cases: Case[] = [
     says: "Probe couldn’t confirm that its information is current.",
   },
   {
-    label: "Pea kept connection information after a failed request",
+    label: "Pea kept its list of tools after a failed request",
     pea: true,
     core: "stale",
-    says: "Pea’s connection information may be out of date.",
+    says: "Pea’s list of tools may be out of date.",
   },
   {
     label: "Probe is updating a held result",
@@ -145,7 +145,7 @@ const cases: Case[] = [
     label: "Pea is updating its context",
     pea: true,
     core: "refreshing",
-    says: "Pea is waiting for updated connection information.",
+    says: "Pea is updating its list of tools.",
   },
   {
     label: "Probe is loading its first result",
@@ -162,7 +162,7 @@ const cases: Case[] = [
     label: "Pea is loading its first context",
     pea: true,
     core: "reading",
-    says: "Pea is loading connection information…",
+    says: "Pea is loading its list of tools…",
   },
   {
     label: "Probe is still opening with no visible results",

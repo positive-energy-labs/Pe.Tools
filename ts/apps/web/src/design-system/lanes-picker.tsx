@@ -126,7 +126,9 @@ export type PickerMachine = keyof typeof PICKER_MACHINES;
 
 /** The started chat's model as the session reports it: its lane, live, for life. */
 function startedOn(lanes: Lanes, chat: LaneChoice): SessionView["model"] {
-  const { state: _state, ...identity } = lanes.lanes.find(({ id }) => id === chat.lane)!;
+  const lane = lanes.lanes.find(({ id }) => id === chat.lane);
+  if (!lane) throw Error(`No sample lane is registered for ${chat.lane}`);
+  const { state: _state, ...identity } = lane;
   return { ...chat, lane: { kind: "live", ...identity } };
 }
 

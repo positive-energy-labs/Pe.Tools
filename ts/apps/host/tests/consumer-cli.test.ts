@@ -67,7 +67,7 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
     const source = createCapabilityCatalogSource({
       hostBaseUrl: "http://host",
       registrations: [],
-      machine: async () => machineFixture(),
+      machine: () => machineFixture(),
     });
     const catalog = await source.read();
     expect(catalog.bridgeSessionId).toBeUndefined();

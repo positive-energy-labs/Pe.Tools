@@ -95,6 +95,7 @@ export const module = screen(
     sheet: fansCalc,
     // The open fans' walk. Strands, blocker skins and the ESP readout are beyond the closed marks: the overlay hands them over.
     picture: {
+      compareDigests: true,
       scope: { derive: fanScope },
     },
     edits: {

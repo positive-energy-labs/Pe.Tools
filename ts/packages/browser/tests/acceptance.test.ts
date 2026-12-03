@@ -1207,7 +1207,12 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
 });
 
 test("A8 route adapter uses the frozen API; live route replay remains an independent gate", async () => {
-  const helper = await import("../../../tests/e2e/cdp.ts");
+  // tests/e2e type-checks this helper. A non-literal path keeps it out of this package's declaration
+  // check, where TypeScript 7 refuses to write out the 250-line inferred return type of `connect`.
+  const helperPath = "../../../tests/e2e/cdp.ts";
+  const helper: { connect(port: number, targetId?: string): Promise<any> } = await import(
+    helperPath
+  );
   const browser = await launch();
   const target = await browser.page();
   const targetId = target.targetId;

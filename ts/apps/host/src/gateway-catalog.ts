@@ -39,12 +39,13 @@ export function boundOperations(value: unknown): readonly GeneratedOperation[] {
     throw refused(
       `Revit speaks host contract ${answer.hostContractVersion} and this host speaks ${HOST_CONTRACT_VERSION}; rebuild the one that is behind.`,
     );
+  const operations = answer.keys.flatMap((key) => generatedByKey.get(key) ?? []);
   const unknown = answer.keys.filter((key) => !generatedByKey.has(key));
   if (unknown.length)
     throw refused(
       `Revit binds operations this host's generated catalog does not know: ${unknown.join(", ")}. Regenerate the catalog (pnpm --filter @pe/host-contracts codegen) or rebuild the Revit add-in.`,
     );
-  return answer.keys.map((key) => generatedByKey.get(key)!);
+  return operations;
 }
 
 /** Registry bindings precede bridge registration. Retain metadata, never a native response/receipt. */

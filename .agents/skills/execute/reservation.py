@@ -29,6 +29,7 @@ GIB = 2**30
 BUDGETS = {"codegen": 4, "suite": 4, "browser": 4}
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
+LOCAL_MAX_WORKERS = 4  # CPU-safe cap for local desk Vitest runs (2026-12-03: 23-worker web run pinned CPU at 100%)
 K = c.WinDLL("kernel32", use_last_error=True)
 P = c.WinDLL("psapi", use_last_error=True)
 
@@ -258,6 +259,30 @@ def fits(free, commit, rows, budget, headroom=HEADROOM):
     return free - physical_debt >= budget + headroom and commit - commit_debt >= budget + headroom
 
 
+def cap_local_workers(command, env):
+    """Bound local desk Vitest worker concurrency so memory-admitted runs cannot saturate CPU."""
+    env = dict(env)
+    raw = env.get("PE_LOCAL_MAX_WORKERS")
+    if raw is None:
+        cap = LOCAL_MAX_WORKERS
+        env["PE_LOCAL_MAX_WORKERS"] = str(cap)
+    else:
+        try:
+            cap = int(raw)
+        except ValueError:
+            cap = LOCAL_MAX_WORKERS
+    if cap <= 0:
+        return list(command), env
+    cmd = list(command)
+    if any(arg.startswith(("--maxWorkers", "--max-workers", "--poolOptions")) for arg in cmd):
+        return cmd, env
+    head_name = Path(cmd[0]).name.lower() if cmd else ""
+    is_vitest = "vitest" in head_name or (head_name in ("vp", "vp.exe") and len(cmd) > 1 and cmd[1] == "test")
+    if is_vitest:
+        cmd.append(f"--maxWorkers={cap}")
+    return cmd, env
+
+
 def run(argv):
     parser = argparse.ArgumentParser(description=__doc__, epilog="admit-only: " + ", ".join(ADMIT_ONLY)
                                      + "; pe-revit session owns SDK lifetimes, outside this kill-on-close job")
@@ -287,7 +312,8 @@ def run(argv):
     if executable.lower().endswith((".cmd", ".bat")):
         raise ValueError("batch forwarding is unsupported; invoke an executable or node <pnpm.cjs> directly")
     if options.kind == "light":
-        return subprocess.call(command)
+        capped, capped_env = cap_local_workers(command, os.environ)
+        return subprocess.call(capped, env=capped_env)
     inherited = os.environ.get("PE_MACHINE_RESERVATION_JOB")
     if inherited:
         inherited_home = os.environ.get("PE_MACHINE_RESERVATION_HOME")
@@ -316,7 +342,8 @@ def run(argv):
                     close(owner)
                 close(handle)
         # Reuse exactly the verified outer envelope, never another waiting reservation.
-        return subprocess.call(command)
+        capped, capped_env = cap_local_workers(command, os.environ)
+        return subprocess.call(capped, env=capped_env)
     options.home = (options.home or Path(os.environ["LOCALAPPDATA"]) / "Positive Energy/Pe.Tools/machine-reservations-v1").resolve()
     started = time.monotonic()
     deadline = started + options.wait
@@ -354,8 +381,12 @@ def run(argv):
                 print("HOLD: queue deadline expired; no process launched", file=sys.stderr)
                 return 3
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
-        child = subprocess.Popen(command, env={**os.environ, "PE_MACHINE_RESERVATION_JOB": row["job"],
-                                               "PE_MACHINE_RESERVATION_HOME": str(options.home)})
+        capped, capped_env = cap_local_workers(
+            command,
+            {**os.environ, "PE_MACHINE_RESERVATION_JOB": row["job"],
+             "PE_MACHINE_RESERVATION_HOME": str(options.home)},
+        )
+        child = subprocess.Popen(capped, env=capped_env)
         while True:
             if child.poll() is not None:
                 command_finished = True

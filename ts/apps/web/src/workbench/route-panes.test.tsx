@@ -751,8 +751,8 @@ test.each(["restart", "stale ticket"])(
         incarnation: 1,
         initial: {
           places: { places: [tabA] },
-          delivered: {},
           seen: {},
+          replies: {},
           selected: null,
           lineage: {},
         },

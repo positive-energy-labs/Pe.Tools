@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Mention } from "@pe/agent-contracts";
-import type { ChatMessage, ToolCall } from "#/workbench/transcript";
+import { toolLabel, type ChatMessage, type ToolCall } from "#/workbench/transcript";
 
 import { EMPTY_CHAT_DRAFT } from "#/workbench/prompt";
 import { referModel, threadAssets } from "./capture-strip";
@@ -11,11 +11,12 @@ const doc = {
   title: "Model A",
   facts: {},
   takenAt: "2026-10-13T00:00:00Z",
-} as unknown as Mention;
-const skill = { ...doc, key: "skill:x", kind: "skill", title: "x" } as unknown as Mention;
+} satisfies Mention;
+const skill = { ...doc, key: "skill:@lib/skills/x", kind: "skill", title: "x" } satisfies Mention;
 const call = (shas: string[], target?: string): ToolCall => ({
   id: "c",
-  title: "capture_view",
+  name: "capture_view",
+  label: toolLabel("Capture a view"),
   args: {},
   images: shas.map((sha256) => ({ kind: "capture", sha256 })),
   target,

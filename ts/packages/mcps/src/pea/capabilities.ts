@@ -1,107 +1,35 @@
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { isDeepStrictEqual } from "node:util";
-import { linkedCatalog } from "./product-catalog.generated.ts";
 import {
   discoveryMachine,
-  capabilityPrincipals,
-  defaultCapabilityIcon,
-  capabilityRecentSchema,
-  type Machine,
   type Capability,
-  type CapabilityIcon,
   type CapabilityCatalog,
-  type CapabilityRecent,
   type CapabilitySearch,
   type CapabilitySourceStatus,
   type DocumentKey,
-  type RouteStateSpec,
-  type AdmittedListing,
-  type PackageProjection,
+  type Machine,
 } from "@pe/agent-contracts";
-import { commands } from "./product-actions.generated.ts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { contextFetch as fetch } from "@pe/runtime/context";
-import { z } from "zod";
-import { opRow, dynamicCapabilityProvider, podCapabilities } from "./capability-projections.ts";
-import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
+import { isDeepStrictEqual } from "node:util";
+import { podCapabilities } from "./capability-projections.ts";
 import {
-  HOST_RPC_SDK_SESSION_HEADER,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_KEY_HEADER,
-} from "@pe/host-contracts/operation-types";
-import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
-import type { SkillSnapshot } from "./skill-publication.ts";
+  emptyContent,
+  hasCatalogTarget,
+  inSession,
+  noRibbon,
+  ready,
+  scopeKey,
+  source,
+  targetRequired,
+  unknown,
+  type Entry,
+  type PageBinding,
+  type ScopedPages,
+  type Source,
+} from "./capability-scope.ts";
 import type { RouteRegistration } from "./routes.ts";
 
-type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/agent-contracts").Principal[];
-};
-
-export interface CapabilitySources {
-  ops: readonly OpsCatalogEntry[];
-  availabilityKnown?: boolean;
-  routes: readonly RouteStateSpec<z.ZodType>[];
-  packages: readonly PackageProjection[];
-  skills: readonly SkillSnapshot[];
-  pages?: readonly Capability[];
-  scriptIcons?: ReadonlyMap<string, CapabilityIcon>;
-  /** Agent policy of an admitted route's fields (the host workspace's admission), else null. */
-  /** Live registrations from the workspace's admission owner; withdrawn routes are absent. */
-  admittedRoutes?: () => readonly AdmittedListing[];
-}
-
-/** Pure projection, ordered by compiled operations/routes, packaged content and scratch Pages. */
-export function buildCapabilities(sources: CapabilitySources): Capability[] {
-  const generated = new Map<string, OpsCatalogEntry>(
-    hostOpCatalog.map((op) => [op.key, op as OpsCatalogEntry]),
-  );
-  for (const op of tsOnlyOperationCatalog) generated.set(op.key, op);
-  const hidden = new Set(
-    Object.values(commands).flatMap(
-      (command) => (command as import("@pe/agent-contracts").Command).native ?? [],
-    ),
-  );
-  return [
-    ...[...generated.values()]
-      .filter((op) => !op.internal && !hidden.has(op.key) && !Object.hasOwn(commands, op.key))
-      .map((op) => ({
-        ...opRow(op),
-        availability: {
-          state:
-            isTsOnlyOperationKey(op.key) || sources.ops.some((live) => live.key === op.key)
-              ? ("available" as const)
-              : sources.availabilityKnown
-                ? ("unavailable" as const)
-                : ("unknown" as const),
-        },
-      })),
-    ...[...linkedCatalog().entries.values()].flatMap((entry): Capability[] => {
-      const row = entry.discovery;
-      if (!row) return [];
-      const kind = row.key.startsWith("route:") ? "route-command" : "op";
-      return [
-        {
-          ...row,
-          kind,
-          icon: defaultCapabilityIcon(kind),
-          needs: row.needs as Capability["needs"],
-          effect: row.effect === "command" ? "command" : "query",
-          mutates: row.effect === "command",
-          principal: row.principal ? [...row.principal] : capabilityPrincipals(false),
-          finds: row.finds ? [...row.finds] : undefined,
-          source: "catalog",
-          rank: 2,
-        },
-      ];
-    }),
-    ...dynamicCapabilityProvider(sources),
-  ];
-}
-
-// SDK resolution allows 30 s before native catalog dispatch; host-only sources keep their 2 s budget.
-const NATIVE_CATALOG_BUDGET_MS = 60_000;
-// A failed recents read retries after this long instead of the recents' own cadence.
-const RECENTS_RETRY_MS = 30_000;
+import { fetchOps, recentsSource } from "./capability-readings.ts";
+import { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
+export { buildCapabilities, type CapabilitySources } from "./capability-rows.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
 // The Revit command list is read on Revit's UI thread, so it is not re-read on every model change or
@@ -133,8 +61,8 @@ export type CapabilityContent = Pick<
   sources?: Partial<Pick<CapabilityCatalog["sources"], "packages" | "skills" | "pages">>;
 };
 
-type ListedRows = { rows: readonly Capability[]; status: CapabilitySourceStatus };
-type RevitCommandListing = ListedRows & {
+export type ListedRows = { rows: readonly Capability[]; status: CapabilitySourceStatus };
+export type RevitCommandListing = ListedRows & {
   bridgeSessionId?: string;
   icons?: ReadonlyMap<string, Buffer>;
 };
@@ -143,75 +71,18 @@ type CatalogChange =
   | { kind: "connected" | "disconnected"; sessionId: string }
   /** `documents`: an opening, binding or active document changed. `edits`: a model changed. */
   | { kind: "documents" | "edits"; sessionId: string; documentKeys?: readonly DocumentKey[] };
-type NativeRows = {
-  operations?: OpsCatalogEntry[];
+export type NativeRows = {
+  operations?: CapabilitySources["ops"];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };
-type PageBinding = { pointer: string | null; bridgeSessionId: string };
-type ScopedPages = ListedRows & PageBinding;
-type Sample<T> = { value: T; at: number };
-type Source<T> = {
-  wanted: number;
-  settled: number;
-  sample?: Sample<T>;
-  flight?: Promise<void>;
-  /** Model edits no landed read has seen: the first of the burst and the latest. */
-  edited?: { first: number; last: number };
-};
-
-type Parts = {
-  native: Source<NativeRows>;
-  content: Source<CapabilityContent>;
-  pages: Source<ScopedPages | undefined>;
-  revit: Source<RevitCommandListing>;
-};
-type Entry = {
-  scope: HostSessionScope;
-  parts: Parts;
-  readers: Map<object, () => void>;
-  uses: number;
-  routeRevision?: string;
-  projection?: {
-    native: NativeRows | undefined;
-    content: CapabilityContent;
-    pages: readonly Capability[] | undefined;
-    checkingPages: boolean;
-    availabilityKnown: boolean;
-    routes: string;
-    rows: Capability[];
-  };
-  timer?: ReturnType<typeof setInterval>;
-};
-const source = <T>(): Source<T> => ({ wanted: 0, settled: -1 });
-const ready = { state: "ready" } as const;
-const unknown = (reason: string) => ({ state: "unknown", reason }) as const;
-const emptyContent: CapabilityContent = { packages: [], skills: [], diagnostics: [] };
-const noRibbon = (reason: string): RevitCommandListing => ({ rows: [], status: unknown(reason) });
-const targetRequired = "Select a Revit session and document to discover document capabilities.";
-const hasCatalogTarget = (scope: HostSessionScope) =>
-  Boolean(scope.documentKey && (scope.bridgeSessionId || scope.session));
-const scopeKey = (scope: HostSessionScope) =>
-  JSON.stringify([scope.bridgeSessionId, scope.documentKey, scope.documentFence, scope.session]);
-
-function inSession(entry: Entry, sessionId: string): boolean {
-  const { native, revit, pages } = entry.parts;
-  const attachments = [
-    entry.scope.bridgeSessionId,
-    native.sample?.value.bridgeSessionId,
-    revit.sample?.value.bridgeSessionId,
-    pages.sample?.value?.bridgeSessionId,
-  ];
-  return (
-    attachments.includes(sessionId) || attachments.every((attachment) => attachment === undefined)
-  );
-}
-
 /** The scope owns every source sample, flight, subscription and ribbon icon. */
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
-  machine: () => Promise<Machine>;
+  /** The census as its owner last held it. The catalog never waits on a census: tools answer from
+   *  registrations, and whether the census is current is the Machine reading's to say. */
+  machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   /** A resolved opening may have no project pointer. Undefined means the opening could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
@@ -445,17 +316,17 @@ export function createCapabilityCatalogSource(options: {
       native !== undefined && !native.bridgeCatalogError && !pending(entry.parts.native);
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
-    const previous = entry.projection;
+    let projection = entry.projection;
     if (
-      !previous ||
-      previous.native !== native ||
-      previous.content !== content ||
-      previous.pages !== pageRows ||
-      previous.checkingPages !== checkingPages ||
-      previous.availabilityKnown !== availabilityKnown ||
-      previous.routes !== routeKey
+      !projection ||
+      projection.native !== native ||
+      projection.content !== content ||
+      projection.pages !== pageRows ||
+      projection.checkingPages !== checkingPages ||
+      projection.availabilityKnown !== availabilityKnown ||
+      projection.routes !== routeKey
     ) {
-      entry.projection = {
+      projection = entry.projection = {
         native,
         content,
         pages: pageRows,
@@ -497,7 +368,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...entry.projection!.rows, ...podRows, ...(revit?.rows ?? [])].filter(
+      capabilities: [...projection.rows, ...podRows, ...(revit?.rows ?? [])].filter(
         (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
       ),
     };
@@ -676,9 +547,8 @@ export function createCapabilityCatalogSource(options: {
     },
     read: (scope = {}, revalidateRevit = false) =>
       use(scope, async (entry) => {
-        const [recent, machine] = await Promise.all([
+        const [recent] = await Promise.all([
           recents(),
-          options.machine(),
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
@@ -686,74 +556,11 @@ export function createCapabilityCatalogSource(options: {
         return {
           ...scoped,
           at: new Date().toISOString(),
-          machine: discoveryMachine(machine),
+          machine: discoveryMachine(options.machine()),
           recents: recent.recents,
           sources: { ...scoped.sources, recents: recent.status },
         };
       }),
-  };
-}
-
-// Recents change when a person opens a file in Revit: minutes, not seconds.
-const RECENTS_TTL_MS = 5 * 60_000;
-// The catalog waits this long for them, then answers without; the read finishes for the next one.
-const RECENTS_BUDGET_MS = 2_000;
-// The host relays `pe-revit doc list --recent` (about 1 s; it reads each file's saved year).
-const RECENTS_READ_MS = 65_000;
-
-type Recents = { recents: CapabilityRecent[]; status: CapabilitySourceStatus };
-
-/** Revit's recent documents through the host's own SDK reading. A failure is a `sources` entry. */
-function recentsSource(base: string): () => Promise<Recents> {
-  let entry: { until: number; answer: Promise<Recents> } | undefined;
-  return () => {
-    if (!entry || Date.now() > entry.until) {
-      const answer: Promise<Recents> = fetchRecents(base).then(
-        (recents) => ({ recents, status: ready }),
-        (error) => {
-          if (entry?.answer === answer) entry.until = Date.now() + RECENTS_RETRY_MS;
-          return { recents: [], status: unknown(`did not answer: ${message(error)}`) };
-        },
-      );
-      entry = { until: Date.now() + RECENTS_TTL_MS, answer };
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<Recents>((resolve) => {
-      timer = setTimeout(
-        () =>
-          resolve({ recents: [], status: unknown(`still reading after ${RECENTS_BUDGET_MS} ms`) }),
-        RECENTS_BUDGET_MS,
-      );
-    });
-    return Promise.race([entry.answer, late]).finally(() => clearTimeout(timer));
-  };
-}
-
-async function fetchRecents(base: string): Promise<CapabilityRecent[]> {
-  const response = await fetch(`${base}/instances/readings?read=recents`, {
-    signal: AbortSignal.timeout(RECENTS_READ_MS),
-  });
-  if (!response.ok) throw new Error(`GET ${base}/instances/readings answered ${response.status}`);
-  // The SDK envelope; `result.recents` is absent when no Revit year has a recent list.
-  const envelope = (await response.json()) as { result?: { recents?: unknown } };
-  return z.array(capabilityRecentSchema).parse(envelope.result?.recents ?? []);
-}
-
-async function fetchOps(base: string, scope: HostSessionScope) {
-  const headers: Record<string, string> = {};
-  if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
-  if (scope.documentKey)
-    headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(scope.documentKey);
-  if (scope.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
-  const response = await fetch(`${base}/ops`, {
-    headers,
-    signal: AbortSignal.timeout(NATIVE_CATALOG_BUDGET_MS),
-  });
-  if (!response.ok) throw new Error(`GET ${base}/ops answered ${response.status}`);
-  return (await response.json()) as {
-    operations?: OpsCatalogEntry[];
-    bridgeSessionId?: string;
-    bridgeCatalogError?: string;
   };
 }
 

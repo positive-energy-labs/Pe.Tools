@@ -197,7 +197,10 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
     if (!("axis" in node)) {
       if (node.mount && condition(node.mount).available === false) return null;
       // A legend is a picture's furniture; a picture draws its own Pane (scene/picture).
-      const pane: TeachingPaneRender = (body, { legend: _legend, ...furniture } = {}) => (
+      const pane: TeachingPaneRender = (
+        body,
+        { legend: _legend, ...furniture }: Furniture = {},
+      ) => (
         <TeachPane value={`${instance}:${node.id}`}>
           <Pane
             {...furniture}

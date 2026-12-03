@@ -1,3 +1,9 @@
+import { NodeServices } from "@effect/platform-node";
+import { LaneId, SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
+import { readCredential } from "@pe/host-contracts/credential-read";
+import { DateTime, Deferred, Effect, Exit, Fiber, Queue, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -6,43 +12,30 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import {
-  payerRecordsKind,
-  payerRecordSink,
-  readPayerRecords,
-} from "../src/engine/payer-records.ts";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import {
-  readCredential,
-  reveal as revealCredential,
-  type Secret,
-} from "@pe/host-contracts/credential-read";
-import { LocalBrowserSend } from "../src/run-registry.ts";
-import type { EngineOptions } from "../src/engine/engine.ts";
-import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { DateTime, Deferred, Effect, Fiber, Queue, Schema, Stream } from "effect";
-import { Exit } from "effect";
-import { TestClock } from "effect/testing";
+import { dirname, join } from "node:path";
 import { expect, vi, type Mock } from "vite-plus/test";
-import { LaneId, SessionRef, type Lane, type Lanes } from "@pe/agent-contracts/pea-session";
+import { mkdtempSync, stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
+import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
+import { startHostEngine } from "../src/engine/background.ts";
+import { deliveryReceiptKind, deliveryReceipts } from "../src/engine/delivery-receipts.ts";
+import { makeEngineDiagnostics, setSendAuditSink } from "../src/engine/diagnostic.ts";
+import type { EngineOptions } from "../src/engine/engine.ts";
 import { openEngineOnSidecar, type SessionEngine } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayReading } from "../src/engine/gateway-models.ts";
-import * as Rpc from "../src/engine/rpc.ts";
-import * as Production from "../src/engine/production.ts";
-import { startHostEngine } from "../src/engine/background.ts";
-import { NodeServices } from "@effect/platform-node";
-import { RunRegistry } from "../src/run-registry.ts";
-import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
-import { laneRoute, randomPersonalRevision, type AppliedLanes } from "../src/engine/lanes.ts";
 import { inferenceDerivations } from "../src/engine/inference-secrets.ts";
+import { laneRoute, randomPersonalRevision, type AppliedLanes } from "../src/engine/lanes.ts";
+import {
+  payerRecordSink,
+  payerRecordsKind,
+  readPayerRecords,
+} from "../src/engine/payer-records.ts";
+import * as Production from "../src/engine/production.ts";
+import * as Rpc from "../src/engine/rpc.ts";
 import type { ModelSelection, Projection, Providers } from "../src/engine/wire.ts";
+import { LocalBrowserSend, RunRegistry } from "../src/run-registry.ts";
 import { captureLogs, effectTest } from "./effect-test.ts";
 import { fixtureGatewayLane } from "./fixtures/t3-engine/provider.ts";
-import { makeEngineDiagnostics, setSendAuditSink } from "../src/engine/diagnostic.ts";
-import { deliveryReceipts } from "../src/engine/delivery-receipts.ts";
 
 const gateway = "https://gateway.test";
 effectTest("an unavailable engine logs other for a model received without a catalog", () => {
@@ -225,9 +218,7 @@ const engineFixture = (
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
-      "server.refreshProviders": (refresh ?? unused) as Effect.Success<
-        ReturnType<typeof Rpc.connectT3>
-      >["server.refreshProviders"],
+      "server.refreshProviders": vi.fn().mockImplementation(refresh ?? unused),
       subscribeServerConfig: () =>
         Stream.make({ type: "snapshot" as const, config }).pipe(
           Stream.concat(
@@ -262,6 +253,7 @@ const engineFixture = (
     const engine = yield* openEngineOnSidecar(
       {
         baseDir,
+        receiptRoot: stateFixture(baseDir),
         payerRecord,
         workspaceRoot,
         lanes,
@@ -598,7 +590,9 @@ effectTest("a dispatch error keeps the revision unconfirmed and cannot dispatch 
 
 effectTest("the delivery receipt cap counts resolved sends only", () =>
   Effect.gen(function* () {
-    const receipts = deliveryReceipts(mkdtempSync(join(tmpdir(), "pe-receipts-")), "fixture");
+    const directory = stateFixture(mkdtempSync(join(tmpdir(), "pe-receipts-")));
+    const file = deliveryReceiptKind.in(directory, "fixture");
+    const receipts = deliveryReceipts(directory, "fixture");
     const pending = { id: "pending", digest: "fixture-digest", accepted: false };
     const accepted = Array.from({ length: 256 }, (_, index) => ({
       ...pending,
@@ -606,14 +600,16 @@ effectTest("the delivery receipt cap counts resolved sends only", () =>
       accepted: true,
     }));
     const last = { ...pending, id: "resolved-last", accepted: true };
-    yield* receipts.write([pending, ...accepted], last.id, last);
+    mkdirSync(dirname(file.path), { recursive: true });
+    writeFileSync(file.path, JSON.stringify([pending, ...accepted]));
+    yield* receipts.write(last.id, last);
     const saved = yield* receipts.read();
     expect(saved).toHaveLength(257);
     expect(saved).toContainEqual(pending);
     expect(saved.at(-1)).toEqual(last);
     expect(saved).not.toContainEqual(accepted[0]);
     const newer = { ...pending, id: "pending-later" };
-    yield* receipts.write(saved, newer.id, newer);
+    yield* receipts.write(newer.id, newer);
     expect((yield* receipts.read()).at(-1)).toEqual(newer);
   }),
 );
@@ -1980,6 +1976,36 @@ effectTest("provider diagnostics cannot enter the reading, transcript or refusal
         published.includes(value),
       ),
     ).toBe(false);
+  }),
+);
+
+effectTest("a tool call carries the engine's own call id, and none when T3 has none", () =>
+  Effect.gen(function* () {
+    const { engine, get, projection } = yield* engineFixture(undefined, original);
+    const call = (id: string, nativeId: string | null) => ({
+      id,
+      ordinal: 1,
+      threadId: session,
+      runId: "run-1",
+      type: "mcp_tool_call",
+      status: "completed" as const,
+      title: "pe_do",
+      toolName: "pe_do",
+      nativeItemRef: { driver: "codex", nativeId },
+    });
+    const items = [call("named", "call_publish"), call("unnamed", null)];
+    get.mockReturnValue(
+      Effect.succeed({
+        ...projection,
+        turnItems: items,
+        visibleTurnItems: items.map((item, position) => ({ position, visibility: "local", item })),
+      }),
+    );
+    const chat = yield* engine.readSession(session);
+    expect(chat.items.map((item) => item.kind === "tool" && item.engineCallId)).toEqual([
+      "call_publish",
+      undefined,
+    ]);
   }),
 );
 

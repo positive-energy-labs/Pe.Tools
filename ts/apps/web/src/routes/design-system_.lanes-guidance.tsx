@@ -1,15 +1,15 @@
 import { Link } from "#/route/address-link";
 /** /design-system/lanes-guidance — Pea says why a chat cannot answer, with its fix, per sample. */
-import { createFileRoute } from "@tanstack/react-router";
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
 import {
   GUIDANCE_CASES,
   GuidanceSpecimen,
   type GuidanceCase,
 } from "#/design-system/lanes-guidance";
+import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { createFileRoute } from "@tanstack/react-router";
 
 const isCase = (value: unknown): value is GuidanceCase =>
-  typeof value === "string" && value in GUIDANCE_CASES;
+  typeof value === "string" && Object.hasOwn(GUIDANCE_CASES, value);
 
 export const Route = createFileRoute("/design-system_/lanes-guidance")({
   validateSearch: (search: Record<string, unknown>): { case?: GuidanceCase; width?: number } => ({
@@ -28,16 +28,18 @@ function LanesGuidanceRoute() {
     <div className="mx-auto flex min-h-0 w-full max-w-[1100px] flex-col gap-3 px-4 pt-3">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="face-mono t-small text-ink-2">sample</span>
-        {(Object.keys(GUIDANCE_CASES) as GuidanceCase[]).map((name) => (
-          <Link
-            key={name}
-            to="/design-system/lanes-guidance"
-            search={{ case: name }}
-            aria-current={name === picked ? "page" : undefined}
-          >
-            {name}
-          </Link>
-        ))}
+        {Object.keys(GUIDANCE_CASES)
+          .filter(isCase)
+          .map((name) => (
+            <Link
+              key={name}
+              to="/design-system/lanes-guidance"
+              search={{ case: name }}
+              aria-current={name === picked ? "page" : undefined}
+            >
+              {name}
+            </Link>
+          ))}
         <ThemeToggle />
       </header>
       <p className="m-0 t-small text-ink-2">{GUIDANCE_CASES[picked].title}</p>

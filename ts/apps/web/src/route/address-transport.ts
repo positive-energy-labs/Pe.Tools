@@ -1,37 +1,38 @@
 import { serializeRouteQuery } from "@pe/agent-contracts";
 import {
-  defaultParseSearch,
-  defaultStringifySearch,
-  type NavigateOptions,
-  useRouter,
-} from "@tanstack/react-router";
-import {
-  requestAddress,
   captureVisit,
-  repairAddress,
   reloadSystemAddress,
+  repairAddress,
+  requestAddress,
   type AddressHistory,
   type Visit,
 } from "@pe/web-kernel/shell/browser-address";
+import {
+  defaultParseSearch,
+  defaultStringifySearch,
+  useRouter,
+  type NavigateOptions,
+  type RouterHistory,
+} from "@tanstack/react-router";
 export {
+  browserAddress,
   captureVisit,
   currentVisit,
-  VisitEnded,
-  type Visit,
-  type AddressHistory,
-  browserAddress,
   followExternalAddress,
   openSeparateWindow,
   reloadSystemAddress,
   replaceBrowserStartupAddress as replaceStartupAddress,
+  VisitEnded,
+  type AddressHistory,
+  type Visit,
 } from "@pe/web-kernel/shell/browser-address";
 
 type AnyRouter = ReturnType<typeof useRouter>;
 
-export const historyOf = (router: AnyRouter): AddressHistory => router.history;
+export const historyOf = (router: AnyRouter): RouterHistory => router.history;
 
-export function replaceAddress(visit: Visit, history: AddressHistory, href: string, state: object) {
-  requestAddress(history, visit, () => (history as AnyRouter["history"]).replace(href, state));
+export function replaceAddress(visit: Visit, history: RouterHistory, href: string, state: object) {
+  requestAddress(history, visit, () => history.replace(href, state));
 }
 
 export function correctAddress(
@@ -52,7 +53,7 @@ export function navigateAddress(visit: Visit, router: AnyRouter, options: Addres
   if (options.href && /^[\w+.-]+:|^\/\//.test(options.href))
     throw Error("Full-document destinations need an external link.");
   return requestAddress(historyOf(router), visit, () =>
-    router.navigate({ ...options, reloadDocument: false } as never),
+    router.navigate({ ...options, reloadDocument: false }),
   );
 }
 
@@ -93,20 +94,35 @@ function commit(
   query: URLSearchParams,
   { state, replace = false, ignoreBlocker = false, hash = "" }: CommitOptions = {},
 ) {
-  const href = addressHref(pathname, query, hash);
-  return router.commitLocation({
-    href,
-    publicHref: href,
-    state: { ...state },
-    replace,
-    ignoreBlocker,
-  } as never);
+  return router.commitLocation(
+    rawLocation(router, addressHref(pathname, query, hash), { state, replace, ignoreBlocker }),
+  );
 }
 /** Commit an address `addressHref` wrote, byte for byte: a prose link opens what it shows. */
 export function commitHref(visit: Visit, router: AnyRouter, href: string) {
   return requestAddress(historyOf(router), visit, () =>
-    router.commitLocation({ href, publicHref: href, state: {} } as never),
+    router.commitLocation(rawLocation(router, href)),
   );
+}
+
+function rawLocation(
+  router: AnyRouter,
+  href: string,
+  { state, replace, ignoreBlocker }: CommitOptions = {},
+): Parameters<AnyRouter["commitLocation"]>[0] {
+  const { pathname, search, hash } = new URL(href, "http://app.invalid");
+  return {
+    href,
+    publicHref: href,
+    pathname,
+    search: router.options.parseSearch(search),
+    searchStr: search,
+    hash: hash.slice(1),
+    state: { ...state, __TSR_index: router.history.location.state.__TSR_index },
+    external: false,
+    replace,
+    ignoreBlocker,
+  };
 }
 /** The href `commitAddress` hands history for these bytes. */
 export function addressHref(pathname: string, query: URLSearchParams, hash = "") {

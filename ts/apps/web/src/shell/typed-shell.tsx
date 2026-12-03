@@ -1,4 +1,12 @@
+import { TypedChrome } from "#/frame/chrome";
 import { historyOf } from "#/route/address-transport";
+import type { RouteFingerprint } from "@pe/agent-contracts";
+import { canonicalRouteInput, historyPoseKind } from "@pe/agent-contracts";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
+import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
+import { ownsDocument } from "@pe/web-kernel/route/typed-route";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
+import { useRouter } from "@tanstack/react-router";
 import {
   useContext,
   useEffect,
@@ -9,26 +17,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useRouter } from "@tanstack/react-router";
-import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useRouteTarget } from "../route/route-target";
-import { appAtomRegistry } from "./owner";
-import { admittedRouterAddress, type PlaceInput } from "./typed-address";
-import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { HistoryBoundary, RecordedPoints } from "./history-rail";
-import { historyRequest, publicationPose, type HistorySnapshot } from "./history";
-import { ownsDocument } from "@pe/web-kernel/route/typed-route";
-import { PaneActionSlots } from "./contributions";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { AdmissionScope } from "./admission-port";
-import { useRouteAddress } from "./kernel-root";
-import { useShellNavigation } from "./places-navigation";
-import { mountTypedRoute, type TypedMount } from "./typed-mount";
-import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
-import type { RouteFingerprint } from "@pe/agent-contracts";
-import type { AdmittedAddressPort } from "./typed-address";
 import { hostedRouteAddress, type HostedRouteProps } from "../workbench/hosted-route";
-import { TypedChrome } from "#/frame/chrome";
+import { AdmissionScope } from "./admission-port";
+import { PaneActionSlots } from "./contributions";
+import { historyRequest, publicationPose, type HistorySnapshot } from "./history";
+import { HistoryBoundary, RecordedPoints } from "./history-rail";
+import { useRouteAddress } from "./kernel-root";
+import { appAtomRegistry } from "./owner";
+import { useShellNavigation } from "./places-navigation";
+import type { AdmittedAddressPort } from "./typed-address";
+import { admittedRouterAddress, type PlaceInput } from "./typed-address";
+import { mountTypedRoute, type TypedMount } from "./typed-mount";
 
 const still = () => () => {};
 
@@ -218,7 +218,7 @@ function TypedPlace({
         return;
       if (lastPose.current === signature) return;
       lastPose.current = signature;
-      void historyRequest("", { kind: "page", document: target.documentKey, pose })
+      void historyRequest("", { kind: historyPoseKind, document: target.documentKey, pose })
         .then(() => window.dispatchEvent(new Event("pe:history-change")))
         .catch(() => {});
     };

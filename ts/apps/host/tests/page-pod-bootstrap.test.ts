@@ -7,7 +7,7 @@ import { PictureCaptures } from "../src/captures-route.ts";
 import { exportPod, installArchive } from "../src/pod-transfer.ts";
 import { importShippedPods, ledgerKind } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 
 // The package half of JP5 survives retirement of Home's Pod-route trust UI.
 test.each([false, true])("Page Pod bootstrap preserves authored changes: %s", async (modified) => {

@@ -112,7 +112,7 @@ async function linkKinds(threadId) {
       "- [pe_read-fixture.json](</C:/Users/fixture/AppData/Local/Positive Energy/Pe.Tools/scratch/tool-output/pe_read-fixture.json>)",
       "- [Malformed thread](t3-thread://v2/env-only)",
       `- [Elsewhere](<${child.replace(/^t3-thread:\/\/v2\/[^/]+/, "t3-thread://v2/other-env")}>)`,
-      "- [Duct systems](/duct-systems?prompt=x&target=C%3A%2Fevil.rvt#detail)",
+      "- [Families](/families?prompt=x&target=C%3A%2Fevil.rvt#detail)",
       "- ![Remote chart](https://example.invalid/pixel.png)",
       "- [report](</C:/scratch/report%E2%80%AEnosj.exe>)",
     ].join("\n");
@@ -186,12 +186,42 @@ async function browserFixture(threadId, turn, url) {
   return result.content.find(({ type }) => type === "text")?.text;
 }
 
-// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed).
-async function peDo(thread, { id: turn }, args) {
+// One Pea tool call through the real Pea MCP stdio, as the live run (no window needed). It is a
+// transcript tool item as Codex reports one: started, then completed or failed with its result.
+// Codex 0.162 and later name the call in its metadata by the item's own id (`callId`,
+// `codex-rs/core/src/mcp_tool_call.rs`); `named: false` is an earlier Codex that does not.
+async function peDo(thread, { id: turn }, args, named = true) {
   const client = await (peaClient ??= connectPea());
-  const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const id = randomUUID();
+  const _meta = {
+    "x-codex-turn-metadata": { thread_id: thread, turn_id: turn },
+    ...(named ? { callId: id } : {}),
+  };
+  const item = {
+    id,
+    type: "mcpToolCall",
+    server: "pea",
+    tool: "pe_do",
+    arguments: args,
+    status: "inProgress",
+    result: null,
+    error: null,
+  };
+  notify(thread, "item/started", { turnId: turn, item, startedAtMs: Date.now() });
   const result = await client.callTool({ name: "pe_do", arguments: args, _meta });
-  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+  notify(thread, "item/completed", {
+    turnId: turn,
+    item: {
+      ...item,
+      status: result.isError ? "failed" : "completed",
+      result: { content: result.content, structuredContent: null },
+    },
+    completedAtMs: Date.now(),
+  });
+  // The reply names no link: the transcript's own record is what opens the Page.
+  return args.kind === "page"
+    ? "PEA_FIXTURE_PAGE"
+    : (result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result));
 }
 
 async function peFindAfterInterrupt(thread, turn) {
@@ -437,7 +467,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify(threadId, "turn/started", { turn });
       const write = params.input
         ?.flatMap(({ text }) => text?.split(/\r?\n/) ?? [])
-        .find((line) => /^fixture-((native-)?write|pe-do) /.test(line));
+        .find((line) => /^fixture-((native-)?write|pe-do(-unnamed)?) /.test(line));
       const waitsForRelease = params.input?.some(({ text }) =>
         text?.includes("Keep running until released"),
       );
@@ -533,9 +563,11 @@ for await (const line of createInterface({ input: process.stdin })) {
                   ? await (
                       write.startsWith("fixture-pe-do ")
                         ? peDo
-                        : write.startsWith("fixture-native-write ")
-                          ? nativeWrite
-                          : writeWork
+                        : write.startsWith("fixture-pe-do-unnamed ")
+                          ? (thread, turn, args) => peDo(thread, turn, args, false)
+                          : write.startsWith("fixture-native-write ")
+                            ? nativeWrite
+                            : writeWork
                     )(threadId, turn, JSON.parse(write.slice(write.indexOf(" ") + 1))).catch(
                       (error) => `Fixture MCP failed: ${error.message}`,
                     )
@@ -562,6 +594,30 @@ for await (const line of createInterface({ input: process.stdin })) {
                                 : "PEA_FIXTURE";
           const text = browserResult ?? defaultText;
           if (activeTurns.get(threadId)?.id !== turn.id) return;
+          // Tool rows as the engine names them (`server.tool`): Pea's own, the engine's, a stranger's.
+          if (hasCommand("fixture-tool-rows"))
+            for (const [server, tool] of [
+              ["pea", "pe_find"],
+              ["t3-code", "t3_thread_read"],
+              ["t3-code", "html_render"],
+              ["acme-tools", "sync_sheet_index"],
+            ]) {
+              const call = { id: randomUUID(), type: "mcpToolCall", server, tool, arguments: {} };
+              notify(threadId, "item/started", {
+                turnId: turn.id,
+                item: { ...call, status: "inProgress" },
+                startedAtMs: Date.now(),
+              });
+              notify(threadId, "item/completed", {
+                turnId: turn.id,
+                item: {
+                  ...call,
+                  status: "completed",
+                  result: { content: [{ type: "text", text: "ok" }] },
+                },
+                completedAtMs: Date.now(),
+              });
+            }
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
           notify(threadId, "item/started", { turnId: turn.id, item });

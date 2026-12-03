@@ -1,109 +1,74 @@
-import { resolve, basename, dirname, join } from "node:path";
-import { hostState } from "./host-ownership.ts";
-import { createHash } from "node:crypto";
-import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
-import { targetHomes } from "@pe/host-internal/target-homes";
-import { captureDirectory } from "./packages.ts";
-import { directorySnapshot } from "./command-reads.ts";
 import {
-  writeZip,
-  installArchive,
-  promotedArchive,
-  readZip,
-  readArchive,
-  retireScratchPage,
-  preparePodExport,
-  writePodExport,
-  archiveExportKind,
-} from "./pod-transfer.ts";
-import { z } from "zod";
+  actionStepSchema,
+  canonicalRouteInput,
+  type Command,
+  type Consumed,
+  type Footprint,
+} from "@pe/agent-contracts";
+import { isViewImage } from "@pe/agent-contracts/native-output-read";
+import { type HostSessionScope } from "@pe/host-contracts/operation-types";
+import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
+import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
+  actFor,
   CommandRejected,
-  StepFailure,
   io,
   nativeStep,
-  actFor,
   refused,
+  StepFailure,
   type CommandContext,
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
-import { scratchPageDirectory } from "./page-libraries.ts";
+import { projectSettingsHomeId, readSettingTiers } from "@pe/host-internal/settings-files";
+import { targetHomes } from "@pe/host-internal/target-homes";
+import { commands } from "@pe/mcps/product-actions";
+import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
+import { Effect, Schema } from "effect";
+import { createHash } from "node:crypto";
+import { basename, dirname, join, resolve } from "node:path";
+import { z } from "zod";
+import { checkFailure } from "./action-journal.ts";
+import { directorySnapshot } from "./command-reads.ts";
 import { refreshProjectContent } from "./content-roots.ts";
+import { admitScript, consentedRead } from "./control.ts";
+import { preparedGatewaySchema, stepCheck, successorOf } from "./gateway-action-contract.ts";
+import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
+import { scriptCallerEvidence } from "./guards.ts";
+import { hostState } from "./host-ownership.ts";
+import { validateNativeInput } from "./native-input.ts";
+import { projectNativeOutput } from "./native-output.ts";
+import {
+  readNativeReceipt,
+  readOriginalProcess,
+  type NativeProcess,
+  type SdkReceiptReader,
+} from "./native-receipts.ts";
+import {
+  freezeScript,
+  runPodScript,
+  scriptMemberFacts,
+  scriptNeedsDocument,
+} from "./operation-script.ts";
+import { captureDirectory } from "./packages.ts";
+import { scratchPageDirectory } from "./page-libraries.ts";
+import {
+  archiveExportKind,
+  installArchive,
+  preparePodExport,
+  promotedArchive,
+  readArchive,
+  readZip,
+  retireScratchPage,
+  writePodExport,
+  writeZip,
+} from "./pod-transfer.ts";
+import { productLocal } from "./product-executors.generated.ts";
 import {
   bindProjectFolder,
   projectFolderSchema,
   projectHomeOperation,
 } from "./project-home-action.ts";
-import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
-import {
-  freezeScript,
-  requireScriptSuccess,
-  runPodScript,
-  scriptMemberFacts,
-  scriptNeedsDocument,
-} from "./operation-script.ts";
-import { validateNativeInput } from "./native-input.ts";
-import { projectNativeOutput } from "./native-output.ts";
-import { isViewImage } from "@pe/agent-contracts/native-output-read";
-import { Effect, Schema } from "effect";
-import {
-  actionStepSchema,
-  type Consumed,
-  type Command,
-  nativeProcessSchema,
-  type Footprint,
-  canonicalRouteInput,
-} from "@pe/agent-contracts";
-import { commands } from "@pe/mcps/product-actions";
-import { admitScript, consentedRead } from "./control.ts";
-import { scriptCallerEvidence } from "./guards.ts";
-import { productLocal } from "./product-executors.generated.ts";
-import { type HostSessionScope } from "@pe/host-contracts/operation-types";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
-import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
-import { checkFailure } from "./action-journal.ts";
-import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
-import type { RevitBridge } from "@pe/host-internal/bridge";
-import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
-import {
-  readNativeReceipt,
-  readOriginalProcess,
-  type SdkReceiptReader,
-  type NativeProcess,
-} from "./native-receipts.ts";
-
-const capturedArchiveSchema = z.strictObject({
-  bytesBase64: z.string(),
-  locator: z.string(),
-  folder: z.string().optional(),
-});
-const preparedGatewaySchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("host-leaf"),
-    archive: capturedArchiveSchema.optional(),
-    export: z
-      .object({
-        bytesBase64: z.string(),
-        result: z.object({ archivePath: z.string() }).passthrough(),
-      })
-      .optional(),
-    promotedPage: z.string().optional(),
-    settingPath: z.string().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("native-leaf"),
-    process: nativeProcessSchema,
-    sdkSession: z.string().nullish(),
-    projectFolder: projectFolderSchema.optional(),
-    script: z
-      .strictObject({
-        sourceBundle: z.strictObject({
-          files: z.array(z.strictObject({ path: z.string(), bytesBase64: z.string() })),
-        }),
-      })
-      .optional(),
-  }),
-]);
+import { runSdkBoundary, sdkSession } from "./sdk-session.ts";
 
 /** The gateway observes availability before invoking a public native action. */
 export const gatewayNativeLeaves = (key: string): readonly string[] =>
@@ -620,46 +585,4 @@ export function gatewayExecutor(
       }
     },
   };
-}
-
-/** Whether a native step's answer is a success; the live step and its recovery read share it. */
-const stepCheck = (key: string, input: unknown) => (value: unknown) => {
-  if (key === "scripting.execute") requireScriptSuccess(value);
-  if (isTemporary(key) && !temporarySucceeded(value))
-    throw refused("Temporary lifecycle requires reconciliation");
-  if (key === "revit.apply.command.execute") {
-    const requested = nativeRequestSchema(key).safeParse(input);
-    const reported = nativeResponseSchema(key).safeParse(value);
-    if (
-      !requested.success ||
-      !reported.success ||
-      requested.data.commandId !== reported.data.commandId
-    )
-      throw new StepFailure(
-        "Revit did not confirm the requested ribbon command.",
-        503,
-        "unknown",
-        value,
-      );
-  }
-};
-const isTemporary = (key: string) =>
-  key === "family.temporary.acquire" || key === "document.temporary.release";
-function temporarySucceeded(value: unknown): boolean {
-  const status = value && typeof value === "object" && "status" in value ? value.status : undefined;
-  return status === "acquired" || status === "borrowed" || status === "released";
-}
-/** The bridge session now serving the original's SDK session, whatever process it runs in. */
-async function successorOf(bridge: RevitBridge["Service"] | undefined, sdkSession: unknown) {
-  if (!bridge || typeof sdkSession !== "string") return undefined;
-  const view = await runSdkBoundary(
-    SdkSession.resolve(bridge, { sdkSession }).pipe(Effect.orElseSucceed(() => undefined)),
-  );
-  return view?.processId !== undefined
-    ? {
-        sdkSessionId: sdkSession,
-        pid: view.processId!,
-        processStartUtcUnixMs: view.processStartUtcUnixMs ?? null,
-      }
-    : undefined;
 }

@@ -3,7 +3,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createPeaMcpServer, type T3ContextRequest } from "./server.ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/server";
-import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  HOST_ENGINE_CALL_HEADER,
+} from "@pe/host-contracts/contracts";
 import { resolveHostBaseUrl } from "./shared/host-config.ts";
 import { PE_AGENT_SHELL_VARIABLE, T3_PROVIDER_VARIABLE, contextFetch } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
@@ -45,6 +49,8 @@ const codexMeta = Schema.Struct({
     thread_id: Schema.NonEmptyString,
     turn_id: Schema.NonEmptyString,
   }),
+  // Codex 0.162 and later name the call (`codex-rs/core/src/mcp_tool_call.rs`); earlier ones do not.
+  callId: Schema.optional(Schema.NonEmptyString),
 });
 const claudeMeta = Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString });
 const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string, provider: string) {
@@ -71,7 +77,7 @@ const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string,
       const { "claudecode/toolUseId": toolUse } =
         yield* Schema.decodeUnknownEffect(claudeMeta)(meta);
       const token = yield* exchange({ kind: "claude", thread, toolUse, toolName }, credential);
-      return { [HOST_CONTEXT_HEADER]: reveal(token) };
+      return { [HOST_CONTEXT_HEADER]: reveal(token), [HOST_ENGINE_CALL_HEADER]: toolUse };
     });
   }
   if (provider !== "codex")
@@ -82,7 +88,10 @@ const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string,
     const decoded = yield* Schema.decodeUnknownEffect(codexMeta)(meta);
     const { thread_id: thread, turn_id: turn } = decoded["x-codex-turn-metadata"];
     const token = yield* exchange({ kind: "codex", thread, turn, toolName }, secret);
-    return { [HOST_CONTEXT_HEADER]: reveal(token) };
+    return {
+      [HOST_CONTEXT_HEADER]: reveal(token),
+      ...(decoded.callId ? { [HOST_ENGINE_CALL_HEADER]: decoded.callId } : {}),
+    };
   });
 });
 

@@ -98,8 +98,8 @@ beforeEach(() => {
     incarnation: 1,
     initial: {
       places: { places: [] },
-      delivered: {},
       seen: {},
+      replies: {},
       selected: null,
       lineage: {},
     },
@@ -290,25 +290,28 @@ test("the desk keeps one recent row per local document", () => {
   expect(screen.getAllByRole("button", { name: "Open Coordination" })).toHaveLength(1);
 });
 
-test("a delivered tray card remains unread on the Desk until the row is opened", async () => {
-  const delivered = vi.fn();
-  const stop = followNotices("tray", delivered);
+test("a popped tray card remains unread on the Desk until the row is opened", async () => {
+  const popped = vi.fn();
+  const stop = followNotices("tray", popped);
   try {
     mount();
     expect(screen.queryByRole("button", { name: row.what })).toBeNull();
     await act(async () =>
       shell.project({ directory: [], rows: [row], delivery: { tray: true, looking: [] } }),
     );
-    await waitFor(() => expect(delivered).toHaveBeenCalledExactlyOnceWith(row));
+    await waitFor(() =>
+      expect(popped).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ notice: expect.objectContaining({ id: row.key }) }),
+      ),
+    );
     expect(screen.getByRole("complementary", { name: "The desk" })).toBeTruthy();
-    expect(screen.getByText("Unread")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Finished, not yet read" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: row.what }));
-    await waitFor(() => expect(screen.queryByText("Unread")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("img", { name: "Finished, not yet read" })).toBeNull(),
+    );
     expect(shell.read().Runs.outcome).toMatchObject({
-      value: {
-        delivered: { [row.key]: 8 },
-        seen: { [row.key]: 8 },
-      },
+      value: { seen: { [row.key]: 8 } },
     });
   } finally {
     stop();

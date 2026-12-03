@@ -18,8 +18,8 @@
     "tools/crossing-kit.ps1": 1,
     "tools/dev-tray.ps1": 3,
     "tools/diagnostics/Export-KnownSecrets.ps1": 2,
-    "tools/diagnostics/Export-PeDiagnostics.ps1": 4,
-    "tools/diagnostics/Test-ExportPeDiagnostics.ps1": 9,
+    "tools/diagnostics/Export-PeDiagnostics.ps1": 7,
+    "tools/diagnostics/Test-ExportPeDiagnostics.ps1": 17,
     "tools/release-sandbox/Automatic.ps1": 5,
     "tools/release-sandbox/Check.ps1": 7,
     "tools/release-sandbox/Collect.Check.ps1": 2,
@@ -61,6 +61,7 @@
     "ts/packages/host-contracts/src/service-identity.ts": 2,
     "ts/packages/mcps/src/shared/host-config.ts": 3,
     "ts/packages/mcps/tests/host-config.test.ts": 1,
+    "ts/tests/e2e/j-page-card.ts": 1,
     "ts/tests/e2e/j-shell-rooms-save-as.py": 1,
     "ts/tests/e2e/j-toolbar-3.py": 1,
     "ts/tests/e2e/route-chaos-launch.ts": 1,
@@ -69,10 +70,10 @@
     "ts/tests/journey-fixtures/jv7-launch.ts": 1
   },
   "categories": {
-    "update-receipts": 42,
+    "update-receipts": 51,
     "vendored-client-calls": 32,
     "session-descriptor": 35,
-    "service-files": 78,
+    "service-files": 85,
     "receipt-roots": 10
   },
   "vendor": {

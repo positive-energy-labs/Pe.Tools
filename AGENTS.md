@@ -67,7 +67,7 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 - Build open at the core: deep and generalized modules with thoughtful configurability so the package can be shared between dev/prod or later moved to a separate repo and published to a package manager.
 - Keep deterministic sequencing, validation, safety, and freshness in the harness; put reusable judgment-heavy workflows in skills and changing maps in generated artifacts.
 - Keep agent-facing work bounded, checkpointable, and honest about residual gaps.
-- Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history.
+- Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history. After two structural review holds on one seam, stop patching and run a zoomed-out cold read to redraw ownership.
 - Delete a data-integrity or runtime seam only when the simpler replacement preserves its behavior and proof.
 - When departing from a prior decision or philosophy, leave a short comment at the exception naming the rule, why it does not apply, and the boundary that still holds. Fix nearby comments that now contradict the code.
 - Optimize code for linear execution flow (LINQ, fluent APIs, extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
@@ -82,7 +82,7 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 
 - Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
 - A user interrupt kills in-flight subagents; after an interruption, check before assuming any subagent is alive.
-- Skip standards-only review subagents. Give changes to public contracts, data-loss paths, or installed surfaces a non-author review before landing.
+- Skip standards-only review subagents. Give changes to public contracts, data-loss paths, or installed surfaces a non-author review before landing. Do not erect per-branch pre-merge review gates outside those three surfaces—let trailing review or `purger` handle routine code.
 
 ### Documentation
 
@@ -103,6 +103,7 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 - **`pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
 - **Minutes-scale commands:** Background and poll; read `status` before retrying.
 - **`preview_evaluate` 15 s limit:** Running past 15 s kills in-flight page JS (wedging React silently). Poll with short evaluates; never wait inside one.
+- **Never `git worktree remove` a worktree:** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Delete worktrees with `python tools/clean.py`, which unlinks junctions without following them.
 - **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
 
 ## Shared Language

@@ -338,7 +338,15 @@ $request = '72cf9ef1-c4e7-46f7-907d-e55609296a32'
 $update = Join-Path $Root "local\Pe.Revit.Sdk\sessions\receipts\_update\$request.1-1.started.json"
 Put ($update + '.timings.json') (@{ requestId = $request } | ConvertTo-Json)
 Put ($update + '.legs.jsonl') '{"name":"done","status":"ok"}'
+Put ($update + '.legs\0000000001.json') '{"name":"install","status":"started"}'
+Put ($update + '.legs\0000000002.json') '{"name":"done","status":"ok","sealedLegs":["0000000001.json"]}'
+Put ($update + '.legs\0000000003.json') ('x' * 129KB)
+Put ($update + '.legs\0000000004.json.fixture.tmp') 'uncommitted step'
+Put ($update + '.legs\misc.json') 'unrelated JSON'
+Put ($update + '.legs\nested\0000000005.json') 'unrelated nested JSON'
 Put ($update + '.msi.log') (('fixture log row' + [Environment]::NewLine) * 1000 + "safe final log line $providerKey")
+Put (Join-Path $state 'service\host.json.123.revit.json') '{"pid":123,"connections":{"restored":"2026-12-02T01:02:03Z"}}'
+Put (Join-Path $state "service\host.json.$request.renderer.json") '{"status":"ready","timestamp":"1234567"}'
 $previousUserName = $env:USERNAME
 try {
   $env:USERNAME = $probes.username
@@ -375,7 +383,11 @@ foreach ($test in @(
   @{ path = '_export-log.txt'; text = 'Privacy check repaired a pattern miss' },
   @{ path = 'product\logs\host.log.3'; text = "correlation $guid sha256 $hash" },
   @{ path = "update-receipts\dir\$request.1-1.started.json.timings.json"; text = $request },
+  @{ path = "update-receipts\dir\$request.1-1.started.json.legs\0000000001.json"; text = '"name":"install"' },
+  @{ path = "update-receipts\dir\$request.1-1.started.json.legs\0000000002.json"; text = '"sealedLegs":["0000000001.json"]' },
   @{ path = "installer\update\$request.1-1.started.json.msi.log.tail"; text = 'safe final log line' },
+  @{ path = 'state\service\host.json.123.revit.json'; text = '2026-12-02T01:02:03Z' },
+  @{ path = "state\service\host.json.$request.renderer.json"; text = '"status":"ready"' },
   @{ path = 'state\browser\fixture-session\worker-error.txt'; text = 'safe worker detail' },
   @{ path = 'state\t3\logs\event-loop-stalls.ndjson'; text = '5315' },
   @{ path = 'state\browser\fixture-session\lifecycle-timeline.jsonl'; text = 'ready' }
@@ -430,6 +442,8 @@ try {
     '^product/logs/host(?:[-.][\w.-]+)?\.log(?:\.\d+)?(?:\.tail)?$',
     '^state/(?:install\.json|browser/fixture-session/(?:session\.json|worker-error\.txt|lifecycle-timeline\.jsonl|screen\.png)|captures/blobs/[a-f0-9]{64}\.png)$',
     '^(?:update-receipts/dir/[a-f0-9.-]+\.started\.json\.(?:legs\.jsonl|timings\.json)|installer/update/[a-f0-9.-]+\.started\.json\.msi\.log\.tail)$',
+    '^update-receipts/dir/[a-f0-9.-]+\.started\.json\.legs/000000000[12]\.json$',
+    '^state/service/host\.json\.(?:123\.revit|[a-f0-9-]{36}\.renderer)\.json$',
     '^state/t3/logs/event-loop-stalls\.ndjson$',
     '^config/\d{3}-(?:settings\.json|managed-settings\.json|config\.toml|pea-mcp\.json)\.summary\.json$'
   ) -join '|'

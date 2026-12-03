@@ -18,7 +18,7 @@ import {
   pagePublicationExecutor,
 } from "../src/page-publication.ts";
 import { createPagesHandler, pageLibrary } from "../src/pages-route.ts";
-import { asCaller, human, pea } from "./callers.ts";
+import { approvedPea, asCaller, human, pea } from "./callers.ts";
 import type { Caller } from "@pe/agent-contracts";
 
 const homes: string[] = [];
@@ -195,3 +195,29 @@ it("revalidates source bytes at the publication effect boundary", async () => {
   ).rejects.toThrow("Page changed after submission");
   expect(await readFile(join(root, "flow", "index.html"), "utf8")).toBe("a concurrent human edit");
 });
+// Run red before the fix (2026-12-01): every refusal settled as an untyped `failed` row, so Pea's
+// tool result could not say whether the HTML check or the preview render stopped it.
+it("a refused publication names its phase in the receipt and leaves the Page unchanged", async () => {
+  const { root, journal } = await fixture(approvedPea());
+  const refusal = async (id: string, html: string) => {
+    await journal.invoke(
+      { id, key: "page.publish", target: { kind: "host" }, input: { ...page, html } },
+      { caller: approvedPea(), basis: null },
+    );
+    const row = await journal.wait(id);
+    return { state: row.state, prepared: row.prepared.state, refusal: row.refusal };
+  };
+  expect(await refusal("check", "<!doctype html><script>const = ;</script>")).toMatchObject({
+    state: "failed",
+    prepared: "unprepared",
+    refusal: { kind: "domain", code: "page.check" },
+  });
+  expect(
+    await refusal("capture", "<!doctype html><p>x</p><script>throw Error('boom')</script>"),
+  ).toMatchObject({
+    state: "failed",
+    prepared: "unprepared",
+    refusal: { kind: "domain", code: "page.capture" },
+  });
+  expect(await readFile(join(root, "flow", "index.html"), "utf8")).toBe("old");
+}, 45000);

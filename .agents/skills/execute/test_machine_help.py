@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import machine
+import reservation
 
 
 class HelpTests(unittest.TestCase):
@@ -27,6 +28,18 @@ class HelpTests(unittest.TestCase):
                 patch.dict(sys.modules, {"reservation": types.SimpleNamespace(run=run)}):
             self.assertEqual(machine.main(), 23)
         run.assert_called_once_with(args)
+
+    def test_cap_local_workers_bounds_vitest_and_sets_env(self):
+        cmd, env = reservation.cap_local_workers(["vp.exe", "test", "run"], {})
+        self.assertEqual(cmd, ["vp.exe", "test", "run", "--maxWorkers=4"])
+        self.assertEqual(env["PE_LOCAL_MAX_WORKERS"], "4")
+
+        explicit, _ = reservation.cap_local_workers(["vp", "test", "run", "--maxWorkers=2"], {})
+        self.assertEqual(explicit, ["vp", "test", "run", "--maxWorkers=2"])
+
+        disabled, env0 = reservation.cap_local_workers(["vp", "test", "run"], {"PE_LOCAL_MAX_WORKERS": "0"})
+        self.assertEqual(disabled, ["vp", "test", "run"])
+        self.assertEqual(env0["PE_LOCAL_MAX_WORKERS"], "0")
 
 
 if __name__ == "__main__":

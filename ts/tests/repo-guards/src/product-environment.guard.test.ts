@@ -62,6 +62,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Reads Autodesk's per-user Revit Addins folder to count stale add-in manifests.",
     },
   ],
+  "ts/apps/host/src/engine/diagnostics-homes.ts": [
+    {
+      line: "const user = homedir();",
+      reason:
+        "Locates provider-owned Codex and Claude inputs for redaction; product diagnostics state uses hostState.",
+    },
+  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",
@@ -168,6 +175,21 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       line: "$installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Positive Energy\\Pe.Tools'",
       reason:
         "The installed-lane crossing kit names the MSI/SDK install root it just installed; never a checkout.",
+    },
+  ],
+  "tools/diagnostics/Export-PeDiagnostics.ps1": [
+    {
+      line: "$local = $env:LOCALAPPDATA",
+      reason: "Reads the canonical installed product and SDK receipts for support evidence.",
+    },
+    {
+      line: "$user = $env:USERPROFILE",
+      reason: "Locates provider-owned redaction inputs and the user's default export destination.",
+    },
+    {
+      line: "$temp = $env:TEMP",
+      reason:
+        "Stages the support archive in user temp even when the installed product is read-only.",
     },
   ],
   "dotnet/Pe.App/AppCore.cs": [

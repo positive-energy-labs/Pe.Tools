@@ -30,6 +30,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   routeFolderCandidates,
+  routePackageStore,
   routeStartupSourceHash,
   writeRouteStartupReceipt,
 } from "../route-startup.ts";
@@ -289,7 +290,8 @@ for (const key of keys) {
   }
   builtinOptions.push({
     root,
-    identityRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
+    identityRoot: checkout,
+    packageStore: routePackageStore(checkout),
     data: module.data,
     variants: (["web", "pea"] as const).map((client) => ({
       client,

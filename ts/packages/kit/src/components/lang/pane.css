@@ -118,50 +118,6 @@
 [data-slot="pane-lip"][data-axis="horizontal"] > [data-slot="pane-slot"] {
   flex-direction: column;
 }
-.dl-button[data-slot="pane-rail"][data-axis] {
-  flex: 1;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: calc(var(--gutter) / 2);
-  min-height: 0;
-  padding: calc((var(--control-h) - 16px) / 2 - 1px) 0;
-  overflow: hidden;
-  border-color: var(--pe-edge);
-  border-radius: 0;
-  background-color: var(--pe-surface, var(--pe-page));
-}
-.dl-button[data-slot="pane-rail"][data-axis="vertical"] {
-  flex-direction: row;
-  padding: 0 calc((var(--control-h) - 16px) / 2 - 1px);
-}
-/* The kit's plain glyph (the icon-only size), on the lip and on the seam alike. */
-.dl-button[data-slot="pane-rail"] > svg {
-  width: 16px;
-  height: 16px;
-}
-/* The seam's put-aside glyphs: no box of their own, centred on the seam's axis either side of its
-   grip, quiet until reached. Hover is the kit veil. */
-.dl-button[data-slot="pane-aside"][data-icon-only] {
-  position: absolute;
-  left: 50%;
-  z-index: calc(var(--z-raised) + 1);
-  translate: -50% 0;
-  height: auto;
-  max-width: none;
-  aspect-ratio: auto;
-  border-width: 0;
-  border-radius: 0;
-  color: var(--pe-ink-mute);
-}
-.dl-button[data-slot="pane-aside"][data-side="start"] {
-  bottom: calc(50% + var(--control-h) / 2);
-}
-.dl-button[data-slot="pane-aside"][data-side="end"] {
-  top: calc(50% + var(--control-h) / 2);
-}
-.dl-button[data-slot="pane-aside"]:is(:hover, :focus-visible) {
-  color: var(--pe-ink);
-}
 /* Pane furniture needs one control and its gutter; route rails retain their own height. */
 [data-slot="pane-header"] {
   --rail-h: calc(var(--control-h) + var(--gutter));
@@ -266,6 +222,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: calc(var(--control-h) - 2px);
+}
+/* A pane's subject gives way first: the marks and verbs after it keep their own width. */
+[data-slot="pane-subject"] ~ *,
+[data-slot="pane-subject"] ~ * .dl-button {
+  flex-shrink: 0;
 }
 [data-slot="pane-actions"] > * + *,
 [data-slot="pane-strip"] > * + * {

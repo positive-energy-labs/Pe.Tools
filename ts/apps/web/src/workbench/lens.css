@@ -400,23 +400,14 @@
   cursor: pointer;
   transition: background var(--motion-control) ease;
 }
-/* every identifier shrinks and ellipses rather than wrapping the row… */
-[data-annotation="tool-marker"] > * {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* …except the name (reading ink: it says what Pea did) and the outcome, which hold. */
+/* The closed row's own pieces truncate in its markup (`ClosedCall`). The name reads in ink: it says
+   what Pea did. */
 [data-annotation="tool-marker"] > span:first-child {
-  flex: none;
   color: var(--pe-ink);
 }
-[data-annotation="tool-marker"] > span:last-child {
-  flex: none;
-}
-/* The outcome rides the row's right edge; the name and what it acted on take the rest. */
+/* Only the outcome holds its size; it rides the row's right edge and the rest shares what is left. */
 [data-annotation="tool-marker"] > .dl-tool-status {
+  flex: none;
   margin-left: auto;
 }
 /* Hover is a fill, never a hue. */

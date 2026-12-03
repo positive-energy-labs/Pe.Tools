@@ -212,8 +212,12 @@ def main():
     elif not os.path.islink(mirror) and os.path.realpath(mirror) != os.path.realpath(HERE):
         fail('mirror', '%s is a copy, not a junction; delete it and run --fix' % mirror)
 
-    # 8. Git hooks and regen merge driver
-    for key, want in (('core.hooksPath', 'tools/git-hooks'), ('merge.regen.driver', 'true')):
+    # 8. Git hooks and regen merge driver. Hooks come from the main checkout, so a worktree cut from an
+    # older branch still runs today's hooks (post-checkout locks it against git worktree remove).
+    common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=REPO,
+                            capture_output=True, text=True, check=True).stdout.strip()
+    hooks = os.path.dirname(common).replace('\\', '/') + '/tools/git-hooks'
+    for key, want in (('core.hooksPath', hooks), ('merge.regen.driver', 'true')):
         cur = subprocess.run(['git', 'config', '--get', key], cwd=REPO, capture_output=True, text=True).stdout.strip()
         if cur != want:
             if do_fix:
