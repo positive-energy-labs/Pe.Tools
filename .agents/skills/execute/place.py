@@ -5,9 +5,10 @@
     python place.py sdk-feed    configure NuGet for the private SDK feed
     python place.py setup       restore the SDK tool and solution packages
 
-The public offload branch includes uncommitted and untracked files that Git sees.
-Keep credentials out of the checkout and command arguments. The output arrives
-when Actions finishes. Write reports inside PE_OFFLOAD_DIR to bring them back.
+The public offload branch includes tracked changes. Use git add -N to include
+a new file. Keep credentials out of the snapshot and command arguments. The
+output arrives when Actions finishes. Write reports inside PE_OFFLOAD_DIR to
+bring them back.
 """
 import datetime as dt
 import json
@@ -100,8 +101,8 @@ def git(*args, env=None):
                           capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
 
 
-def gh(*args, check=True):
-    result = subprocess.run(["gh", *args], cwd=ROOT, check=check, timeout=90,
+def gh(*args):
+    result = subprocess.run(["gh", *args], cwd=ROOT, check=True, timeout=90,
                             capture_output=True, encoding="utf-8", errors="replace")
     return result.stdout
 
@@ -121,8 +122,12 @@ def snapshot(request):
         index = Path(scratch) / "index"
         shutil.copy(ROOT / git("rev-parse", "--git-path", "index"), index)
         env = {**os.environ, "GIT_INDEX_FILE": str(index)}
-        git("add", "-A", env=env)
+        git("add", "-u", env=env)
         tree = git("write-tree", env=env)
+        omitted = git("ls-files", "--others", "--exclude-standard", env=env)
+    if omitted:
+        print(f"place: omitted untracked files (git add -N <file> to include it)\n{omitted}",
+              file=sys.stderr, flush=True)
     return git("commit-tree", tree, "-p", "HEAD", "-m", json.dumps(request))
 
 
@@ -140,9 +145,11 @@ def runs(branch, workflow=False, **filters):
 def wait_for_run(branch, commit):
     deadline = time.monotonic() + 10 * 60
     run_id = None
+    completed = False
+    filters = dict(workflow=True, head_sha=commit, event="push")
     try:
         while time.monotonic() < deadline:
-            rows = runs(branch, workflow=True, head_sha=commit, event="push").splitlines()
+            rows = runs(branch, **filters).splitlines()
             if rows:
                 current, status, url, created = rows[0].split("\t")
                 if run_id is None:
@@ -150,13 +157,25 @@ def wait_for_run(branch, commit):
                     print(f"place: {url}", file=sys.stderr)
                     deadline = time.monotonic() + 110 * 60
                 if status == "completed":
+                    completed = True
                     return current, url, created
             time.sleep(10)
         raise TimeoutError(f"timed out waiting for {branch}")
-    except (KeyboardInterrupt, TimeoutError):
-        if run_id:
-            gh("run", "cancel", run_id, "--repo", REPO, check=False)
-        raise
+    finally:
+        if not completed:
+            try:
+                if run_id is None:
+                    rows = runs(branch, **filters).splitlines()
+                    if rows:
+                        current, status, *_ = rows[0].split("\t")
+                        if status != "completed":
+                            run_id = current
+                    else:
+                        print(f"place: no run found to cancel for {branch}", file=sys.stderr)
+                if run_id:
+                    gh("run", "cancel", run_id, "--repo", REPO)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"place: could not cancel {run_id or branch}: {error}", file=sys.stderr)
 
 
 def read_result(run_id, url, created, needs, runner, reports):
@@ -277,6 +296,66 @@ def execute():
     print(f"{EXIT_MARK}{code}", flush=True)
 
 
+def selftest():
+    from contextlib import redirect_stderr
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
+    assert decide("suite", "windows") == ("blacksmith-16vcpu-windows-2025", "needs windows")
+    assert decide("revit-test")[0] is None
+    assert decide("suite", here=True) == (None, "--here")
+    assert decide("light") == (None, "needs this desk")
+
+    with tempfile.TemporaryDirectory(prefix="pe-offload-test-") as scratch:
+        root = Path(scratch)
+        with patch.dict(globals(), ROOT=root):
+            git("init", "-q")
+            git("config", "user.name", "Offload Selftest")
+            git("config", "user.email", "offload@example.invalid")
+            (root / "tracked.txt").write_text("base", encoding="utf-8")
+            git("add", "tracked.txt")
+            git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-m", "base"))
+            (root / "tracked.txt").write_text("updated", encoding="utf-8")
+            (root / "omitted.txt").write_text("untracked", encoding="utf-8")
+            (root / "included.txt").write_text("new tracked file", encoding="utf-8")
+            git("add", "-N", "included.txt")
+            index = (root / ".git/index").read_bytes()
+            with redirect_stderr(StringIO()) as stderr:
+                commit = snapshot({})
+            assert git("ls-tree", "--name-only", commit).splitlines() == ["included.txt", "tracked.txt"]
+            assert git("show", f"{commit}:included.txt") == "new tracked file"
+            assert git("show", f"{commit}:tracked.txt") == "updated"
+            assert (root / ".git/index").read_bytes() == index
+            assert stderr.getvalue().splitlines()[1:] == ["omitted.txt"]
+            assert "git add -N <file> to include it" in stderr.getvalue()
+
+        for name in ("GitHub Actions 2", ""):
+            job = dict(name="windows", runner_name=name, started_at="2026-12-03T00:00:00Z")
+            fake_gh = Mock(return_value=json.dumps({"jobs": [job]}))
+            with patch.dict(globals(), gh=fake_gh):
+                try:
+                    read_result("1", "test run", job["started_at"], "windows", "blacksmith-test", root)
+                except ValueError as error:
+                    assert "expected a Blacksmith runner" in str(error)
+                else:
+                    raise AssertionError("accepted a non-Blacksmith runner")
+            fake_gh.assert_called_once_with("api", f"repos/{REPO}/actions/runs/1/jobs")
+
+    for error in (subprocess.CalledProcessError(1, "gh"), subprocess.TimeoutExpired("gh", 90)):
+        fake_runs = Mock(side_effect=["1\tin_progress\ttest run\tcreated", error])
+        cancel = Mock()
+        with patch.dict(globals(), runs=fake_runs, gh=cancel), patch.object(time, "sleep"), redirect_stderr(StringIO()):
+            try:
+                wait_for_run("offload/test", "test-commit")
+            except type(error) as raised:
+                assert raised is error
+            else:
+                raise AssertionError("the poll error was lost")
+        cancel.assert_called_once_with("run", "cancel", "1", "--repo", REPO)
+    print("ok")
+
+
 if __name__ == "__main__":
     verb = sys.argv[1] if len(sys.argv) > 1 else ""
     if verb == "setup":
@@ -288,12 +367,6 @@ if __name__ == "__main__":
     if sys.argv[1:] in (["sweep"], ["sweep", "--plan"]):
         sys.exit(sweep("--plan" in sys.argv))
     if verb == "selftest":
-        assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
-        assert decide("suite", "windows") == ("blacksmith-16vcpu-windows-2025", "needs windows")
-        assert decide("revit-test")[0] is None
-        assert decide("suite", here=True) == (None, "--here")
-        assert decide("light") == (None, "needs this desk")
-        print("ok")
-        sys.exit(0)
+        sys.exit(selftest())
     print(__doc__)
     sys.exit(2)

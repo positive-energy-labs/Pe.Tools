@@ -11,6 +11,9 @@ permissions:
   contents: read
   packages: read
 
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+
 jobs:
   windows:
     name: blacksmith-windows-2025

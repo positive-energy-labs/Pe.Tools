@@ -13,6 +13,7 @@ defaults:
     shell: bash
 
 env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
   MISE_YES: "1"
   MISE_JOBS: "1" # Parallel installs race on the shared .NET install script.
   PE_TLA_USE_JAVA_HOME: "1"
