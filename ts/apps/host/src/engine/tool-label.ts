@@ -13,7 +13,15 @@ export const toolItemTypes: ReadonlySet<string> = new Set([
 ]);
 
 /** The engine's own MCP servers: their tools are the engine's, read from `ENGINE_TOOL_LABELS`. */
-const ENGINE_SERVERS = new Set(["t3-code", "t3-code-direct"]);
+const ENGINE_SERVERS = new Set([
+  "t3-code",
+  "t3_code",
+  "t3code",
+  "t3-code-direct",
+  "t3_code_direct",
+]);
+export const isEngineToolServer = (server: string | null | undefined) =>
+  server != null && ENGINE_SERVERS.has(server);
 /** A name that is not cleanly one server and one tool: never Pe's, always the generic label. */
 export const OTHER_SERVER = "other";
 
@@ -88,7 +96,7 @@ const ENGINE_TOOL_LABELS: ReadonlyMap<string, string> = new Map(
     t3threadwait: "Wait for a chat",
     t3backgroundwait: "Wait for a task",
     htmlpreview: "Preview a page",
-    htmlrender: "Show a page",
+    htmlrender: "Show a picture",
     t3previewlist: "List browser tabs",
     previewopen: "Open a browser tab",
     previewstatus: "Check the browser",
@@ -116,7 +124,7 @@ export const bounded = (text: string, max: number) =>
 export function toolLabel({ server, name }: { server: string | null; name: string }) {
   const pe = server === PE_TOOL_SERVER && PE_TOOL_LABELS.get(name);
   const engine =
-    (server === null || ENGINE_SERVERS.has(server)) && ENGINE_TOOL_LABELS.get(fold(name));
+    (server === null || isEngineToolServer(server)) && ENGINE_TOOL_LABELS.get(fold(name));
   const plain = server && PLAIN_SERVERS.get(server);
   return bounded(pe || engine || (plain ? `Used a tool from ${plain}` : "Used a tool"), LABEL_MAX);
 }

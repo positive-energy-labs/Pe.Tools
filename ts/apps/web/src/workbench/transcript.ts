@@ -4,6 +4,7 @@ import {
   PE_TOOL_SERVER,
   type Item,
   type PageRecord,
+  type Picture,
   type RunRef,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
@@ -69,6 +70,7 @@ export type ChatPart =
   | { type: "plan"; steps: Extract<Item, { kind: "plan" }>["steps"] }
   | { type: "file"; name: string; mimeType: string; size: number; data?: string }
   | { type: "tool-call"; call: ToolCall }
+  | { type: "picture"; title: string; picture: Picture }
   /** The Page publication a tool call made, as the host's action journal holds it. */
   | { type: "page"; page: PageRecord };
 
@@ -149,6 +151,8 @@ function itemParts(item: Item): ChatPart[] {
     }
     case "plan":
       return [{ type: "plan", steps: item.steps }];
+    case "picture":
+      return [{ type: "picture", title: item.title, picture: item.picture }];
     case "reasoning":
       return [{ type: "reasoning", text: item.text }];
     default:
