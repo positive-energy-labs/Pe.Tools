@@ -244,11 +244,11 @@ const refused = (reason: ProjectHomeRefusal): ProjectHomeAcceptance => ({
 const samePath = (a: string, b: string) =>
   productPath(a) === windowsPath ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-/** The folders from the shared drive root down to the project folder, then `Pe.Tools`. */
-function projectHomePaths(base: string, segments: readonly string[]): string[] {
+/** The folders down to the project folder and its `Pe.Tools` home. */
+function projectHomePaths(base: string, segments: readonly string[]) {
   const { join } = productPath(base);
   const folders = segments.map((_, depth) => join(base, ...segments.slice(0, depth + 1)));
-  return [...folders, join(base, ...segments, productIdentity.productName)];
+  return { folders, root: join(base, ...segments, productIdentity.productName) };
 }
 
 /**
@@ -273,9 +273,9 @@ export function acceptProjectHome(
   if (!firm || !base) return refused("no-firm-home");
   const segments = pointer.split("/");
   if (segments.some((segment) => !stableProjectSegment(segment))) return refused("invalid-pointer");
-  const paths = projectHomePaths(base, segments);
-  const root = insideTestRoot(paths.at(-1)!);
-  for (const folder of paths.slice(0, -1)) {
+  const { folders, root: projectHome } = projectHomePaths(base, segments);
+  const root = insideTestRoot(projectHome);
+  for (const folder of folders) {
     const entry = facts.entry(folder);
     if (entry === "link") return refused("outside-shared-root");
     if (entry !== "directory") return refused("project-missing");
@@ -343,10 +343,11 @@ export async function acceptProjectHomeAsync(
 ): Promise<ProjectHomeAcceptance> {
   const base = firm && sharedDriveRootOf(firm);
   const segments = pointer?.split("/") ?? [];
-  const paths =
-    pointer && firm && base && segments.every(stableProjectSegment)
-      ? [...projectHomePaths(base, segments), firm]
-      : [];
+  const project =
+    pointer && base && segments.every(stableProjectSegment)
+      ? projectHomePaths(base, segments)
+      : null;
+  const paths = project && firm ? [...project.folders, project.root, firm] : [];
   const read = await Promise.all(
     paths.map(
       async (path) =>
