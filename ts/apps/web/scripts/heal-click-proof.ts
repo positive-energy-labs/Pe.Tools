@@ -1,14 +1,9 @@
 // With Vite only running: node scripts/heal-click-proof.ts <origin> [before|after]
 import assert from "node:assert/strict";
-import { mkdir, readdir, appendFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { mkdir, appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { chromium } from "playwright-core";
 
-const require = createRequire(import.meta.url);
-const store = resolve(import.meta.dirname, "../../../node_modules/.pnpm");
-const installed = (await readdir(store)).find((name) => name.startsWith("playwright-core@"));
-assert(installed);
-const { chromium } = require(resolve(store, installed, "node_modules/playwright-core"));
 const output = resolve(import.meta.dirname, "../../../../.artifacts/runs/heal-review-20261030");
 await mkdir(output, { recursive: true });
 const phase = process.argv[3] ?? "after";

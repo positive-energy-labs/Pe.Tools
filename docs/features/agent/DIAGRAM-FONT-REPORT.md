@@ -12,8 +12,8 @@
 
 Installed-source evidence:
 
-- `ts/node_modules/.pnpm/beautiful-mermaid@1.1.3/node_modules/beautiful-mermaid/src/types.ts` (`RenderOptions.font`)
-- `ts/node_modules/.pnpm/beautiful-mermaid@1.1.3/node_modules/beautiful-mermaid/src/theme.ts` (`buildStyleBlock`, unconditional `fontImports`)
+- `ts/packages/kit/node_modules/beautiful-mermaid/src/types.ts` (`RenderOptions.font`)
+- `ts/packages/kit/node_modules/beautiful-mermaid/src/theme.ts` (`buildStyleBlock`, unconditional `fontImports`)
 
 ## Adapter boundary
 

@@ -1,4 +1,8 @@
-import { currentRouteStartupProjection, readRouteStartupReceipt } from "./route-startup.ts";
+import {
+  currentRouteStartupProjection,
+  readRouteStartupReceipt,
+  routeMemberPath,
+} from "./route-startup.ts";
 import type { RouteStartupProjection } from "./route-startup.ts";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
@@ -78,7 +82,7 @@ export function routeModuleHash(
               !item.id.startsWith("virtual:") && !item.id.startsWith("build:"),
           )
           .map((item: { id: string }) =>
-            fileURLToPath(new URL(item.id, new URL("../../../", import.meta.url))),
+            routeMemberPath(fileURLToPath(new URL("../../../", import.meta.url)), item.id),
           );
       });
   return {

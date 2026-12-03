@@ -7,9 +7,9 @@ Your training is mostly Effect v3, and v4 written from those reflexes compiles w
 ## 0. References, in order of trust
 
 1. **The installed package.** It is the only version that compiles here, and the published package ships its sources:
-   - `ts/node_modules/.pnpm/effect@4.0.2/node_modules/effect/src/` holds the modules. Read the doc comment and the `@stability` tag.
-   - `ts/node_modules/.pnpm/effect@4.0.2/node_modules/effect/ai-docs/src/` holds worked examples by area: `01_effect`, `03_stream`, `06_schedule`, `07_datetime`, `08_observability`, `09_testing`, `50_http-client`, `51_http-server`, `60_child-process`, `70_cli`, `71_ai`.
-   - Look up the platform backends and React hooks under `ts/node_modules/.pnpm/@effect+platform-node@4.0.2_*/node_modules/@effect/platform-node/src/` and `ts/node_modules/.pnpm/@effect+atom-react@4.0.2_*/node_modules/@effect/atom-react/src/`.
+   - `ts/node_modules/effect/src/` holds the modules. Read the doc comment and the `@stability` tag.
+   - `ts/node_modules/effect/ai-docs/src/` holds worked examples by area: `01_effect`, `03_stream`, `06_schedule`, `07_datetime`, `08_observability`, `09_testing`, `50_http-client`, `51_http-server`, `60_child-process`, `70_cli`, `71_ai`.
+   - Look up the platform backends and React hooks under `ts/apps/host/node_modules/@effect/platform-node/src/` and `ts/apps/web/node_modules/@effect/atom-react/src/`.
 2. **swell's `effect` skill** (`~/source/repos/swell/.claude/skills/effect/SKILL.md`). ADR 0029 names it as the reference dogma. It gives seven rules (the edge is a Schema, failures are values, dependencies are services, nothing ambient, name the steps, a driver not an owner, the source is the spec) and a seven-step loop: find the pin, get the source at that tag, ask which module owns the concept, read three things, compile what you doubt, probe what matters, record the verdict. It also lists smells and the places where Effect falls short. swell pins 4.0.2 too.
 3. **ADR 0029 and the host ledger** (`docs/features/host/LEDGER.md`). They hold the rules, the API corrections made against 4.0.2, and what is still owed.
 4. **Clones under `.explore/`.** They are useful for the `migration/*.md` guides, `MIGRATION.md`, `LLMS.md` and `packages/effect/test`. None of them is at the pin:
