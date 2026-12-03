@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export default function isolateProductHome() {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), "pe-test-home-"));
+  const temp = realpathSync.native(tmpdir());
+  // Keep the isolation checks and fixture paths on the same spelling of Windows temp.
+  if (process.platform === "win32") process.env.TEMP = temp;
+  const root = mkdtempSync(join(temp, "pe-test-home-"));
   process.env.PE_TEST_HOME_ROOT = root;
   process.env.PE_TOOLS_PRODUCT_HOME = join(root, "product");
   delete process.env.PE_TOOLS_SHARED_ROOT;

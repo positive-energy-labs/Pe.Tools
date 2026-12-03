@@ -30,7 +30,7 @@ test("dot-prefixed catalog directories are ignored without a missing-file findin
 });
 
 test("a losses plan on an incomplete fan calc is refused with the claim's reason, and the catalog read prices from the target project home", async () => {
-  const root = await mkdtemp(join(tmpdir(), "pe-loss-catalogs-"));
+  const root = await mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "pe-loss-catalogs-"));
   closes.push(() => rm(root, { recursive: true, force: true }));
   const firm = join(root, "04 PE Software Files", "Pe.Tools"),
     project = join(root, "Projects", "Example", "Pe.Tools"),
