@@ -1,11 +1,14 @@
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { callerSchema } from "../src/caller.ts";
+import { pageKeyShape } from "@pe/host-contracts/pe-api";
 import {
   contributionKey,
   contributionSourcePath,
   packageIdSchema,
   packageProjectionSchema,
+  pageKeyOf,
+  pageKeySchema,
   parseContributionKey,
   type ContributionReference,
 } from "../src/contribution.ts";
@@ -72,4 +75,23 @@ test("Page callers refuse unsafe or noncanonical packaged references", () => {
     "page:@pages/tour/",
   ])
     expect(callerSchema.safeParse({ kind: "page", page }).success, page).toBe(false);
+});
+
+// A Page report names its Page in the host's own key shape (host-contracts' `pageKeyShape`, which
+// keeps paths and titles out of the host log). Every key this package accepts as a Page has it.
+test("every Page key the full rule accepts has the shape a Page report is held to", () => {
+  const candidates = [
+    ...vectors.keys.map(({ key }) => key),
+    ...vectors.rejectedKeys,
+    ...["field-card", "Field_Card.v2", "a", "hvac--duct-sizer", "x".repeat(100)].flatMap(
+      (slug) => pageKeyOf(slug) ?? [],
+    ),
+    "page:C:/Clients/Acme/Plans.rvt",
+    "page:@pages/../Plans.rvt",
+    "page:@pages/Field card",
+  ];
+  const accepted = candidates.filter((key) => pageKeySchema.safeParse(key).success);
+  expect(accepted.length).toBeGreaterThan(4);
+  for (const key of accepted) expect(key).toMatch(pageKeyShape);
+  for (const path of candidates.slice(-3)) expect(path).not.toMatch(pageKeyShape);
 });

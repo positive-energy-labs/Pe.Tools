@@ -56,9 +56,18 @@ export const pageRefusalCodes = {
 } as const;
 /** The Page refusal codes a frame may report; any other code is logged as `other`. */
 export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-page-door"] as const;
+/**
+ * A canonical Page key and nothing else: a scratch Page as publication mints it
+ * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
+ * hold. A path, title or other free text never passes, so a report cannot carry one into the host
+ * log. `@pe/agent-contracts`' `pageKeySchema` is the full rule (reserved names too); its tests hold
+ * that every key it accepts has this shape.
+ */
+export const pageKeyShape =
+  /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 /** What a Page frame tells the host log: it opened, its document loaded, or the Page refused. */
 export const pageSeenSchema = z.strictObject({
-  page: z.string().startsWith("page:"),
+  page: z.string().max(240).regex(pageKeyShape),
   surface: z.enum(["web", "pwa", "tray", "revit-strip", "revit-pane"]),
   stage: z.enum(["opened", "loaded", "refused"]),
   code: z.string().max(100).optional(),

@@ -1275,13 +1275,19 @@ export function createPagesHandler(
     if (url.pathname === peRoutes["page.seen"].path && request.method === "POST") {
       if (caller.kind !== "human") return problem(403, "Only the person's frame reports a Page");
       const seen = peRoutes["page.seen"].body.safeParse(await request.json().catch(() => null));
-      if (!seen.success) return problem(400, seen.error.message);
+      // A report that is not canonical is refused by field name alone: its values (a path, perhaps)
+      // reach neither the reply nor the log.
+      if (!seen.success)
+        return problem(
+          400,
+          `A Page report was refused: ${[...new Set(seen.error.issues.map(({ path }) => path.join(".") || "body"))].join(", ")} is not canonical.`,
+        );
       const { code, ...report } = seen.data;
-      const known = pageSeenCodes.some((seenCode) => seenCode === code);
+      const known = pageSeenCodes.find((seenCode) => seenCode === code);
       Effect.runFork(
         engineDiagnostics.event("page", {
           ...report,
-          ...(code !== undefined && { code: known ? code : "other" }),
+          ...(code !== undefined && { code: known ?? "other" }),
         }),
       );
       return json({ accepted: true });
