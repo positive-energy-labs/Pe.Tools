@@ -17,12 +17,17 @@ SDK_FEED_NAME = "PeRevitSdkGitHub"
 SDK_FEED_URL = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
 
 
+def validate_needs(needs):
+    if needs not in MACHINE_NEEDS:
+        raise ValueError(f"expected one of: {', '.join(MACHINE_NEEDS)}; got {needs!r}")
+
+
 def decide(kind, needs=None, here=False):
     """Explain why this command stays on the desk."""
     table = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))
-    needs = needs or table["kinds"].get(kind, "desk")
-    if needs not in MACHINE_NEEDS:
-        raise ValueError(f"unknown needs {needs}; one of: {', '.join(MACHINE_NEEDS)}")
+    if needs is None:
+        needs = table["kinds"].get(kind, "desk")
+    validate_needs(needs)
     if here:
         return "--here"
     if needs == "desk":
@@ -37,9 +42,12 @@ def route(argv):
     needs = None
     if "--needs" in head:
         i = head.index("--needs")
-        if i + 1 == len(head):
-            raise ValueError("--needs requires a machine need")
-        needs = head[i + 1]
+        needs = head[i + 1] if i + 1 < len(head) else ""
+        try:
+            validate_needs(needs)
+        except ValueError as error:
+            print(f"--needs: {error}", file=sys.stderr)
+            return 2, None
         del head[i:i + 2]
     here, plan = "--here" in head, "--plan" in head
     head = [a for a in head if a not in ("--here", "--plan")]

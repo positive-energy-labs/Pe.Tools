@@ -46,7 +46,7 @@ public readonly record struct CommandRef {
 public class Commands {
     // Only Autodesk's postable IDs enter the host catalog. This also excludes Pe and other add-ins.
     private static readonly Lazy<Dictionary<string, bool>> BuiltInIds = new(() =>
-        Enum.GetValues<PostableCommand>()
+        ((PostableCommand[])Enum.GetValues(typeof(PostableCommand)))
             .Select(command => (Command: command, Id: RevitCommandId.LookupPostableCommandId(command)?.Name))
             .Where(item => !string.IsNullOrEmpty(item.Id))
             .GroupBy(item => item.Id!, StringComparer.Ordinal)
