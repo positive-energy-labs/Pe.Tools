@@ -9,11 +9,11 @@ pnpm tla check PlaceStore --mutants
 pnpm tla check KernelComposition --json
 ```
 
-The runner discovers configs in [models](models) and in the restored
-`Pe.Revit.Sdk` package at the version pinned in `global.json`. Restore the SDK
-package before running the suite. Mutants use `Model__Mutant_Bug.cfg`
-or `Model-mut-bug.cfg`. Both forms require a `\* target: InvariantName`
-comment and deadlock checking enabled.
+The runner discovers configs in [models](models). It resolves imported SDK
+contract modules from the restored `Pe.Revit.Sdk` package pinned in `global.json`.
+Restore the SDK package before running the suite. Mutants use
+`Model__Mutant_Bug.cfg` or `Model-mut-bug.cfg`. Both forms require a
+`\* target: InvariantName` comment and deadlock checking enabled.
 
 With no model names, the runner checks every default config, then every
 mutant. With names, `--mutants` adds those models' mutants. Use `--json` for
