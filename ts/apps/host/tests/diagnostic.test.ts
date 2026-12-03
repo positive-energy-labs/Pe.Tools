@@ -27,7 +27,7 @@ import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { readingKey } from "@pe/agent-contracts";
 import { resourceResponse } from "@pe/runtime";
 import { LaneId } from "@pe/agent-contracts/pea-session";
-import { captureLogs, effectTest } from "./effect-test.ts";
+import { captureLogs, effectTest, settle } from "./effect-test.ts";
 
 test.each([false, true])(
   "oversized key marker still masks the body on both streams and in the file (split %s)",
@@ -72,7 +72,7 @@ test("reading fake APS credentials enrolls the client secret in log redaction", 
         ApsWebClientSecret1: "fake-aps-fixture-0000",
       }),
     );
-    await Effect.runPromise(readApsCredentials("aps.auth.token", true, machine));
+    await settle(readApsCredentials("aps.auth.token", true, machine));
     expect(redactDiagnosticLines("APS error fake-aps-fixture-0000")).toBe("APS error [redacted]");
   } finally {
     await rm(dir, { recursive: true, force: true });

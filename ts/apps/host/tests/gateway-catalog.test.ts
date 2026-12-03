@@ -181,8 +181,16 @@ test("the live verifier accepts full native bindings while /ops lists the Host-l
     ).toEqual([expect.objectContaining({ origin: "host-local" })]);
     const invokeVerifier = () =>
       promisify(execFile)(
-        process.platform === "win32" ? "pnpm.exe" : "pnpm",
-        ["run", "codegen:verify-live", "--", "--host", server.base, "--session", target.session],
+        process.execPath,
+        [
+          "--import",
+          "jiti/register",
+          "scripts/verify-live.ts",
+          "--host",
+          server.base,
+          "--session",
+          target.session,
+        ],
         { cwd: join(import.meta.dirname, "../../../packages/host-contracts"), timeout: 20_000 },
       );
     expect((await invokeVerifier()).stdout).toContain(

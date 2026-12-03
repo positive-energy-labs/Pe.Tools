@@ -17,7 +17,7 @@ import {
 } from "@pe/host-contracts/contracts";
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
 import type { T3ContextRequest } from "@pe/mcps/server";
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
@@ -57,39 +57,31 @@ type MintSpec =
   | { kind: "pea"; thread: string; run?: RunRef; root?: RunRef }
   | { kind: "external-mcp"; label: string; device?: string }
   | { kind: "human"; via: "cli" };
-const credentialScopes = new WeakMap<Secret, Scope.Closeable>();
+const credentials = new WeakMap<Secret, { slot: string; dispose?: () => void }>();
 const mintHostCredential = (owner: string, read = () => randomBytes(24).toString("base64url")) => {
   const slot = `${owner}:${randomUUID()}`;
-  const scope = Scope.makeUnsafe();
-  const token = Effect.runSync(
-    Scope.provide(scope)(
-      Effect.acquireRelease(
-        Effect.sync(() => readCredential(slot, read)),
-        (credential) => Effect.sync(() => releaseCredential(slot, credential)),
-      ),
-    ),
-  );
-  credentialScopes.set(token, scope);
+  const token = readCredential(slot, read);
+  credentials.set(token, { slot });
   return token;
 };
 const retireHostCredential = (token: Secret) => {
-  const scope = credentialScopes.get(token);
-  if (scope) Effect.runSync(Scope.close(scope, Exit.void));
-  credentialScopes.delete(token);
+  const credential = credentials.get(token);
+  if (!credential) return;
+  credentials.delete(token);
+  try {
+    credential.dispose?.();
+  } finally {
+    releaseCredential(credential.slot, token);
+  }
 };
 const expireHostCredential = (token: Secret, delay: number, cleanup: () => void) => {
-  const scope = credentialScopes.get(token);
-  if (!scope) return;
+  const credential = credentials.get(token);
+  if (!credential) return;
   const timer = setTimeout(() => retireHostCredential(token), delay).unref();
-  Effect.runSync(
-    Scope.addFinalizer(
-      scope,
-      Effect.sync(() => {
-        clearTimeout(timer);
-        cleanup();
-      }),
-    ),
-  );
+  credential.dispose = () => {
+    clearTimeout(timer);
+    cleanup();
+  };
 };
 const contexts = new Map<Secret, Caller>();
 const t3Runs = new Map<Secret, RunRegistry["Service"]>();

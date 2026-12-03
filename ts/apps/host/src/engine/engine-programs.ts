@@ -1,6 +1,7 @@
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { read, updateState } from "@pe/host-contracts/kinds";
 import { Effect, Semaphore } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import { delimiter, dirname, join } from "node:path";
 import type { z } from "zod";
 import type { makeManagedCodex } from "./codex-setup.ts";
@@ -14,7 +15,7 @@ import type { programBinding, programBindingsKind } from "./inference-policy.ts"
 import type { EngineInstallation } from "./lanes.ts";
 import { programIdentity, type ProgramProbe } from "./program-probe.ts";
 
-export const engines = ["codex", "claude"] as const;
+const engines = ["codex", "claude"] as const;
 type Engine = Lane["engine"];
 type Binding = z.infer<typeof programBinding>;
 type Verified = NonNullable<Effect.Success<ReturnType<ProgramProbe["observe"]>>>;
@@ -48,6 +49,10 @@ export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
   probe: ProgramProbe,
   programEnv: NodeJS.ProcessEnv,
 ) {
+  const children = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const discoverPath = engineDiscovery(state).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, children),
+  );
   const pathProbes = yield* Semaphore.make(4);
   const unresolved = (name: Engine) => join(baseDir, "unresolved-programs", name + ".exe");
   const initial = (name: Engine): Observation => ({
@@ -114,7 +119,7 @@ export const enginePrograms = Effect.fn("EnginePrograms.make")(function* (
     if (!selected.length) return [];
     const bindings = saved();
     if (!bindings) return [];
-    const path = options?.startupPath ?? (yield* engineDiscovery(state));
+    const path = options?.startupPath ?? (yield* discoverPath);
     return yield* Effect.forEach(
       selected,
       ({ name, generation }) => {

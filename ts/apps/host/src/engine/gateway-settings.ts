@@ -30,7 +30,7 @@ export const gatewayOverrideKind = stateKind({
   segments: () => ["agent-inference.json"],
 });
 
-export const firmGatewayKind = homeKind({
+const firmGatewayKind = homeKind({
   schema: z.object({
     gateway: z.string().refine((value) => normalizeGateway(value) !== undefined),
   }),

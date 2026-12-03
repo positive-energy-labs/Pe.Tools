@@ -72,7 +72,7 @@ const framesIn2s = (page: BrowserPage) =>
   });
 
 test("a visible window that leaves the screen keeps drawing", async () => {
-  const session = await openBrowser({ mode: "visible" });
+  const session = await openBrowser({ mode: "visible", viewport: { width: 800, height: 600 } });
   try {
     const page = await session.page({ url: canvas });
     const { windowId } = (await session.sendRaw("Browser.getWindowForTarget", {

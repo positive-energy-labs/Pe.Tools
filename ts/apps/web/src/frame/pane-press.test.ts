@@ -428,7 +428,7 @@ test("the dock gutter reveals its marks for hover, keyboard focus and a captured
   await tab();
   expect(await measure()).toMatchObject({ focused: false, marks: hidden });
   await mouse("mouseMoved", right, y);
-  expect((await measure()).marks).toEqual(visible);
+  await vi.waitFor(async () => expect((await measure()).marks).toEqual(visible));
   await mouse("mouseMoved", left, y);
   await mouse("mousePressed", left, y, 1);
   try {
