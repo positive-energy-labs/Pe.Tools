@@ -15,7 +15,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -24,6 +23,7 @@ import time
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
+from contextlib import chdir
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlencode
 
@@ -270,6 +270,7 @@ def find_passing_receipt(root, repo, tree_sha, needs, cwd, argv, collect):
         except (OSError, ValueError):
             continue
         if (data.get("exit_code") == 0
+                and data.get("job_conclusion", "success") == "success"
                 and data.get("repo") == repo
                 and data.get("tree_sha") == tree_sha
                 and data.get("needs") == needs
@@ -357,11 +358,14 @@ def read_result(repo, run_id, url, created, needs, runner, reports, metadata=Non
     artifacts = gh("api", f"{endpoint}/artifacts", "--jq", ".artifacts[].name").splitlines()
     if ARTIFACT in artifacts:
         gh("run", "download", run_id, "--repo", repo, "--name", ARTIFACT, "--dir", str(reports), timeout=600)
-    receipt = dict(url=url, runner_label=runner, runner_name=runner_name, queue_seconds=queue_seconds, exit_code=code)
+    receipt = dict(url=url, runner_label=runner, runner_name=runner_name, queue_seconds=queue_seconds,
+                   exit_code=code, job_conclusion=job["conclusion"])
     if metadata:
         receipt.update(metadata)
     (reports / ".run.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(f"place: exit {code}, results in {reports}", file=sys.stderr)
+    if code == 0 and job["conclusion"] != "success":
+        raise ValueError(f"the command in {url} exited 0, but the offload job failed")
     return code
 
 
@@ -450,6 +454,23 @@ def setup(root):
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
 
 
+def run_command(argv, cwd, env):
+    executable = argv[0]
+    if os.name == "nt":
+        with chdir(cwd):
+            executable = shutil.which(executable, path=env["PATH"])
+        if executable:
+            # CreateProcess starts a resolved .cmd shim through Windows' batch handler.
+            argv = [str(cwd / executable), *argv[1:]]
+    try:
+        if executable:
+            return subprocess.call(argv, cwd=cwd, env=env)
+    except FileNotFoundError:
+        pass
+    print(f"place: command not found: {argv[0]!r}", file=sys.stderr, flush=True)
+    return 127
+
+
 def execute(root):
     request = json.loads(git(root, "log", "-1", "--format=%B"))
     offload_id = os.environ["GITHUB_REF_NAME"].removeprefix("offload/")
@@ -457,9 +478,9 @@ def execute(root):
     reports.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PE_OFFLOAD_DIR": reports.as_posix(),
            "PATH": str(root / "ts" / "node_modules" / ".bin") + os.pathsep + os.environ["PATH"]}
-    command = shlex.join(request["argv"])
-    print(f"place: {request['needs']} in {request['cwd']}: {command}", flush=True)
-    code = subprocess.call(["bash", "-c", command], cwd=root / request["cwd"], env=env)
+    argv = request["argv"]
+    print(f"place: {request['needs']} in {request['cwd']}: {argv!r}", flush=True)
+    code = run_command(argv, root / request["cwd"], env)
     collection_failed = False
     try:
         patterns = request.get("collect", [])
@@ -476,9 +497,8 @@ def execute(root):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"reports={publish.as_posix()}", file=output)
             print(f"collected={str(publish != reports).lower()}", file=output)
-    exit_code = 1 if collection_failed else code
-    print(f"{EXIT_MARK}{exit_code}", flush=True)
-    return exit_code
+    print(f"{EXIT_MARK}{code}", flush=True)
+    return code or int(collection_failed)
 
 
 def selftest_collect_failures(root, outside, built, reports):
@@ -540,26 +560,37 @@ def selftest_collect_failures(root, outside, built, reports):
     request = dict(needs="windows", cwd=".", argv=["test"], collect=["tracked.txt", "nuget.config"])
     output = root.parent / "github-output"
     with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
-        with (patch.dict(globals(), git=lambda *_: json.dumps(request)),
-              patch.object(subprocess, "call", return_value=17),
+        with (patch.dict(globals(), git=lambda *_: json.dumps(request), run_command=lambda *_: 17),
               patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
               redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
-            assert execute(root) == 1
+            assert execute(root) == 17
         assert "command exit 17" in stderr.getvalue()
-        assert f"{EXIT_MARK}1" in stdout.getvalue().splitlines()
+        assert f"{EXIT_MARK}17" in stdout.getvalue().splitlines()
         assert f"reports={Path(staging).as_posix()}" in output.read_text("utf-8")
         assert (Path(staging) / "result.txt").read_bytes() == b"result"
         assert not (Path(staging) / ".hidden.txt").exists()
         assert not (Path(staging) / "tracked.txt").exists()
 
-    # Non-zero command exit must propagate to Actions even when report collection succeeds.
-    clean_request = dict(needs="windows", cwd=".", argv=["test"], collect=[])
-    with (patch.dict(globals(), git=lambda *_: json.dumps(clean_request)),
-          patch.object(subprocess, "call", return_value=17),
+    with (patch.dict(globals(), git=lambda *_: json.dumps(request), run_command=lambda *_: 0),
           patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
-          redirect_stdout(StringIO()) as stdout):
-        assert execute(root) == 17
-    assert f"{EXIT_MARK}17" in stdout.getvalue().splitlines()
+          redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO())):
+        assert execute(root) == 1
+    assert f"{EXIT_MARK}0" in stdout.getvalue().splitlines()
+
+    large_exit = 0xE0434352 if os.name == "nt" else 17
+    missing = "pe-offload-no-such-command"
+    cases = [([sys.executable, "-c", f"raise SystemExit({large_exit})"], large_exit), ([missing], 127)]
+    if os.name == "nt":
+        (root / "exit.cmd").write_text("@exit /b -532462766\n", encoding="ascii")
+        cases.append(([r".\exit"], large_exit))
+    for argv, expected in cases:
+        clean_request = dict(needs="windows", cwd=".", argv=argv)
+        with (patch.dict(globals(), git=lambda *_: json.dumps(clean_request)),
+              patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
+              redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
+            assert execute(root) == expected
+        assert f"{EXIT_MARK}{expected}" in stdout.getvalue().splitlines()
+        assert ("command not found" in stderr.getvalue()) == (argv == [missing])
 
 
 def selftest():
