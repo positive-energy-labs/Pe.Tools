@@ -15,8 +15,7 @@ env:
   MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
 
 jobs:
-  windows:
-    name: blacksmith-windows-2025
+  build:
     runs-on: blacksmith-4vcpu-windows-2025
     steps:
       - name: Checkout
@@ -62,7 +61,36 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
-      # The one proof of a ts change: the same `pnpm verify` a human runs (ts/scripts/verify.ts).
+  verify:
+    runs-on: blacksmith-16vcpu-windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Configure SDK feed
+        run: python .agents/skills/execute/place.py sdk-feed
+
+      - name: Restore SDK and verification packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool restore
+          dotnet restore dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj
+
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
