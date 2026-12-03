@@ -88,8 +88,8 @@ test("Rooms: choose one of two plans of one name, stage a field and submit the s
     choose(FLOOR);
     await j.ready();
     // The plan is saved by its UniqueId in one field patch.
-    expect(j.search().get("view")).toContain(FLOOR);
-    expect(j.patches.filter(({ view }) => view === JSON.stringify(FLOOR))).toHaveLength(1);
+    expect(j.search().get("view")).toBe(FLOOR);
+    expect(j.patches.filter(({ view }) => view === FLOOR)).toHaveLength(1);
     expect(j.nativeCalls).toContainEqual({ key: "rooms.snapshot", input: { view: FLOOR } });
     // Locked and stale are two facts of one room.
     expect((await screen.findByRole("option", { name: /^Room Office/ })).textContent).toContain(
@@ -186,7 +186,7 @@ test("Rooms: a record the build cannot read is named, and an outside edit is rea
   state.unreadable = [
     { elementId: null, parameter: "rooms-regions", reason: "Rooms data needs a regions map" },
   ];
-  const j = await journey("rooms", native, new URLSearchParams({ view: JSON.stringify(FLOOR) }));
+  const j = await journey("rooms", native, new URLSearchParams({ view: FLOOR }));
   try {
     render(<Screen mount={j.mount} />);
     await j.ready();
@@ -217,7 +217,7 @@ test("Rooms: a record the build cannot read is named, and an outside edit is rea
 test("Rooms: the sheet holds every field of each picked room, and seven rooms stay seven roster rows", async () => {
   const { native, state } = model();
   state.regions[FLOOR] = [zone, ...[1, 2, 3, 4, 5, 6, 7].map((n) => region(n))];
-  const j = await journey("rooms", native, new URLSearchParams({ view: JSON.stringify(FLOOR) }));
+  const j = await journey("rooms", native, new URLSearchParams({ view: FLOOR }));
   try {
     render(<Screen mount={j.mount} />);
     await j.ready();
@@ -256,7 +256,7 @@ test("Rooms: the sheet holds every field of each picked room, and seven rooms st
 
 test("Rooms: a staged field on a deleted region stays removable", async () => {
   const { native, state } = model();
-  const j = await journey("rooms", native, new URLSearchParams({ view: JSON.stringify(FLOOR) }));
+  const j = await journey("rooms", native, new URLSearchParams({ view: FLOOR }));
   try {
     render(<Screen mount={j.mount} />);
     await j.ready();
