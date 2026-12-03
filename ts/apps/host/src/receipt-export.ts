@@ -895,9 +895,14 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
                 mode: fact.automatic ? "automatic" : "manual",
               }
             : {
-                phase: fact.state === "ok" ? "finished" : "failed",
+                phase: fact.state === "ok" || fact.state === "warning" ? "finished" : "failed",
                 ...(fact.version ? { candidateVersion: fact.version } : {}),
-                outcome: fact.state === "ok" ? "succeeded" : fact.state,
+                outcome:
+                  fact.state === "ok"
+                    ? "succeeded"
+                    : fact.state === "warning"
+                      ? "incomplete"
+                      : fact.state,
                 ...(fact.state === "failed" ? { faultCode: "update.failed" as const } : {}),
                 mode: fact.automatic ? "automatic" : "manual",
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),

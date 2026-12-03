@@ -14,7 +14,7 @@ Make the shape of the thing visible. Engineering problems are spatial, relationa
 - **Evolve one living visual instead of spawning throwaway snapshots.** On multi-turn design, audit, or build work, invest upfront in one living board/Page and update it in place as geometry, specs, and decisions change. Keeping one shared source of truth stops decisions from drifting and keeps built-vs-planned state obvious at a glance.
 - **Pick the smallest view that settles the point.** Skip preamble and avoid redundant views:
   - Logic or algorithm → compact pseudocode
-  - Control flow, data flow, or state transitions → concise diagram or call tree
+  - Control flow, data flow, or state transitions → concise inline diagram or call tree in the reply (a Mermaid block where the chat renders one). Name states and arrows in the reader's words ("Paying", "you press play"), never variable or action names; keep to about 20 arrows; mark the states that break a rule and the path that reaches them
   - Structure or ownership → shallow hierarchy/tree with one-line notes
   - Proposed change to an existing shape → inline diff of the structure
   - Spatial geometry, multi-axis comparisons, or living project state → focused HTML/Page (using the host's visual surface)

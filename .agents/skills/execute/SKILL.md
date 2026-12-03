@@ -83,7 +83,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 
 - Create worktrees as sibling directories (`git worktree add ../Pe.Tools-<slug> ...`)—never nested.
 - Worktrees are cut from committed SHAs; commit and merge any rule/tool a child needs before launching.
-- Remove worktrees or scratch dirs with `python tools/clean.py <path>`—never inline `Remove-Item` or `rm -rf` (triggers unanswerable approval prompts in Codex threads).
+- Remove worktrees or scratch dirs with `python tools/clean.py <path>`—never inline `Remove-Item` or `rm -rf` (triggers unanswerable approval prompts in Codex threads). It returns at once and deletes in the background. It refuses a worktree with uncommitted or untracked files, or detached commits nothing else points to, unless you pass `--force`.
 - Install dependencies in a fresh worktree from `ts` with `vp i --frozen-lockfile --prefer-offline` (never bare `pnpm install`).
 - Local SDK feed lives at `%USERPROFILE%\source\feeds\pe-revit-sdk` (or `sdk.feed` in `product.payloads.json`). Use `pe-revit sdk adopt <version>` (review `--plan` first); never copy/symlink feeds into worktrees.
 

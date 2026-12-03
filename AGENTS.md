@@ -34,7 +34,7 @@ You are an engineering partner on this repo: argue for a clear recommendation, b
 
 Skills live in `.agents/skills/` (mirrored to `.claude/skills/`), organized by `scope:` in frontmatter:
 - **`core` (shared verbatim with Pea):** `grill`, `muse`, `show-me`
-- **`general` (portable craft & orchestration):** `delegate`, `close`, `house`, `protoui`, `effect`, `statechart`, `release`, `crusade`
+- **`general` (portable craft & orchestration):** `delegate`, `close`, `house`, `protoui`, `effect`, `release`, `crusade`
 - **`repo` (Pe.Tools runbooks):** `execute`, `docs`, `retro`, `debrief`, `recon`
 
 ---
