@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--host-only] [--foreground] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--host-only] [--foreground] [--no-quarantine] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -618,14 +618,23 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
+    opt_out = "--no-quarantine" in args
+    start = ["session", "start", "--id", session, "--year", "2025",
+             "--no-quarantine" if opt_out else "--quarantine", *window]
+    if opt_out:
+        plan = sdk(run, "session-start-plan", [*start, "--plan"])
+        result = plan.get("result") or {}
+        if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not False:
+            sys.exit("Start requires a plan with effective quarantine off; no session was started")
     state["sessions"].append(session)
     save(run, state)
-    # TODO: T-1: --quarantine is always passed, and one session holds the 2025 add-in quarantine lease at a
-    # time, so one fresh pe-revit test anywhere refuses every acceptance drive (session.quarantine-unavailable).
-    # machine.py admit cannot see the lease, so it admits a drive that cannot start.
-    # TODO: L2b: this start's result is not checked, so a refused start still ends setup with exit 0 and no
-    # session; setup_installed refuses on the same failure. Seen in pod-pages drive/f1/setup-1-quarantine-unavailable.log.
-    sdk(run, "session-start", ["session", "start", "--id", session, "--year", "2025", "--quarantine", *window])
+    started = sdk(run, "session-start", start)
+    if opt_out:
+        result = started.get("result") or {}
+        session_row = result.get("session") or {}
+        if (not sdk_ok(started) or session_row.get("case") != "controlled-active"
+                or (session_row.get("shape") or {}).get("quarantine") is not False):
+            sys.exit("Start did not establish an unquarantined controlled session; inspect receipts and use acceptance teardown")
     for i, doc in enumerate(docs):
         # Copied models keep their link paths; a link that did not travel stays unloaded.
         sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
