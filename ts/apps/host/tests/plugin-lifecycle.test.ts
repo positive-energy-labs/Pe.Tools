@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { human, actAs, asCaller } from "./callers.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { createPluginsHandler } from "../src/plugins-handler.ts";
 import {
   bindPackageLifecycle,

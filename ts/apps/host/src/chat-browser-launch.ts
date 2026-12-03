@@ -74,6 +74,7 @@ export async function launchContentBrowser(
     args: proxyLaunchArgs(proxy.origin),
   });
   try {
+    // Chrome writes downloads to a scratch directory dedicated to this browser launch.
     await mkdir(downloadPath, { recursive: true });
     await browser.sendRaw("Browser.setDownloadBehavior", { behavior: "allow", downloadPath });
     const blank = (await browser.targets()).find(

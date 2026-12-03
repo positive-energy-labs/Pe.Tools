@@ -161,14 +161,15 @@ export function ProviderSettings({
   const below = (lane: Lane): ReactNode => {
     const provider = providerOf(lane);
     const title = laneTitle(lane);
-    const flowId = provider && isProviderSigningIn(provider) ? provider.signIn!.flowId : undefined;
+    const signIn = provider && isProviderSigningIn(provider) ? provider.signIn : undefined;
+    const flowId = signIn?.flowId;
     const flow =
       flowId &&
       firstWith(lane, (other) => {
         const row = providerOf(other);
-        return !!row && isProviderSigningIn(row) && row.signIn!.flowId === flowId;
+        return !!row && isProviderSigningIn(row) && row.signIn?.flowId === flowId;
       })
-        ? provider!.signIn!
+        ? signIn
         : undefined;
     const update =
       provider?.canUpdate &&

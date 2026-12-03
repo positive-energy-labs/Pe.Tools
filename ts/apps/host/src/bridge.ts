@@ -1,149 +1,62 @@
-import { nativeDispatchDeclaration } from "./command-registry.ts";
-import {
-  makeDispatcher,
-  completeBridgeRequest,
-  type Connection,
-  type Session,
-} from "@pe/host-internal/dispatch";
-export { RevitProcessAlive, CANCEL_OPERATION_KEY } from "@pe/host-internal/dispatch";
 import {
   BridgeError,
   RevitBridge,
   type BridgeSessionView,
   type HostBridgeEvent,
 } from "@pe/host-internal/bridge";
-import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
+import {
+  completeBridgeRequest,
+  makeDispatcher,
+  type Connection,
+  type Session,
+} from "@pe/host-internal/dispatch";
+import {
+  admitHomeRegistration,
+  commandLeafRefusal,
+  getBridgeRegistrationRejection,
+  normalizeSessionLane,
+} from "./bridge-admission.ts";
+import {
+  changedDocuments,
+  decodeInventoryState,
+  rosterChange,
+  rosterKeys,
+} from "./bridge-inventory.ts";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
+export { CANCEL_OPERATION_KEY, RevitProcessAlive } from "@pe/host-internal/dispatch";
+export { commandLeafRefusal } from "./bridge-admission.ts";
+export { decodeInventoryState } from "./bridge-inventory.ts";
 
 import {
-  admittedRouteEntries,
-  addressSchema,
-  documentKeySchema,
-  sameOpenFence,
+  receiptProducerSchema,
   type DocumentKey,
+  type OpenFence,
+  type ReceiptProducer,
 } from "@pe/agent-contracts";
-import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
-import { StepFailure } from "@pe/host-internal/command-executor";
-import { Deferred, Effect, Layer, Option, PubSub, Ref, Schema } from "effect";
-import type { HttpServerRequest } from "effect/http";
-import { Socket } from "effect/socket";
-import { HttpServerResponse as Response } from "effect/http";
 import {
-  dispatchRefusal,
-  markDispatched,
-  validateDispatch,
-  recordNativeProgress,
-  recordNativeTerminal,
-  recordNativeUncertainty,
-  PROGRESS_EVENT,
-} from "./action-dispatch.ts";
-import { ActionJournalService } from "./receipt-services.ts";
-import { receiptProducerSchema, type OpenFence, type ReceiptProducer } from "@pe/agent-contracts";
-import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
-import { hostOwnership, hostRevitState } from "./host-ownership.ts";
-import { recordRevitConnection } from "./update-startup.ts";
-import { runPeRevitCli } from "./session-route.ts";
-import { sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
-import { nativeProcessSchema } from "@pe/agent-contracts";
-import { z } from "zod";
-/** Decode native inventory once: detached PathName values are labels, not file addresses. */
-export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSnapshot => ({
-  ...state,
-  openDocuments: state.openDocuments.map((document) => ({
-    ...document,
-    address: addressSchema.safeParse(document.address).data ?? null,
-  })),
-});
-import {
-  BRIDGE_CONTRACT_VERSION,
-  HOST_CONTRACT_VERSION,
-  computeBridgeSessionId,
   bridgeFrameSchema,
+  computeBridgeSessionId,
   type BridgeFrame,
   type BridgeRegistrationRequest,
   type Lane,
 } from "@pe/host-contracts/contracts";
-
-/** Provenance grants only the Internal leaves its owner declares in the catalog. */
-export function commandLeafRefusal(
-  operationKey: string,
-  command: string | undefined,
-): string | null {
-  const leaf = linkedCatalog().entries.get(operationKey);
-  if (!leaf?.internal) return null;
-  if (
-    command &&
-    [...admittedRouteEntries.values()].some(
-      (registration) =>
-        registration.available() && registration.entries[command]?.native?.includes(operationKey),
-    )
-  )
-    return null;
-  const owner =
-    command &&
-    linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);
-  return owner &&
-    owner.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
-    ? null
-    : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
-}
-
-const rosterKeys = (state: Pick<BridgeStateSnapshot, "openDocuments">) =>
-  state.openDocuments.flatMap((row) => documentKeySchema.safeParse(row.key).data ?? []);
-function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
-  return rosterKeys({
-    openDocuments: from.openDocuments.filter(
-      (before) =>
-        !to.openDocuments.some(
-          (after) =>
-            after.key === before.key &&
-            after.openId === before.openId &&
-            (before.fence && after.fence
-              ? sameOpenFence(before.fence, after.fence)
-              : before.fence == null && after.fence == null),
-        ),
-    ),
-  });
-}
-
-function rosterChange(sessionId: string, before: BridgeStateSnapshot, after: BridgeStateSnapshot) {
-  return {
-    sessionId,
-    kind: "state-sync",
-    documents: rosterKeys(after),
-    closedDocuments: removedLifetimes(before, after),
-    openedDocuments: removedLifetimes(after, before),
-    changedDocuments: rosterKeys({
-      openDocuments: after.openDocuments.filter((next) =>
-        before.openDocuments.some(
-          (previous) =>
-            previous.key === next.key &&
-            (previous.projectHome !== next.projectHome || previous.isActive !== next.isActive),
-        ),
-      ),
-    }),
-    docTitle: after.activeDocumentTitle ?? null,
-    ...(before.activeDocumentKey !== after.activeDocumentKey
-      ? { docChanged: true, prevDocTitle: before.activeDocumentTitle ?? null }
-      : {}),
-  } satisfies HostBridgeEvent;
-}
-
-/**
- * An unreadable list means any document of the session may have changed.
- */
-function changedDocuments(payloadJson: string | null | undefined) {
-  try {
-    return (
-      documentKeySchema
-        .array()
-        .transform((keys) => ({ changedDocuments: keys }))
-        .safeParse(JSON.parse(payloadJson ?? "{}")?.changedDocumentKeys).data ?? {}
-    );
-  } catch {
-    return {};
-  }
-}
+import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
+import { StepFailure } from "@pe/host-internal/command-executor";
+import { Deferred, Effect, Layer, Option, PubSub, Ref, Schema } from "effect";
+import type { HttpServerRequest } from "effect/http";
+import { HttpServerResponse as Response } from "effect/http";
+import { Socket } from "effect/socket";
+import {
+  dispatchRefusal,
+  markDispatched,
+  PROGRESS_EVENT,
+  recordNativeProgress,
+  recordNativeTerminal,
+  recordNativeUncertainty,
+  validateDispatch,
+} from "./action-dispatch.ts";
+import { ActionJournalService } from "./receipt-services.ts";
+import { recordRevitConnection } from "./update-startup.ts";
 
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
@@ -210,29 +123,6 @@ export function subscribeReceiptProducers(
 /** Backpressure cap for transient world notifications; current state remains query-owned. */
 const EVENT_STREAM_CAPACITY = 500;
 
-function getBridgeRegistrationRejection(registration: BridgeRegistrationRequest) {
-  if (
-    !Number.isInteger(registration.processId) ||
-    registration.processId <= 0 ||
-    !Number.isFinite(registration.processStartUtcUnixMs) ||
-    (registration.processStartUtcUnixMs ?? 0) <= 0
-  )
-    return "Bridge registration requires a verified process incarnation.";
-  if (registration.contractVersion !== BRIDGE_CONTRACT_VERSION)
-    return `Unsupported bridge contract version '${registration.contractVersion}'. Expected '${BRIDGE_CONTRACT_VERSION}'.`;
-  if (registration.hostContractVersion !== HOST_CONTRACT_VERSION)
-    return `Unsupported Host contract version '${registration.hostContractVersion ?? "<missing>"}'. Expected '${HOST_CONTRACT_VERSION}'.`;
-  return runtimeOwnerRejection(hostOwnership, registration);
-}
-
-/** Accepts only Host/UI lanes; lane-less sessions remain targetable by process identity. */
-const LANES: readonly Lane[] = ["dev", "installed"];
-
-function normalizeSessionLane(lane: string | null | undefined): Lane | null {
-  const normalized = lane?.trim().toLowerCase();
-  return LANES.find((known) => known === normalized) ?? null;
-}
-
 const decodeFrame = Effect.fnUntraced(function* (raw: string) {
   const value = yield* Effect.try({
     try: () => JSON.parse(raw) as unknown,
@@ -246,52 +136,6 @@ const encodeFrame = Effect.fnUntraced(function* (frame: BridgeFrame) {
     try: () => JSON.stringify(frame),
     catch: (error) => error,
   });
-});
-
-const homeSessionCensus = z.object({
-  exitCode: z.literal(0),
-  diagnostics: z.tuple([]),
-  result: z.object({
-    sessions: z.tuple([
-      z.object({
-        id: z.string(),
-        case: z.string(),
-        process: nativeProcessSchema.optional(),
-        attempt: z
-          .object({ attempt: z.string(), process: nativeProcessSchema.optional() })
-          .optional(),
-      }),
-    ]),
-    unreadableReceipts: z.tuple([]),
-    processReadErrors: z.tuple([]),
-  }),
-});
-
-const admitHomeRegistration = Effect.fn("RevitBridge.admitHomeRegistration")(function* (
-  registration: BridgeRegistrationRequest,
-) {
-  if (hostRevitState.kind !== "isolated") return true;
-  const id = registration.sdkSessionId;
-  if (!id) return false;
-  const outcome = yield* Effect.result(
-    runPeRevitCli(sessionListArgv({ id })).pipe(
-      Effect.flatMap((stdout) => Effect.try(() => homeSessionCensus.parse(JSON.parse(stdout)))),
-      Effect.timeout("5 seconds"),
-    ),
-  );
-  if (outcome._tag === "Failure") return false;
-  const [row] = outcome.success.result.sessions;
-  const process =
-    row.case === "controlled-active"
-      ? row.process
-      : row.case === "controlled-pending" && row.attempt?.attempt === "launched"
-        ? row.attempt.process
-        : undefined;
-  return (
-    row.id === id &&
-    process?.pid === registration.processId &&
-    Date.parse(process.processStartUtc) === registration.processStartUtcUnixMs
-  );
 });
 
 type RegistrationAdmission = (registration: BridgeRegistrationRequest) => Effect.Effect<boolean>;

@@ -144,14 +144,14 @@ export function openShellState(
     },
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
-        updateState(file, (stored) => {
+        updateState(file, (stored): z.infer<typeof placesKind.schema> => {
           if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
             throw new StateUnavailable(
               file.path,
               Error("Saved tabs changed since the last reading"),
             );
           return {
-            format: PLACES_FORMAT as typeof PLACES_FORMAT,
+            format: PLACES_FORMAT,
             ...state.places,
             selected: state.selected,
             lineage: state.lineage,

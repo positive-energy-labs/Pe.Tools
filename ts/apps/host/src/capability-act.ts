@@ -32,7 +32,7 @@ import {
   resolveDocumentScope,
   runCapability,
 } from "../../../packages/mcps/src/shared/admission.ts";
-import { recoverAction } from "../../../packages/mcps/src/shared/action-client.ts";
+import { recoverAction } from "@pe/mcps/actions";
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";

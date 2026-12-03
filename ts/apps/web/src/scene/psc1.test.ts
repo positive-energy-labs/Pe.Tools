@@ -208,7 +208,7 @@ describe("PSC1 decode", () => {
           radialOverdrawFraction: 1 / (Math.cos(Math.PI / 32) - 2 ** -24) - 1,
           crossSectionXAxis: [1, 0, 0],
         },
-      } as Psc1Metadata["elements"][number];
+      };
       const { meshes } = decodeScene(psc1(metadata({ triangles: 0, elements })));
       expect(meshes.positions.byteLength).toBe(0);
       expect(meshes.instances[0]).toMatchObject({

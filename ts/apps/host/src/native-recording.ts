@@ -35,6 +35,7 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { z } from "zod";
+import { effectDecoder } from "@pe/host-contracts/decoders";
 const recordingMetadataKind = stateKind({
   schema: z.unknown(),
   place: (_folder: string, _id: string) => "Recording metadata",
@@ -186,7 +187,9 @@ const loadBundle = Effect.fn("Recording.load")(function* (
     stateKind({
       place: () => "Recording takings",
       segments: () => ["takings.jsonl"],
-      schema: z.custom<ReturnType<typeof decodeTakings>>(),
+      schema: effectDecoder(
+        Schema.Struct({ text: Schema.String, takings: Schema.Array(takingSchema) }),
+      ),
       parse: (text) => decodeTakings(text, true),
     }).in(storage);
   let replaceEmptyTakings = false;
@@ -421,7 +424,8 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
     bounds,
     storage,
   );
-  const takingsFile = loaded.takingsFile!;
+  const { takingsFile } = loaded;
+  if (!takingsFile) return yield* refuse("io", "Recording storage has no takings file", 500);
   let attempts = 0;
   let truncated = reader.truncation;
   const clock = yield* Clock.Clock;

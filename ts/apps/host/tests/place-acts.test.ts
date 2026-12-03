@@ -2,16 +2,16 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   PLACE_FIELDS_MAX,
+  placeField,
   placesFileSchema,
   shellActSchema,
-  placeField,
   type DocumentKey,
   type JsonValue,
   type PlaceAct,
 } from "@pe/agent-contracts";
+import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { DOCUMENT_KEY_MAX } from "../../../packages/agent-contracts/src/document-key.ts";
-import { describe, expect, test } from "vite-plus/test";
 import { createShellState, type ShellState } from "../src/shell-state.ts";
 
 /**
@@ -135,7 +135,7 @@ test("an explicit default retargets the newest Place and a lost receipt cannot o
   const opener = {
     kind: "open-place",
     destination: {
-      route: "duct-loss",
+      route: "plans",
       document: null,
       work: null,
     },
@@ -145,21 +145,21 @@ test("an explicit default retargets the newest Place and a lost receipt cannot o
       ...opener,
       ...shell.issuePlaceTicket(),
       requestId: P,
-      destination: { ...opener.destination, fields: { shape: "rect" } },
+      destination: { ...opener.destination, fields: { face: "section" } },
     }),
   ).toMatchObject({
-    place: { fields: { shape: "rect" } },
+    place: { fields: { face: "section" } },
   });
-  const round = {
+  const defaultFace = {
     ...opener,
     ...shell.issuePlaceTicket(),
     requestId: Q,
-    destination: { ...opener.destination, fields: { shape: "round" } },
+    destination: { ...opener.destination, fields: { face: "plan" } },
   };
-  const saved = act(shell, round);
+  const saved = act(shell, defaultFace);
   expect(saved).toMatchObject({ place: { id: P, fields: {} } });
   act(shell, { kind: "close-place", id: P });
-  expect(act(shell, round)).toEqual({ kind: "refused", reason: "missing" });
+  expect(act(shell, defaultFace)).toEqual({ kind: "refused", reason: "missing" });
   expect(rows(shell)).toEqual([]);
 });
 
@@ -193,7 +193,7 @@ test("the host accepts concurrent tickets in reverse issuance order", async () =
     reads: {},
     requestId: P,
     ...shell.issuePlaceTicket(),
-    destination: { route: "fans", document: null, work: null },
+    destination: { route: "settings", document: null, work: null },
   } as const;
   const second = {
     ...first,

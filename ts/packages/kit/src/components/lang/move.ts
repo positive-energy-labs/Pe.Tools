@@ -84,8 +84,7 @@ export async function move(
 /** Every drawn piece's pose now: a piece in flight from its flight, the rest from layout. */
 function drawnNow(): Map<string, Seen> {
   const seen = new Map<string, Seen>();
-  for (const el of pieces())
-    if (drawn(el)) seen.set(el.dataset.piece!, { el, rect: poseOf(el.dataset.piece!, el) });
+  for (const [id, el] of drawnPieces()) seen.set(id, { el, rect: poseOf(id, el) });
   return seen;
 }
 
@@ -101,11 +100,7 @@ function play(name: Move, way: MoveWay | undefined, first: Map<string, Seen>) {
   if (way) root.dataset.moveWay = way;
   else delete root.dataset.moveWay;
 
-  const now = new Map(
-    pieces()
-      .filter(drawn)
-      .map((el) => [el.dataset.piece!, el]),
-  );
+  const now = new Map(drawnPieces());
   const animations = reduced() ? arriveStill(now, first) : fly(name, now, first);
   return new Promise<Landed>((resolve) => {
     const end = (ended: Landed) => {
@@ -185,15 +180,14 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
       // first keyframe, not where it is drawn, so its content could not be pressed until it
       // landed. The box grows out of its home under a held clip, and every child is drawn still
       // by the inverse: the same picture, on transforms the hit test follows.
-      const children = boxesIn(el);
-      const corners = children.map((child) => {
+      const children = boxesIn(el).map((child) => {
         const at = rectOf(child);
-        return `${last.x - at.x}px ${last.y - at.y}px`;
+        return { child, corner: `${last.x - at.x}px ${last.y - at.y}px` };
       });
       const { box, content } = revealFrames(from, last);
       run(el, { transformOrigin: ["0 0", "0 0"], transform: box, clipPath: [INSET, INSET] });
-      children.forEach((child, index) =>
-        run(child, { transformOrigin: [corners[index]!, corners[index]!], transform: content }),
+      children.forEach(({ child, corner }) =>
+        run(child, { transformOrigin: [corner, corner], transform: content }),
       );
     } else if (travel === "slide") {
       // The slide composes onto the piece's own transform, which the commit may have changed.
@@ -267,7 +261,15 @@ const TAG = "pe-move";
 const INSET = "inset(0px)";
 const pieces = () => [...document.querySelectorAll<HTMLElement>("[data-piece]")];
 const drawn = (el: HTMLElement) => el.checkVisibility({ visibilityProperty: true });
-const travelOf = (el: HTMLElement) => (el.dataset.pieceTravel ?? "box") as Travel;
+const drawnPieces = () =>
+  pieces().flatMap((el) => {
+    const id = el.dataset.piece;
+    return id === undefined || !drawn(el) ? [] : [[id, el] as const];
+  });
+const travelOf = (el: HTMLElement): Travel => {
+  const travel = el.dataset.pieceTravel;
+  return travel === "fade" || travel === "reveal" || travel === "slide" ? travel : "box";
+};
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const token = (name: string, el: Element = document.documentElement) =>
   getComputedStyle(el).getPropertyValue(name).trim();

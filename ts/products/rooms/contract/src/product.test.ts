@@ -1,18 +1,19 @@
-import { expect, it } from "vite-plus/test";
 import {
-  documentKeySchema,
   applyPatches,
   bindWork,
+  documentKeySchema,
   message,
   type RouteStatePatch,
 } from "@pe/agent-contracts";
+import { productWrites } from "@pe/agent-contracts/product";
+import { expect, it } from "vite-plus/test";
+import { product, roomsWork, takeoffsWork } from "./product.ts";
 import {
   stagedDecisions,
   stagedTakeoffEdits,
   takeoffDecisionKey,
   takeoffEditKey,
 } from "./takeoffs.ts";
-import { product, roomsWork, takeoffsWork } from "./product.ts";
 
 const FLOOR = "8a0c1e3f-0000-4000-8000-000000000001-000026dc";
 const CEILING = "8a0c1e3f-0000-4000-8000-000000000001-0014edcd";
@@ -96,4 +97,31 @@ it("the declared Takeoffs Work shares staged decisions and edits between authors
   expect(stagedTakeoffEdits(current)).toEqual({
     "room-1": { roomId: "room-1", next: { name: "Reviewed room" } },
   });
+});
+
+it("declares which commands commit to each Rooms home", () => {
+  const writers = {
+    regions: [
+      "rooms.partition",
+      "rooms.draw",
+      "rooms.merge",
+      "takeoffs.adopt",
+      "takeoffs.partition",
+      "takeoffs.sync",
+      "sheet.apply",
+    ],
+    enclosure: ["takeoffs.adopt"],
+    registry: ["takeoffs.adopt"],
+    traces: ["rooms.partition", "takeoffs.partition"],
+    r10: ["takeoffs.sync"],
+  };
+  const writes = productWrites(product);
+  expect(product.homes.regions.owner).toBe("rooms");
+  for (const [home, keys] of Object.entries(writers)) {
+    expect(
+      Object.keys(writes)
+        .filter((key) => Object.hasOwn(writes[key], home))
+        .sort(),
+    ).toEqual(keys.sort());
+  }
 });

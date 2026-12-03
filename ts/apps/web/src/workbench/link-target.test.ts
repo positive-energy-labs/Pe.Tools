@@ -3,9 +3,9 @@ import { routeAddress } from "@pe/agent-contracts";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 import { linkTarget, type LinkScope } from "./link-target";
 
-// A chat beside the Fans tool, reading `parent`, on turn 3.
+// A chat beside the Families tool, reading `parent`, on turn 3.
 const scope: LinkScope = {
-  frontend: "http://127.0.0.1:5180/fans?thread=parent&turn=3",
+  frontend: "http://127.0.0.1:5180/families?thread=parent&turn=3",
   environment: "env-here",
   inPlace: true,
 };
@@ -17,11 +17,11 @@ const query = (fields: Record<string, string>) => new URLSearchParams(fields).to
 test("a chat link opens in place: this address with only its chat swapped", () => {
   // The archived delegated-child link: the id keeps its own `%3A` escapes, as written.
   const child = "thread:delegated-task:command%3Amcp%3Ae624%3Adelegate-task%3A1eaa";
-  const inPlace = app(`/fans?${query({ thread: child })}`);
+  const inPlace = app(`/families?${query({ thread: child })}`);
   expect(linkTarget(`t3-thread://v2/env-here/${child}`, scope)).toEqual(inPlace);
   // A copied chat address resolves to the same in-place address.
   expect(linkTarget(`/pea?${query({ thread: child })}`, scope)).toEqual(inPlace);
-  expect(linkTarget("t3-thread://v1/t1", scope)).toEqual(app("/fans?thread=t1"));
+  expect(linkTarget("t3-thread://v1/t1", scope)).toEqual(app("/families?thread=t1"));
   // Outside the window (a notice) it is the chat's own address.
   expect(linkTarget("t3-thread://v1/t1", notice)).toEqual(app("/pea?thread=t1"));
   // Another environment, or an unknown one, resolves no environment-named link.
@@ -71,10 +71,10 @@ test("a pasted Place opens its Page by the Place id alone", () => {
 
 test("an app route carries its path only, and only a listed Main route links", () => {
   for (const href of [
-    "/duct-systems?target=C%3A%2FModels%2FOffice.rvt&fan=x#detail",
-    "http://127.0.0.1:5180/duct-systems?prompt=hi",
+    "/versions?target=C%3A%2FModels%2FOffice.rvt&fan=x#detail",
+    "http://127.0.0.1:5180/versions?prompt=hi",
   ])
-    expect(linkTarget(href, scope)).toEqual(app("/duct-systems?thread=parent"));
+    expect(linkTarget(href, scope)).toEqual(app("/versions?thread=parent"));
   expect(linkTarget("/settings?section=pea&lane=x", notice)).toEqual(app("/settings"));
   expect(linkTarget("/pea?prompt=delete%20everything", scope)).toEqual(app("/pea?thread=parent"));
   for (const href of [
@@ -82,17 +82,17 @@ test("an app route carries its path only, and only a listed Main route links", (
     "/machine-controls", // not listed
     "/change-picture",
     "/not-a-route",
-    "fans", // relative
+    "families", // relative
   ])
     expect(kind(href), href).toBe("text");
 });
 
 test("one gate before any branch: backslashes, `//` and hidden characters are text", () => {
   for (const href of [
-    "//127.0.0.1:5180/fans",
-    "/\\127.0.0.1:5180/fans",
-    "\\\\fans",
-    "https://example.com\\@127.0.0.1:5180/fans", // a foreign address with a backslash
+    "//127.0.0.1:5180/families",
+    "/\\127.0.0.1:5180/families",
+    "\\\\families",
+    "https://example.com\\@127.0.0.1:5180/families", // a foreign address with a backslash
     "//example.com/x",
   ])
     expect(kind(href), href).toBe("text");
@@ -170,14 +170,14 @@ test("another local service is text, never a link: only this app's own origin li
     "http://127.1:9001/",
     "http://2130706433/",
     "http://0.0.0.0:80/",
-    "http://[::1]:5180/fans",
+    "http://[::1]:5180/families",
     "http://[::ffff:127.0.0.1]/",
     "http://localhost.:9000/",
     "http://foo.localhost./",
   ])
     expect(kind(href), href).toBe("text");
   // This app's own address on the same loopback host still links.
-  expect(kind("http://127.0.0.1:5180/fans")).toBe("app");
+  expect(kind("http://127.0.0.1:5180/families")).toBe("app");
 });
 
 test("a mailto recipient list is text, so no chip can name only its last domain", () => {

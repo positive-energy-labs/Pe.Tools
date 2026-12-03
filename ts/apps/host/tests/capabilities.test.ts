@@ -25,12 +25,17 @@ import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { makeHttpLive } from "../src/app.ts";
-import { createContributionContent, createPeRoutes } from "../src/pe-routes.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { contentRootsRefreshMs } from "../src/content-roots.ts";
 import { listPackages } from "../src/packages.ts";
 import { packagePageDescriptors } from "../src/page-libraries.ts";
 import { buildCapabilities, createCapabilityCatalogSource } from "@pe/mcps";
-import { findCapabilities, type CapabilityCatalog } from "@pe/agent-contracts";
+import {
+  capabilityCatalogSchema,
+  findCapabilities,
+  type CapabilityCatalog,
+} from "@pe/agent-contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 vi.mock("../src/machine.ts", async (original) => {
@@ -112,11 +117,7 @@ test("the host-owned /pe surface answers without Revit", async () => {
     const elapsed = Date.now() - started;
     expect(response.status).toBe(200);
     expect(elapsed).toBeLessThan(3_000);
-    const catalog = (await response.json()) as {
-      sources: CapabilityCatalog["sources"];
-      machine: { revit: { sessions: unknown[] } };
-      capabilities: { key: string }[];
-    };
+    const catalog = capabilityCatalogSchema.parse(await response.json());
     expect(catalog.sources["route registry"]).toMatchObject({ state: "ready" });
     expect(catalog.sources.skills).toMatchObject({ state: "ready" });
     expect(catalog.sources.catalog).toMatchObject({ state: "unknown", reason: expect.any(String) });

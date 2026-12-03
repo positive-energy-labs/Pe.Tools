@@ -86,6 +86,7 @@ export interface EngineOptions {
     "allowBrowserMessage" | "revokeBrowserMessage"
   >;
   readonly baseDir: string;
+  readonly receiptRoot: import("@pe/host-contracts/kinds").StateDirectory;
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly defaultChoice?: LaneChoice;
@@ -937,8 +938,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return life.lastReport;
     if (known === undefined || (life.lastReport && programReportKey(life.lastReport) !== key)) {
       life.programReports.set(key, reportOrder);
-      if (life.programReports.size > 8)
-        life.programReports.delete(life.programReports.keys().next().value!);
+      const oldest = life.programReports.keys().next();
+      if (life.programReports.size > 8 && !oldest.done) life.programReports.delete(oldest.value);
     }
     if (!life.lastReport || probeReportKey(life.lastReport) !== probeReportKey(row))
       life.reportOrder = reportOrder;
@@ -1724,14 +1725,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         "Pea could not confirm this message. Check the chat before sending it again.",
         "delivery-unconfirmed",
       );
-    const receipts = deliveryReceipts(options.baseDir, stableId(session));
+    const receipts = deliveryReceipts(options.receiptRoot, stableId(session));
     const entries = yield* receipts.read();
     const prior = entries.find(({ id }) => id === messageId);
     const accepted = <E>(runId: Effect.Effect<string | undefined, E>) =>
       Effect.gen(function* () {
         const run = yield* runId;
         if (!prior?.accepted)
-          yield* receipts.write(entries, messageId, {
+          yield* receipts.write(messageId, {
             id: messageId,
             digest,
             accepted: true,
@@ -1902,10 +1903,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       let pendingPersisted = false;
       let refused: PreDispatchRefusal | undefined;
       let stopWatching: Effect.Effect<void> = Effect.void;
-      const clear = receipts.write(entries, messageId);
+      const clear = receipts.write(messageId);
       let declined: Outcome<never> | undefined;
       const beforeDispatch = Effect.gen(function* () {
-        yield* receipts.write(entries, messageId, { id: messageId, digest, accepted: false }).pipe(
+        yield* receipts.write(messageId, { id: messageId, digest, accepted: false }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               pendingPersisted = true;

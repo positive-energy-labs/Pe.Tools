@@ -34,19 +34,21 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
       .filter((document) => document.key === request.key)
       .map((document) => ({ attachment, document })),
   );
+  const [held] = open;
+  const [bridged] = attached;
   // A bridge and an SDK probe can describe the same opening. Join them only with matching
   // process-incarnation evidence and the roster ID. Multiple rows within either census are ambiguous.
   if (
     open.length > 1 ||
     attached.length > 1 ||
-    (open.length === 1 &&
-      attached.length === 1 &&
+    (held &&
+      bridged &&
       !current.some(
         ({ session, process }) =>
-          session === open[0]!.session &&
-          process.pid === attached[0]!.attachment.pid &&
-          Date.parse(process.processStartUtc) === attached[0]!.attachment.processStartUtcUnixMs &&
-          open[0]!.document.openId === attached[0]!.document.openId,
+          session === held.session &&
+          process.pid === bridged.attachment.pid &&
+          Date.parse(process.processStartUtc) === bridged.attachment.processStartUtcUnixMs &&
+          held.document.openId === bridged.document.openId,
       ))
   )
     return refuse("ambiguous", "Several open documents hold this key.");
@@ -65,7 +67,6 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
       "holdings.documents-unavailable",
       "Open-document observation is unread or failed.",
     );
-  const held = open[0];
   if (!held)
     return refuse("holdings.document-missing", "This document has no open SDK roster row.");
   const session = held.session;

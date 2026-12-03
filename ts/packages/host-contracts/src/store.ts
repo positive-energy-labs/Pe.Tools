@@ -49,7 +49,10 @@ import type {
   DerivedFile,
 } from "./kinds.ts";
 
-const errno = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
+const errno = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+    ? error.code
+    : "";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** Windows refuses a rename while a scanner or the indexer holds the target; the hold ends in milliseconds. */
 const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -445,13 +448,8 @@ export function read<T>(
 ): Stored<T> | Extract<StateRead<T>, { kind: "unavailable" }> {
   StoredFile.assert(file);
   const decode = (bytes: Buffer) => decodeStored(file, bytes);
-  if (file.kind.at === "state") {
-    const result = readState(
-      file.path as StatePath,
-      decode,
-      file.kind.onInvalid,
-      file.kind.maxBytes,
-    );
+  if (file.isState()) {
+    const result = readState(file.path, decode, file.kind.onInvalid, file.kind.maxBytes);
     return result.kind === "ok" ? result.value : result;
   }
   try {
@@ -681,11 +679,10 @@ export function patchState<T extends object>(
 ): T | undefined {
   return updateState(file, (current) => {
     if (!Object.keys(patch).length) return undefined;
-    const next = { ...current } as Partial<T>;
-    for (const key of Object.keys(patch) as (keyof T)[]) {
-      const value = patch[key];
+    const next: Record<string, unknown> = { ...current };
+    for (const [key, value] of Object.entries<unknown>(patch)) {
       if (value === null) delete next[key];
-      else if (value !== undefined) next[key] = value as T[keyof T];
+      else if (value !== undefined) next[key] = value;
     }
     return file.kind.schema.parse(next);
   });

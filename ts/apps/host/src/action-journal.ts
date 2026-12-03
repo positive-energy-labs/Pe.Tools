@@ -15,7 +15,7 @@ import {
   io,
   refused,
 } from "@pe/host-internal/command-executor";
-import { readJournalSnapshot } from "./journal-snapshot.ts";
+import { journalSnapshotSchema, readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
@@ -134,7 +134,11 @@ const decodeJournal = (bytes: Buffer) => {
 };
 class JournalChanged extends Error {}
 export const journalKind = fenceKind({
-  schema: z.custom<ReturnType<typeof decodeJournal>>(),
+  schema: z.strictObject({
+    snapshot: journalSnapshotSchema,
+    size: z.int().nonnegative(),
+    needsNewline: z.boolean(),
+  }),
   parseBytes: decodeJournal,
   place: (_name: string) => "Action journal",
   segments: (name: string) => [name],
@@ -316,7 +320,8 @@ const patchSnapshot = (snapshot: unknown, patch: RouteStatePatch): void => {
     if (!child || typeof child !== "object") parent[segment] = {};
     parent = parent[segment] as Record<string | number, unknown>;
   }
-  const key = patch.path.at(-1)!;
+  const key = patch.path.at(-1);
+  if (key === undefined) throw Error("A Work patch must name a field");
   if (patch.value === undefined) delete parent[key];
   else parent[key] = structuredClone(patch.value);
 };
@@ -1258,7 +1263,8 @@ export class ActionJournal implements ReceiptReader {
   }
   private async waitForTurn(id: string) {
     for (;;) {
-      const row = this.rows.get(id)!;
+      const row = this.rows.get(id);
+      if (!row) throw Error(`Action ${id} disappeared before dispatch`);
       await this.gate(row, "turn");
       const earlier = [...this.rows.values()].slice(0, [...this.rows.keys()].indexOf(id));
       const blocked = earlier.find(
@@ -2369,7 +2375,8 @@ export class ActionJournal implements ReceiptReader {
       !(held && "error" in held && held.error === recoveredOnly);
     if (!steps.length && !resettle) return;
     await this.serial(async () => {
-      const current = this.rows.get(id)!;
+      const current = this.rows.get(id);
+      if (!current) throw Error(`Action ${id} disappeared before retirement publication`);
       const next = actionReceiptSchema.parse({
         ...(via === "recovery"
           ? {

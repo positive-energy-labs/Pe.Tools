@@ -85,17 +85,19 @@ const family = Atom.family((session: SessionRef) =>
             if (opened) get.set(connections(session), get.once(connections(session)) + 1);
             const previous = opened ? undefined : previousOf(reading);
             const first = snapshot.items[0];
-            const overlap = first ? previous?.items.findIndex(({ ref }) => ref === first.ref) : -1;
-            const prefix = Math.min(snapshot.olderItems ?? 0, overlap ?? 0);
+            const overlap = first
+              ? (previous?.items.findIndex(({ ref }) => ref === first.ref) ?? -1)
+              : -1;
+            const prefix = Math.min(snapshot.olderItems ?? 0, overlap);
             publish({
               state: "ready",
               observation:
-                prefix > 0
+                previous && prefix > 0
                   ? {
                       ...snapshot,
                       olderItems: (snapshot.olderItems ?? 0) - prefix,
                       items: [
-                        ...previous!.items.slice(overlap! - prefix, overlap),
+                        ...previous.items.slice(overlap - prefix, overlap),
                         ...snapshot.items,
                       ],
                     }

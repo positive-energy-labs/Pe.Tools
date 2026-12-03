@@ -1,5 +1,6 @@
 /** Verify the checked-in native keys against one exact, running Revit bridge attachment. */
 import { readFile } from "node:fs/promises";
+import { z } from "zod";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/bridge-protocol.ts";
 import { HOST_CONTEXT_HEADER } from "../src/contracts/product.ts";
 import { hostOpCatalog } from "../src/generated/host-catalog.generated.ts";
@@ -30,11 +31,13 @@ async function verify() {
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) throw Error(`GET ${url} failed: ${response.status} ${await response.text()}`);
-  const catalog = (await response.json()) as {
-    nativeBoundKeys?: unknown;
-    bridgeSessionId?: string;
-    bridgeCatalogError?: string;
-  };
+  const catalog = z
+    .object({
+      nativeBoundKeys: z.unknown().optional(),
+      bridgeSessionId: z.string().nullable().optional(),
+      bridgeCatalogError: z.string().nullable().optional(),
+    })
+    .parse(await response.json());
   if (catalog.bridgeCatalogError)
     throw Error(
       `GET ${url} could not acquire a live bridge catalog: ${catalog.bridgeCatalogError}`,

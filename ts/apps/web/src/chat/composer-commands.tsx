@@ -28,9 +28,13 @@ export type ComposerCommand = (typeof COMPOSER_COMMANDS)[number][0];
 /** The commands whose control has a search, so a word after them is its query. */
 const TAKES_QUERY = new Set<ComposerCommand>(["engine", "model", "reasoning", "fast"]);
 
-export type CommandRow = {
-  name: string;
-  kind: "composer" | "command" | "skill";
+export type CommandRow = (
+  | { name: ComposerCommand; kind: "composer" }
+  | {
+      name: string;
+      kind: "command" | "skill";
+    }
+) & {
   description?: string;
   refusal?: string;
 };
@@ -106,7 +110,7 @@ export function useComposerCommands({
   const pick = (row: CommandRow, query?: string) => {
     if (row.refusal) return;
     setDismissed(true);
-    if (row.kind === "composer") return run(row.name as ComposerCommand, query);
+    if (row.kind === "composer") return run(row.name, query);
     const replacement = `/${row.name} `;
     setText(replacement, row.kind === "skill" ? row.name : undefined);
     requestAnimationFrame(() => {
@@ -134,8 +138,9 @@ export function useComposerCommands({
         return false;
       }
       if (!open && event.key === "Enter" && plain && typed) {
+        const row = rows.find(({ name }) => name === typed.name);
+        if (!row) return false;
         event.preventDefault();
-        const row = rows.find(({ name }) => name === typed.name)!;
         if (typed.query && !TAKES_QUERY.has(typed.name))
           refuse(`/${typed.name} takes nothing after it; Ctrl+Enter sends the text to Pea`);
         else if (row.refusal) refuse(row.refusal);

@@ -37,7 +37,8 @@ const UNREADY_SHOWN = 3;
 /** The model's name with the engine's own word dropped, since the section says the engine:
  *  "Claude Sonnet 5.5" under Claude reads "Sonnet 5.5". A label that is only that word stays. */
 export function modelWord(label: string, engine: string) {
-  const first = label.split(/[\s-]/, 1)[0]!.toLowerCase();
+  const [word = ""] = label.split(/[\s-]/, 1);
+  const first = word.toLowerCase();
   const rest = label.slice(first.length).replace(/^[\s-]+/, "");
   return rest && first === engine.toLowerCase() ? rest : label;
 }
@@ -156,9 +157,9 @@ export function laneListParts({
       hit.kind === "lane" && hit.engine ? `engine:${hit.lane.engine}` : hit.lane.id,
     groupLabelOf: (group: string) => {
       const lane = lanes.find(({ id }) => id === group);
-      return lane
-        ? laneTitle(lane)
-        : engineName({ engine: group.slice("engine:".length) as Lane["engine"] });
+      if (lane) return laneTitle(lane);
+      const engine = group.slice("engine:".length);
+      return engine === "codex" || engine === "claude" ? engineName({ engine }) : group;
     },
     detailOf: (hit: LaneHit) => laneTitle(hit.lane),
     groupCounts: false as const,

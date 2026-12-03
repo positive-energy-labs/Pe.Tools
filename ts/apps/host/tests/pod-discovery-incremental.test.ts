@@ -1,4 +1,5 @@
 import { asCaller, human } from "./callers.ts";
+import { settle } from "./effect-test.ts";
 import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,8 @@ import { capturePackage, listPackages } from "../src/packages.ts";
 import { rememberCaptureRoots, stopPackageDiscovery } from "../src/pod-capture.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { createContributionContent, createPeRoutes } from "../src/pe-routes.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { freezeScript } from "../src/operation-script.ts";
 
 vi.mock("node:fs/promises", async (original) => ({
@@ -276,8 +278,7 @@ test("a member save refuses a Pod kept from a failed re-read and writes once the
     });
     expect((await capturePackage("probe", root)).rereadFailure).toBeTruthy();
     const save = () =>
-      // effect-edge: island, phase 5
-      Effect.runPromise(
+      settle(
         saveMember(
           {
             pod: "probe",

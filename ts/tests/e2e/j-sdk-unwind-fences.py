@@ -51,7 +51,7 @@ def browser_witness(drive, key):
     require(int(port) in ports and isinstance(drive.state["web"], str),
             "Start a headless browser through this run's isolated acceptance environment")
     argv = ["node", "--import", "jiti/register", "tests/e2e/sdk-unwind-web.ts",
-            drive.state["web"], key, str(drive.ev)]
+            drive.state["web"], "/rooms", key, str(drive.ev)]
     with (drive.ev / "j1-browser.stderr").open("wb") as errors:
         with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                               encoding="utf8", cwd=CHECKOUT / "ts") as browser:

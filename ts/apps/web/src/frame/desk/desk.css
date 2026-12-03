@@ -101,16 +101,6 @@
 }
 
 /* -- the rail: per document, its name on the group's edge, its Places as spines -------------- */
-[data-desk-run] {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-  padding-block: 6px;
-  overflow: auto;
-  scrollbar-width: none;
-}
 [data-desk-group] {
   display: grid;
   grid-template-columns: 14px 1fr;

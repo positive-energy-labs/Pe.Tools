@@ -1,28 +1,28 @@
 import { canonicalRouteInput, focusSelectionSchema } from "@pe/agent-contracts";
+import type { HostRead } from "@pe/agent-contracts/route";
 import { decodeField, encodeField, fieldCodec, valueField } from "@pe/web-kernel/route/field-codec";
 import { focusField, type TypedRoute } from "@pe/web-kernel/route/typed-route";
 import { isOpenSet, openSet } from "@pe/web-kernel/shell/subject-set";
-import type { HostRead } from "@pe/agent-contracts/route";
 import type { PlaceInput } from "./typed-address";
 
-type Page = Record<string, unknown>;
+type RouteFields = Record<string, unknown>;
 type Roster = () => readonly unknown[] | undefined;
-type Fit<P extends Page> = {
+type Fit<P extends RouteFields> = {
   admitted: P;
-  requested: Page;
+  requested: RouteFields;
   corrections: Map<string, unknown>;
   pending: boolean;
 };
 
 /** Project the reached entry through the route's codecs and the roster it actually read. */
-export function createPageAdmission<P extends Page>(
+export function createPageAdmission<P extends RouteFields>(
   spec: TypedRoute["spec"],
   input: PlaceInput,
   options: {
     live: boolean;
-    freeze(page: Page): P;
-    roster(read: HostRead, page: Page): { value: unknown } | null;
-    bound(page: Page, roster?: Roster): Page;
+    freeze(page: RouteFields): P;
+    roster(read: HostRead, page: RouteFields): { value: unknown } | null;
+    bound(page: RouteFields, roster?: Roster): RouteFields;
   },
 ) {
   const { address, recordedPage } = input;
@@ -108,7 +108,7 @@ export function createPageAdmission<P extends Page>(
       pending,
     };
   };
-  function demand(active: Set<HostRead>, page: Page) {
+  function demand(active: Set<HostRead>, page: RouteFields) {
     const search = address.read();
     for (const { name, field, read } of targetQueries) {
       const raw = search.get(name);
@@ -122,7 +122,7 @@ export function createPageAdmission<P extends Page>(
       active.add(focus.read);
   }
   /** Whether a link's search (link text) names the target fields `page` holds. */
-  const matches = (search: Page, page: Page) =>
+  const matches = (search: RouteFields, page: RouteFields) =>
     targetFields.every(([name, field]) => {
       const text = search[name];
       return (
@@ -131,7 +131,7 @@ export function createPageAdmission<P extends Page>(
           canonicalRouteInput(decodeField(field, text)) === canonicalRouteInput(page[name]))
       );
     });
-  const read = (search = address.read()): Page => {
+  const read = (search = address.read()): RouteFields => {
     for (const name of spec.retiredPage?.fields ?? [])
       if (search.has(name) || Object.hasOwn(recordedPage ?? {}, name))
         throw Error(`Saved Page field ${name} is retired. Open a new Place.`);
@@ -178,7 +178,7 @@ export function createPageAdmission<P extends Page>(
       : { ...next, admitted: freezeAdmitted(fitted), requested: fitted };
   }
   /** The page's field move (the person's or Pea's): a patch of the fields it names. */
-  function move(patch: Page) {
+  function move(patch: RouteFields) {
     address.patch(
       Object.fromEntries(
         Object.entries(patch).map(([name, value]) => {

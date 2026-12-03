@@ -1,5 +1,5 @@
 import * as contracts from "./contract.ts";
-import { pagesOf } from "./pages-of.ts";
+import { pagesOf } from "@pe/agent-contracts";
 import { body } from "@pe/host-internal/read-graph";
 import { resources } from "@pe/host-internal/builtin-read-handles";
 

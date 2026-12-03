@@ -2,7 +2,7 @@ import { LaneChoice, LaneIdentity, type Lane, type LaneId } from "@pe/agent-cont
 import { randomBytes } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Clock, Effect, FileSystem, Option, Schedule, Schema, Semaphore } from "effect";
-import { z } from "zod";
+import { effectDecoder } from "@pe/host-contracts/decoders";
 import { sharedKeysAsync } from "@pe/host-contracts/shared-keys";
 import { read, stateKind, updateState } from "@pe/host-contracts/kinds";
 import { firmHome } from "@pe/host-contracts/product-paths";
@@ -68,13 +68,13 @@ import {
 } from "./inference-evidence.ts";
 
 export const defaultLaneKind = stateKind({
-  schema: z.custom<LaneChoice>(Schema.is(LaneChoice)),
+  schema: effectDecoder(LaneChoice),
   place: () => "Default for new chats",
   segments: () => ["agent-default-lane.json"],
 });
 
 const identityKind = stateKind<LaneIdentity, [string]>({
-  schema: z.custom<LaneIdentity>(Schema.is(LaneIdentity)),
+  schema: effectDecoder(LaneIdentity),
   place: () => "Chat engine history",
   segments: (id: string) => ["t3", "provider-identities", id],
 });
@@ -107,6 +107,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       for (const slot of providerSlots) releaseCredential(slot);
     }),
   );
+  // Create the engine's discovery and executable directories before composing its providers.
   yield* Effect.forEach([identityRoot, managedRoot], (path) =>
     fs.makeDirectory(path, { recursive: true }),
   );
@@ -177,6 +178,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     browserPolicy: "disable-browser",
     browserSend: runs,
     baseDir,
+    receiptRoot: machine.directory("t3"),
     lanes: [],
     gatewayReading,
     programInstallation: (name) => programs.applied[name].reading,

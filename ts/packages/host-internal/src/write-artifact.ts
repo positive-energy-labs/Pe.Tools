@@ -48,14 +48,14 @@ export async function writeArtifact(
     });
     artifactRelative(root, await realpath(directory));
   }
-  if (file.kind.at === "state") {
+  if (file.isState()) {
     try {
       // A planted link is not a machine artifact. Apply the same containment fence as a home.
       artifactRelative(root, await realpath(path));
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    publishStateArtifact(file as StoredFile<unknown, "state">, bytes);
+    publishStateArtifact(file, bytes);
     return path;
   }
   const expected = sha256Hex(bytes);

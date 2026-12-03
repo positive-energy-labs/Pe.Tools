@@ -24,7 +24,11 @@ function location(path: string | null): Location {
   try {
     statSync(path);
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    )
       return { status: "absent", path };
   }
   return { status: "present", path };
@@ -64,24 +68,25 @@ type ProviderHomeInput = {
   readonly environment?: unknown;
 };
 
-function explicitHome(provider: ProviderHomeInput, variable: string): string | undefined {
-  const config = provider.config as { readonly homePath?: unknown } | undefined;
-  const configured = typeof config?.homePath === "string" ? config.homePath.trim() : "";
+const providerConfig = z.object({ homePath: z.string() });
+const providerEnvironmentEntry = z.object({ name: z.string(), value: z.string() });
+
+function explicitHome(
+  provider: ProviderHomeInput,
+  variable: string,
+  user: string,
+): string | undefined {
+  const configured = providerConfig.safeParse(provider.config).data?.homePath.trim() ?? "";
   const entries: unknown[] = Array.isArray(provider.environment) ? provider.environment : [];
   let inherited = "";
   for (const entry of entries) {
-    const row = entry as { readonly name?: unknown; readonly value?: unknown } | null;
-    if (
-      typeof row?.name === "string" &&
-      row.name.toUpperCase() === variable &&
-      typeof row.value === "string"
-    )
-      inherited = row.value.trim();
+    const row = providerEnvironmentEntry.safeParse(entry).data;
+    if (row?.name.toUpperCase() === variable) inherited = row.value.trim();
   }
   const home = configured || inherited;
   if (!home) return undefined;
-  if (home === "~") return homedir();
-  if (home.startsWith("~/") || home.startsWith("~\\")) return resolve(homedir(), home.slice(2));
+  if (home === "~") return user;
+  if (home.startsWith("~/") || home.startsWith("~\\")) return resolve(user, home.slice(2));
   return resolve(home);
 }
 
@@ -98,10 +103,10 @@ export function publishDiagnosticHomes(
     const claude = new Set([peClaude, isolated.claude, join(user, ".claude")]);
     for (const provider of Object.values(providers)) {
       if (provider.driver === "codex") {
-        const home = explicitHome(provider, "CODEX_HOME");
+        const home = explicitHome(provider, "CODEX_HOME", user);
         if (home) codex.add(home);
       } else if (provider.driver === "claudeAgent") {
-        const home = explicitHome(provider, "CLAUDE_CONFIG_DIR");
+        const home = explicitHome(provider, "CLAUDE_CONFIG_DIR", user);
         if (home) claude.add(home);
       }
     }

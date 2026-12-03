@@ -1,8 +1,9 @@
 import { LaneId } from "@pe/agent-contracts/pea-session";
 import { ItemRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
-import { type ReadingFrame, type ReadingRequest } from "@pe/agent-contracts";
+import { readingFrameSchema, type ReadingRequest } from "@pe/agent-contracts";
 import { resourceResponse } from "@pe/runtime/resource-stream";
 import { expect, test } from "vite-plus/test";
+import { z } from "zod";
 import { observeEngine, readSessionItems } from "../src/engine/host.ts";
 import type { SessionEnginePort } from "../src/engine/background.ts";
 
@@ -32,15 +33,29 @@ test("the transcript sends ordered updates and opens long chats within the frame
   const request = { kind: "agent-session", session } satisfies ReadingRequest;
   const url = new URL("http://host/pe/resources");
   url.searchParams.set("keys", JSON.stringify([request]));
+  const unrequested = (): never => {
+    throw Error("Unexpected non-session reading");
+  };
   const reader = (observeSession: SessionEnginePort["observeSession"]) =>
     resourceResponse(
       new Request(url),
       (request, publish) =>
-        observeEngine({ observeSession } as SessionEnginePort, request, publish) ?? (() => {}),
+        observeEngine(
+          {
+            observeSession,
+            observeRoster: unrequested,
+            observeLanes: unrequested,
+            observeCommands: unrequested,
+          },
+          request,
+          publish,
+        ) ?? (() => {}),
     ).body!.getReader();
   const read = async (stream: ReturnType<typeof reader>) => {
     const next = await stream.read();
-    return JSON.parse(new TextDecoder().decode(next.value).split("data: ")[1]!) as ReadingFrame;
+    return readingFrameSchema.parse(
+      JSON.parse(new TextDecoder().decode(next.value).split("data: ")[1]!),
+    );
   };
   const live = reader((_id, emit) => {
     emit({ snapshot });
@@ -80,7 +95,9 @@ test("the transcript sends ordered updates and opens long chats within the frame
     const reopened = await read(large);
     expect(reopened.kind).toBe("snapshot");
     if (reopened.kind !== "snapshot") throw Error("The long transcript did not reopen");
-    const value = reopened.value as { items: Array<{ ref: string }>; olderItems: number };
+    const value = z
+      .object({ items: z.array(z.object({ ref: z.string() })), olderItems: z.number() })
+      .parse(reopened.value);
     expect(value.items.map(({ ref }) => ref)).toEqual(["latest"]);
     expect(value.olderItems).toBe(1);
     const older = readSessionItems({ ...snapshot, items }, "latest");

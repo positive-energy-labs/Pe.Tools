@@ -1,10 +1,11 @@
-import { expect, it } from "vite-plus/test";
-import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
-import { ductParameterSlots } from "@pe/ducts-contract/system-work";
-import { ductsApplyInputSchema } from "@pe/duct-systems-contract/ducts";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
-import { ductsSettings } from "@pe/ducts-contract/product";
 import { schemaOf } from "@pe/agent-contracts/slots/sheet";
+import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import { ductsApplyInputSchema } from "@pe/duct-systems-contract/ducts";
+import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
+import { ductsSettings } from "@pe/ducts-contract/product";
+import { ductParameterSlots } from "@pe/ducts-contract/system-work";
+import { expect, it } from "vite-plus/test";
+import { product } from "./product.ts";
 
 const slots = (parameters: object) =>
   Object.fromEntries(
@@ -47,4 +48,8 @@ it.each([
   expect(
     schemaOf(ductsSettings[`setting.ducts.parameters.${key}`]!.domain).safeParse("").success,
   ).toBe(false);
+});
+
+it("declares the shared Ducts homes under their owner", () => {
+  expect(product.homes.settings.owner).toBe("ducts");
 });

@@ -1,17 +1,17 @@
+import { read, StateUnavailable } from "@pe/host-contracts/kinds";
+import { stateTree } from "@pe/host-contracts/service-identity";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  writeFileSync,
   rmSync,
-  existsSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { stateTree } from "@pe/host-contracts/service-identity";
-import { read, StateUnavailable } from "@pe/host-contracts/kinds";
 import { noticesKind, openShellState, placesKind } from "../src/places.ts";
 import type { ChatReplyView } from "../src/replies.ts";
 
@@ -27,7 +27,7 @@ afterEach(() => {
 const places = [
   {
     id: "00000000-0000-4000-8000-000000000001",
-    route: "fans",
+    route: "ops",
     document: null,
     work: null,
     fields: {},
@@ -38,7 +38,7 @@ const open = {
   kind: "open-place",
   reads: {},
   requestId: places[0]!.id,
-  destination: { route: "fans", document: null, work: null },
+  destination: { route: "ops", document: null, work: null },
 } as const;
 
 const current = {
@@ -54,8 +54,8 @@ const { format: _format, ...textFields } = current;
 /** The retired shapes (ruling 5 and 1): a link per Place, and per-document parks. No migration. */
 const retired = {
   ...current,
-  places: [{ id: places[0]!.id, route: "fans", link: "/fans?target=A", at: places[0]!.at }],
-  fields: { A: { revision: 1, value: { "place:x:fan": "[]" } } },
+  places: [{ id: places[0]!.id, route: "ops", link: "/ops?target=A", at: places[0]!.at }],
+  fields: { A: { revision: 1, value: { "place:x:filter": "[]" } } },
   fieldOrder: {},
 };
 const disposition = { confirmed: { kind: "ack", revision: 4 } };
@@ -120,7 +120,7 @@ test("a current Places file round-trips unchanged", () => {
 test("startup prunes only the Places that no longer fit their declarations", () => {
   const root = machine();
   const file = placesKind.in(root);
-  const surviving = { ...places[0]!, fields: { contextRadiusFt: 15, stage: "calc" } };
+  const surviving = { ...places[0]!, fields: { actionId: "fixture-action" } };
   const stored = { ...current, places: [surviving] };
   mkdirSync(root.state);
   writeFileSync(

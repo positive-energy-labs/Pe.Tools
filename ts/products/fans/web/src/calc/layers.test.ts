@@ -12,7 +12,6 @@ import {
   systemOf,
   type Connector,
 } from "@pe/ducts-domain/test-snapshot";
-import type { DuctsCalcOverview } from "@pe/fans-contract/calc-read";
 import type { Detail } from "@pe/ducts-web/calc/model";
 import {
   blockerShapes,
@@ -220,7 +219,6 @@ const inputs = (
   notes: [],
   blockers: [],
 });
-const overview = { blockers: [] } as unknown as DuctsCalcOverview;
 const focus = new Set([1, 2, 3]);
 
 it("an inferred-join blocker keeps only the faces on its own pair", () => {
@@ -316,7 +314,6 @@ it("every face layer answers the blocker row through targets and findings", () =
   const layers = calcLayers({
     snapshot,
     work: null,
-    overview,
     inputs: null,
     blockers: [join, shared],
     meshes: null,

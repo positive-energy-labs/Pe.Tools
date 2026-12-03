@@ -1,15 +1,20 @@
 import { expect, test } from "vite-plus/test";
-import type { CapabilityCatalog } from "@pe/agent-contracts";
-import { pageOpening } from "./opening";
+import type { PageCatalog } from "@pe/agent-contracts";
+import { pageOpening } from "./page-opening";
 
 // ADR 0062 rule 5 in the browser's openers (the plus, a workbench link, Pea's open): each asks
 // `pageOpening` for a Page opened with no target.
 const catalog = {
   capabilities: [
-    { kind: "page", key: "page:@pages/plain", projection: { pageNeeds: "none" } },
-    { kind: "page", key: "page:@pages/report", projection: { pageNeeds: "document" } },
+    { kind: "page", key: "page:@pages/plain", title: "Plain", projection: { pageNeeds: "none" } },
+    {
+      kind: "page",
+      key: "page:@pages/report",
+      title: "Report",
+      projection: { pageNeeds: "document" },
+    },
   ],
-} as unknown as CapabilityCatalog;
+} satisfies PageCatalog;
 const open = [
   { key: "a", family: false },
   { key: "b", family: false },

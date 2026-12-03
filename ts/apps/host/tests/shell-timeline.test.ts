@@ -1,26 +1,24 @@
-import { LaneId } from "@pe/agent-contracts/pea-session";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { fixture } from "./host-read-graph.test-support.ts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { NodeServices } from "@effect/platform-node";
 import {
-  bindWork,
   actionReceiptSchema,
-  held,
+  bindWork,
   documentKeySchema,
+  held,
+  shellTimelineSchema,
   subjectCode,
-  type HostLogEntry,
   workWriteSchema,
+  type HostLogEntry,
   type ShellTimeline,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
-import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
+import { LaneId, SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 import { RouteWorkspace } from "@pe/runtime";
-import { NodeServices } from "@effect/platform-node";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
@@ -29,16 +27,17 @@ import { ThreadView } from "../src/engine/view.ts";
 import { Projection } from "../src/engine/wire.ts";
 import { hostMachineFace } from "../src/machine.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
-import { createReceiptExport } from "../src/receipt-export.ts";
-import { ActionJournalService } from "../src/receipt-services.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { inputPort } from "../src/reads/inputs.ts";
-import { effectTest } from "./effect-test.ts";
 import {
   peaSessionPort,
   projectShellTimeline,
   shellTimelineLogFact,
 } from "../src/reads/shell-timeline.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { effectTest } from "./effect-test.ts";
+import { fixture } from "./host-read-graph.test-support.ts";
 
 const document = documentKeySchema.parse("model-a");
 const other = documentKeySchema.parse("model-b");
@@ -286,7 +285,7 @@ describe("the Pea lane", () => {
   });
   const view = Schema.decodeUnknownSync(SessionView)({
     ref: thread,
-    title: "Balance the ducts",
+    title: "Check the model",
     environment: "fixture-env",
     lineage: { root: thread },
     model: {
@@ -434,7 +433,10 @@ describe("the Pea lane", () => {
             emit = listener;
             return () => {};
           },
-        } as SessionEnginePort,
+          observeSession: () => () => {},
+          observeLanes: () => () => {},
+          observeCommands: () => () => {},
+        },
       );
       yield* Effect.addFinalizer(() => Effect.promise(host.plugins.close));
       const machine = vi.spyOn(hostMachineFace, "observe").mockReturnValue(() => {});
@@ -456,7 +458,7 @@ describe("the Pea lane", () => {
         publish: (value: SessionRow) => Effect.sync(() => emit([value])),
         read: (key = document) =>
           Effect.promise(async () =>
-            pea((await port.take("shell-timeline", { document: key })) as ShellTimeline),
+            pea(shellTimelineSchema.parse(await port.take("shell-timeline", { document: key }))),
           ),
         subscribe: peaSessions.subscribe,
         /** The unread-reply count the Runs reading carries (null: not yet complete). */

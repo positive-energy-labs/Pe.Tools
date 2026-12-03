@@ -1,7 +1,7 @@
 import { historyOf, captureVisit } from "#/route/address-transport";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import type { PageContext } from "./route";
@@ -114,7 +114,9 @@ export function PageFrame({
         <p
           role="alert"
           data-refusal-code={refusal.code}
-          className="bg-destructive/10 text-destructive px-3 py-2 text-sm whitespace-pre-wrap"
+          data-tone="alarm"
+          data-wash=""
+          className="px-3 py-2 t-small whitespace-pre-wrap"
         >
           {refusal.reason}
           {refusal.remedy ? ` ${refusal.remedy}` : ""}
@@ -138,12 +140,35 @@ export function PageFrame({
 
 export function PageBody({ ctx }: { ctx: PageContext }) {
   const page = ctx.page.read();
-  const slug = nameOf(page.page);
   const target = ctx.target?.kind === "document" ? ctx.target.key : null;
+  return (
+    <PublishedPage
+      slug={nameOf(page.page)}
+      target={target}
+      query={page.query}
+      fragment={page.fragment}
+      pages={ctx.value.value.pages}
+    />
+  );
+}
+
+export function PublishedPage({
+  slug,
+  target,
+  query,
+  fragment,
+  pages,
+}: {
+  slug: ReturnType<typeof nameOf>;
+  target: ComponentProps<typeof PageFrame>["target"];
+  query: ComponentProps<typeof PageFrame>["query"];
+  fragment: string;
+  pages: readonly { slug: string }[];
+}) {
   if (!slug) return <p role="status">Choose a Page.</p>;
   // A Page whose folder is gone (a chat card keeps its publication's record) says so here, rather
   // than framing the host's 404.
-  if (!ctx.value.value.pages.some((listed) => listed.slug === slug))
+  if (!pages.some((listed) => listed.slug === slug))
     return <p role="status">Page {slug} no longer exists.</p>;
-  return <PageFrame slug={slug} target={target} query={page.query} fragment={page.fragment} />;
+  return <PageFrame slug={slug} target={target} query={query} fragment={fragment} />;
 }

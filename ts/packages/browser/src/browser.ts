@@ -158,8 +158,9 @@ async function start(
   });
   const exited = async () => {
     if (child) return child.exitCode !== null;
+    if (outsidePid === undefined) return true;
     try {
-      process.kill(outsidePid!, 0);
+      process.kill(outsidePid, 0);
       return false;
     } catch {
       stderr = await readFile(join(directory, "worker-error.txt"), "utf8").catch(() => "");
@@ -182,9 +183,18 @@ async function start(
           { outcome: "not-sent", data: receipt.errorData },
         );
       if (receipt?.status === "active") {
-        const session = config.open?.privateControl
-          ? await SessionClient.connectPipe(receipt, child!.stdout!, child!.stdin!)
-          : await SessionClient.connect(receipt, config.attach?.clientId);
+        let session: SessionClient;
+        if (config.open?.privateControl) {
+          if (!child?.stdout || !child.stdin)
+            throw new BrowserError(
+              "LaunchFailed",
+              "Browser keeper did not open its control pipes",
+              { outcome: "not-sent" },
+            );
+          session = await SessionClient.connectPipe(receipt, child.stdout, child.stdin);
+        } else {
+          session = await SessionClient.connect(receipt, config.attach?.clientId);
+        }
         if (config.lifetime === "caller") session.onDisconnected = () => child?.stdin?.end();
         child?.unref();
         child?.stderr?.destroy();
@@ -235,9 +245,10 @@ export async function attachBrowser(options: AttachBrowserOptions): Promise<Brow
       outcome: "not-sent",
     });
   if (!options.endpoint) {
-    options = { ...options, profile: options.profile ?? defaultChromeProfile() };
+    const profile = options.profile ?? defaultChromeProfile();
+    options = { ...options, profile };
     try {
-      options = { ...options, endpoint: await activeEndpoint(options.profile!) };
+      options = { ...options, endpoint: await activeEndpoint(profile) };
     } catch (cause) {
       throw new BrowserError(
         "ConsentPending",
@@ -253,9 +264,11 @@ export async function connectBrowser(
   options: { home?: string; clientId?: string } = {},
 ): Promise<BrowserSession> {
   if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new Error("Invalid browser session id");
-  const receipt = (await readSessionReceipt(
+  const receipt = await readSessionReceipt(
     join(browserHome(options.home).path, id, "session.json"),
-  ))!;
+  );
+  if (!receipt)
+    throw new BrowserError("InvalidReceipt", `No receipt for ${id}`, { outcome: "not-sent" });
   if (receipt.info.id !== id)
     throw new BrowserError("InvalidReceipt", `Receipt id does not match ${id}`, {
       outcome: "not-sent",

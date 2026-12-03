@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
 import { workHandleSchema } from "./command.ts";
+import { documentKeySchema } from "./document-key.ts";
 
 export const historyPoseSchema = z.object({
   instance: z.string().min(1).max(256),
@@ -11,6 +11,15 @@ export const historyPoseSchema = z.object({
     .max(16384)
     .refine((href) => href.startsWith("/") && !href.startsWith("//")),
 });
+export const historyPoseKind = "page";
+export const historyRecordSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("captured"), document: documentKeySchema }),
+  z.object({
+    kind: z.literal(historyPoseKind),
+    document: documentKeySchema,
+    pose: historyPoseSchema,
+  }),
+]);
 export const historyBindingSchema = z.object({
   subscription: z.string(),
   instance: z.string(),

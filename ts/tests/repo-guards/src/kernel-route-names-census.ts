@@ -50,6 +50,10 @@ const kernelHostServices = new Map([
     "ts/apps/host/src/captures-route.ts",
     "Product-wide PictureCaptureStore and immutable image resource transport",
   ],
+  [
+    "ts/packages/agent-contracts/src/page-keys.ts",
+    "Typed address field codecs shared by every route",
+  ],
 ]);
 const host = "ts/apps/host/src",
   shell = "ts/apps/web/src/shell";
@@ -61,7 +65,6 @@ const required = [
   `${host}/journal-snapshot.ts`,
   `${shell}/admission-port.ts`,
   `${shell}/admission-store.ts`,
-  `${shell}/admission.ts`,
   `${shell}/kernel.ts`,
   "ts/packages/mcps/src/shared/action-client.ts",
   "ts/packages/agent-contracts/src/write-intent.ts",
@@ -131,10 +134,10 @@ export function kernelRouteInventory(requiredPaths: readonly string[] = []) {
   const literalName = new RegExp(`(?:["'/](?:${names.join("|")})(?=[./"'?#]|$))`);
   const importName = new RegExp(`(?:["'/](?:${names.join("|")})(?=[./"'-]|$))`);
   const requestType = new RegExp(`\\b(?:${types.join("|")})(?=[A-Z]|\\b)`);
-  // Open is also an imperative; Pods is also the product content noun. Their route ids/types
-  // still count, but those unqualified prose words alone do not identify a UI route.
+  // Open is also an imperative, Pods names a content unit, and Page names the generic
+  // view state. The quoted route keys, navigation URLs and route modules still count.
   const proseRoute = new RegExp(
-    `\\b(?:${types.filter((name) => !["Open", "Pods"].includes(name)).join("|")})(?=[A-Z]|\\b)`,
+    `\\b(?:${types.filter((name) => !["Open", "Pods", "Page"].includes(name)).join("|")})(?=[A-Z]|\\b)`,
   );
   type Site = { file: string; line: number; token: string; site: string };
   const details: Site[] = [],
@@ -267,6 +270,16 @@ export function kernelRouteInventory(requiredPaths: readonly string[] = []) {
         if (kernelImport) {
           real = false;
           reason = `Imported kernel service: ${kernelImport}`;
+        } else if (
+          node.text === "page" &&
+          ts.isBinaryExpression(owner) &&
+          owner.right === role &&
+          ts.isPropertyAccessExpression(owner.left) &&
+          owner.left.name.text === "kind" &&
+          /^(?:caller|row\.caller|principal)$/.test(owner.left.expression.getText(source))
+        ) {
+          real = false;
+          reason = "Authenticated caller kind, not a UI route key";
         } else if (ownService) {
           real = false;
           reason = "Generic read declaration uses its reviewed kernel module service namespace";
@@ -311,16 +324,22 @@ export function kernelRouteInventory(requiredPaths: readonly string[] = []) {
         }
         take(node, token, node.getStart(source), ts.SyntaxKind[node.kind], real, reason);
       } else if (ts.isIdentifier(node)) {
+        const viewType =
+          file === "ts/packages/runtime/src/route-scope-gate.ts" &&
+          ["PageOf", "PagePatch"].includes(node.text);
         take(
           node,
           node.text,
           node.getStart(source),
           "Identifier",
           (requestType.test(node.text) || upperSnake.test(node.text)) &&
+            !viewType &&
             !workRegisters.has(node.text),
-          workRegisters.has(node.text)
-            ? "Generic open-Work register protocol symbol"
-            : "Identifier is not a route request type",
+          viewType
+            ? "Schema-parameterized view state, shared by every typed route"
+            : workRegisters.has(node.text)
+              ? "Generic open-Work register protocol symbol"
+              : "Identifier is not a route request type",
         );
       }
       for (const comment of [

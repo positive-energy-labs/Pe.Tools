@@ -43,6 +43,12 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
       return;
     }
+    const { stdout: output, stderr: errors } = child;
+    if (!output || !errors) {
+      child.kill();
+      reject(new UpdateLaunchFailure("Tools could not capture the updater output."));
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -57,7 +63,7 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       }
     };
     const readTimeout = detached ? undefined : setTimeout(() => child.kill(), 9_000);
-    child.stdout!.on("data", (chunk) => {
+    output.on("data", (chunk) => {
       stdout += chunk;
       // A detached apply hands off to the installer stub, which inherits this pipe and then waits for
       // THIS host to exit (`--wait-pid`). Waiting for the pipe to close here deadlocks both until the
@@ -65,7 +71,7 @@ export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
       // envelope the CLI prints at handoff; the pipe closes whenever the stub finishes.
       if (detached) settle(() => parsePeRevitEnvelope(stdout, verbArgs, launch));
     });
-    child.stderr!.on("data", (chunk) => {
+    errors.on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4096);
     });
     child.on("error", (error) => {

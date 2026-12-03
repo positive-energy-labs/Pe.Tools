@@ -1,12 +1,12 @@
-import { requireHostMount } from "../command-registry.ts";
+import { documentKeySchema, historyPoseKind, historyRecordSchema } from "@pe/agent-contracts";
+import { InvalidRead } from "@pe/host-internal/read-errors";
+import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { documentKeySchema, historyPoseSchema } from "@pe/agent-contracts";
 import { z } from "zod";
-import { localHistory, type History } from "./history.ts";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { InvalidRead } from "@pe/host-internal/read-errors";
+import { requireHostMount } from "../command-registry.ts";
 import { httpProblems, isDoorFailure } from "../http-problems.ts";
+import { localHistory, type History } from "./history.ts";
 
 const run = <A>(work: () => Promise<A>) =>
   Effect.tryPromise({
@@ -59,17 +59,8 @@ export const historyRoutes = (history?: History) =>
             });
           const body = yield* request.json;
           return yield* run(async () => {
-            const input = z
-              .discriminatedUnion("kind", [
-                z.object({ kind: z.literal("captured"), document: documentKeySchema }),
-                z.object({
-                  kind: z.literal("page"),
-                  document: documentKeySchema,
-                  pose: historyPoseSchema,
-                }),
-              ])
-              .parse(body);
-            if (input.kind === "page") {
+            const input = historyRecordSchema.parse(body);
+            if (input.kind === historyPoseKind) {
               owner().pose(input.document, input.pose);
               return { ok: true };
             }

@@ -148,7 +148,7 @@ export const module = screen(
     core: pricing,
     reads: { roster, network },
     sheet: designCalc,
-    picture: { scope: "subject" },
+    picture: { scope: "subject", compareDigests: true },
     edits: {
       seed: () => product.work.schema.parse({}),
       work: ductSystemsWork,

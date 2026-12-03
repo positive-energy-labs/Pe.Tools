@@ -14,6 +14,7 @@ import {
   contributionSourceSchema,
   scriptModeSchema,
   isCanonicalSlug,
+  pageSlugOf,
   parseContributionKey,
 } from "./contribution.ts";
 import { machineSchema } from "./machine.ts";
@@ -229,6 +230,24 @@ export const capabilityCatalogSchema = z.object({
   capabilities: z.array(capabilitySchema),
 });
 export type CapabilityCatalog = z.infer<typeof capabilityCatalogSchema>;
+
+export type PageCatalog = {
+  readonly capabilities: readonly {
+    readonly kind: CapabilityKind;
+    readonly key: string;
+    readonly title: string;
+    readonly projection?: Pick<NonNullable<Capability["projection"]>, "pageNeeds">;
+  }[];
+};
+
+/** The Pages in a capability catalogue, keyed by published slug. */
+export const pagesOf = (catalog: PageCatalog | undefined) =>
+  (catalog?.capabilities ?? []).flatMap((row) => {
+    const slug = row.kind === "page" ? pageSlugOf(row.key) : null;
+    return slug
+      ? [{ slug, title: row.title, needs: row.projection?.pageNeeds ?? ("none" as const) }]
+      : [];
+  });
 
 export const capabilitySearchSchema = capabilityCatalogSchema.pick({
   bridgeSessionId: true,

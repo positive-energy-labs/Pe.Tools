@@ -1,45 +1,42 @@
-import { isDeepStrictEqual } from "node:util";
-import { randomUUID } from "node:crypto";
-import { StateUnavailable } from "@pe/host-contracts/kinds";
 import type {
   DocumentActTarget,
   DocumentKey,
   DocumentLineageEvent,
-  OpenFence,
-  PlacesFile,
   NavigationThread,
+  PlacesFile,
 } from "@pe/agent-contracts";
+import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/agent-contracts";
+import { StateUnavailable } from "@pe/host-contracts/kinds";
+import { basis, compareBasis } from "@pe/runtime/basis";
+import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   shellActReads,
   shellDomains,
-  type ShellAct,
   type OpenPlaceAct,
+  type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
-  type ShellRuns,
-  shellWorkSchema,
   type ShellDispatchFence,
   type ShellDomain,
-  type ShellFrame,
+  type ShellRuns,
   type ShellTransfer,
   type ShellVector,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
-import type { z } from "zod";
-import { placesFileSchema } from "@pe/agent-contracts";
-import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { applyPlaceIntent, type AdmittedRoutes } from "@pe/agent-contracts";
-import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 import * as unread from "./replies.ts";
+import {
+  cutOf,
+  entries,
+  immutable,
+  inventoryIdentity,
+  makeFrame,
+  value,
+  type ShellRoster,
+  type Update,
+} from "./shell-publication.ts";
+export type { ShellRoster } from "./shell-publication.ts";
 
-export type ShellRoster = Readonly<{
-  documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
-  sessions: unknown;
-  lineage: readonly DocumentLineageEvent[];
-}>;
-type Threads = {
-  selected: string | null;
-  directory: readonly NavigationThread[];
-};
 type Shared = {
   places: PlacesFile;
   seen: ShellRuns["seen"];
@@ -50,22 +47,6 @@ type Shared = {
   lineageThrough?: Readonly<Record<string, number>>;
   saveAs?: readonly DocumentLineageEvent[];
 };
-type Update = Partial<{
-  Machine: ReadingOutcome<unknown, string>;
-  Inventory: ReadingOutcome<
-    Omit<ShellRoster, "lineage"> & { saveAs: readonly DocumentLineageEvent[] },
-    string
-  >;
-  Places: ReadingOutcome<PlacesFile, string>;
-  Work: ReadingOutcome<z.infer<typeof shellWorkSchema>, string>;
-  Runs: ReadingOutcome<ShellRuns, string>;
-  Threads: ReadingOutcome<Threads, string>;
-}>;
-type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outcome"> & {
-  domain: D;
-  outcome: Required<Update>[D];
-};
-type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
 type Options = {
   incarnation: number;
   initial: Shared;
@@ -94,61 +75,6 @@ type ShownPlace = (
   show: { thread: string; facing?: "tutorial" | "settings" },
   id: string,
 ) => void;
-const entries = <T>(read: (domain: ShellDomain) => T) => ({
-  Machine: read("Machine"),
-  Inventory: read("Inventory"),
-  Places: read("Places"),
-  Work: read("Work"),
-  Runs: read("Runs"),
-  Threads: read("Threads"),
-});
-
-function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
-  return Object.freeze({
-    Machine: frame("Machine"),
-    Inventory: frame("Inventory"),
-    Places: frame("Places"),
-    Work: frame("Work"),
-    Runs: frame("Runs"),
-    Threads: frame("Threads"),
-  });
-}
-
-function makeFrame<D extends ShellDomain>(
-  domain: D,
-  vector: ShellVector,
-  outcome: Required<Update>[D],
-  hostStart: string,
-): HostFrame<D> {
-  return immutable({
-    domain,
-    basis: vector[domain],
-    vector,
-    outcome,
-    ...(domain === "Places" && { hostStart }),
-  });
-}
-
-function value<T>(outcome: ReadingOutcome<T, string>): T {
-  if (outcome.kind === "failure") throw Error(outcome.error);
-  return outcome.value;
-}
-
-// Own the published postimage, including nested arrays and records the source may later mutate.
-const immutable = <T>(value: T): T => {
-  const copy = structuredClone(value);
-  function freeze(node: unknown) {
-    if (node === null || typeof node !== "object" || Object.isFrozen(node)) return;
-    for (const child of Object.values(node)) freeze(child);
-    Object.freeze(node);
-  }
-  freeze(copy);
-  return copy;
-};
-
-// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
-const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
-  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;

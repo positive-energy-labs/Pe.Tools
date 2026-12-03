@@ -1,3 +1,22 @@
+import type {
+  Basis,
+  Caller,
+  DocumentActTarget,
+  DocumentKey,
+  ExecutionTarget,
+  Footprint,
+  Origin,
+  Refusal,
+  RefusalCode,
+  RunRef,
+} from "@pe/agent-contracts";
+import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
+import {
+  HOST_CONTEXT_HEADER,
+  HOST_CONTEXT_VARIABLE,
+  HOST_ENGINE_CALL_HEADER,
+  HOST_RUNTIME_SERVICE_HEADER,
+} from "@pe/host-contracts/contracts";
 import {
   findCredential,
   readCredential,
@@ -5,36 +24,16 @@ import {
   reveal,
   type Secret,
 } from "@pe/host-contracts/credential-read";
+import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { Refused } from "@pe/host-internal/refused";
+import type { T3ContextRequest } from "@pe/mcps/server";
+import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_ENGINE_CALL_HEADER,
-  HOST_CONTEXT_VARIABLE,
-  HOST_RUNTIME_SERVICE_HEADER,
-} from "@pe/host-contracts/contracts";
-import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
-import type { T3ContextRequest } from "@pe/mcps/server";
-import { Effect, Exit, Schema, Scope } from "effect";
-import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
-import type {
-  Basis,
-  Caller,
-  DocumentActTarget,
-  DocumentKey,
-  OpenFence,
-  ExecutionTarget,
-  Refusal,
-  RefusalCode,
-  Origin,
-  Footprint,
-  RunRef,
-} from "@pe/agent-contracts";
+import type { RunRegistry } from "./run-registry.ts";
 
 /**
  * The control spine (ADR 0017): who is calling, whether a crossing into Revit is admitted, and
@@ -93,7 +92,8 @@ const expireHostCredential = (token: Secret, delay: number, cleanup: () => void)
   );
 };
 const contexts = new Map<Secret, Caller>();
-const t3Runs = new Map<Secret, RunRegistry["Service"]>();
+type RunAdmission = Pick<RunRegistry["Service"], "isOpen">;
+const t3Runs = new Map<Secret, RunAdmission>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
 const browserContexts = new Map<string, Extract<Caller, { kind: "human" }>>();
 const browserSigningKey = randomBytes(32);
@@ -180,10 +180,7 @@ export const retireContext = (token: Secret) => {
 };
 
 /** A context from the T3 exchange remains bound to its original registry and run. */
-export function mintT3RunContext(
-  spec: Extract<MintSpec, { kind: "pea" }>,
-  runs: RunRegistry["Service"],
-) {
+export function mintT3RunContext(spec: Extract<MintSpec, { kind: "pea" }>, runs: RunAdmission) {
   const token = mintContext(spec);
   t3Runs.set(token, runs);
   return token;
@@ -599,9 +596,9 @@ function acquisitionBasis(
     : null;
 }
 /** A document as a caller names it: the key, with the fence when it names one exact open lifetime. */
-type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
+type Named = Pick<DocumentActTarget, "key"> | DocumentActTarget;
 const exact = (named: Named): DocumentActTarget | null =>
-  named.fence ? { key: named.key, fence: named.fence } : null;
+  "fence" in named && named.fence ? { key: named.key, fence: named.fence } : null;
 const refText = (ref: Named) => ref.key;
 
 /**
@@ -620,7 +617,10 @@ export function admitScript(
 ): Footprint {
   if (readOnly && readConsent(caller, target)) return [];
   if (caller.kind !== "human") admitCrossing(caller, { kind: "document", ...target }, door);
-  return [{ kind: "document", key: target.key }];
+  const lifetime = exact(target);
+  if (!lifetime)
+    throw refuse("grant.required", door, "A script write requires an exact document fence.");
+  return [{ kind: "document", key: lifetime.key }];
 }
 
 /* ── The crossing ─────────────────────────────────────────────────────────────────────── */
@@ -770,3 +770,39 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
 /* ── Removal ──────────────────────────────────────────────────────────────────────────── */
 
 export const callerThread = (caller: Caller) => (caller.kind === "pea" ? caller.thread : null);
+
+/** Only the window and its Pea turn can change shared Work through the Work door. */
+export function workCallerRefusal(caller: Caller, door: string): Response | undefined {
+  if (caller.kind === "human" || caller.kind === "pea") return;
+  return Response.json(
+    {
+      ok: false,
+      kind: "error",
+      error:
+        caller.kind === "page"
+          ? `page.use-page-door: Pages act through /pages/<slug>/act, not /pe/route-state.`
+          : caller.kind === "external-mcp"
+            ? "External MCP devices act on documents, not on shared Work."
+            : "context.missing: Refused at /pe/route-state: no caller context. Anonymous loopback calls are read-only; run this from Pea, the web app, or a Page.",
+      refusal: {
+        code:
+          caller.kind === "page"
+            ? "page.use-page-door"
+            : caller.kind === "external-mcp"
+              ? "grant.context-cannot-hold"
+              : "context.missing",
+        door: door,
+        reason:
+          caller.kind === "page"
+            ? "Pages act through /pages/<slug>/act."
+            : caller.kind === "external-mcp"
+              ? "External MCP devices act on documents, not on shared Work."
+              : "Anonymous loopback calls are read-only.",
+      },
+    },
+    {
+      status: 403,
+      headers: refusalHeaders(caller.kind === "page" ? "page.use-page-door" : "context.missing"),
+    },
+  );
+}

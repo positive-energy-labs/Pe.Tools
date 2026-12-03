@@ -1,16 +1,26 @@
 import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
-import { t3Payload } from "@pe/host-contracts/product-paths";
+import { z } from "zod";
 import { hostOwnership } from "../host-ownership.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { stageDisabledEngineBrowser } from "./browser-policy.ts";
 
-const t3Version = basename(t3Payload.source!);
+const manifestRoot = hostOwnership.installedRoot ?? hostOwnership.sourceRoot;
+if (!manifestRoot) throw Error("T3 launch requires an owned product manifest.");
+const manifest = z.object({ payloads: z.array(z.object({ name: z.string() }).loose()) });
+const enginePayload = z.object({ source: z.string().min(1), entry: z.string().min(1) });
+const t3Payload = enginePayload.parse(
+  manifest
+    .parse(JSON.parse(readFileSync(join(manifestRoot, "product.payloads.json"), "utf8")))
+    .payloads.find(({ name }) => name === "t3"),
+);
+const t3Version = basename(t3Payload.source);
 const loopback = "127.0.0.1";
 const decodeBearer = Schema.decodeUnknownEffect(
   Schema.NonEmptyString.check(Schema.isPattern(/^\S+$/)),
@@ -70,13 +80,10 @@ export function sidecarExecutable() {
   if (hostOwnership.installedRoot)
     return join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"]);
 
-  const { entry } = t3Payload;
-  if (entry === undefined) throw Error("The T3 source payload has no executable entry");
-  return join(
-    hostOwnership.sourceRoot!,
-    t3Payload.source!,
-    process.platform === "win32" ? entry : basename(entry, ".exe"),
-  );
+  const { sourceRoot } = hostOwnership;
+  if (!sourceRoot) throw Error("T3 launch requires an owned checkout.");
+  const { entry, source } = t3Payload;
+  return join(sourceRoot, source, process.platform === "win32" ? entry : basename(entry, ".exe"));
 }
 
 function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
@@ -169,7 +176,10 @@ async function ready(origin: string, process: SidecarProcess, signal: AbortSigna
       }).catch(() => undefined);
       if (response?.ok) {
         const descriptor: unknown = await response.json().catch(() => undefined);
-        const id = (descriptor as { environmentId?: unknown } | undefined)?.environmentId;
+        const id =
+          typeof descriptor === "object" && descriptor !== null && "environmentId" in descriptor
+            ? descriptor.environmentId
+            : undefined;
         return typeof id === "string" && id ? id : null;
       }
       await response?.body?.cancel();

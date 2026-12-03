@@ -1,12 +1,11 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { browserSignOutPath, browserSignOutResult } from "@pe/agent-contracts/browser";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Schema } from "effect";
 import { SetModelOutcome, type Lane, type LaneChoice } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Button } from "@pe/kit/lang/button";
-import { hostFetch } from "@pe/web-kernel/host/runtime";
+import { signOutBrowser } from "#/shell/browser";
 import { decodeLaneReading, LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
 import { previousOf } from "#/host/resource-state";
@@ -111,7 +110,7 @@ async function fetchAgentSettings(
   }
 }
 
-export async function applyAgentSettingsAct(
+async function applyAgentSettingsAct(
   body: AgentSettingsAct,
   signal?: AbortSignal,
 ): Promise<AgentSettingsSnapshot> {
@@ -316,8 +315,7 @@ function BrowserSignOut() {
     setBusy(true);
     setResult(undefined);
     try {
-      const response = await hostFetch(browserSignOutPath, { method: "POST" });
-      setResult(browserSignOutResult.parse(await response.json()));
+      setResult(await signOutBrowser());
     } catch {
       setResult({ ok: false, text: "Pea couldn’t sign out of its browser. Try again." });
     } finally {

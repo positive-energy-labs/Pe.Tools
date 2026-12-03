@@ -169,7 +169,7 @@ export function ProviderControl({
   });
   const wordOf = (model: { label: string }) => modelWord(model.label, lane?.engine ?? "");
   const rungs = traitRungs(selected?.traits);
-  const reasoning = traitWord(current, rungs[0]!.trait);
+  const reasoning = traitWord(current, rungs[0]?.trait);
   const refusal = status !== "ready" ? "Waiting for engine choices" : undefined;
   const traitRefusal = selected ? refusal : undefined;
   const offered = new Set(selected?.traits?.map(({ id }) => id));
@@ -256,8 +256,8 @@ export function ProviderControl({
       disabled={disabled}
       aria-label="Model, reasoning and fast"
       triggerLabel={
-        words
-          ? `Choose a model, current ${selected!.label}${reasoning ? `, ${reasoning}` : ""}`
+        words && selected
+          ? `Choose a model, current ${selected.label}${reasoning ? `, ${reasoning}` : ""}`
           : unchosen
       }
       title={

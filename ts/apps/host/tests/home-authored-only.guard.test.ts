@@ -21,7 +21,7 @@ import { stateDirectory } from "@pe/host-contracts/service-identity";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
-import { createContributionContent } from "../src/pe-routes.ts";
+import { createContributionContent } from "../src/content-catalog.ts";
 import { exportPod } from "../src/pod-transfer.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { asCaller, human } from "./callers.ts";

@@ -23,12 +23,15 @@ export const sdkDocumentActSchema = z.object({
 });
 
 /** One exact census, canonical across order-only changes in the roster. */
-export function documentCensus(rows: readonly { key?: unknown; fence?: unknown }[]) {
-  const documents = rows.map(
-    ({ key, fence }) => documentActTargetSchema.safeParse({ key, fence }).data,
-  );
-  const keys = new Set(documents.map((document) => document?.key));
-  if (keys.has(undefined) || keys.size !== documents.length)
+const censusRow = z.object(documentActTargetSchema.unwrap().shape).readonly();
+
+export function documentCensus(rows: readonly unknown[]) {
+  const documents = rows.flatMap((row) => {
+    const result = censusRow.safeParse(row);
+    return result.success ? [result.data] : [];
+  });
+  const keys = new Set(documents.map((document) => document.key));
+  if (documents.length !== rows.length || keys.size !== documents.length)
     throw Error("The document census has missing fences or duplicate keys");
-  return documents.map((document) => document!).sort((a, b) => a.key.localeCompare(b.key));
+  return documents.sort((a, b) => a.key.localeCompare(b.key));
 }

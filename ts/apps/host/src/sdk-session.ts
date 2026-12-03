@@ -199,10 +199,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     return yield* refuse(rejection, envelope);
   }
   const start = resolved?.processStartUtc ? Date.parse(resolved.processStartUtc) : NaN;
+  const pid = resolved?.pid;
   if (
     !resolved ||
-    !Number.isInteger(resolved.pid) ||
-    resolved.pid! <= 0 ||
+    typeof pid !== "number" ||
+    !Number.isInteger(pid) ||
+    pid <= 0 ||
     !Number.isFinite(start) ||
     start <= 0
   )
@@ -211,14 +213,15 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     (socket) =>
       socket.connected &&
       socket.sessionId &&
-      socket.processId === resolved.pid &&
+      socket.processId === pid &&
       socket.processStartUtcUnixMs === start,
   );
-  if (matches.length !== 1) {
+  const [socket] = matches;
+  const sessionId = socket?.sessionId;
+  if (!socket || !sessionId || matches.length !== 1) {
     cache.delete(key);
     return yield* refuse("The SDK resolved process has no unique bridge attachment", envelope);
   }
-  const socket = matches[0]!;
   // A retained public reference never adopts a later process behind the same SDK label.
   if (exact && socket.sdkSessionId !== exact.session) {
     cache.delete(key);
@@ -241,22 +244,24 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
   // The lifetime admitted above is still the one the key names in the resolved process.
   const open = match ? socket.state?.openDocuments.filter(matchesDocument) : undefined;
+  const opening = open?.[0];
   if (
     match &&
-    (open?.length !== 1 ||
-      open[0]!.openId !== match.openId ||
-      (match.fence && (!open[0]!.fence || !sameOpenFence(match.fence, open[0]!.fence))))
+    (!opening ||
+      open?.length !== 1 ||
+      opening.openId !== match.openId ||
+      (match.fence && (!opening.fence || !sameOpenFence(match.fence, opening.fence))))
   )
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
-  cache.set(key, { resolved, sessionId: socket.sessionId! });
+  cache.set(key, { resolved, sessionId });
   return {
     ...socket,
-    sessionId: socket.sessionId!,
-    processId: resolved.pid!,
+    sessionId,
+    processId: pid,
     processStartUtcUnixMs: start,
     resolved,
     /** The keyed document's exact lifetime; absent for a session-scoped resolution. */
-    document: documentActTargetSchema.safeParse({ key: documentKey, fence: open?.[0]?.fence }).data,
+    document: documentActTargetSchema.safeParse({ key: documentKey, fence: opening?.fence }).data,
     /** True when the scope named a document, whether or not its roster row has a fence yet. */
     keyed: match !== undefined,
   };

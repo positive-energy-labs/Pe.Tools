@@ -2003,10 +2003,10 @@ async function linkJourney() {
     });
     expect(links.images).toEqual([]);
     // A tool link carries its path and the chat being read: no draft prompt, document or fragment.
-    const tool = links.anchors.find((a) => a.text === "Duct systems");
+    const tool = links.anchors.find((a) => a.text === "Families");
     expect(tool).toMatchObject({ target: null, rel: null });
     const toolHref = new URL(tool!.href!, base);
-    expect(toolHref.pathname).toBe("/duct-systems");
+    expect(toolHref.pathname).toBe("/families");
     expect(toolHref.searchParams.get("thread")).toBe(parent);
     for (const key of ["prompt", "target"]) expect(toolHref.searchParams.has(key)).toBe(false);
     expect(toolHref.hash).toBe("");
@@ -2052,7 +2052,7 @@ async function linkJourney() {
         expect(await p.url()).toBe(before);
       }
       // A tool link opens the tool on its path alone, keeping the chat; Back returns.
-      await follow("Duct systems", "the tool link");
+      await follow("Families", "the tool link");
       await back();
       await p.until(async () => (await p.url()) === before, "Back returns from the tool");
       await reveal();

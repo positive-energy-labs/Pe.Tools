@@ -82,9 +82,11 @@ export const files: Bodies["files"] = {
     const rows = known.sessions.flatMap((session) =>
       (session.openDocuments ?? []).filter((doc) => doc.key === target),
     );
-    const lifetime = documentActTargetSchema.safeParse({ key: target, fence: rows[0]?.fence });
-    if (rows.length !== 1 || !lifetime.success) throw Error("Snapshot document is no longer open");
-    return live(lifetime.data, projectTakeoffSnapshot(body, rows[0]!.title, views));
+    const [opening] = rows;
+    const lifetime = documentActTargetSchema.safeParse({ key: target, fence: opening?.fence });
+    if (!opening || rows.length !== 1 || !lifetime.success)
+      throw Error("Snapshot document is no longer open");
+    return live(lifetime.data, projectTakeoffSnapshot(body, opening.title, views));
   },
 };
 
