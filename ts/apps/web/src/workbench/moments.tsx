@@ -34,6 +34,7 @@ import {
 } from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, PageLine, ProposedLine } from "./record-lines";
+import { InlinePicture } from "./picture";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
@@ -511,6 +512,8 @@ const Part = memo(
         return <Attachment part={part} />;
       case "page":
         return <PageLine page={part.page} />;
+      case "picture":
+        return <InlinePicture title={part.title} picture={part.picture} />;
     }
   },
   (prev, next) => prev.subjects === next.subjects && deepEqual(prev.part, next.part),

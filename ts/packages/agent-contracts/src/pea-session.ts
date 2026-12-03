@@ -137,6 +137,25 @@ export const PageRecord = Schema.Union([
 ]);
 export type PageRecord = typeof PageRecord.Type;
 
+export const PICTURE_MAX_BYTES = 256 * 1024;
+export const PICTURE_MIN_HEIGHT = 80;
+export const PICTURE_MAX_HEIGHT = 2000;
+export const Picture = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("ready"),
+    html: Schema.NonEmptyString.check(Schema.isMaxLength(PICTURE_MAX_BYTES)),
+    height: Schema.Number.check(
+      Schema.isInt(),
+      Schema.isBetween({
+        minimum: PICTURE_MIN_HEIGHT,
+        maximum: PICTURE_MAX_HEIGHT,
+      }),
+    ),
+  }),
+  Schema.Struct({ status: Schema.Literals(["unavailable", "too-large"]) }),
+]);
+export type Picture = typeof Picture.Type;
+
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -148,6 +167,12 @@ export const Item = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("assistant"), ...streamingItem }),
   Schema.Struct({ kind: Schema.Literal("reasoning"), ...streamingItem }),
+  Schema.Struct({
+    kind: Schema.Literal("picture"),
+    ...itemBase,
+    title: Schema.String.check(Schema.isMaxLength(120)),
+    picture: Picture,
+  }),
   Schema.Struct({
     kind: Schema.Literal("tool"),
     ...itemBase,

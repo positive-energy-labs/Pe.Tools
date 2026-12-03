@@ -183,6 +183,8 @@ const config = defineConfig(({ mode, command }) => {
         "../../tests/isolated-home/setup.ts",
         fileURLToPath(import.meta.resolve("@pe/web-kernel/test-setup")),
       ],
+      // A picture embeds these bytes as document content, so tests need the real styles.
+      css: { include: /\/(?:base|revit)\.css\?raw$/ },
       testTimeout: 15_000,
       globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     },

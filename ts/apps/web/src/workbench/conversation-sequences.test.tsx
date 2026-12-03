@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ItemRef } from "@pe/agent-contracts/pea-session";
+import { createContext, runInContext } from "node:vm";
 import { CHAT_SEEDS } from "#/design-system/chat-examples";
 import { sessionMessages, toolCaption, toolLabel, type ChatMessage } from "./transcript";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -112,6 +113,54 @@ test("a session notice appears as a status line outside the assistant transcript
   });
   show(messages);
   expect(screen.getByRole("status").textContent).toBe("Provider connection closed");
+});
+
+test("an inline picture is sandboxed and draws a Revit dialog with the bundled kit", () => {
+  const session = CHAT_SEEDS.new.work;
+  const run = { thread: session.ref, turn: "picture-turn" };
+  const html = `<!doctype html><html><body><div id="drawing"></div><script>
+    document.getElementById("drawing").innerHTML = rv.render({
+      t: "dialog", title: "Airflow check", body: []
+    });
+  </script></body></html>`;
+  const picture = {
+    kind: "picture",
+    ref: ItemRef.make("picture"),
+    run,
+    title: "Revit dialog",
+    picture: { status: "ready", height: 160, html },
+  } as const;
+  show(
+    sessionMessages({
+      ...session,
+      items: [
+        picture,
+        {
+          ...picture,
+          ref: ItemRef.make("large-picture"),
+          picture: { status: "too-large" },
+        },
+      ],
+    }),
+  );
+  const wrapper = screen.getByTitle("Revit dialog");
+  expect(wrapper.closest("details")).toBeNull();
+  expect(wrapper.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(wrapper.getAttribute("height")).toBe("160");
+  expect(screen.getByRole("status").textContent).toBe("This picture is too large to show in chat.");
+
+  const trusted = new DOMParser().parseFromString(wrapper.getAttribute("srcdoc")!, "text/html");
+  const frame = trusted.querySelector("iframe")!;
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(
+    trusted.querySelector("meta[http-equiv='Content-Security-Policy']")?.getAttribute("content"),
+  ).toContain("frame-src 'none'");
+  // jsdom doesn't load iframe srcdoc. Run the known scripts against the parsed fixture.
+  const drawing = new DOMParser().parseFromString(frame.srcdoc, "text/html");
+  const context = createContext({ document: drawing, addEventListener() {} });
+  for (const script of drawing.scripts) runInContext(script.text, context);
+  expect(drawing.querySelector(".rv")?.textContent).toContain("Airflow check");
+  expect(drawing.querySelector("style")?.textContent).toMatch(/\.rv\s*\{[^}]*display: inline-flex/);
 });
 
 test("folding leaves images, diagrams, proposals and receipts visible outside details", () => {
