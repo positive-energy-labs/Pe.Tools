@@ -3716,9 +3716,9 @@ effectTest(
           const page: BrowserPage = {
             targetId: "fixture-tab",
             send: vi.fn().mockImplementation(async (method: string) => {
-              if (method !== "Page.bringToFront")
-                throw Error(`Unexpected browser command ${method}`);
-              return {};
+              if (method === "Page.navigate") return { frameId: "fixture-frame" };
+              if (method === "Page.bringToFront") return {};
+              throw Error(`Unexpected browser command ${method}`);
             }),
             sendRaw: unusedBrowserOperation,
             evaluate: unusedBrowserOperation,
