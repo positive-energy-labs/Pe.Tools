@@ -89,7 +89,9 @@ afterAll(async () => {
 }, 65_000);
 
 beforeEach(async () => {
-  await page.send("Emulation.setEmulatedMedia", { features: [] });
+  await page.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+  });
   await S((s) => (s.reset(), s.pace(1600)));
 });
 
