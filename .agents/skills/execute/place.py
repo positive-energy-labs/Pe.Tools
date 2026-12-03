@@ -34,10 +34,12 @@ PREFIX = "refs/heads/offload/"
 REPORTS = ".artifacts/offload"
 ARTIFACT = "offload-reports"
 COLLECT_LIMIT = 1 << 30  # 1 GiB accommodates an installer and receipts while bounding transfer size.
-PRIVATE_NAMES = {".git", ".ssh", ".aws", ".azure", ".gnupg", ".docker", ".kube", ".nuget",
-                 "nuget.config", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials", "secrets",
-                 "credentials.json", "secrets.json", "token.json", "id_rsa", "id_ed25519"}
-SIGNING_SUFFIXES = (".pfx", ".p12", ".pem", ".key", ".pvk", ".snk", ".cer", ".crt", ".jks", ".keystore")
+PRIVATE_NAMES = {".git", ".git-credentials", ".ssh", ".aws", ".azure", ".gnupg", ".docker", ".kube", ".nuget",
+                 "nuget.config", ".npmrc", ".pypirc", ".netrc", "_netrc", ".pgpass", ".yarnrc.yml",
+                 ".envrc", "credentials", "secrets", "credentials.json", "secrets.json", "token.json",
+                 "auth.json", "kubeconfig", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"}
+PRIVATE_SUFFIXES = (".env", ".tfvars", ".pfx", ".p12", ".pem", ".key", ".pvk", ".snk", ".cer", ".crt",
+                    ".der", ".jks", ".keystore", ".ppk", ".p8", ".asc")
 EXIT_MARK = "::place-exit::"
 MACHINE_NEEDS = ("anywhere", "windows", "revit", "desk")
 SDK_FEED_NAME = "PeRevitSdkGitHub"
@@ -105,9 +107,11 @@ def route(argv):
 
 
 def check_private(parts):
-    for component in parts:
-        name = component.casefold().rstrip(" .")
-        if name in PRIVATE_NAMES or name == ".env" or name.startswith(".env.") or name.endswith(SIGNING_SUFFIXES):
+    names = tuple(component.casefold().rstrip(" .") for component in parts)
+    for index, name in enumerate(names):
+        if (name in PRIVATE_NAMES or name.startswith((".env.", "nuget.config.")) or name.endswith(PRIVATE_SUFFIXES)
+                or names[index:index + 3] == (".config", "gh", "hosts.yml")
+                or (name.startswith(".docker") and names[index + 1:index + 2] == ("config.json",))):
             raise ValueError(f"cannot collect credentials or signing files: {'/'.join(parts)!r}")
 
 
@@ -140,8 +144,22 @@ def collect_sources(patterns):
             source = checked_source(path)
             if source.is_file():
                 sources[path.relative_to(ROOT)] = source
-    check_collect_size(sum(path.stat().st_size for path in sources.values()))
+    check_source_sizes(sources.values())
     return sources
+
+
+def check_hardlink(path, status):
+    if status.st_nlink > 1:
+        raise ValueError(f"cannot collect a hardlinked file: {path.relative_to(ROOT).as_posix()!r}")
+
+
+def check_source_sizes(paths):
+    size = 0
+    for path in paths:
+        status = path.stat()
+        check_hardlink(path, status)
+        size += status.st_size
+    check_collect_size(size)
 
 
 def check_collect_size(size):
@@ -158,7 +176,7 @@ def stage_reports(reports, patterns):
             if relative in sources:
                 raise ValueError(f"--collect would overwrite a command report: {relative.as_posix()!r}")
             sources[relative] = checked_source(path)
-    check_collect_size(sum(path.stat().st_size for path in sources.values()))
+    check_source_sizes(sources.values())
     staged = Path(tempfile.mkdtemp(prefix="pe-offload-reports-"))
     size = 0
     for relative, source in sources.items():
@@ -166,7 +184,10 @@ def stage_reports(reports, patterns):
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             raise ValueError(f"--collect found conflicting report paths: {relative.as_posix()!r}")
-        shutil.copyfile(checked_source(source), target)
+        with checked_source(source).open("rb") as input_file:
+            check_hardlink(source, os.fstat(input_file.fileno()))
+            with target.open("xb") as output_file:
+                shutil.copyfileobj(input_file, output_file)
         size += target.stat().st_size
         check_collect_size(size)
     return staged
@@ -368,17 +389,96 @@ def execute():
     command = shlex.join(request["argv"])
     print(f"place: {request['kind']} in {request['cwd']}: {command}", flush=True)
     code = subprocess.call(["bash", "-c", command], cwd=ROOT / request["cwd"], env=env)
+    collection_failed = False
     try:
         patterns = request.get("collect", [])
         publish = stage_reports(reports, patterns) if patterns != [] else reports
     except (OSError, ValueError) as error:
-        print(f"place: {error}", file=sys.stderr, flush=True)
-        print(f"{EXIT_MARK}1", flush=True)
-        return 1
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print(f"reports={publish.as_posix()}", file=output)
-        print(f"collected={str(publish != reports).lower()}", file=output)
-    print(f"{EXIT_MARK}{code}", flush=True)
+        collection_failed = True
+        print(f"place: {error} (command exit {code})", file=sys.stderr, flush=True)
+        publish = None
+        try:
+            publish = stage_reports(reports, [])
+        except (OSError, ValueError) as report_error:
+            print(f"place: could not keep command reports: {report_error}", file=sys.stderr, flush=True)
+    if publish is not None:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print(f"reports={publish.as_posix()}", file=output)
+            print(f"collected={str(publish != reports).lower()}", file=output)
+    print(f"{EXIT_MARK}{1 if collection_failed else code}", flush=True)
+    return 1 if collection_failed else None
+
+
+def selftest_collect_failures(root, outside, built, reports):
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest import TestCase
+    from unittest.mock import patch
+
+    raises = TestCase().assertRaisesRegex
+    for private in (
+        ".git-credentials", ".envrc", "app.env", ".yarnrc.yml", "id_ecdsa", "id_dsa",
+        "sign.ppk", "sign.p8", "sign.asc", ".pgpass", "kubeconfig", "app.tfvars",
+        ".config/gh/hosts.yml", "NuGet.Config.backup", "auth.json", ".docker-ci/config.json",
+        ".npmrc", ".pypirc", "sign.pfx", "sign.pem", "sign.key", "sign.p12", "sign.cer", "sign.crt",
+        "sign.der", "sign.snk", "sign.pvk",
+    ):
+        with raises(ValueError, "credentials or signing files"):
+            collect_sources([private])
+
+    alias = root / "metadata"
+    if os.name == "nt":
+        from _winapi import CreateJunction
+
+        CreateJunction(str(root / ".git"), str(alias))
+    else:
+        alias.symlink_to(root / ".git", target_is_directory=True)
+    try:
+        with raises(ValueError, "credentials or signing files"):
+            collect_sources(["metadata/config"])
+    finally:
+        if os.name == "nt":
+            alias.rmdir()
+        else:
+            alias.unlink()
+
+    hardlink = root / "hard.msi"
+    os.link(outside, hardlink)
+    with raises(ValueError, "hardlinked file"):
+        collect_sources(["hard.msi"])
+    with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
+        # Simulate a hardlink appearing after the size and link-count checks.
+        with patch.dict(globals(), collect_sources=lambda _: {Path("hard.msi"): hardlink},
+                        check_source_sizes=lambda _: None):
+            with raises(ValueError, "hardlinked file"):
+                stage_reports(reports, ["hard.msi"])
+
+    def grow_during_copy(_source, target):
+        target.write(b"x" * 17)
+
+    with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
+        with patch.dict(globals(), COLLECT_LIMIT=16), patch.object(shutil, "copyfileobj", side_effect=grow_during_copy):
+            with raises(ValueError, "16-byte limit"):
+                stage_reports(reports, [built.relative_to(root).as_posix()])
+    (root / "result.txt").write_bytes(b"collected")
+    with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
+        with raises(ValueError, "overwrite a command report"):
+            stage_reports(reports, ["result.txt"])
+
+    request = dict(kind="light", cwd=".", argv=["test"], collect=["tracked.txt", "nuget.config"])
+    output = root.parent / "github-output"
+    with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
+        with (patch.dict(globals(), git=lambda *_: json.dumps(request)),
+              patch.object(subprocess, "call", return_value=17),
+              patch.dict(os.environ, GITHUB_REF_NAME="offload/test", GITHUB_OUTPUT=str(output)),
+              redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr):
+            assert execute() == 1
+        assert "command exit 17" in stderr.getvalue()
+        assert f"{EXIT_MARK}1" in stdout.getvalue()
+        assert f"reports={Path(staging).as_posix()}" in output.read_text("utf-8")
+        assert (Path(staging) / "result.txt").read_bytes() == b"result"
+        assert not (Path(staging) / ".hidden.txt").exists()
+        assert not (Path(staging) / "tracked.txt").exists()
 
 
 def selftest():
@@ -453,6 +553,7 @@ def selftest():
             else:
                 with TestCase().assertRaisesRegex(ValueError, "outside the checkout"):
                     collect_sources(["outside.msi"])
+            selftest_collect_failures(root, outside, built, reports)
 
         for name in ("GitHub Actions 2", ""):
             job = dict(name="windows", runner_name=name, started_at="2026-12-03T00:00:00Z")
