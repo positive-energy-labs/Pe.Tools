@@ -539,7 +539,6 @@ function contributionSlot(
             draw: ctx as never,
             slot: mount.spec.picture as never,
             name: mount.spec.name,
-            compareDigests: mount.spec.key === "fans" || mount.spec.key === "duct-systems",
             subjectField: mount.spec.subject?.field,
             findings: mount.findings(),
           }}

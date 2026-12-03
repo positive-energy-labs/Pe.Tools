@@ -110,8 +110,10 @@ export function ProviderSignInFlow({
                   Escape: "\u001b",
                 };
                 if (!Object.hasOwn(keys, event.key)) return;
+                const data = keys[event.key];
+                if (data === undefined) return;
                 event.preventDefault();
-                void reply({ type: "terminal", data: keys[event.key]! });
+                void reply({ type: "terminal", data });
               }}
             />
             <Button label="Send terminal input" type="submit" refusal={lockRefusal(locked)}>

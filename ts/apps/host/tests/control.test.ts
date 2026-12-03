@@ -35,7 +35,6 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   productPathNames,
 } from "@pe/host-contracts/contracts";
-import type { RunRegistry } from "../src/run-registry.ts";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "../src/host-ownership.ts";
 
@@ -172,7 +171,7 @@ test("a retiring host leaves the terminal context another host wrote since", asy
 
 test("an engine's call id names a call only inside a T3 run's own context", () => {
   const run = { thread: "t1", turn: "r1" };
-  const open = { isOpen: () => true } as unknown as RunRegistry["Service"];
+  const open = { isOpen: () => true };
   const t3 = mintT3RunContext({ kind: "pea", thread: "t1", run }, open);
   const other = mintContext({ kind: "pea", thread: "t1", run });
   try {

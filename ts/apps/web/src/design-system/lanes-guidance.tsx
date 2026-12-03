@@ -63,7 +63,7 @@ const said = (id: string, turn: string, text: string) => [
     context: {},
   },
 ];
-const DUCTS = [
+const conversation = [
   ...said("one", "t1", "Size the supply mains on Level 3 for 0.08 in/100 ft."),
   {
     kind: "assistant" as const,
@@ -85,7 +85,7 @@ const chat = (started: SessionLane, extra: Partial<SessionView> = {}): SessionVi
     { ref: run("t2"), ordinal: 2, phase: "completed" },
   ],
   delivery: { busy: false },
-  items: DUCTS,
+  items: conversation,
   children: [],
   background: [],
   queued: [],
@@ -141,7 +141,7 @@ export const GUIDANCE_CASES = {
         { ref: run("t2"), ordinal: 4, phase: "failed" },
       ],
       items: [
-        ...DUCTS,
+        ...conversation,
         {
           kind: "notice",
           ref: ItemRef.make("credit"),

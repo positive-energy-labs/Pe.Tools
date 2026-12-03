@@ -138,7 +138,7 @@ export function PeaGuidance({
           <OutcomeLine
             kind="busy"
             label={
-              guidance.lane ? laneRefusal(guidance.lane)! : "Checking which engines can answer."
+              (guidance.lane && laneRefusal(guidance.lane)) ?? "Checking which engines can answer."
             }
           />
         </PeaSays>
@@ -180,6 +180,7 @@ export function PeaGuidance({
     }
     case "blocked": {
       const { lane, alt, failed } = guidance;
+      const refusal = laneRefusal(lane);
       const firm = firmOnly(lane);
       const move = alt
         ? started
@@ -207,7 +208,7 @@ export function PeaGuidance({
             {failed ? "I couldn't answer through " : "I can't answer through "}
             {laneTitle(lane)}.
           </p>
-          <OutcomeLine kind={firm ? "error" : "refused"} label={laneRefusal(lane)!} />
+          {refusal && <OutcomeLine kind={firm ? "error" : "refused"} label={refusal} />}
         </PeaSays>
       );
     }

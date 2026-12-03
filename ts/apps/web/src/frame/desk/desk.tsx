@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type CSSProperties,
 } from "react";
 import { LayoutPanelLeft, PanelLeft, X as Close } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
@@ -79,7 +80,12 @@ type Acts = Readonly<{
   close: (place: DeskPlace) => void;
 }>;
 const ActsContext = createContext<Acts | null>(null);
-const useActs = () => useContext(ActsContext)!;
+const deskStyle: CSSProperties & { "--desk-side": string } = { "--desk-side": `${DESK.side}px` };
+const useActs = () => {
+  const acts = useContext(ActsContext);
+  if (!acts) throw Error("Desk actions require a desk.");
+  return acts;
+};
 
 /**
  * The desk is the tools pane: the up tool's sheet beside the desk's rail or sidebar, or the whole
@@ -120,12 +126,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
   );
   return (
     <ActsContext value={acts}>
-      <div
-        data-desk=""
-        data-reach={desk.reach}
-        data-room={room}
-        style={{ "--desk-side": `${DESK.side}px` } as React.CSSProperties}
-      >
+      <div data-desk="" data-reach={desk.reach} data-room={room} style={deskStyle}>
         <section
           data-desk-sheet=""
           data-surface="sheet"
@@ -146,7 +147,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
               <div data-desk-top="">
                 <DeskPair active={active} />
               </div>
-              <div data-desk-run="">
+              <Scroll className="flex-1 min-h-0" fieldClassName="gap-1.5 py-1.5">
                 {groups
                   .filter((group) => group.places.length)
                   .map((group) => (
@@ -166,7 +167,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
                       </div>
                     </section>
                   ))}
-              </div>
+              </Scroll>
               {plus}
             </>,
           )}

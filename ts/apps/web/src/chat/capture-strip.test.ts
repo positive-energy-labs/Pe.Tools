@@ -11,8 +11,8 @@ const doc = {
   title: "Model A",
   facts: {},
   takenAt: "2026-10-13T00:00:00Z",
-} as unknown as Mention;
-const skill = { ...doc, key: "skill:x", kind: "skill", title: "x" } as unknown as Mention;
+} satisfies Mention;
+const skill = { ...doc, key: "skill:@lib/skills/x", kind: "skill", title: "x" } satisfies Mention;
 const call = (shas: string[], target?: string): ToolCall => ({
   id: "c",
   name: "capture_view",

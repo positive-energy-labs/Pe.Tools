@@ -45,6 +45,7 @@ export function AutomaticUpdates({
   });
   const resume = useAction<string, void>(resumeAutomaticUpdate);
   if (!machine) return null;
+  const { pausedVersion } = machine.update;
   return (
     <>
       <SwitchRow
@@ -54,18 +55,18 @@ export function AutomaticUpdates({
         onCheckedChange={(enabled) => toggle.mutate(enabled)}
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
-      {machine.update.automatic && machine.update.pausedVersion ? (
+      {machine.update.automatic && pausedVersion ? (
         <div>
           <p>
-            Automatic updates are paused for {machine.update.pausedVersion}. Newer versions can
-            still install automatically.
+            Automatic updates are paused for {pausedVersion}. Newer versions can still install
+            automatically.
           </p>
           {!fixture && !disconnected(reading) ? (
             <Button
               label="Resume"
               kind="quiet"
               busy={resume.isPending}
-              onClick={() => resume.mutate(machine.update.pausedVersion!)}
+              onClick={() => resume.mutate(pausedVersion)}
             >
               Resume
             </Button>

@@ -1,24 +1,28 @@
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename } from "node:path";
+import { stateKind, updateState } from "@pe/host-contracts/kinds";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
-import { hostOwnership } from "./host-ownership.ts";
+import { z } from "zod";
+import { hostOwnership, hostState } from "./host-ownership.ts";
 
 const revitConnections = new Map<string, string>();
 let pending = Promise.resolve();
+const startupKind = stateKind({
+  place: (_service: string, _pid: number, kind: "unpack" | "revit") =>
+    `Installed host startup observation (${kind})`,
+  schema: z.looseObject({ pid: z.int().positive() }),
+  segments: (service: string, pid: number, kind: "unpack" | "revit") => [
+    "service",
+    `${service}.${pid}.${kind}.json`,
+  ],
+});
 
 export function recordStartup(kind: "unpack" | "revit", observation: object): void {
   if (hostOwnership.lane !== "installed") return;
   pending = pending
-    .then(async () => {
-      const path = `${serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName)}.${process.pid}.${kind}.json`;
-      const temp = `${path}.${process.pid}.tmp`;
-      try {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(temp, JSON.stringify({ pid: process.pid, ...observation }));
-        await rename(temp, path);
-      } finally {
-        await unlink(temp).catch(() => {});
-      }
+    .then(() => {
+      const service = basename(serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName));
+      const file = startupKind.in(hostState(), service, process.pid, kind);
+      updateState(file, () => ({ ...observation, pid: process.pid }));
     })
     .catch(() => {});
 }

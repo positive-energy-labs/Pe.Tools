@@ -4,6 +4,7 @@ import { KeyHint } from "@pe/kit/lang/key-hint";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { PageMap } from "@pe/kit/lang/page-map";
+import { Deferred } from "@pe/kit/lang/section";
 import { TeachLive, TeachPage, TeachReference, useTeaching } from "@pe/kit/lang/use-teach";
 import { measureRegions, type Teaching, type TeachKey } from "@pe/kit/lang/teach";
 import { GestureKey } from "@pe/kit/lang/gesture-glyph";
@@ -276,13 +277,14 @@ export function TutorialWorld({
   pathname?: string;
 }) {
   const product = pathname && tutorialProduct(pathname);
+  const docs = product ? <TutorialHomes product={product} /> : null;
   return (
     <>
       <HelpWorld facts={facts} />
-      {product && (
+      {docs && (
         <details className="mx-4 mb-4 sm:mx-8">
           <summary>Reference</summary>
-          <TutorialHomes product={product} />
+          <Deferred>{docs}</Deferred>
         </details>
       )}
     </>

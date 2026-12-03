@@ -93,7 +93,7 @@ function LinkOf({
     anchor?.["data-footnote-ref"] !== undefined || anchor?.["data-footnote-backref"] !== undefined;
   const target = linkTarget(href, scope, footnote);
   const children = <InsideLink.Provider value>{withoutHiddenIn(label)}</InsideLink.Provider>;
-  if (target.kind === "jump") return <Jump id={target.id} anchor={anchor!} label={children} />;
+  if (target.kind === "jump") return <Jump id={target.id} anchor={anchor ?? {}} label={children} />;
   if (target.kind === "text") return <TextLink target={target}>{children}</TextLink>;
   if (target.kind === "external") {
     // The words never vouch for the address: the host it reaches always follows them, each side

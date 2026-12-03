@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Button } from "@pe/kit/lang/button";
 import { Input } from "@pe/kit/lang/input";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
 import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
-import { callHostRpc } from "#/host/client";
+import { compareElementDigests } from "#/shell/host-call";
 import { markLayer } from "./marks.ts";
 
-const OP = "revit.detail.element-digest-diff";
-type Changes = OpResponseOf<typeof OP>;
+type Changes = Awaited<ReturnType<typeof compareElementDigests>>;
 
 export function digestOutlines(changes: Changes): PictureLayer {
   const ids = new Map(
@@ -77,14 +75,7 @@ export function DigestChanges({
     setBusy(true);
     setError("");
     try {
-      const result = await callHostRpc(
-        OP,
-        {
-          before: { path: paths.before },
-          after: { path: paths.after },
-        },
-        { documentKey, signal: attempt.signal },
-      );
+      const result = await compareElementDigests(documentKey, paths, attempt.signal);
       if (!attempt.signal.aborted) {
         setInputs(paths);
         onChanges(result);

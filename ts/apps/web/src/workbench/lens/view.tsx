@@ -98,11 +98,13 @@ export function Lens({
         phase === "completed" ? [[ref.turn, ordinal] as const] : [],
       ),
     );
-    const last = new Map<string, string>();
-    for (const item of [...(older?.items ?? []), ...(session?.items ?? [])])
-      if (item.kind === "assistant" && !item.streaming && done.has(item.run.turn))
-        last.set(item.run.turn, item.ref);
-    return new Map([...last].map(([turn, ref]) => [ref, { turn, ordinal: done.get(turn)! }]));
+    const last = new Map<string, { ref: string; ordinal: number }>();
+    for (const item of [...(older?.items ?? []), ...(session?.items ?? [])]) {
+      if (item.kind !== "assistant" || item.streaming) continue;
+      const ordinal = done.get(item.run.turn);
+      if (ordinal !== undefined) last.set(item.run.turn, { ref: item.ref, ordinal });
+    }
+    return new Map([...last].map(([turn, { ref, ordinal }]) => [ref, { turn, ordinal }]));
   }, [older, session]);
   const tail = finals.get(displayed.findLast(({ id }) => finals.has(id))?.id ?? "");
   const runEnd = useAcknowledgeShown(session?.ref);

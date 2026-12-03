@@ -47,7 +47,9 @@ export function createDevices(
   const current = (): State => (file ? (stateValue(readFile(file)) ?? defaults) : memory);
   let pending: (Pairing & { digest: string; attempts: number }) | undefined;
   const save = (change: (state: State) => State) =>
-    file ? updateState(file, (stored) => change(stored ?? defaults))! : (memory = change(memory));
+    file
+      ? updateState(file, (stored) => change(stored ?? defaults), JSON.stringify)
+      : (memory = change(memory));
   const active = (id: string) => {
     const session = current().sessions.find((row) => row.id === id);
     if (!session)

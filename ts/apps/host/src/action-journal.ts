@@ -15,7 +15,7 @@ import {
   io,
   refused,
 } from "@pe/host-internal/command-executor";
-import { readJournalSnapshot } from "./journal-snapshot.ts";
+import { journalSnapshotSchema, readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
@@ -134,7 +134,11 @@ const decodeJournal = (bytes: Buffer) => {
 };
 class JournalChanged extends Error {}
 export const journalKind = fenceKind({
-  schema: z.custom<ReturnType<typeof decodeJournal>>(),
+  schema: z.strictObject({
+    snapshot: journalSnapshotSchema,
+    size: z.int().nonnegative(),
+    needsNewline: z.boolean(),
+  }),
   parseBytes: decodeJournal,
   place: (_name: string) => "Action journal",
   segments: (name: string) => [name],

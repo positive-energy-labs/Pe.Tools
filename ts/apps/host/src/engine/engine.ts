@@ -935,8 +935,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return life.lastReport;
     if (known === undefined || (life.lastReport && programReportKey(life.lastReport) !== key)) {
       life.programReports.set(key, reportOrder);
-      if (life.programReports.size > 8)
-        life.programReports.delete(life.programReports.keys().next().value!);
+      const oldest = life.programReports.keys().next();
+      if (life.programReports.size > 8 && !oldest.done) life.programReports.delete(oldest.value);
     }
     if (!life.lastReport || probeReportKey(life.lastReport) !== probeReportKey(row))
       life.reportOrder = reportOrder;

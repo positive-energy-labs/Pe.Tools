@@ -114,7 +114,9 @@ export function PageFrame({
         <p
           role="alert"
           data-refusal-code={refusal.code}
-          className="bg-destructive/10 text-destructive px-3 py-2 text-sm whitespace-pre-wrap"
+          data-tone="alarm"
+          data-wash=""
+          className="px-3 py-2 t-small whitespace-pre-wrap"
         >
           {refusal.reason}
           {refusal.remedy ? ` ${refusal.remedy}` : ""}

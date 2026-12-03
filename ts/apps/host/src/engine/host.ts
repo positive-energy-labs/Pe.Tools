@@ -62,7 +62,9 @@ function recentItems(
   const shown: Item[] = [];
   let start = end;
   while (start > 0) {
-    const item = attach(items[start - 1]!);
+    const entry = items[start - 1];
+    if (!entry) throw Error("Transcript page exceeds the available items.");
+    const item = attach(entry);
     budget -= jsonBytes(encodeTranscriptItem(item)) + 1;
     if (budget < 0 && (start !== end || !allowLarge)) break;
     shown.unshift(item);

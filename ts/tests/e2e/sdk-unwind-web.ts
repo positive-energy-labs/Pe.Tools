@@ -5,9 +5,9 @@ import { createInterface } from "node:readline";
 import { connect } from "./cdp.ts";
 
 // A read-only observer for the owned headless browser. The driver operates Pea separately.
-const [web, key, evidence] = process.argv.slice(2);
-assert(web && key && evidence);
-const address = new URL("/rooms", web);
+const [web, route, key, evidence] = process.argv.slice(2);
+assert(web && route && key && evidence);
+const address = new URL(route, web);
 address.searchParams.set("target", key);
 const page = await connect();
 

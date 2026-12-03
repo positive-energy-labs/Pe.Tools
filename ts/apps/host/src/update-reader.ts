@@ -355,6 +355,12 @@ export function createUpdateReader(options: {
     saved.committed(written, JSON.stringify(written));
     announceSettlements(before, written);
   }
+  function saveExisting(change: (fresh: StoredUpdate) => StoredUpdate) {
+    save((fresh) => {
+      if (!fresh) throw new UpdateApplyRefusal(RECHECK);
+      return change(fresh);
+    });
+  }
   const snapshot = (): MachineUpdate => {
     const at = Date.parse(now());
     const state: UpdateLifecycle = unavailable
@@ -505,21 +511,20 @@ export function createUpdateReader(options: {
         record.requestId === stored.requestId &&
         record.deadlineAtUtc !== stored.deadlineAtUtc
       )
-        save((fresh) => ({ ...fresh!, deadlineAtUtc: record.deadlineAtUtc }));
+        saveExisting((fresh) => ({ ...fresh, deadlineAtUtc: record.deadlineAtUtc }));
       const { receipt, error } = await readReceipt(record);
       load();
-      const active = admission?.requestId === record.requestId;
-      const latest = active
-        ? admission!
-        : previous.find(({ record: item }) => item.requestId === record.requestId)?.record;
+      const active = admission?.requestId === record.requestId ? admission : null;
+      const latest =
+        active ?? previous.find(({ record: item }) => item.requestId === record.requestId)?.record;
       if (!latest) return;
       const next = mergeReceipt(latest, receipt, now(), error);
       if (next === latest) return;
       if (active) persist(next, attemptedAtUtc);
       else {
-        save((fresh) => ({
-          ...fresh!,
-          previous: fresh!.previous?.map((item) =>
+        saveExisting((fresh) => ({
+          ...fresh,
+          previous: fresh.previous?.map((item) =>
             item.record.requestId === next.requestId ? { ...item, record: next } : item,
           ),
         }));
@@ -729,9 +734,9 @@ export function createUpdateReader(options: {
       );
       if (item) {
         if (item.record.bannerShownAtUtc) return current();
-        save((fresh) => ({
-          ...fresh!,
-          previous: fresh!.previous?.map((entry) =>
+        saveExisting((fresh) => ({
+          ...fresh,
+          previous: fresh.previous?.map((entry) =>
             entry.record.requestId === requestId
               ? { ...entry, record: { ...entry.record, bannerShownAtUtc: shownAt } }
               : entry,
@@ -743,7 +748,7 @@ export function createUpdateReader(options: {
         !admission.bannerShownAtUtc
       ) {
         const next = { ...admission, bannerShownAtUtc: shownAt };
-        save((fresh) => ({ ...fresh!, bannerShownAtUtc: shownAt }));
+        saveExisting((fresh) => ({ ...fresh, bannerShownAtUtc: shownAt }));
         admission = next;
       } else return current();
       return publish();
@@ -780,7 +785,7 @@ export function createUpdateReader(options: {
     load();
     if (unavailable || pausedVersion !== version)
       throw new UpdateResponseRefusal("The automatic update pause changed.");
-    save((fresh) => ({ ...fresh!, pausedVersion: null }));
+    saveExisting((fresh) => ({ ...fresh, pausedVersion: null }));
     return publish();
   }
 
@@ -842,9 +847,10 @@ export function createUpdateReader(options: {
 
 const after = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 function shortenWait(record: Admission, at: string): Admission {
+  const deadline = after(at, UPDATE_EVIDENCE_MS);
   return {
     ...record,
-    deadlineAtUtc: [record.deadlineAtUtc, after(at, UPDATE_EVIDENCE_MS)].sort()[0]!,
+    deadlineAtUtc: deadline < record.deadlineAtUtc ? deadline : record.deadlineAtUtc,
   };
 }
 

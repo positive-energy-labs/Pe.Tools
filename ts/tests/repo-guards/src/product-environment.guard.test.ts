@@ -62,6 +62,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Reads Autodesk's per-user Revit Addins folder to count stale add-in manifests.",
     },
   ],
+  "ts/apps/host/src/engine/diagnostics-homes.ts": [
+    {
+      line: "const user = homedir();",
+      reason:
+        "Locates provider-owned Codex and Claude inputs for redaction; product diagnostics state uses hostState.",
+    },
+  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",

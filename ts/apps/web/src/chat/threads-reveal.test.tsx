@@ -19,7 +19,11 @@ import { arrange } from "../frame/arrange";
 const chatLayout = arrange(chat.spec.panes);
 import { ThreadsDrawing } from "./chat-drawing";
 import type { ChatHandle } from "./owner-ports";
-const work = vi.hoisted(() => ({ resume: vi.fn(), open: vi.fn(), offered: false }));
+const work = vi.hoisted(() => ({
+  resume: vi.fn(),
+  open: vi.fn<(visit: Visit) => void>(),
+  offered: false,
+}));
 vi.mock("#/shell/kernel-root", () => ({
   useShellNavigation: () => (work.offered ? { work: work.open } : null),
 }));
@@ -41,7 +45,7 @@ vi.mock("#/workbench/thread-work", async (importOriginal) => ({
           threadId: "office",
           documents: [{ id: "doc-a", name: "A.rvt", availability: "open" }],
           works: work.offered
-            ? [{ id: "work-a", route: "duct-systems", intent: "Review ducts", unfinished: 1 }]
+            ? [{ id: "work-a", route: "families", intent: "Review symbols", unfinished: 1 }]
             : [],
         },
       ],
@@ -149,18 +153,18 @@ test("a document-backed roster row displays its session title and document", asy
 test("Back retires a sidebar Work press waiting for resume", async () => {
   work.offered = true;
   const held = Promise.withResolvers<Resumed>();
-  const answer: Resumed = { key: null, url: "/duct-systems", reason: null };
+  const answer: Resumed = { key: null, url: "/families", reason: null };
   work.resume.mockReturnValueOnce(held.promise).mockResolvedValue(answer);
   const router = await mount(["/?thread=U", "/?thread=T"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand threads" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open Review ducts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Review symbols" }));
   expect(work.resume).toHaveBeenCalledExactlyOnceWith("work-a");
   await act(() => router.history.back());
   await waitFor(() => expect(router.history.location.href).toBe("/?thread=U"));
   await act(async () => held.resolve(answer));
   expect(work.open).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Open Review ducts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Review symbols" }));
   await waitFor(() => expect(work.open).toHaveBeenCalledTimes(1));
-  const visit = work.open.mock.calls[0]![0] as Visit;
+  const visit = work.open.mock.calls[0]![0];
   expect(visit.current()).toBe(true);
 });

@@ -1,17 +1,18 @@
 import { expect, test } from "vite-plus/test";
-import type { CapabilityCatalog } from "@pe/agent-contracts";
+import type { PageCatalog } from "@pe/agent-contracts";
 import { toolRefusal, type DeskDoc } from "./model";
 import { needsDocument, plusTools } from "./plus";
 
 // The plus lists builtin tools and Pod Pages (owner ruling 9); a Page is a tool with its own need.
 // A Page row's key names its slug: `<pod>--<page>` for a Pod's Page, the bare slug for a scratch one.
-const pageRow = (slug: string, title: string, pageNeeds?: string) => {
+type CatalogRow = PageCatalog["capabilities"][number];
+const pageRow = (slug: string, title: string, pageNeeds?: "project" | "family"): CatalogRow => {
   const [pod, page] = slug.split("--");
   return {
     kind: "page",
     key: page ? `page:@${pod}/pages/${page}` : `page:@pages/${slug}`,
     title,
-    projection: { pane: "page", ...(pageNeeds ? { pageNeeds } : {}) },
+    projection: { pageNeeds },
   };
 };
 const catalog = {
@@ -19,9 +20,9 @@ const catalog = {
     pageRow("snowdon-circuits--tour", "Voltage drop", "project"),
     pageRow("lib--families", "Family audit", "family"),
     pageRow("notes", "Notes"),
-    { kind: "script", title: "Census", projection: undefined },
+    { kind: "script", key: "script:@lib/src/census.cs", title: "Census" },
   ],
-} as unknown as CapabilityCatalog;
+} satisfies PageCatalog;
 const doc = (family: boolean): DeskDoc => ({
   key: family ? "family:file:f" : "project:file:p",
   title: family ? "Fan.rfa" : "Chadds",
@@ -32,10 +33,10 @@ const doc = (family: boolean): DeskDoc => ({
 });
 
 test("the plus lists each Pod Page beside the builtin tools, with the need it declares", () => {
-  const fans = { route: "fans" as const, name: "Fans", needs: "document" as const };
-  const tools = plusTools([fans], catalog);
+  const families = { route: "families" as const, name: "Families", needs: "document" as const };
+  const tools = plusTools([families], catalog);
   expect(tools).toEqual([
-    fans,
+    families,
     { route: "page", name: "Voltage drop", needs: "project", page: "snowdon-circuits--tour" },
     { route: "page", name: "Family audit", needs: "family", page: "lib--families" },
     { route: "page", name: "Notes", needs: "nothing", page: "notes" },
@@ -48,5 +49,5 @@ test("the plus lists each Pod Page beside the builtin tools, with the need it de
   );
   expect(toolRefusal(family.name, family.needs, doc(true))).toBeNull();
   expect(toolRefusal(tools[1]!.name, tools[1]!.needs, doc(true))).toMatch(/works on projects/);
-  expect(plusTools([fans], undefined)).toEqual([fans]);
+  expect(plusTools([families], undefined)).toEqual([families]);
 });

@@ -4,13 +4,17 @@ import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
 import type { ProviderRuntime } from "./provider-wire.ts";
+import { productScratchPath } from "@pe/host-contracts/service-identity";
+import { hostOwnership } from "../host-ownership.ts";
 import { ProgramNotFound, programCommand } from "./engine-path.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 
 const installScript = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$installer = Join-Path $env:TEMP ('pea-claude-' + [guid]::NewGuid() + '.ps1')
+$scratch = $env:PE_CLAUDE_INSTALL_SCRATCH
+New-Item -Path $scratch -ItemType Directory -Force | Out-Null
+$installer = Join-Path $scratch ('pea-claude-' + [guid]::NewGuid() + '.ps1')
 try {
   Invoke-WebRequest -UseBasicParsing -Uri 'https://claude.ai/install.ps1' -OutFile $installer -TimeoutSec 60
   $LASTEXITCODE = 0
@@ -113,7 +117,15 @@ export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(func
                   "-EncodedCommand",
                   Buffer.from(installScript, "utf16le").toString("base64"),
                 ],
-                { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+                {
+                  env: {
+                    ...env,
+                    PE_CLAUDE_INSTALL_SCRATCH: productScratchPath(hostOwnership.rootPath),
+                  },
+                  stdin: "ignore",
+                  stdout: "ignore",
+                  stderr: "ignore",
+                },
               );
               installFiber = yield* Effect.gen(function* () {
                 const status = yield* spawner.exitCode(command);

@@ -2,20 +2,16 @@ import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { ListPopup } from "@pe/kit/lang/list-popup";
-import type { CapabilityCatalog } from "@pe/agent-contracts";
+import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/agent-contracts";
 import { previousOf, useReading } from "#/host/resource-state";
 import { useShellLine } from "#/shell/line-scope";
-import { pagesOf } from "#/page/pages-of";
-import { pageOpening } from "#/page/opening";
+import { pageOpening } from "#/shell/page-opening";
 import { toolRefusal, type DeskDoc } from "./model";
 
 /** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
 type Tool = ReturnType<typeof useShellLine>["allTools"][number] & { page?: string };
 /** The plus's first rung: the app bar's tools, then each Pod Page as a tool of its own. */
-export const plusTools = (
-  builtins: readonly Tool[],
-  catalog: CapabilityCatalog | undefined,
-): Tool[] => [
+export const plusTools = (builtins: readonly Tool[], catalog: PageCatalog | undefined): Tool[] => [
   ...builtins,
   ...pagesOf(catalog).map((page) => ({
     route: "page" as const,

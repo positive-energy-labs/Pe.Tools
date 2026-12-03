@@ -93,7 +93,8 @@ const expireHostCredential = (token: Secret, delay: number, cleanup: () => void)
   );
 };
 const contexts = new Map<Secret, Caller>();
-const t3Runs = new Map<Secret, RunRegistry["Service"]>();
+type RunAdmission = Pick<RunRegistry["Service"], "isOpen">;
+const t3Runs = new Map<Secret, RunAdmission>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
 const browserContexts = new Map<string, Extract<Caller, { kind: "human" }>>();
 const browserSigningKey = randomBytes(32);
@@ -180,10 +181,7 @@ export const retireContext = (token: Secret) => {
 };
 
 /** A context from the T3 exchange remains bound to its original registry and run. */
-export function mintT3RunContext(
-  spec: Extract<MintSpec, { kind: "pea" }>,
-  runs: RunRegistry["Service"],
-) {
+export function mintT3RunContext(spec: Extract<MintSpec, { kind: "pea" }>, runs: RunAdmission) {
   const token = mintContext(spec);
   t3Runs.set(token, runs);
   return token;

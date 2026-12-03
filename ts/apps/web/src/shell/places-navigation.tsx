@@ -57,7 +57,7 @@ import { z } from "zod";
 import { focusQuiet } from "@pe/kit/lib/utils";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { useEnvironmentAccess } from "#/host/environment-state";
-import { usePageNeed, usePageOpening } from "#/page/opening";
+import { usePageNeed, usePageOpening } from "./page-opening";
 import { peClient } from "#/host/pe-client";
 import { reportNavigation } from "#/host/diagnostics";
 import { peReadings, READING_DEADLINE_MS, useHostEvents } from "#/host/resource-stream";
@@ -672,7 +672,8 @@ function useNavigationInput() {
           settle(stayed(new PlaceTimeout(), visit));
         }, READING_DEADLINE_MS);
         waiters.current.push(waiter);
-      } else if (outcome.places) settle({ kind: "landed", href: at.href, places: at.places! });
+      } else if (outcome.places && at.places)
+        settle({ kind: "landed", href: at.href, places: at.places });
       else settle({ kind: "stayed", reason: "unchanged" });
       write?.();
     });
