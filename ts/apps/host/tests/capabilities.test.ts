@@ -487,7 +487,7 @@ test.each([
     const owner = createContributionContent({
       worldRoot: stateFixture(home),
       homeRoot: home,
-      packages: async ({ packageId } = {}) => {
+      packages: async ({ packageId }: { packageId?: string } = {}) => {
         const listing = await listPackages({ podsRoots: pods, packageId });
         if (!failed) return listing;
         return {

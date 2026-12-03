@@ -37,7 +37,13 @@ function fullChecks(): Step[] {
     for (const name of readdirSync(resolve(root, folder)).sort()) {
       const cwd = resolve(root, folder, name);
       if (existsSync(resolve(cwd, "tsconfig.json")))
-        checks.push([`types ${folder}/${name}`, cwd, ["pnpm", "exec", "tsc", "--noEmit"]]);
+        // tsrs is the Rust port of the TypeScript 7 compiler: a tenth of tsc 6's time, a third of its memory.
+        // One thread, because twenty agents share this desk.
+        checks.push([
+          `types ${folder}/${name}`,
+          cwd,
+          ["pnpm", "exec", "tsrs", "--noEmit", "--singleThreaded"],
+        ]);
     }
   checks.push(
     // Every route projection, PeRoutes.generated.cs (route-links-cs.ts) included.
