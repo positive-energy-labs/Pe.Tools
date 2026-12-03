@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The transcript's one writer of read replies. The page as it is at the moment of writing decides
-// (geometry, visibility, cover), and a chat is read through its unread reply only once that
-// reply's end was seen.
+// (geometry, visibility, cover), and a chat is read through the run its end mark names (the
+// completed run whose final reply was drawn last) only once that mark was seen.
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useAcknowledgeShown } from "./notice-feed";
@@ -30,8 +30,8 @@ vi.mock("#/host/resource-stream", () => ({
   }),
 }));
 
-/** The host's reading: chat t's unread reply, if any: its run and the engine's number for it. */
-const publish = (run?: string, ordinal = 2) => {
+/** The host's reading: chat t's unread reply, if any, and how many chats are unread in all. */
+const publish = (run?: string, ordinal = 2, unreadChats = run ? 1 : 0) => {
   cut = {
     Runs: {
       basis: { incarnation: 1, epoch: 1, rev: calls.length + 1 },
@@ -43,7 +43,7 @@ const publish = (run?: string, ordinal = 2) => {
           replies: run
             ? [{ threadId: "t", run, ordinal, at: 1, what: "Chat", says: null, url: null }]
             : [],
-          unreadChats: run ? 1 : 0,
+          unreadChats,
           delivery: { tray: false, looking: [] },
         },
       },
@@ -53,10 +53,10 @@ const publish = (run?: string, ordinal = 2) => {
 };
 
 // Geometry: the transcript's scroller's border box is y 0..600 by x 0..400; its visible client
-// area is `client` (a horizontal scrollbar takes its foot). Run "run-a" is an earlier moment whose
-// box ends at `earlierBottom`; the end mark for the latest finished run sits at `markTop`.
+// area is `client` (a horizontal scrollbar takes its foot). The end mark sits at `markTop` and
+// names run `markOrdinal` (none: no completed run's final reply is drawn).
 let markTop = 300;
-let earlierBottom = 900;
+let markOrdinal: number | undefined = 2;
 let markSize = { width: 400, height: 1 };
 let client = { height: 600, width: 400 };
 const rect = (top: number, height: number, width = 400) =>
@@ -66,8 +66,7 @@ function Transcript() {
   const ref = useAcknowledgeShown("t");
   return (
     <div data-scroller style={{ overflow: "auto" }}>
-      <section data-turn="run-a" />
-      <div ref={ref} data-mark data-run-end="run-b" />
+      <div ref={ref} data-mark data-run-end="run-b" data-run-ordinal={markOrdinal} />
     </div>
   );
 }
@@ -83,14 +82,13 @@ beforeEach(() => {
   calls.length = 0;
   answer = async () => ({ kind: "committed" });
   markTop = 300;
-  earlierBottom = 900;
+  markOrdinal = 2;
   markSize = { width: 400, height: 1 };
   client = { height: 600, width: 400 };
   cut = null;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       if (this.hasAttribute("data-mark")) return rect(markTop, markSize.height, markSize.width);
-      if (this.hasAttribute("data-turn")) return rect(earlierBottom - 200, 200);
       if (this.hasAttribute("data-scroller")) return rect(0, 600);
       return rect(0, 768);
     },
@@ -125,19 +123,24 @@ test("opening the chat reads it through the reply whose end is in view", async (
   expect(calls[0]?.body).toEqual({ kind: "read-replies", reads: {}, thread: "t", through: 2 });
 });
 
-test("a reply that ends at an earlier moment is read once that moment's end is in view", async () => {
-  publish("run-a", 1);
+// Review (7f7a2c3b): a chat outside the newest unread chats the reading carries could not be read.
+test("a chat not among the unread chats the reading carries is still read", async () => {
+  publish(undefined, 2, 201);
   render(<Transcript />);
-  await settle(3_000);
-  expect(calls, "run-a's end is below the scroller: still unread").toHaveLength(0);
-  earlierBottom = 500;
-  scroll();
   await settle();
-  expect(throughs()).toEqual([1]);
+  expect(throughs()).toEqual([2]);
 });
 
-test("a reply the transcript has not drawn is never read", async () => {
-  publish("run-x", 3);
+test("a chat every unread chat is listed without is read already: nothing is sent", async () => {
+  publish(undefined, 2, 0);
+  render(<Transcript />);
+  await settle(3_000);
+  expect(calls).toHaveLength(0);
+});
+
+test("a reply the transcript has not drawn whole is never read", async () => {
+  markOrdinal = undefined;
+  publish("run-b", 2);
   render(<Transcript />);
   await settle(3_000);
   expect(calls).toHaveLength(0);

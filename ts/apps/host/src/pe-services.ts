@@ -290,7 +290,8 @@ function* hostPeRoutes(
         ? { kind: "success", value: work }
         : { kind: "failure", error: "Work census is awaiting current sources" },
       Machine: census && { kind: "success", value: discoveryMachine(census.value) },
-      chats: chatReplies(snapshot, sessionViews),
+      // Only a roster the engine actually gave: a chat that leaves it leaves with its read number.
+      ...(rosterReady ? { chats: chatReplies(snapshot, sessionViews) } : {}),
     });
     if (census) committedMachine = census;
   }

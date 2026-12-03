@@ -131,3 +131,69 @@ test("a list longer than any fixed memory, read again and again, pops each entry
     stop();
   }
 });
+
+// Review (7f7a2c3b): a surface took the host's empty reading at start as its baseline, so the
+// replies the host then restored popped again. The baseline is the first reading after the host
+// has read the chat roster.
+test("replies restored at start are the baseline and never pop; the next reply does", () => {
+  shell = noticeRegister({ chat: 0 });
+  const shown = vi.fn<(due: Due) => void>();
+  const stop = followNotices("tray", shown);
+  try {
+    shell.publish([], true);
+    shell.publish([], true, [], [chat([run("a", 1, 100)])]);
+    expect(unread()).toEqual(["a"]);
+    expect(shown).not.toHaveBeenCalled();
+    shell.publish([], true, [], [chat([run("a", 1, 100), run("b", 2, 200)])]);
+    expect(ids(shown)).toEqual(["thread:chat#b"]);
+  } finally {
+    stop();
+  }
+});
+
+// Review (7f7a2c3b): a chat that fell outside the newest unread chats and came back popped again.
+test("a chat that leaves the shown chats and returns does not pop again", () => {
+  shell = noticeRegister();
+  const shown = vi.fn<(due: Due) => void>();
+  const stop = followNotices("tray", shown);
+  const ids201 = Array.from({ length: 201 }, (_, i) => `c${i}`);
+  const roster = (done: (id: string, i: number) => boolean) =>
+    ids201.map((id, i) =>
+      chatView(id, done(id, i) ? [run("r", 1, i === 0 ? 10_000 : 1_000 + i)] : [run("r", 1)]),
+    );
+  try {
+    shell.publish(
+      [],
+      true,
+      [],
+      roster(() => false),
+    );
+    shell.publish(
+      [],
+      true,
+      [],
+      roster((_, i) => i > 0),
+    );
+    expect(shown).toHaveBeenCalledTimes(200);
+    // c0's reply is the newest: c1, the oldest, falls outside the shown chats.
+    shell.publish(
+      [],
+      true,
+      [],
+      roster(() => true),
+    );
+    expect(shown).toHaveBeenCalledTimes(201);
+    expect(ids(shown).at(-1)).toBe("thread:c0#r");
+    void shell.act({ kind: "read-replies", reads: {}, thread: "c0", through: 1 });
+    shell.publish(
+      [],
+      true,
+      [],
+      roster(() => true),
+    );
+    expect(unread()).toContain("r");
+    expect(shown, "c1 is back in the shown chats and pops nothing").toHaveBeenCalledTimes(201);
+  } finally {
+    stop();
+  }
+});

@@ -100,22 +100,13 @@ export function isReplySeen(el: HTMLElement): boolean {
   return true;
 }
 
-/** Where a run's reply ends in the transcript: the end mark for the latest finished run, else the
- *  last moment of that run. Absent when the run is not drawn (not loaded, or scrolled out of the
- *  window the transcript holds). */
-const replyEnd = (mark: HTMLElement, run: string) =>
-  mark.dataset.runEnd === run
-    ? mark
-    : [...(mark.parentElement?.querySelectorAll<HTMLElement>("[data-turn]") ?? [])]
-        .filter((moment) => moment.dataset.turn === run)
-        .at(-1);
-
 /**
  * The transcript's one writer of read replies. `mark` is drawn after the last thing the transcript
- * renders; this chat's unread reply is read once the end of its run is seen (`isReplySeen`) at the
- * moment of writing, which reads the chat through that run. Checks run on a fresh reading, any
- * scroll, the page becoming visible, and once a second while this chat is unread (closing an app
- * dialog moves nothing else). Focus plays no part. Not seen: another
+ * renders and names the completed run whose final reply was drawn last (`data-run-ordinal`). Once
+ * it is seen (`isReplySeen`) at the moment of writing, the chat is read through that run, whether
+ * or not the chat is among the unread chats the reading carries. Checks run on a fresh reading, any
+ * scroll, the page becoming visible, and once a second (closing an app dialog moves nothing else).
+ * Focus plays no part. Not seen: another
  * program's window over the browser; a shell that hides its window without the page going hidden
  * (tray and Revit pane are expected to report hidden, unverified).
  */
@@ -125,19 +116,24 @@ export function useAcknowledgeShown(thread: string | undefined) {
     if (!mark || !thread) return;
     const readings = shellReadings();
     let sending = false;
-    // The furthest run this mount has read; the host's next reading drops it, so it is sent once.
+    // The furthest run this mount has read, so each reply is sent once.
     let sent = -1;
     const attempt = () => {
       if (sending) return;
-      const reply = currentRegister(readings.read())?.replies.find(
-        (unread) => unread.threadId === thread,
-      );
-      if (!reply || reply.ordinal <= sent) return;
-      const end = replyEnd(mark, reply.run);
-      if (!end || !isReplySeen(end)) return;
+      const through = Number(mark.dataset.runOrdinal ?? NaN);
+      if (!Number.isInteger(through) || through <= sent) return;
+      // Every unread chat is listed and this one is not: it is read already, nothing to send.
+      const register = currentRegister(readings.read());
+      if (
+        register &&
+        register.unreadChats === register.replies.length &&
+        !register.replies.some((reply) => reply.threadId === thread)
+      )
+        return;
+      if (!isReplySeen(mark)) return;
       sending = true;
-      void readReplies(thread, reply.ordinal)
-        .then(() => (sent = Math.max(sent, reply.ordinal)), console.error)
+      void readReplies(thread, through)
+        .then(() => (sent = Math.max(sent, through)), console.error)
         .finally(() => (sending = false));
     };
     const timer = setInterval(attempt, 1_000);

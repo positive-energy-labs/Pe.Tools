@@ -13,46 +13,59 @@ import { z } from "zod";
 export const readThroughSchema = z.record(z.string().min(1), z.int().nonnegative());
 export type Replies = Readonly<Record<string, number>>;
 
+type Run = { id: string; ordinal: number; reply: { at: number; says: string | null } | null };
 /** A chat as a projection sees it: its title, address and every run the engine holds for it. */
 export type ChatReplyView = {
   threadId: string;
   what: string;
   url: string | null;
-  /** `reply` once the run completed with one; `says` is its opening (`replyPreview`). */
-  runs: readonly {
-    id: string;
-    ordinal: number;
-    reply: { at: number; says: string | null } | null;
-  }[];
+  /**
+   * `reply` once the run completed with Pea's words; `says` is their opening (`replyPreview`).
+   * Null: the chat is in the roster but the host holds no view of it now, so it keeps its last.
+   */
+  runs: readonly Run[] | null;
 };
+type Seen = ChatReplyView & { runs: readonly Run[] };
 
 /** The chat's highest-numbered run that completed with a reply. */
-const latestReply = ({ runs }: ChatReplyView) =>
-  runs.reduce<ChatReplyView["runs"][number] | undefined>(
+const latestReply = (chat: Seen | undefined) =>
+  chat?.runs.reduce<Run | undefined>(
     (latest, run) => (run.reply && (!latest || run.ordinal > latest.ordinal) ? run : latest),
     undefined,
   );
 
 /**
- * The latest projection of each chat, and what is unread from it. A chat met for the first time is
- * read through its latest completed reply, so its history never floods in; a run then in flight has
- * the highest number and is unread when it completes. A chat a projection omits keeps its last view.
+ * The latest view of each chat in the roster, and what is unread from it. A chat met for the first
+ * time is read through its latest completed reply, so its history never floods in; a run then in
+ * flight has the highest number and is unread when it completes. A chat that leaves the roster
+ * (deleted) leaves with its read number.
  */
 export function replyBook() {
-  const chats = new Map<string, ChatReplyView>();
+  const chats = new Map<string, Seen>();
+  let met = false;
   return {
-    /** Remembers these chats; returns `replies` itself unless a chat was met for the first time. */
-    join(replies: Replies, seen: readonly ChatReplyView[]): Replies {
-      let next = replies;
-      for (const chat of seen) {
-        chats.set(chat.threadId, chat);
+    /** Takes the whole chat roster; returns `replies` itself unless a chat came or went. */
+    join(replies: Replies, roster: readonly ChatReplyView[]): Replies {
+      met = true;
+      const present = new Set(roster.map(({ threadId }) => threadId));
+      for (const id of chats.keys()) if (!present.has(id)) chats.delete(id);
+      let next = Object.keys(replies).every((id) => present.has(id))
+        ? replies
+        : Object.fromEntries(Object.entries(replies).filter(([id]) => present.has(id)));
+      for (const chat of roster) {
+        if (!chat.runs) continue;
+        const seen = { ...chat, runs: chat.runs };
+        chats.set(chat.threadId, seen);
         if (!Object.hasOwn(next, chat.threadId))
-          next = { ...next, [chat.threadId]: latestReply(chat)?.ordinal ?? 0 };
+          next = { ...next, [chat.threadId]: latestReply(seen)?.ordinal ?? 0 };
       }
       return next;
     },
-    /** The most recent unread chats, oldest first, and how many chats are unread in all. */
-    list(replies: Replies): { replies: UnreadReply[]; unreadChats: number } {
+    /**
+     * The most recent unread chats, oldest first, and how many chats are unread in all: null until
+     * the roster has been read, so a surface never takes a reading from before then as its baseline.
+     */
+    list(replies: Replies): { replies: UnreadReply[]; unreadChats: number | null } {
       const unread = [...chats.values()].flatMap((chat): UnreadReply[] => {
         const run = latestReply(chat);
         const through = replies[chat.threadId];
@@ -62,12 +75,20 @@ export function replyBook() {
         return [{ threadId, run: run.id, ordinal: run.ordinal, at, what, says, url }];
       });
       unread.sort((a, b) => a.at - b.at || a.threadId.localeCompare(b.threadId));
-      return { replies: unread.slice(-UNREAD_CHATS_SHOWN), unreadChats: unread.length };
+      return {
+        replies: unread.slice(-UNREAD_CHATS_SHOWN),
+        unreadChats: met ? unread.length : null,
+      };
+    },
+    /**
+     * Reads `chat` through run `through`, held to its latest completed reply: whatever the caller
+     * names, the number never passes a reply the engine has. Undefined when nothing changes.
+     */
+    read(replies: Replies, chat: string, through: number): Replies | undefined {
+      const latest = latestReply(chats.get(chat))?.ordinal;
+      if (latest === undefined) return undefined;
+      const to = Math.min(through, latest);
+      return (replies[chat] ?? -1) >= to ? undefined : { ...replies, [chat]: to };
     },
   };
-}
-
-/** Reads `chat` through run `through`. Returns undefined when it was already read that far. */
-export function readReplies(replies: Replies, chat: string, through: number): Replies | undefined {
-  return (replies[chat] ?? -1) >= through ? undefined : { ...replies, [chat]: through };
 }

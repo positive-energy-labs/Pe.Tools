@@ -15,27 +15,38 @@ export type Due = { notice: MachineNotice; see: () => Promise<unknown> };
  */
 export function followNotices(surface: "tray" | "browser", onDue: (due: Due) => void) {
   const readings = shellReadings();
-  // Exactly the candidates in the last list, popped or not: bounded by that list, and an identical
-  // reading pops nothing. A candidate is forgotten only when it leaves the list.
+  // Rows: exactly the candidates in the last list, popped or not, so an identical reading pops
+  // nothing; a row is forgotten only when it leaves the list.
   let known: ReadonlySet<string> | undefined;
+  // Replies: the highest run this surface has seen of each chat, kept when a chat leaves the list
+  // (read, or outside the newest shown) so it never pops again for that run. Unset until the host
+  // has read the chat roster: that first reading is the baseline and pops nothing.
+  let ordinals: Map<string, number> | undefined;
   return readings.subscribe(() => {
     const current = currentRegister(readings.read());
     if (!current) return;
     const rows = current.rows
       .filter((row) => row.delivery !== "quiet" && isUnseen(current, row))
       .sort((a, b) => Number(b.delivery === "ask") - Number(a.delivery === "ask"));
-    const candidates = [
-      ...rows.map((row) => ({ key: `${row.key}@${row.revision}`, row })),
-      ...current.replies.map((reply) => ({ key: `${reply.threadId}#${reply.ordinal}`, reply })),
-    ];
     const before = known;
-    known = new Set(candidates.map(({ key }) => key));
-    if (!before || current.delivery.tray !== (surface === "tray")) return;
-    for (const candidate of candidates) {
-      if (before.has(candidate.key)) continue;
-      const thread = "row" in candidate ? candidate.row.threadId : candidate.reply.threadId;
+    known = new Set(rows.map((row) => `${row.key}@${row.revision}`));
+    const baseline = ordinals === undefined;
+    if (current.unreadChats !== null) ordinals ??= new Map();
+    const replies = current.replies.filter(({ threadId, ordinal }) => {
+      const seen = ordinals?.get(threadId);
+      if (seen !== undefined && seen >= ordinal) return false;
+      ordinals?.set(threadId, ordinal);
+      return !baseline;
+    });
+    if (current.delivery.tray !== (surface === "tray")) return;
+    const due = [
+      ...(before ? rows.filter((row) => !before.has(`${row.key}@${row.revision}`)) : []),
+      ...replies,
+    ];
+    for (const candidate of due) {
+      const thread = candidate.threadId;
       if (!(thread && current.delivery.looking.includes(thread)))
-        onDue("row" in candidate ? rowDue(candidate.row) : replyDue(candidate.reply));
+        onDue("ordinal" in candidate ? replyDue(candidate) : rowDue(candidate));
     }
   });
 }

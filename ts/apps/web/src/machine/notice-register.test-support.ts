@@ -3,7 +3,12 @@ import { createShellState } from "../../../host/src/shell-state.ts";
 import type { ChatReplyView } from "../../../host/src/replies.ts";
 
 /** One engine run of a chat: its number, and the reply once it completed (`at` given). */
-export const run = (id: string, ordinal: number, at?: number, says = `${id} finished.`) => ({
+export const run = (
+  id: string,
+  ordinal: number,
+  at?: number,
+  says = `${id} finished.`,
+): NonNullable<ChatReplyView["runs"]>[number] => ({
   id,
   ordinal,
   reply: at === undefined ? null : { at, says },
@@ -18,10 +23,11 @@ export const chatView = (
   url: string | null = `/pea?thread=${threadId}`,
 ): ChatReplyView => ({ threadId, what, url, runs });
 
-export function noticeRegister() {
+/** A host with no projection yet; `replies` are read numbers restored from an earlier run. */
+export function noticeRegister(replies: Record<string, number> = {}) {
   const shell = createShellState({
     incarnation: 1,
-    initial: { places: { places: [] }, seen: {}, replies: {}, selected: null, lineage: {} },
+    initial: { places: { places: [] }, seen: {}, replies, selected: null, lineage: {} },
     persist() {},
   });
   return {

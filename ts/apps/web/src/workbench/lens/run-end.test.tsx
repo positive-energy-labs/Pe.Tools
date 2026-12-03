@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Review (31aa3915): the transcript's end mark named the run from run metadata, so a snapshot
-// carrying a finished run with none of its items drawn yet would read that run unseen.
+// Reviews (31aa3915, 7f7a2c3b): the transcript's end mark named a run from run metadata, then from
+// any drawn item, so a prompt or output still arriving could read a reply nobody had seen whole. It
+// names only a completed run whose final reply was drawn.
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ItemRef, LaneId, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
@@ -22,7 +23,10 @@ afterEach(cleanup);
 
 const ref = SessionRef.make("t");
 const turn = (id: string) => ({ thread: ref, turn: id });
-const view = (items: SessionView["items"]): SessionView => ({
+const view = (
+  items: SessionView["items"],
+  bPhase: SessionView["runs"][number]["phase"] = "completed",
+): SessionView => ({
   ref,
   title: "Chat",
   environment: "fixture-env",
@@ -33,7 +37,7 @@ const view = (items: SessionView["items"]): SessionView => ({
   },
   runs: [
     { ref: turn("run-a"), ordinal: 1, phase: "completed" },
-    { ref: turn("run-b"), ordinal: 2, phase: "completed" },
+    { ref: turn("run-b"), ordinal: 2, phase: bPhase },
   ],
   items,
   children: [],
@@ -41,13 +45,22 @@ const view = (items: SessionView["items"]): SessionView => ({
   queued: [],
   delivery: { busy: false },
 });
-const said = (run: string, text: string) =>
+const said = (run: string, text: string, streaming = false) =>
   ({
     kind: "assistant",
     ref: ItemRef.make(`${run}-reply`),
     run: turn(run),
     text,
-    streaming: false,
+    streaming,
+  }) as const;
+const asked = (run: string) =>
+  ({
+    kind: "user",
+    ref: ItemRef.make(`${run}-prompt`),
+    run: turn(run),
+    text: "Size the risers.",
+    attachments: [],
+    context: {},
   }) as const;
 const endMark = (session: SessionView) => {
   const { container } = render(
@@ -55,13 +68,26 @@ const endMark = (session: SessionView) => {
       <Lens session={session} messages={sessionMessages(session)} />
     </CurrentThreadViewOwner>,
   );
-  return container.querySelector("[data-run-end]")?.getAttribute("data-run-end");
+  const mark = container.querySelector<HTMLElement>("[data-run-end], [aria-hidden].h-px");
+  return mark?.dataset.runEnd ? `${mark.dataset.runEnd}#${mark.dataset.runOrdinal}` : undefined;
 };
 
-test("the end mark names the run whose items were drawn last, never a run with none drawn", () => {
-  expect(endMark(view([said("run-a", "First answer.")]))).toBe("run-a");
+test("the end mark names the completed run whose final reply was drawn last, and nothing else", () => {
+  expect(endMark(view([said("run-a", "First answer.")]))).toBe("run-a#1");
   cleanup();
-  expect(endMark(view([said("run-a", "First answer."), said("run-b", "Second.")]))).toBe("run-b");
+  expect(endMark(view([said("run-a", "First answer."), said("run-b", "Second.")]))).toBe("run-b#2");
   cleanup();
   expect(endMark(view([]))).toBeUndefined();
+});
+
+test("a prompt alone, or output still arriving, never moves the end mark", () => {
+  expect(endMark(view([said("run-a", "First answer."), asked("run-b")], "running"))).toBe(
+    "run-a#1",
+  );
+  cleanup();
+  expect(
+    endMark(view([said("run-a", "First answer."), said("run-b", "Half of it", true)], "running")),
+  ).toBe("run-a#1");
+  cleanup();
+  expect(endMark(view([asked("run-a")]))).toBeUndefined();
 });

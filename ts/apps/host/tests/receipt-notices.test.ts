@@ -265,9 +265,11 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     // Its notice is the chat's unread reply below, so the row itself never pops.
     delivery: "quiet",
   });
-  // Only a completed run carries a reply; a chat the host has no view of is left out, keeping its own.
+  // Only a completed run with Pea's words carries a reply; a chat the host has no view of is in the
+  // roster with no runs, so it keeps what it had.
   const ended = { id: "u1", ordinal: 1, reply: null };
   expect(chatReplies(threads, views)).toEqual([
+    { threadId: "run", what: "thread run", url: "/pea?thread=run", runs: null },
     { threadId: "cut", what: "thread cut", url: "/pea?thread=cut", runs: [ended] },
     { threadId: "died", what: "thread died", url: "/pea?thread=died", runs: [ended] },
     {
@@ -285,9 +287,10 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
 });
 
 // Reviews (31aa3915, bb09bfa2): whole reply texts, then thousands of unread replies, outgrew one
-// reading frame. A reading carries one bounded opening per unread chat, for the most recent
-// `UNREAD_CHATS_SHOWN` chats, and the count of all of them.
-test("5,000 unread chats stay well inside one reading frame", () => {
+// reading frame. The reply part of the Runs reading carries one bounded opening per unread chat,
+// for the most recent `UNREAD_CHATS_SHOWN` chats, and the count of all of them. This bounds that
+// part only: the activity rows beside it are one per chat and unbounded (ledger, Owed).
+test("the reply part of the reading for 5,000 unread chats stays well inside one frame", () => {
   const text = "Resized the riser and rechecked every branch. ".repeat(40);
   const threads = Array.from({ length: 5_000 }, (_, i) => thread(`t${i}`, "completed"));
   const views = new Map(threads.map((row) => [row.ref, view(row, undefined, text)] as const));
@@ -305,14 +308,28 @@ test("5,000 unread chats stay well inside one reading frame", () => {
   const { replies, unreadChats } = (
     reading.outcome as { value: { replies: { says: string | null }[]; unreadChats: number } }
   ).value;
+  const part = Buffer.byteLength(JSON.stringify({ replies, unreadChats }));
   expect(unreadChats).toBe(5_000);
   expect(replies).toHaveLength(UNREAD_CHATS_SHOWN);
   for (const { says } of replies) {
-    expect(says!.length).toBeLessThanOrEqual(281);
+    expect(says!.length).toBeLessThanOrEqual(280);
     expect(says).toMatch(/\S…$/);
     expect(text.startsWith(says!.slice(0, -1))).toBe(true);
   }
-  expect(Buffer.byteLength(JSON.stringify(reading))).toBeLessThan(READING_MAX_FRAME_BYTES / 8);
+  expect(part).toBeLessThan(READING_MAX_FRAME_BYTES / 8);
+});
+
+// Review (7f7a2c3b): a completed run with none of Pea's words was an unread reply with nothing to say.
+test("a completed run with none of Pea's words is not a reply", () => {
+  const silent = thread("silent", "completed");
+  expect(chatReplies([silent], new Map([[silent.ref, view(silent)]]))).toEqual([
+    {
+      threadId: "silent",
+      what: "thread silent",
+      url: "/pea?thread=silent",
+      runs: [{ id: "u1", ordinal: 1, reply: null }],
+    },
+  ]);
 });
 
 test("a held model act is one row that waits on the person, in held words", () => {

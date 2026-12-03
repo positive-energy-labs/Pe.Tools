@@ -98,8 +98,9 @@ const replyText = (view: SessionView, turn: string) =>
   ) || null;
 
 /**
- * Each chat's runs as the host can see them now, for what is unread of it (`replies.ts`). A chat
- * whose view the host has not read is left out, so it keeps what it had.
+ * The chat roster with each chat's runs as the host can see them now, for what is unread of it
+ * (`replies.ts`). A chat whose view the host has not read has no runs, so it keeps what it had. A
+ * run with none of Pea's words is not a reply.
  */
 export function chatReplies(
   threads: readonly SessionRow[],
@@ -107,20 +108,20 @@ export function chatReplies(
 ): ChatReplyView[] {
   return threads.flatMap((session) => {
     const view = views.get(session.ref);
-    if (!view) return [];
     return [
       {
         threadId: session.ref,
         what: session.title.slice(0, 300),
         url: routeAddress("chat").link({}, { thread: session.ref }),
-        runs: view.runs.map(({ ref, ordinal, phase, endedAt }) => ({
-          id: ref.turn,
-          ordinal,
-          reply:
-            phase === "completed" && endedAt
-              ? { at: DateTime.toEpochMillis(endedAt), says: replyText(view, ref.turn) }
-              : null,
-        })),
+        runs:
+          view?.runs.map(({ ref, ordinal, phase, endedAt }) => {
+            const says = phase === "completed" && endedAt ? replyText(view, ref.turn) : null;
+            return {
+              id: ref.turn,
+              ordinal,
+              reply: says && endedAt ? { at: DateTime.toEpochMillis(endedAt), says } : null,
+            };
+          }) ?? null,
       },
     ];
   });

@@ -22,13 +22,13 @@ const reads = z.partialRecord(domain, shellBasisSchema);
 export const REPLY_PREVIEW = 280;
 
 /**
- * A reply's opening words: at most `REPLY_PREVIEW` characters cut at the last space, then an
- * ellipsis. With no space inside the limit (one long token), the cut lands mid-token.
+ * A reply's opening words: at most `REPLY_PREVIEW` characters with the ellipsis, cut at the last
+ * space. With no space inside the limit (one long token), the cut lands mid-token.
  */
 export function replyPreview(text: string) {
   const words = text.trim();
   if (words.length <= REPLY_PREVIEW) return words;
-  const cut = words.slice(0, REPLY_PREVIEW);
+  const cut = words.slice(0, REPLY_PREVIEW - 1);
   const space = cut.search(/\s\S*$/);
   return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
@@ -47,10 +47,7 @@ export const unreadReplySchema = z.strictObject({
   at: counter,
   /** The chat's title and the opening of the reply (`replyPreview`), as the host last read them. */
   what: z.string().max(300),
-  says: z
-    .string()
-    .max(REPLY_PREVIEW + 1)
-    .nullable(),
+  says: z.string().max(REPLY_PREVIEW).nullable(),
   url: z.string().nullable(),
 });
 export type UnreadReply = z.infer<typeof unreadReplySchema>;
@@ -64,8 +61,8 @@ export const shellRunsSchema = z.strictObject({
   seen: z.record(z.string(), counter),
   /** One entry per unread chat, the `UNREAD_CHATS_SHOWN` most recent, oldest first. */
   replies: z.array(unreadReplySchema).max(UNREAD_CHATS_SHOWN),
-  /** Every unread chat, shown or not. */
-  unreadChats: counter,
+  /** Every unread chat, shown or not; null until the host has read the chat roster. */
+  unreadChats: counter.nullable(),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;

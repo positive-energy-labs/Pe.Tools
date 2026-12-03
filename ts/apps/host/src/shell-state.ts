@@ -458,7 +458,7 @@ export function createShellState({
       }
       case "read-replies": {
         // Reading a reply is always right to record, whatever else moved: no basis to check.
-        const replies = unread.readReplies(shared.replies, act.thread, act.through);
+        const replies = book.read(shared.replies, act.thread, act.through);
         const Runs = replies && ok({ ...value(cut.Runs.outcome), ...marks(replies) });
         const next = Runs ? commit({ Runs }, { ...shared, replies }) : bases;
         return { kind: "committed", bases: next };
@@ -512,13 +512,15 @@ export function createShellState({
         rows: ShellRuns["rows"];
         delivery: ShellRuns["delivery"];
         directory: readonly NavigationThread[];
-        /** Every chat the host can see, with its runs; omitted chats keep their last view. */
+        /** The whole chat roster, with each chat's runs (`replies.ts`); absent, chats stay as they are. */
         chats?: readonly unread.ChatReplyView[];
       },
     ) {
       refresh();
       const { Machine, Work, rows, delivery, directory } = projection;
-      const replies = book.join(shared.replies, projection.chats ?? []);
+      const replies = projection.chats
+        ? book.join(shared.replies, projection.chats)
+        : shared.replies;
       const Threads = ok({ selected: shared.selected, directory });
       const Runs = ok({ rows, ...marks(replies), delivery });
       const next = replies === shared.replies ? shared : { ...shared, replies };

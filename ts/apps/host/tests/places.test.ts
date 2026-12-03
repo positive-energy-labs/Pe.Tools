@@ -348,7 +348,7 @@ const project = (shell: ReturnType<typeof openShellState>, chats?: ChatReplyView
     rows: [row],
     ...(chats ? { chats } : {}),
   });
-type Run = ChatReplyView["runs"][number];
+type Run = NonNullable<ChatReplyView["runs"]>[number];
 const done = (id: string, ordinal: number, at = 100): Run => ({
   id,
   ordinal,

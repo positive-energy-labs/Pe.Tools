@@ -1,8 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { replyPreview, UNREAD_CHATS_SHOWN } from "@pe/agent-contracts";
-import { type ChatReplyView, readReplies, replyBook, type Replies } from "../src/replies.ts";
+import { type ChatReplyView, replyBook, type Replies } from "../src/replies.ts";
 
-type Run = ChatReplyView["runs"][number];
+type Run = NonNullable<ChatReplyView["runs"]>[number];
 const done = (id: string, ordinal: number, at = 100): Run => ({
   id,
   ordinal,
@@ -39,18 +39,44 @@ test("a run in flight at first sight is unread when it completes, however much h
   expect(unread(book, replies)).toEqual(["t:next"]);
 });
 
-test("reading moves the chat's number up, never down", () => {
-  const replies = { t: 3 };
-  expect(readReplies(replies, "t", 2)).toBeUndefined();
-  expect(readReplies(replies, "t", 3)).toBeUndefined();
-  expect(readReplies(replies, "t", 4)).toEqual({ t: 4 });
+// Review (7f7a2c3b): the reader named the number, so a caller could read past any reply.
+test("reading moves the chat's number up, never down, and never past its latest reply", () => {
+  const book = replyBook();
+  const replies = book.join({}, [chat("t", done("a", 3), going("b", 4))]);
+  expect(book.read(replies, "t", 2)).toBeUndefined();
+  expect(book.read(replies, "t", 9), "held to run 3, already read").toBeUndefined();
+  const later = book.join(replies, [chat("t", done("a", 3), done("b", 4))]);
+  expect(book.read(later, "t", 9)).toEqual({ t: 4 });
+  expect(book.read(later, "elsewhere", 1), "a chat the host has no view of").toBeUndefined();
+});
+
+// Review (7f7a2c3b): a deleted chat stayed unread for good.
+test("a chat that leaves the roster leaves with its read number, and the total drops", () => {
+  const book = replyBook();
+  let replies = book.join({}, [chat("a"), chat("b")]);
+  replies = book.join(replies, [chat("a", done("r", 1)), chat("b", done("r", 1))]);
+  expect(book.list(replies).unreadChats).toBe(2);
+  replies = book.join(replies, [chat("a", done("r", 1))]);
+  expect(replies).toEqual({ a: 0 });
+  expect(book.list(replies).unreadChats).toBe(1);
+  // A chat still in the roster whose view the host lacks keeps its number and its last view.
+  replies = book.join(replies, [{ ...chat("a"), runs: null }]);
+  expect(replies).toEqual({ a: 0 });
+  expect(book.list(replies).unreadChats).toBe(1);
+});
+
+test("the unread count is null until the roster is read, so no surface baselines before it", () => {
+  const book = replyBook();
+  expect(book.list({}).unreadChats).toBeNull();
+  expect(book.list(book.join({}, [])).unreadChats).toBe(0);
 });
 
 // Review (bb09bfa2): 4,000 unread replies made the Runs reading alone outgrow one frame. A reading
 // carries at most one entry per chat and at most `UNREAD_CHATS_SHOWN` chats, plus the total.
-test("past the shown limit the most recent unread chats are carried, with the total", () => {
+// Review (7f7a2c3b): a chat outside the shown chats could not be read; reading never needs it shown.
+test("past the shown limit the most recent unread chats are carried, and any chat can be read", () => {
   const book = replyBook();
-  const ids = Array.from({ length: UNREAD_CHATS_SHOWN + 5 }, (_, i) => `c${i}`);
+  const ids = Array.from({ length: UNREAD_CHATS_SHOWN + 1 }, (_, i) => `c${i}`);
   let replies = book.join(
     {},
     ids.map((id) => chat(id)),
@@ -60,16 +86,19 @@ test("past the shown limit the most recent unread chats are carried, with the to
     ids.map((id, i) => chat(id, done("a", 1, i), done("b", 2, 1_000 + i))),
   );
   const { replies: shown, unreadChats } = book.list(replies);
-  expect(unreadChats).toBe(UNREAD_CHATS_SHOWN + 5);
+  expect(unreadChats).toBe(UNREAD_CHATS_SHOWN + 1);
   expect(shown).toHaveLength(UNREAD_CHATS_SHOWN);
   expect(shown.map(({ run }) => run)).toEqual(Array(UNREAD_CHATS_SHOWN).fill("b"));
-  expect(shown[0]!.threadId, "oldest first, the five oldest wait").toBe("c5");
-  replies = readReplies(replies, "c204", 2)!;
-  expect(book.list(replies).replies[0]!.threadId, "reading one brings the next back").toBe("c4");
+  expect(shown[0]!.threadId, "oldest first, the oldest waits").toBe("c1");
+  replies = book.read(replies, "c0", 2)!;
+  expect(book.list(replies).unreadChats, "the oldest, never shown, clears").toBe(
+    UNREAD_CHATS_SHOWN,
+  );
 });
 
-test("a preview cuts at the last space, and mid-token when one token fills the limit", () => {
-  expect(replyPreview(`${"word ".repeat(70)}tail`)).toBe(`${"word ".repeat(56).trimEnd()}…`);
-  const token = "x".repeat(400);
-  expect(replyPreview(token)).toBe(`${"x".repeat(280)}…`);
+test("a preview is at most the limit with its ellipsis, cut at a space or mid-token", () => {
+  const words = replyPreview(`${"word ".repeat(70)}tail`);
+  expect(words).toBe(`${"word ".repeat(55).trimEnd()}…`);
+  expect(words.length).toBeLessThanOrEqual(280);
+  expect(replyPreview("x".repeat(400))).toBe(`${"x".repeat(279)}…`);
 });
