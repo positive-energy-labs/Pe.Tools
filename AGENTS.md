@@ -103,6 +103,7 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 - **`pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
 - **Minutes-scale commands:** Background and poll; read `status` before retrying.
 - **`preview_evaluate` 15 s limit:** Running past 15 s kills in-flight page JS (wedging React silently). Poll with short evaluates; never wait inside one.
+- **Never `git worktree remove` a worktree:** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Delete worktrees with `python tools/clean.py`, which unlinks junctions without following them.
 - **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
 
 ## Shared Language

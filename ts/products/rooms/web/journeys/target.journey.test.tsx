@@ -66,7 +66,7 @@ const rooms: TargetProduct = {
     fireEvent.click(await screen.findByRole("option", { name: new RegExp(`^Room ${name}`) }, slow));
     expect(await screen.findByRole("textbox", { name: `Name of ${name}` }, slow)).toBeTruthy();
     await waitFor(() => expect(j.search().get("room")).toContain(code(room)));
-    expect(j.search().get("view")).toContain(view);
+    expect(j.search().get("view")).toBe(view);
   },
   shows: (doc) => new RegExp(models[doc].name),
 };
@@ -92,13 +92,13 @@ test("Rooms: a direct Snowdon pin drops the foreign plan and room", async () => 
     open: ["chadds", "snowdon"],
     search: new URLSearchParams({
       target: pin("snowdon"),
-      view: JSON.stringify(FLOOR),
+      view: FLOOR,
       room: JSON.stringify({ kind: "ids", ids: [code(1)] }),
     }),
   });
   try {
     const live = await j.bound("snowdon", false);
-    expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
+    expect(j.search().get("view")).toBe(FLOOR);
     expect(j.search().has("room")).toBe(true);
     expect(live.page.read()).toMatchObject({ view: "", room: { kind: "ids", ids: [] } });
     expect(
@@ -156,7 +156,10 @@ test.each([
       open: [from],
       machinePending,
       sentence: true,
-      search: new URLSearchParams({ target: pin(from), [field]: JSON.stringify(selection) }),
+      search:
+        route === "Rooms"
+          ? roomsEntry(from, view)
+          : new URLSearchParams({ target: pin(from), views: JSON.stringify([view]) }),
     });
     try {
       const first = await j.bound(from, false);
@@ -187,7 +190,7 @@ test("Rooms: an existing Place keeps its plan when the same document reopens", a
     open: ["again"],
     navigation: true,
     search: new URLSearchParams({ place: "00000000-0000-4000-8000-000000000001" }),
-    remembered: new URLSearchParams({ target: pin("chadds"), view: JSON.stringify(FLOOR) }),
+    remembered: roomsEntry("chadds", FLOOR),
   });
   try {
     const live = await j.bound("again", false);
@@ -199,7 +202,7 @@ test("Rooms: an existing Place keeps its plan when the same document reopens", a
 });
 
 const roomsEntry = (doc: JourneyDoc, view?: string) =>
-  new URLSearchParams({ target: pin(doc), ...(view ? { view: JSON.stringify(view) } : {}) });
+  new URLSearchParams({ target: pin(doc), ...(view ? { view } : {}) });
 
 function delayedSnowdonPlans() {
   let hold = Promise.withResolvers<void>();
@@ -226,7 +229,7 @@ test("NoLossWhileLoading: a direct link in the same Place holds the destination 
     await j.bound("chadds", false);
     await j.go(roomsEntry("snowdon", CEILING));
     const live = await j.mounted("snowdon");
-    expect(j.search().get("view")).toBe(JSON.stringify(CEILING));
+    expect(j.search().get("view")).toBe(CEILING);
     expect(live.page.read().view).toBe("");
     plans.release();
     await j.bound("snowdon", false);
@@ -245,15 +248,15 @@ test("a saved-Address link keeps its plan when its document becomes available", 
   const plans = delayedSnowdonPlans();
   const search = new URLSearchParams({
     target: "C:/Models/Snowdon.rvt",
-    view: JSON.stringify(CEILING),
+    view: CEILING,
   });
   const j = await targetJourney(module, rooms.reads, plans.native, { open: ["chadds"], search });
   try {
     await waitFor(() => expect(j.mount()?.target()).toBeNull(), { timeout: 20000 });
-    expect(j.search().get("view")).toBe(JSON.stringify(CEILING));
+    expect(j.search().get("view")).toBe(CEILING);
     await j.open(["chadds", "snowdon"]);
     const live = await j.mounted("snowdon");
-    expect(j.search().get("view")).toBe(JSON.stringify(CEILING));
+    expect(j.search().get("view")).toBe(CEILING);
     expect(live.page.read().view).toBe("");
     plans.release();
     await j.bound("snowdon", false);
@@ -276,7 +279,7 @@ test.each([false, true])(
     try {
       await j.open(["snowdon"]);
       const live = await j.mounted("snowdon");
-      expect(j.search().get("view")).toBe(JSON.stringify(view));
+      expect(j.search().get("view")).toBe(view);
       expect(live.page.read().view).toBe("");
       expect(
         j.hosts.snowdon.nativeCalls.some(({ input }) => JSON.stringify(input).includes(view)),
@@ -284,13 +287,13 @@ test.each([false, true])(
       plans.release();
       await j.bound("snowdon", false);
       expect(live.page.read().view).toBe(valid ? view : "");
-      expect(j.search().get("view")).toBe(JSON.stringify(view));
+      expect(j.search().get("view")).toBe(view);
       if (valid) {
         plans.hold();
         j.hosts.snowdon.host.documentChanged();
         await j.reload();
         const reloaded = await j.mounted("snowdon");
-        expect(j.search().get("view")).toBe(JSON.stringify(view));
+        expect(j.search().get("view")).toBe(view);
         expect(reloaded.page.read().view).toBe("");
         plans.release();
         await j.bound("snowdon", false);
@@ -328,13 +331,13 @@ test("NoForeignPlan: a full browser load shows the Place without consuming its f
       { timeout: 10_000 },
     );
     expect(j.routerSearch().has("view")).toBe(false);
-    expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
+    expect(j.search().get("view")).toBe(FLOOR);
     expect(live.page.read().view).toBe("");
     expect.soft(settled(readMarks(LAYER)), "Rooms still needs its plans roster").toBe(false);
     plans.release();
     await waitFor(() => {
       expect(live.value(module.spec.reads!.plans).state).toBe("ready");
-      expect(j.search().get("view")).toBe(JSON.stringify(FLOOR));
+      expect(j.search().get("view")).toBe(FLOOR);
       expect(document.querySelector(`${roomsRoot}[data-url-settled]`)).toBeTruthy();
     });
     expect(j.routerSearch().has("target")).toBe(false);
@@ -371,7 +374,7 @@ test("a sole document appearing while Machine is pending needs an explicit pick"
 });
 
 test.each(["chadds", "snowdon"] as const)(
-  "a pinned opener on %s does not inherit fields from the saved Place",
+  "a pinned opener on %s only reuses a saved Place on its own document",
   async (doc) => {
     const remembered = roomsEntry("chadds", FLOOR);
     remembered.set("contextRadiusFt", "19");
@@ -384,13 +387,19 @@ test.each(["chadds", "snowdon"] as const)(
     });
     try {
       const live = await j.bound(doc, false);
-      expect(live.page.read()).toMatchObject({
-        view: "",
-        selected: [],
-        contextRadiusFt: 10,
+      const sameDocument = doc === "chadds";
+      await waitFor(() => {
+        const place = j.routerSearch().get("place");
+        expect(place).toBeTruthy();
+        expect(place === "00000000-0000-4000-8000-000000000001").toBe(sameDocument);
       });
-      expect(j.search().has("view")).toBe(false);
-      expect(j.search().has("selected")).toBe(false);
+      expect(live.page.read()).toMatchObject(
+        sameDocument
+          ? { view: FLOOR, selected: [{ kind: "focus", id: code(1) }], contextRadiusFt: 19 }
+          : { view: "", selected: [], contextRadiusFt: 10 },
+      );
+      expect(j.search().has("view")).toBe(sameDocument);
+      expect(j.search().has("selected")).toBe(sameDocument);
     } finally {
       await j.close();
     }
@@ -440,7 +449,7 @@ test.each([
         await j[direction]();
       } else await j.traverseTwice(direction);
       const live = await j.bound("snowdon", false);
-      expect(j.search().get("view")).toBe(JSON.stringify(CEILING));
+      expect(j.search().get("view")).toBe(CEILING);
       expect(live.page.read().view).toBe(CEILING);
     } finally {
       await j.close();

@@ -6,6 +6,7 @@ usage: python machine.py admit <kind> [--json]   ADMIT, HOLD, or REFUSE (suite i
            leftover job members are reported and stopped on coordinator exit
            suites, codegen and headless browser runs default to Blacksmith
            --plan prints the placement decision, --here selects this desk, --needs <need> overrides the kind's default
+           --collect <glob> returns matching checkout-relative files from Blacksmith (repeatable)
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first
        python machine.py stop <pid> [<pid>...]    stop processes `who` marks stoppable; refuses the rest; writes a receipt

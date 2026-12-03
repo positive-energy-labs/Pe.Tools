@@ -39,7 +39,7 @@ describe("sizing", () => {
       `(${source.slice(source.indexOf("async function read("), source.indexOf("function Worksheet("))})`,
       {
         pe: {
-          target: async () => ({ key: act.key, title: "Fixture" }),
+          target: async () => ({ title: "Fixture", kind: "project" }),
           documentAct: async () => act,
           sameDocumentAct: (a: unknown, b: unknown) => a === b,
           read: async (key: string, request: Record<string, unknown>, expected: unknown) => {

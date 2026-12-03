@@ -46,7 +46,6 @@ function VoltageDrop() {
     if (!panelNames.length) throw new Error('Enter at least one panel name before reading circuits.');
     const target = await api.target(); setBound(target);
     const expectedDocument = await api.documentAct();
-    if (target.key !== expectedDocument.key) throw new Error('The document changed. Read circuits again.');
     const catalog = await api.read('revit.catalog.electrical-circuits.roster', { filter: { panelNames } }, expectedDocument);
     const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
     if (!values || values.error) throw new Error(values?.error || 'Circuit census returned no data.');

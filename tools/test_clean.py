@@ -86,6 +86,30 @@ class CleanTests(unittest.TestCase):
         self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
         self.assertNotIn(tree, clean.worktrees())
 
+    def test_new_worktrees_get_the_store_lock_which_this_tool_accepts(self):
+        repo, _ = self.repo()
+        git(repo, 'config', 'core.hooksPath', str(clean.CHECKOUT / 'tools' / 'git-hooks'))
+        tree = self.base / 'hooked'
+        git(repo, 'worktree', 'add', '-q', str(tree), '-b', 'hooked')
+        gone = subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', str(tree)], capture_output=True)
+        self.assertNotEqual(gone.returncode, 0, 'plain git must refuse the locked worktree')
+        allowed = self.as_checkout(repo)
+        self.assertTrue(clean.clean(str(tree), allowed)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
+
+    @unittest.skipUnless(os.name == 'nt', 'an open file blocks deletion only on Windows')
+    def test_a_failed_delete_keeps_the_lock(self):
+        repo, tree = self.repo()
+        git(repo, 'worktree', 'lock', '--reason', clean.STORE_LOCK, str(tree))
+        allowed = self.as_checkout(repo)
+        with open(tree / 'a.txt'):  # held open: neither the rename nor the in-place delete can finish
+            with self.assertRaises(OSError):
+                clean.clean(str(tree), allowed)
+        self.assertTrue((repo / '.git' / 'worktrees' / tree.name / 'locked').exists(), 'plain git must still refuse it')
+        self.assertIn('git cannot read', clean.clean(str(tree), allowed)['refused'])  # half gone, so --force
+        self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
+
     def test_another_repos_worktree_and_a_parent_folder_are_checked_too(self):
         repo, tree = self.repo()
         (tree / 'new.txt').write_text('unsaved')

@@ -7,6 +7,10 @@ const sharedUrl = new URL(
   "../../../../examples/pods/snowdon-circuits/pages/tour/instruments.mjs",
   import.meta.url,
 );
+const documentAct = {
+  key: "fixture:doc",
+  fence: { incarnationId: "session", keyEpoch: 0, openId: "doc" },
+};
 // Page factory/reducer coverage; the Pod register() graph is exercised through
 // the real kernel in apps/web/src/route/pod-loader.test.ts.
 const module = async () => {
@@ -50,7 +54,7 @@ function harness(initial, reducer, options = {}) {
       (key) => [key, key],
     ),
   );
-  const target = { session: "s", openId: "doc", title: "Model copy" };
+  const target = { title: "Model copy", kind: "project" };
   kit.writeTheme = (theme) => themes.push(theme);
   const api = {
     React,
@@ -64,6 +68,14 @@ function harness(initial, reducer, options = {}) {
       },
     }),
     target: async () => target,
+    documentAct: async () => documentAct,
+    sameDocumentAct: (first, second) =>
+      !!first?.fence &&
+      !!second?.fence &&
+      first.key === second.key &&
+      first.fence.incarnationId === second.fence.incarnationId &&
+      first.fence.keyEpoch === second.fence.keyEpoch &&
+      first.fence.openId === second.fence.openId,
     read: async (key, input) => {
       calls.push({ key, input });
       return { entries: [] };
@@ -103,6 +115,7 @@ test("circuit census consumes the script Result value directly", async () => {
   const panels = all(tree).find((node) => node.props["aria-label"] === "Panel names");
   panels.props.onChange({ target: { value: "LP-1" } });
   await button(h.render(component), "Read circuits").props.onClick();
+  assert.ok(h.state().reading, "Read circuits did not publish a reading");
   assert.equal(h.state().reading.total, 0);
   assert.equal(h.state().reading.copyOnly, true);
   assert.deepEqual(h.state().reading.rows, []);
@@ -198,7 +211,8 @@ test("the portable Page keeps real reading identity through snapshot export and 
     elementIds: [],
   };
   const reading = {
-    document: { session: "s", openId: "doc", title: "Model copy" },
+    document: { key: documentAct.key, title: "Model copy" },
+    act: documentAct,
     at: 123,
     copyOnly: true,
     rows: [row],
@@ -230,7 +244,7 @@ test("the portable Page keeps real reading identity through snapshot export and 
   assert.deepEqual(offline.calls, []);
 });
 
-test("wire preparation uses exact evidence and a changed binding refuses before dispatch", async () => {
+test("wire preparation uses exact evidence and a changed opening refuses before dispatch", async () => {
   const route = await module();
   const evidence = {
     elementId: 91,
@@ -253,22 +267,27 @@ test("wire preparation uses exact evidence and a changed binding refuses before 
   const state = {
     ...route.initial,
     selectedId: 91,
-    reading: { document: { session: "s", openId: "doc" }, rows: [row], copyOnly: true },
+    reading: { document: { key: documentAct.key }, act: documentAct, rows: [row], copyOnly: true },
   };
   const exact = harness(state, route.reducer);
-  exact.api.do = async (key, input) => {
-    exact.calls.push({ key, input });
+  exact.api.do = async (key, input, act) => {
+    exact.calls.push({ key, input, act });
     return { results: [{ current: evidence }] };
   };
   await button(route.create(exact.api)(), "Prepare wire proposal").props.onClick();
   assert.equal(exact.calls[0].key, "revit.apply.parameter-values");
   assert.equal(exact.calls[0].input.dryRun, true);
+  assert.deepEqual(exact.calls[0].act, documentAct);
   assert.deepEqual(exact.state().proposal.input.edits[0].expected, evidence);
   const changed = harness(state, route.reducer, {
-    target: async () => ({ session: "s", openId: "other", title: "Model copy" }),
+    documentAct: async () => ({
+      ...documentAct,
+      fence: { ...documentAct.fence, openId: "other" },
+    }),
   });
   await button(route.create(changed.api)(), "Prepare wire proposal").props.onClick();
   assert.deepEqual(changed.calls, []);
+  assert.equal(changed.state().proposal, null);
 });
 
 test("copy-only wire guard refuses before any dispatch", async () => {
@@ -291,10 +310,10 @@ test("copy-only wire guard refuses before any dispatch", async () => {
     const state = {
       ...route.initial,
       selectedId: 91,
-      reading: { document: { session: "s", openId: "doc" }, rows: [row], copyOnly },
+      reading: { document: { key: documentAct.key }, act: documentAct, rows: [row], copyOnly },
     };
     const h = harness(state, route.reducer, {
-      target: async () => ({ session: "s", openId: "doc", title }),
+      target: async () => ({ title, kind: "project" }),
     });
     await button(route.create(h.api)(), "Prepare wire proposal").props.onClick();
     assert.deepEqual(h.calls, []);
