@@ -1005,10 +1005,17 @@ internal sealed class RevitDataRequestService {
 
     [Op("document.temporary.release", OpSubject.None, OpTouches.Metadata, Does = "Release only the native lifetime owned by acquisitionId. Default refuses changes since acquisition; discard is an explicit decision. Borrowed documents never close. A recovery-required result needs a user decision. Does not load a family back.", Title = "Release Temporary Document", Finds = ["family", "temporary", "release", "cleanup"], Actor = OpActor.Any, Cost = OpCost.Mutation, Thread = OpThread.Revit)]
     internal static TemporaryDocumentData ReleaseTemporaryDocument(TemporaryDocumentReleaseRequest request, SessionWrite scope) {
-        var openId = ResolveTemporaryRelease(request).Fence.OpenId;
+        var act = ResolveTemporaryRelease(request);
+        var fence = act.Fence;
+        var target = new DocumentActTarget(new DocumentKey(act.Key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch));
         var tracker = DocumentTrackerAccessor.Current ?? throw new InvalidOperationException("Document tracker is unavailable.");
-        return TemporaryResult(OwnedTemporaryDocuments.Release(RevitUiSession.CurrentUIApplication, tracker,
-            request.AcquisitionId, request.ReleaseId, openId, request.Discard));
+        try {
+            return TemporaryResult(OwnedTemporaryDocuments.Release(RevitUiSession.CurrentUIApplication, tracker,
+                request.AcquisitionId, request.ReleaseId, target, request.Discard));
+        } catch (TemporaryDocumentReleaseRefusedException ex) {
+            throw BridgeOperationExceptions.Conflict(ex.Message,
+                [BridgeOperationExceptions.Issue("$", ex.Code, ex.Message, null)]);
+        }
     }
 
     [Op("document.temporary.status", OpSubject.None, OpTouches.Metadata, Does = "Recover a temporary document by its original acquisitionId without opening it again. SDK op result uses the returned recoveryId.", Title = "Recover Temporary Document", Finds = ["family", "temporary", "recovery", "status"], Thread = OpThread.Revit)]

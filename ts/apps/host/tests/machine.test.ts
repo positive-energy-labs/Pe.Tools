@@ -84,6 +84,9 @@ const attached: AttachmentRead = {
 };
 const docs: DocListResult = {
   state: "ok",
+  dialogs: null,
+  modal: null,
+  unknown: false,
   documents: [
     {
       sessionId: "sdk-id",
@@ -466,6 +469,7 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
           {
             case: "controlled-active",
             bridge: {
+              phase: "ready",
               documents: [{ openId: fence.OpenId, key, fence }],
               lineage: [
                 {
@@ -575,7 +579,10 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
     expect(await settle(sources.sessions(row.process.pid))).toEqual([row]);
     expect(sdkRun).toHaveBeenLastCalledWith(["session", "list", "--pid", "42", "--json"]);
     sdkRun.mockResolvedValueOnce(envelope(docs, row.process));
-    expect(await settle(sources.documents(row.process))).toEqual(docs);
+    expect(await settle(sources.documents(row.process))).toEqual({
+      state: docs.state,
+      documents: docs.documents,
+    });
     expect(sdkRun).toHaveBeenLastCalledWith(["doc", "list", "--pid", "42", "--json"]);
     const key = "project:unsaved:one";
     const rawFence = { IncarnationId: "sdk-incarnation", OpenId: "sdk-open", KeyEpoch: 1 };
@@ -702,6 +709,7 @@ const controlled = (documents: { openId: string; isWorkshared: boolean | null }[
     receipt: { receiptPath: "C:/receipts/dev.json" },
     bridge: {
       bridge: "ready",
+      phase: "ready",
       lineage: [],
       documents: documents.map((doc) => ({ ...doc, isDetached: false, title: doc.openId })),
     },

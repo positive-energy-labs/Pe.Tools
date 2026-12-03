@@ -65,6 +65,9 @@ const receipt = (requestId: string, state = "running"): UpdateReceipt => ({
   reopen: ["C:/saved.rvt"],
   restartYears: [2025],
   stub: null,
+  outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
+  timings: null,
+  timingsStatus: "none",
   legs: [
     {
       name: state === "ok" ? "done" : "handoff",
@@ -260,15 +263,28 @@ test("a terminal failed MSI settles without a successor step and stops polling",
     const leg = initial.legs[0]!;
     f.confirm({
       ...initial,
-      state: "failed",
+      state: "running",
       legs: [...initial.legs, { ...leg, name: "install", status: "failed", exitCode: 1603 }],
     });
     const successor = f.make();
     expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      outcome: { status: "pending", evidence: { installation: "failed" } },
+    });
+    f.confirm({
+      ...initial,
+      state: "failed",
+      legs: [
+        ...initial.legs,
+        { ...leg, name: "install", status: "failed", exitCode: 1603 },
+        { ...leg, name: "restore", status: "incomplete" },
+        { ...leg, name: "done", status: "warning" },
+      ],
+    });
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
       state: "result",
       outcome: {
         status: "failed",
-        evidence: { installation: "failed", restart: "not-confirmed" },
+        evidence: { installation: "failed", restart: "not-attempted" },
       },
     });
     const calls = f.calls.length;
@@ -319,6 +335,7 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
           status: "refused",
           detail: "Processes still running after 120 seconds",
         },
+        { ...leg, name: "done", status: "warning" },
       ],
     });
     expect(await reader.refresh(false)).toMatchObject({
@@ -326,7 +343,7 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
       lifecycle: {
         state: "result",
         outcome: {
-          status: "refused",
+          status: "failed",
           evidence: {
             kind: "not-attempted",
             reason: "The installer declined to start the update.",
@@ -676,7 +693,7 @@ test("installer success retains both document reopen and app restart failures", 
     const first = await reader.apply(plan.planId);
     const complete = {
       ...receipt(first.requestId!, "ok"),
-      outcome: { installation: "ok", restoration: "incomplete", successor: "failed" },
+      outcome: { installation: "ok", restoration: "incomplete", successor: "failed" } as const,
       reopen: ["C:\\Models\\Tower.rvt", cloudSource],
       legs: ["C:\\Models\\Tower.rvt", cloudSource].map((source) => ({
         ...receipt(first.requestId!, "ok").legs[0]!,
@@ -933,7 +950,11 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     expect(disconnected.receipt?.state).toBe("running");
     expect(disconnected.receiptLeg.observedAtUtc).toBe(admitted.receiptLeg.observedAtUtc);
     expect(disconnected.receiptLeg.error).toContain("successor not answering");
-    f.confirm(receipt(admitted.requestId!, "ok"));
+    const current = receipt(admitted.requestId!, "ok");
+    f.confirm({
+      ...current,
+      legs: [{ ...current.legs[0]!, name: "install", status: "none" }, ...current.legs],
+    });
     const confirmed = await successor.refresh();
     expect(confirmed.lifecycle).toMatchObject({
       state: "result",
@@ -1211,9 +1232,9 @@ test("a confirmed failure to launch the updater is durable without a fabricated 
   }
 });
 
-test.each(["failed", "refused"] as const)(
-  "the installer %s before MSI runs and settles in HTTP and after restart",
-  async (status) => {
+test.each(["unobserved", "refused"] as const)(
+  "the installer leg %s settles as failed after done and across restart",
+  async (installStatus) => {
     const f = await fixture();
     const run: UpdateRunner = async (args) => {
       if (args[1] === "check") return envelope(plan);
@@ -1224,8 +1245,11 @@ test.each(["failed", "refused"] as const)(
         state: "failed",
         legs: [
           ...current.legs,
-          ...(status === "failed" ? [{ ...base, name: "install", status: "started" }] : []),
-          { ...base, name: "install", status, exitCode: null },
+          ...(installStatus === "unobserved"
+            ? [{ ...base, name: "install", status: "started" }]
+            : []),
+          { ...base, name: "install", status: installStatus, exitCode: null },
+          { ...base, name: "done", status: "warning" },
         ],
       });
     };
@@ -1253,13 +1277,17 @@ test.each(["failed", "refused"] as const)(
       );
       expect(reply.status).toBe(409);
       const reason =
-        status === "failed"
-          ? "The installer could not start."
+        installStatus === "unobserved"
+          ? "Tools could not confirm the installer result."
           : "The installer declined to start the update.";
-      expect(await reply.json()).toMatchObject({ accepted: false, status, error: reason });
+      expect(await reply.json()).toMatchObject({
+        accepted: false,
+        status: "failed",
+        error: reason,
+      });
       expect((await f.make().refresh(false)).lifecycle).toMatchObject({
         state: "result",
-        outcome: { status, evidence: { reason } },
+        outcome: { status: "failed", evidence: { reason } },
       });
     } finally {
       await web.dispose();

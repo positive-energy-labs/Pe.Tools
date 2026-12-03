@@ -141,7 +141,10 @@ export interface MachineSources {
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
   sessions(this: void, pid?: number): Effect.Effect<readonly SessionObservation[], unknown>;
-  documents(this: void, process: ProcessIdentity): Effect.Effect<DocListResult, unknown>;
+  documents(
+    this: void,
+    process: ProcessIdentity,
+  ): Effect.Effect<Pick<DocListResult, "state" | "documents">, unknown>;
   holdings(
     this: void,
     process: ProcessIdentity,
