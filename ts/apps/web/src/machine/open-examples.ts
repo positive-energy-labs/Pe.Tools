@@ -118,6 +118,7 @@ export const CHECKOUT_HOT = {
     },
     bridge: {
       bridge: "ready",
+      phase: "ready",
       lineage: [],
       documents: [TOWER, SHELL],
       modal: null,
@@ -354,6 +355,9 @@ const withUpdate = (update: Partial<Machine["update"]>, over: Partial<Machine> =
 const BLOCKED = plan(SESSIONS, true);
 const RECEIPT: UpdateReceipt = {
   stub: null,
+  outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
+  timings: null,
+  timingsStatus: "pending",
   legs: [
     {
       name: "download",
@@ -571,6 +575,7 @@ const peaSession = (
     },
     bridge: {
       bridge: "ready",
+      phase: "ready",
       documents,
       lineage: [],
       modal: null,

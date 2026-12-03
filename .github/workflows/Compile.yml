@@ -50,6 +50,7 @@ jobs:
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
           dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
+          dotnet restore dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj -p:Configuration=Debug.R24
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
       # (net8 Debug, net48 Debug, Release). The build/ pipeline is pack/publish-only.
@@ -86,4 +87,4 @@ jobs:
           $env:TMP = $env:RUNNER_TEMP
           pnpm install --frozen-lockfile
           $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
-          pnpm verify
+          pnpm verify --no-restore
