@@ -77,10 +77,10 @@
   },
   "vendor": {
     "dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs": 148,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 2025,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 80,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 2712,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 86,
     "ts/packages/host-contracts/src/vendor/generated/product.g.ts": 96,
-    "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": 206,
+    "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": 205,
     "ts/packages/host-contracts/src/vendor/pe-service-host.ts": 240,
     "ts/packages/host-contracts/src/vendor/pe-service.ts": 1001
   }
