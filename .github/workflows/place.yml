@@ -83,6 +83,7 @@ jobs:
           name: offload-reports
           path: ${{ steps.command.outputs.reports }}
           retention-days: 1
+          include-hidden-files: ${{ steps.command.outputs.collected == 'true' }}
           if-no-files-found: ignore
 
   windows:

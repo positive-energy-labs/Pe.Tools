@@ -1,6 +1,6 @@
 """Send heavy commands to Blacksmith or leave them with local admission.
 
-    python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] -- <command>
+    python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] [--collect <glob>] -- <command>
     python place.py sweep [--plan]   remove idle offload branches older than two hours
     python place.py sdk-feed    configure NuGet for the private SDK feed
     python place.py setup       restore the SDK tool and solution packages
@@ -10,6 +10,7 @@ a new file. Keep credentials out of the snapshot and command arguments. The
 output arrives when Actions finishes. Write reports inside PE_OFFLOAD_DIR to
 bring them back.
 """
+import argparse
 import datetime as dt
 import json
 import os
@@ -22,7 +23,7 @@ import time
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +33,11 @@ WORKFLOW = ".github/workflows/place.yml"
 PREFIX = "refs/heads/offload/"
 REPORTS = ".artifacts/offload"
 ARTIFACT = "offload-reports"
+COLLECT_LIMIT = 1 << 30  # 1 GiB accommodates an installer and receipts while bounding transfer size.
+PRIVATE_NAMES = {".git", ".ssh", ".aws", ".azure", ".gnupg", ".docker", ".kube", ".nuget",
+                 "nuget.config", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials", "secrets",
+                 "credentials.json", "secrets.json", "token.json", "id_rsa", "id_ed25519"}
+SIGNING_SUFFIXES = (".pfx", ".p12", ".pem", ".key", ".pvk", ".snk", ".cer", ".crt", ".jks", ".keystore")
 EXIT_MARK = "::place-exit::"
 MACHINE_NEEDS = ("anywhere", "windows", "revit", "desk")
 SDK_FEED_NAME = "PeRevitSdkGitHub"
@@ -61,29 +67,31 @@ def route(argv):
     """Print a plan, run on Blacksmith, or pass the command to local admission."""
     split = argv.index("--") if "--" in argv else len(argv)
     head, command = argv[:split], argv[split + 1:]
-    needs = None
-    if "--needs" in head:
-        i = head.index("--needs")
-        needs = head[i + 1] if i + 1 < len(head) else ""
-        try:
-            validate_needs(needs)
-        except ValueError as error:
-            print(f"--needs: {error}", file=sys.stderr)
-            return 2, None
-        del head[i:i + 2]
-    here, plan = "--here" in head, "--plan" in head
-    head = [a for a in head if a not in ("--here", "--plan")]
+    placement = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    placement.add_argument("--needs", choices=MACHINE_NEEDS)
+    placement.add_argument("--here", action="store_true")
+    placement.add_argument("--plan", action="store_true")
+    placement.add_argument("--collect", action="append", default=[])
+    try:
+        options, head = placement.parse_known_args(head)
+    except argparse.ArgumentError as error:
+        print(f"place: {error}", file=sys.stderr)
+        return 2, None
     kind = next((a for a in head if not a.startswith("-")), None)
     local = (None, head + ["--"] + command)
     kinds = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))["kinds"]
-    if kind not in kinds or (not plan and not command):
+    if kind not in kinds or (not options.plan and not command):
         return local  # the local runner owns the usage error
-    needs = needs or kinds[kind]
+    needs = options.needs or kinds[kind]
     if kind.startswith("revit-"):
         needs = "revit"
-    runner, why = decide(kind, needs, here)
+    runner, why = decide(kind, needs, options.here)
     message = f"place {kind}: {runner or 'this desk'} ({why})"
-    if plan:
+    if options.collect and not runner:
+        print(f"place: --collect requires an offload runner ({why})", file=sys.stderr)
+        return 2, None
+    if options.plan:
+        collect_sources(options.collect)
         print(message)
         return 0, None
     print(message, file=sys.stderr)
@@ -93,7 +101,75 @@ def route(argv):
             and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:")):
         print("REFUSE suite: a delegated child needs an assigned suite and --owns-suite", file=sys.stderr)
         return 4, None
-    return offload(kind, needs, runner, command), None
+    return offload(kind, needs, runner, command, options.collect), None
+
+
+def check_private(parts):
+    for component in parts:
+        name = component.casefold().rstrip(" .")
+        if name in PRIVATE_NAMES or name == ".env" or name.startswith(".env.") or name.endswith(SIGNING_SUFFIXES):
+            raise ValueError(f"cannot collect credentials or signing files: {'/'.join(parts)!r}")
+
+
+def checked_source(path):
+    check_private(path.relative_to(ROOT).parts)
+    resolved = path.resolve()
+    if not resolved.is_relative_to(ROOT):
+        raise ValueError(f"cannot collect outside the checkout: {path.relative_to(ROOT).as_posix()!r}")
+    check_private(resolved.relative_to(ROOT).parts)
+    return resolved
+
+
+def collect_sources(patterns):
+    if not isinstance(patterns, list) or any(not isinstance(pattern, str) for pattern in patterns):
+        raise ValueError("--collect expects a list of checkout-relative globs")
+    sources = {}
+    for pattern in patterns:
+        glob = PurePosixPath(pattern.replace("\\", "/"))
+        if (not glob.parts or glob.is_absolute() or ":" in pattern or "\x00" in pattern
+                or any(part.rstrip(" ") in (".", "..") or not part.rstrip(" .") for part in glob.parts)):
+            raise ValueError(f"--collect requires a checkout-relative glob without '..': {pattern!r}")
+        check_private(glob.parts)
+        prefix = []
+        for part in glob.parts:
+            if any(wildcard in part for wildcard in "*?["):
+                break
+            prefix.append(part)
+        checked_source(ROOT.joinpath(*prefix))
+        for path in ROOT.glob(glob.as_posix()):
+            source = checked_source(path)
+            if source.is_file():
+                sources[path.relative_to(ROOT)] = source
+    check_collect_size(sum(path.stat().st_size for path in sources.values()))
+    return sources
+
+
+def check_collect_size(size):
+    if size > COLLECT_LIMIT:
+        raise ValueError(f"--collect exceeds the {COLLECT_LIMIT:,}-byte limit ({size:,} bytes)")
+
+
+def stage_reports(reports, patterns):
+    sources = collect_sources(patterns)
+    # Carry over the visible PE_OFFLOAD_DIR reports without exposing its hidden files.
+    for path in reports.rglob("*"):
+        relative = path.relative_to(reports)
+        if not any(part.startswith(".") for part in relative.parts) and path.is_file():
+            if relative in sources:
+                raise ValueError(f"--collect would overwrite a command report: {relative.as_posix()!r}")
+            sources[relative] = checked_source(path)
+    check_collect_size(sum(path.stat().st_size for path in sources.values()))
+    staged = Path(tempfile.mkdtemp(prefix="pe-offload-reports-"))
+    size = 0
+    for relative, source in sources.items():
+        target = staged / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            raise ValueError(f"--collect found conflicting report paths: {relative.as_posix()!r}")
+        shutil.copyfile(checked_source(source), target)
+        size += target.stat().st_size
+        check_collect_size(size)
+    return staged
 
 
 def git(*args, env=None):
@@ -101,8 +177,8 @@ def git(*args, env=None):
                           capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
 
 
-def gh(*args):
-    result = subprocess.run(["gh", *args], cwd=ROOT, check=True, timeout=90,
+def gh(*args, timeout=90):
+    result = subprocess.run(["gh", *args], cwd=ROOT, check=True, timeout=timeout,
                             capture_output=True, encoding="utf-8", errors="replace")
     return result.stdout
 
@@ -204,15 +280,16 @@ def read_result(run_id, url, created, needs, runner, reports):
     reports.mkdir(parents=True, exist_ok=True)
     artifacts = gh("api", f"{endpoint}/artifacts", "--jq", ".artifacts[].name").splitlines()
     if ARTIFACT in artifacts:
-        gh("run", "download", run_id, "--repo", REPO, "--name", ARTIFACT, "--dir", str(reports))
+        gh("run", "download", run_id, "--repo", REPO, "--name", ARTIFACT, "--dir", str(reports), timeout=600)
     receipt = dict(url=url, runner_label=runner, runner_name=runner_name, queue_seconds=queue_seconds, exit_code=code)
     (reports / ".run.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(f"place: exit {code}, results in {reports}", file=sys.stderr)
     return code
 
 
-def offload(kind, needs, runner, command):
+def offload(kind, needs, runner, command, collect):
     try:
+        collect_sources(collect)
         check_origin()
         if not (ROOT / WORKFLOW).is_file():
             raise ValueError(f"this checkout has no {WORKFLOW}")
@@ -220,7 +297,7 @@ def offload(kind, needs, runner, command):
         command = list(command)
         if command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
             command[0] = command[0][:-4]
-        request = dict(kind=kind, needs=needs, cwd=cwd, argv=command)
+        request = dict(kind=kind, needs=needs, cwd=cwd, argv=command, collect=collect)
         commit = snapshot(request)
         offload_id = uuid.uuid4().hex
         ref = PREFIX + offload_id
@@ -286,19 +363,28 @@ def execute():
     offload_id = os.environ["GITHUB_REF_NAME"].removeprefix("offload/")
     reports = ROOT / REPORTS / offload_id
     reports.mkdir(parents=True, exist_ok=True)
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print(f"reports={reports.as_posix()}", file=output)
     env = {**os.environ, "PE_OFFLOAD_DIR": reports.as_posix(),
            "PATH": str(ROOT / "ts" / "node_modules" / ".bin") + os.pathsep + os.environ["PATH"]}
     command = shlex.join(request["argv"])
     print(f"place: {request['kind']} in {request['cwd']}: {command}", flush=True)
     code = subprocess.call(["bash", "-c", command], cwd=ROOT / request["cwd"], env=env)
+    try:
+        patterns = request.get("collect", [])
+        publish = stage_reports(reports, patterns) if patterns != [] else reports
+    except (OSError, ValueError) as error:
+        print(f"place: {error}", file=sys.stderr, flush=True)
+        print(f"{EXIT_MARK}1", flush=True)
+        return 1
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print(f"reports={publish.as_posix()}", file=output)
+        print(f"collected={str(publish != reports).lower()}", file=output)
     print(f"{EXIT_MARK}{code}", flush=True)
 
 
 def selftest():
     from contextlib import redirect_stderr
     from io import StringIO
+    from unittest import TestCase
     from unittest.mock import Mock, patch
 
     assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
@@ -308,7 +394,8 @@ def selftest():
     assert decide("light") == (None, "needs this desk")
 
     with tempfile.TemporaryDirectory(prefix="pe-offload-test-") as scratch:
-        root = Path(scratch)
+        root = Path(scratch).resolve() / "checkout"
+        root.mkdir()
         with patch.dict(globals(), ROOT=root):
             git("init", "-q")
             git("config", "user.name", "Offload Selftest")
@@ -329,6 +416,43 @@ def selftest():
             assert (root / ".git/index").read_bytes() == index
             assert stderr.getvalue().splitlines()[1:] == ["omitted.txt"]
             assert "git add -N <file> to include it" in stderr.getvalue()
+
+            outside = root.parent / "outside"
+            outside.write_text("outside", encoding="utf-8")
+            (root / ".gitignore").write_text("/.artifacts/\n", encoding="utf-8")
+            built = root / ".artifacts/packages/product.msi"
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b"installer")
+            reports = root / REPORTS / "test"
+            reports.mkdir(parents=True)
+            (reports / "result.txt").write_bytes(b"result")
+            (reports / ".hidden.txt").write_bytes(b"hidden")
+            with tempfile.TemporaryDirectory(dir=root.parent) as staging, patch.object(tempfile, "mkdtemp", return_value=staging):
+                publish = stage_reports(reports, [".artifacts/packages/*.msi", "**/product.msi"])
+                assert (publish / built.relative_to(root)).read_bytes() == b"installer"
+                assert (publish / "result.txt").read_bytes() == b"result"
+                assert not (publish / ".hidden.txt").exists()
+            for pattern, reason in [(str(outside), "checkout-relative"), ("build/../*.msi", "checkout-relative"),
+                                    ("./nuget.config", "credentials"), ("signing/*.pfx", "signing")]:
+                with redirect_stderr(StringIO()) as refusal, patch.dict(globals(), push=Mock()) as patched:
+                    assert offload("light", "windows", "blacksmith-test", ["echo", "test"], [pattern]) == 1
+                    assert reason in refusal.getvalue()
+                    patched["push"].assert_not_called()
+            with patch.dict(globals(), COLLECT_LIMIT=8), redirect_stderr(StringIO()) as refusal:
+                assert offload("light", "windows", "blacksmith-test", ["echo", "test"], [".artifacts/**/*.msi"]) == 1
+                assert "8-byte limit" in refusal.getvalue()
+            try:
+                (root / "outside.msi").symlink_to(outside)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 1314:
+                    raise
+                # The runner may lack Windows symlink privileges.
+                with patch.object(Path, "resolve", return_value=outside):
+                    with TestCase().assertRaisesRegex(ValueError, "outside the checkout"):
+                        collect_sources(["outside.msi"])
+            else:
+                with TestCase().assertRaisesRegex(ValueError, "outside the checkout"):
+                    collect_sources(["outside.msi"])
 
         for name in ("GitHub Actions 2", ""):
             job = dict(name="windows", runner_name=name, started_at="2026-12-03T00:00:00Z")
