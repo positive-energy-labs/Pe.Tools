@@ -1,23 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
 import { z } from "zod";
-import { updateTimingReportSchema, updateTimingSchema } from "@pe/agent-contracts";
+import { updateTimingSchema, type UpdateTimingReport } from "@pe/agent-contracts";
 import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 
 const timestamp = z.string().regex(/^\d{1,20}$/);
-const record = updateTimingReportSchema.extend({
-  successor: z
-    .object({
-      pid: z.number().int().positive(),
-      instanceId: z.uuid(),
-      hostStartedUtc: z.string(),
-      hostStartedTicks: timestamp,
-      frequency: z.number().int().positive(),
-      pageRequested: z.boolean(),
-      revitSessions: z.array(z.string()),
-    })
-    .nullish(),
-});
 type Timing = z.infer<typeof updateTimingSchema>;
 const importMarker = updateTimingSchema
   .pick({ status: true, observedAtUtc: true, durationMs: true, detail: true })
@@ -41,19 +27,14 @@ async function read<S extends z.ZodType>(path: string, schema: S): Promise<z.inf
   }
 }
 
-/** Timings can arrive after a terminal step. Read the request and its witnesses on demand. */
-export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFile?: string) {
-  if (
-    !receipt ||
-    !z.uuid().safeParse(receipt.requestId).success ||
-    !new RegExp(`^${receipt.requestId}\\.\\d+-\\d+\\.started\\.json$`).test(
-      basename(receipt.receiptPath),
-    )
-  )
-    return null;
-  const saved = await read(receipt.receiptPath + ".timings.json", record);
-  if (!saved || saved.requestId !== receipt.requestId) return null;
-  const { successor, timings, ...summary } = saved;
+/** Add Pe.Tools' own startup observations to the SDK's published timing snapshot. */
+export async function readUpdateTimings(
+  receipt: UpdateReceipt | null,
+  serviceFile?: string,
+): Promise<UpdateTimingReport | null> {
+  if (receipt?.timingsStatus !== "published" || !receipt.timings) return null;
+  const { successor, phases: timings, installerActions } = receipt.timings;
+  const summary = { requestId: receipt.requestId, installerActions: [...installerActions] };
   const row = (
     phase: string,
     state: Timing["status"],
@@ -70,7 +51,9 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
   }
   const [unpack, tray, revit] = await Promise.all([
     read(`${serviceFile}.${successor.pid}.unpack.json`, importMarker),
-    read(`${serviceFile}.${successor.instanceId}.renderer.json`, trayMarker),
+    z.uuid().safeParse(successor.instanceId).success
+      ? read(`${serviceFile}.${successor.instanceId}.renderer.json`, trayMarker)
+      : null,
     read(`${serviceFile}.${successor.pid}.revit.json`, revitMarker),
   ]);
   const started = Date.parse(successor.hostStartedUtc);
@@ -86,10 +69,16 @@ export async function readUpdateTimings(receipt: UpdateReceipt | null, serviceFi
           unpack.observedAtUtc,
         )
       : row("first-run-unpack", "unobserved");
-  const elapsed = tray ? BigInt(tray.timestamp) - BigInt(successor.hostStartedTicks) : -1n;
+  const elapsed =
+    tray && timestamp.safeParse(successor.hostStartedTicks).success
+      ? BigInt(tray.timestamp) - BigInt(successor.hostStartedTicks)
+      : -1n;
   const window = !successor.pageRequested
     ? row("tray-window-ready", "skipped")
-    : tray?.instanceId === successor.instanceId && elapsed >= 0
+    : tray?.instanceId === successor.instanceId &&
+        elapsed >= 0 &&
+        Number.isSafeInteger(successor.frequency) &&
+        successor.frequency > 0
       ? row(
           "tray-window-ready",
           tray.status === "ready" ? "measured" : "failed",

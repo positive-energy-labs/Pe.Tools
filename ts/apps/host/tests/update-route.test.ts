@@ -65,12 +65,17 @@ const receipt = (requestId: string, state: UpdateReceipt["state"] = "running"): 
   reopen: ["C:/saved.rvt"],
   restartYears: [2025],
   stub: null,
-  outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
+  outcome: {
+    installation:
+      state === "ok" ? "ok" : state === "running" || state === "abandoned" ? "unknown" : "none",
+    restoration: "unknown",
+    successor: "unknown",
+  },
   timings: null,
   timingsStatus: "none",
   legs: [
     {
-      name: state === "ok" ? "done" : "handoff",
+      name: state === "ok" || state === "unchanged" ? "done" : "handoff",
       argument: null,
       status: "ok",
       observedAtUtc: "2026-10-09T00:00:01Z",
@@ -265,6 +270,7 @@ test("a terminal failed MSI settles without a successor step and stops polling",
     f.confirm({
       ...initial,
       state: "running",
+      outcome: { ...initial.outcome, installation: "failed" },
       legs: [...initial.legs, { ...leg, name: "install", status: "failed", exitCode: 1603 }],
     });
     const successor = f.make();
@@ -274,6 +280,7 @@ test("a terminal failed MSI settles without a successor step and stops polling",
     f.confirm({
       ...initial,
       state: "failed",
+      outcome: { ...initial.outcome, installation: "failed" },
       legs: [
         ...initial.legs,
         { ...leg, name: "install", status: "failed", exitCode: 1603 },
@@ -328,6 +335,7 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
     f.confirm({
       ...running,
       state: "failed",
+      outcome: { ...running.outcome, installation: "none" },
       legs: [
         ...running.legs,
         {
@@ -347,7 +355,7 @@ test("a later apply handoff beats an earlier journal download, and a refusal set
           status: "failed",
           evidence: {
             kind: "not-attempted",
-            reason: "The installer declined to start the update.",
+            reason: "The update gave up because Revit or Pe.Tools processes were running.",
           },
         },
       },
@@ -422,6 +430,7 @@ test("an outstanding HTTP apply answers with its own abandoned id and its late r
         {
           ...pending,
           planId: checked.planId,
+          outcome: { ...pending.outcome, installation: "ok", successor: "ok" },
           legs: [
             ...pending.legs,
             { ...leg, name: "install", exitCode: 0 },
@@ -514,6 +523,7 @@ test.each(["failed", "ok"] as const)(
       const completed: UpdateReceipt = {
         ...running,
         state,
+        outcome: { ...running.outcome, installation: state, successor: "ok" },
         legs: [
           ...running.legs,
           {
@@ -581,6 +591,7 @@ test.each(["ok", "warning", "abandoned"] as const)(
       const leg = initial.legs[0]!;
       const ready: UpdateReceipt = {
         ...initial,
+        outcome: { ...initial.outcome, installation: "ok", successor: "ok" },
         legs: [
           ...initial.legs,
           { ...leg, name: "install", exitCode: 0 },
@@ -657,6 +668,33 @@ test.each(["ok", "warning", "abandoned"] as const)(
     }
   },
 );
+
+test("the typed installation outcome takes precedence over the install step", async () => {
+  const f = await fixture();
+  try {
+    const initial = (await f.reader.apply(plan.planId)).receipt!;
+    const step = initial.legs[0]!;
+    f.confirm({
+      ...initial,
+      state: "failed",
+      outcome: { ...initial.outcome, installation: "failed" },
+      legs: [
+        ...initial.legs,
+        { ...step, name: "install", status: "ok", exitCode: 0 },
+        { ...step, name: "done", status: "warning" },
+      ],
+    });
+    expect((await f.make().refresh(false)).lifecycle).toMatchObject({
+      state: "result",
+      outcome: {
+        status: "failed",
+        evidence: { installation: "failed", reason: "The installer could not install the update." },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
 
 test("installer success retains both document reopen and app restart failures", async () => {
   const f = await fixture();
@@ -955,7 +993,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
     expect(disconnected.receipt?.state).toBe("running");
     expect(disconnected.receiptLeg.observedAtUtc).toBe(admitted.receiptLeg.observedAtUtc);
     expect(disconnected.receiptLeg.error).toContain("successor not answering");
-    const current = receipt(admitted.requestId!, "ok");
+    const current = receipt(admitted.requestId!, "unchanged");
     f.confirm({
       ...current,
       legs: [{ ...current.legs[0]!, name: "install", status: "none" }, ...current.legs],
@@ -967,7 +1005,7 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
       requestId: admitted.requestId,
       version: "0.8.0",
     });
-    expect(confirmed.receipt?.state).toBe("ok");
+    expect(confirmed.receipt?.state).toBe("unchanged");
     expect(confirmed.receipt?.legs.at(-1)?.name).toBe("done");
     await successor.refresh();
     expect(f.facts).toEqual([
@@ -994,28 +1032,61 @@ test("successor keeps last confirmed handoff through disconnect and confirms com
   }
 });
 
-test("timings and successor observations can arrive after an old-format receipt settles", async () => {
+test("a saved staged reader supplies progress while the installed CLI is unavailable", async () => {
+  const f = await fixture();
+  const readerPath = join(f.dir, "staged-reader.exe");
+  try {
+    const origin = f.make(async (args, detached) => {
+      const reply = await f.run(args, detached);
+      return { ...reply, result: { ...(reply.result as UpdateReceipt), readerPath } };
+    });
+    const initial = (await origin.apply(plan.planId)).receipt!;
+    const step = initial.legs[0]!;
+    const running: UpdateReceipt = {
+      ...initial,
+      outcome: { ...initial.outcome, installation: "ok" },
+      legs: [...initial.legs, { ...step, name: "install", status: "ok", exitCode: 0 }] as const,
+    };
+    const run = vi.fn<UpdateRunner>(async (_args, _detached, executable) => {
+      if (!executable) throw Error("MSI removed the installed CLI");
+      expect(executable).toBe(readerPath);
+      return recovered(running);
+    });
+    const successor = f.make(run);
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({
+      state: "host-starting",
+      outcome: { status: "pending", evidence: { installation: "succeeded" } },
+    });
+    const args = ["op", "result", initial.requestId, "--json"];
+    expect(run.mock.calls).toEqual([[args], [args, false, readerPath]]);
+    run.mockResolvedValueOnce(
+      recovered({
+        ...running,
+        state: "ok",
+        legs: [...running.legs, { ...step, name: "done", status: "ok" }],
+      }),
+    );
+    expect((await successor.refresh(false)).lifecycle).toMatchObject({ state: "result" });
+    expect(run).toHaveBeenCalledTimes(3);
+  } finally {
+    await f.close();
+  }
+});
+
+test("timings project the SDK snapshot and Pe.Tools startup observations without reopening a terminal receipt", async () => {
   const f = await fixture();
   try {
     await f.reader.refresh();
     const admitted = await f.reader.apply(plan.planId);
     const id = admitted.requestId!;
-    const receiptPath = join(f.dir, `${id}.123-456.started.json`);
     const serviceFile = join(f.dir, "host.json");
-    const terminal = { ...receipt(id, "ok"), receiptPath };
-    f.confirm(terminal);
-    const reader = f.make(f.run, { serviceFile });
-    expect((await reader.refresh()).receipt).toEqual(terminal);
-    expect(await reader.timings()).toBeNull();
-
     const instanceId = "16cc23d7-4ac3-4889-925d-634cc7eb64fd";
-    const timingPath = receiptPath + ".timings.json";
-    const record = {
-      requestId: id,
-      timings: [],
+    const timings = {
+      phases: [],
       installerActions: [{ name: "InstallFiles", durationMs: 10 }],
       successor: {
         pid: 321,
+        processStartUtc: "2026-12-01T00:00:00Z",
         instanceId,
         hostStartedUtc: "2026-12-01T00:00:00Z",
         hostStartedTicks: "1000000",
@@ -1024,9 +1095,13 @@ test("timings and successor observations can arrive after an old-format receipt 
         revitSessions: ["test-revit"],
       },
     };
-    await writeFile(timingPath, JSON.stringify({ ...record, requestId: instanceId }));
+    f.confirm({ ...receipt(id), timings, timingsStatus: "pending" });
+    const reader = f.make(f.run, { serviceFile });
+    await reader.refresh(false);
     expect(await reader.timings()).toBeNull();
-    await writeFile(timingPath, JSON.stringify(record));
+    const terminal = { ...receipt(id, "ok"), timings, timingsStatus: "published" } as const;
+    f.confirm(terminal);
+    expect((await reader.refresh(false)).receipt).toEqual(terminal);
     expect((await reader.timings())?.timings.map((time) => time.status)).toEqual([
       "unobserved",
       "unobserved",
@@ -1090,7 +1165,7 @@ test("timings and successor observations can arrive after an old-format receipt 
         Context.empty() as never,
       );
       expect(await response.json()).toMatchObject({
-        updateTimings: { requestId: id, installerActions: record.installerActions },
+        updateTimings: { requestId: id, installerActions: timings.installerActions },
       });
       expect(cold.current().planLeg.attemptedAtUtc).toBeNull();
       const saved = await readFile(f.path, "utf8");
@@ -1248,6 +1323,10 @@ test.each(["unobserved", "refused"] as const)(
       return envelope({
         ...current,
         state: "failed",
+        outcome: {
+          ...current.outcome,
+          installation: installStatus === "refused" ? "none" : "unknown",
+        },
         legs: [
           ...current.legs,
           ...(installStatus === "unobserved"
@@ -1284,7 +1363,7 @@ test.each(["unobserved", "refused"] as const)(
       const reason =
         installStatus === "unobserved"
           ? "Tools could not confirm the installer result."
-          : "The installer declined to start the update.";
+          : "The update gave up because Revit or Pe.Tools processes were running.";
       expect(await reply.json()).toMatchObject({
         accepted: false,
         status: "failed",
@@ -1310,9 +1389,10 @@ test("the restarted host waits for a terminal receipt after a preparation failur
     const initial = await f.make(disconnected).apply(plan.planId);
     expect(initial.lifecycle.state).toBe("preparing");
     const running = receipt(initial.requestId!);
-    const preparationFailure = {
+    const preparationFailure: UpdateReceipt = {
       ...running,
       stub: null,
+      outcome: { ...running.outcome, installation: "none" },
       legs: [{ ...running.legs[0]!, name: "failure", status: "failed" } as const],
     };
     f.confirm(preparationFailure);

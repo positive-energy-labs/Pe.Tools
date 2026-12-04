@@ -68,7 +68,7 @@ try {
     $requestId=$binding.requestId;$admittedPlanId=$binding.planId
     $terminal=Wait-GateUpdate $requestId $admittedPlanId
     $terminal | ConvertTo-Json -Depth 25 | Set-Content "$run\terminal-receipt.json"
-    Copy-Item $terminal.receiptPath "$run\raw-started.json";Copy-Item ($terminal.receiptPath+'.legs.jsonl') "$run\raw-legs.jsonl"
+    # SDK beta.232 has no facts for the stub's actual wait list or the MSI it consumed.
     $work=Join-Path $env:TEMP ('Pe.Revit.Sdk\update\'+$requestId);Copy-Item $work "$run\sdk-work" -Recurse
     $stub=Get-Content "$run\sdk-work\update.ps1" -Raw
     $waitLine=[regex]::Match($stub,'(?m)^\$waitPids = @\(([^)]*)\)').Groups[1].Value
@@ -80,7 +80,7 @@ try {
     & "$inputRoot\ReadInstalledMcp.ps1" -InstallRoot $root -Output "$run\installed-mcp"
     Copy-Item $manifest "$run\candidate-manifest.json"
     # Observe helper already binds the actual claimed port/PID/tray. Read current claim for canonical status.
-    $claimAfter=Get-Content "$root\state\service\host.json" -Raw | ConvertFrom-Json
+    $claimAfter=Get-GateHostService $root
     $status=Invoke-RestMethod ('http://127.0.0.1:'+$claimAfter.port+'/host/status') -Headers @{'x-pe-runtime-service'='host'} -TimeoutSec 10
     $status | ConvertTo-Json -Depth 20 | Set-Content "$run\successor-status.json"
     Check 'Successor canonical installed owner' ($status.installedRoot -eq $root -and $status.serviceName -eq 'host' -and $status.sourceRoot -eq $null -and $status.processId -eq $after.pid) $status

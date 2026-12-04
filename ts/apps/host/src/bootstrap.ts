@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { win32 } from "node:path";
 import { sdkInstallationSchema, type Caller, type Consumed } from "@pe/agent-contracts";
+import { sdkSchema } from "@pe/host-contracts/decoders";
 import { bootstrapAlignmentSchema, bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import {
   GENERATED_FROM,
@@ -9,17 +10,15 @@ import {
   bootstrapVerifyArgv,
   sessionListArgv,
   type BootstrapResult,
-  type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { ActionJournal } from "./action-journal.ts";
 import { command, refused } from "@pe/host-internal/command-executor";
 import { requireHuman } from "./control.ts";
-import type { SdkReceiptReader } from "./native-receipts.ts";
 import { readSdk, runSdk, sdkEnvelope } from "./sdk-dispatch.ts";
 
-const readBootstrapSdk: SdkReceiptReader = (args) => readSdk(args, "2 minutes");
+const readBootstrapSdk = (args: readonly string[]) => readSdk(args, "2 minutes");
 
-/** The SDK owns its installation directory; never reproduce its filenames or infer a destination. */
+/** The SDK owns the installation directory. The beta.232 verify result lacks a typed destination. */
 export async function readBootstrapInstallation(year: string, read = readBootstrapSdk) {
   const observed = await sdkEnvelope<BootstrapResult>(bootstrapVerifyArgv({ year }), read);
   if (observed.binary.informationalVersion?.split("+")[0] !== GENERATED_FROM)
@@ -65,15 +64,17 @@ export async function readBootstrapInstallation(year: string, read = readBootstr
 }
 
 export async function readBootstrapIdle(read = readBootstrapSdk): Promise<true> {
-  const census = await sdkEnvelope<SessionListResult>(sessionListArgv({ all: true }), read);
+  const census = await sdkEnvelope(sessionListArgv({ all: true }), read);
+  const result = sdkSchema("SessionListResult").safeParse(census.result);
   if (
     census.exitCode !== 0 ||
     census.diagnostics.length ||
-    census.result.processReadErrors.length ||
-    census.result.unreadableReceipts.length
+    !result.success ||
+    result.data.processReadErrors.length ||
+    result.data.unreadableReceipts.length
   )
     throw refused("The complete Revit census is unavailable; installation refused.");
-  const open = bootstrapBlockers(census.result.sessions);
+  const open = bootstrapBlockers(result.data.sessions);
   if (open.length) throw refused(`Close every Revit before aligning add-ins: ${open.join("; ")}.`);
   return true;
 }

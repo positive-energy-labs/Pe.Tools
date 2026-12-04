@@ -1,10 +1,10 @@
 import { requireHostMount } from "./command-registry.ts";
 import { spawnHostChild } from "@pe/host-internal/host-child";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { updateFailure, updateSurfaceSchema } from "@pe/agent-contracts";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { hostOwnership, hostRevitState, hostState } from "./host-ownership.ts";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
@@ -20,12 +20,29 @@ import {
 } from "./update-reader.ts";
 
 /** Detached apply must outlive this host's libuv kill-on-close job. */
-export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
+export const updateVerb: UpdateRunner = (verbArgs, detached = false, readerPath) => {
   return new Promise((resolve, reject) => {
     let launch: ReturnType<typeof peRevitLauncher>;
     let child: ReturnType<typeof spawnHostChild>;
     try {
-      launch = peRevitLauncher();
+      if (readerPath) {
+        if (
+          hostOwnership.lane !== "installed" ||
+          !isAbsolute(readerPath) ||
+          detached ||
+          verbArgs[0] !== "op" ||
+          verbArgs[1] !== "result"
+        )
+          throw Error("The staged updater only reads an installed update receipt.");
+        launch = {
+          cmd: readerPath,
+          args: [],
+          env:
+            hostRevitState.kind === "isolated"
+              ? { ...process.env, ...hostRevitState.sdkEnv }
+              : undefined,
+        };
+      } else launch = peRevitLauncher();
       child = spawnHostChild(
         "Revit SDK updater",
         launch.cmd,

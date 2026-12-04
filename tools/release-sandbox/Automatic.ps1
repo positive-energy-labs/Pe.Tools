@@ -1,9 +1,10 @@
 function Wait-GateAutomaticAdmission {
-    $claim=Get-Content "$root\state\service\host.json" -Raw | ConvertFrom-Json;$base='http://127.0.0.1:'+$claim.port
+    $base='http://127.0.0.1:'+$before.port
     $length=(Get-Item (Join-Path $inputRoot $candidate[0].name)).Length
     # The host atomically persists admission BEFORE SDK child effects. Bind its actual SDK plan,
     # never a planId from this observer's separate feed check or a forced recheck response.
     Check 'No redirected SDK root' (!$env:PE_SESSION_FILES_ROOT) $env:PE_SESSION_FILES_ROOT
+    # SDK beta.232 cannot read a specific admitted plan by ID. Keep the plan evidence until it can.
     $planDirectory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\sessions\updates'
     $statePath=Join-Path $root 'state\host-update.json'
     $watchStarted=[datetime]::UtcNow; $baselineRequestIds=@()
@@ -11,7 +12,7 @@ function Wait-GateAutomaticAdmission {
         Copy-Item $statePath "$run\baseline-host-update.json"
         $baseline=Get-Content "$run\baseline-host-update.json" -Raw | ConvertFrom-Json
         $baselineRequestIds+= $baseline.requestId
-        Check 'No active prior host admission' ($baseline.receipt.state -in 'ok','failed','refused') $baseline
+        Check 'No active prior host admission' ($baseline.receipt.state -in 'ok','failed','refused','abandoned','timed-out','unchanged') $baseline
     }
     @{watchStartedUtc=$watchStarted.ToString('o');hostPid=$before.pid;hostStartUtc=$before.processStartUtc;instanceId=$before.instanceId;baselineRequestIds=$baselineRequestIds} | ConvertTo-Json -Depth 5 | Set-Content "$run\watch-start.json"
     $productManifest=Get-Content $manifest -Raw | ConvertFrom-Json
@@ -38,8 +39,8 @@ function Wait-GateAutomaticAdmission {
         try {
             $incumbent=Get-Process -Id $before.pid -ErrorAction Stop
             Check 'Original host identity until admission' ($incumbent.Path -eq $before.executable -and $incumbent.StartTime.ToUniversalTime() -eq [datetime]::Parse($before.processStartUtc).ToUniversalTime()) $incumbent.Id
-            $claimNow=Get-Content "$root\state\service\host.json" -Raw | ConvertFrom-Json
-            Check 'Original host claim until admission' ($claimNow.pid -eq $before.pid -and $claimNow.instanceId -eq $before.instanceId) $claimNow
+            $claimNow=Get-GateHostService $root
+            Check 'Original host claim until admission' ($claimNow.pid -eq $before.pid -and $claimNow.instanceId -eq $before.instanceId -and $claimNow.port -eq $before.port) $claimNow
         } catch {
             $identityError=$_
             if (Test-Path $statePath) {$race=Get-Content $statePath -Raw | ConvertFrom-Json;if ($race.requestId -and $baselineRequestIds -notcontains $race.requestId) {$index++;continue}}
@@ -73,20 +74,46 @@ function Wait-GateAutomaticAdmission {
     return [pscustomobject]@{requestId=$requestId;planId=$admittedPlanId}
 }
 function Wait-GateUpdate([string]$RequestId,[string]$PlanId) {
-    $deadline=[datetime]::UtcNow.AddMinutes(10);$index=0
-    $directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\sessions\receipts\_update'
+    $deadline=[datetime]::UtcNow.AddMinutes(10); $index=0; $readerPath=$null
+    $statePath=Join-Path $root 'state\host-update.json'
     do {
         NoRevit
-        $raw=Read-GateUpdateReceipt $directory $RequestId $PlanId "$run\raw-receipts\$index"
-        if ($raw -and $raw.state -eq 'failed') {throw 'Actual updater receipt contains a failed/refused/warning leg'}
-        if ($raw -and $raw.state -eq 'ok') {
-            AssertTerminal $raw
-            if (!(Test-Path $cli)) {throw 'Updater declared done without installed CLI'}
-            $poll=Invoke-GateSdk $cli @('--installed','op','result',$RequestId) ('receipt-'+$index)
-            $terminal=$poll.result.response.result
-            AssertTerminal $terminal
-            Check 'Exact installed SDK terminal request and plan' ($terminal.requestId -eq $RequestId -and $terminal.planId -eq $PlanId -and $poll.result.requestId -eq $RequestId -and $poll.result.response.requestId -eq $RequestId) $terminal
-            return $terminal
+        $poll=$null; $installed=$false
+        if (Test-Path -LiteralPath $cli -PathType Leaf) {
+            try {
+                $poll=Invoke-GateSdk $cli @('--installed','op','result',$RequestId) ('receipt-'+$index)
+                $installed=$true
+            } catch {
+                $_.Exception.Message | Set-Content "$run\receipt-error-$index.txt"
+            }
+        }
+        if (!$poll) {
+            # The host saves the SDK's reader before it exits for handoff. Read that same admission
+            # if the observer missed the last installed CLI answer before MSI removed it.
+            if (!$readerPath -and (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+                $saved=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+                if ($saved.requestId -ceq $RequestId -and $saved.planId -ceq $PlanId -and
+                    $saved.receipt.requestId -ceq $RequestId -and $saved.receipt.planId -ceq $PlanId) {
+                    $readerPath=$saved.receipt.readerPath
+                }
+            }
+            if ($readerPath -and [IO.Path]::IsPathRooted($readerPath) -and
+                (Test-Path -LiteralPath $readerPath -PathType Leaf)) {
+                try {
+                    $poll=Invoke-GateSdk $readerPath @('op','result',$RequestId) ('staged-receipt-'+$index)
+                } catch {
+                    $_.Exception.Message | Set-Content "$run\staged-receipt-error-$index.txt"
+                }
+            }
+        }
+        $receipt=Read-GateUpdateReceipt $poll $RequestId $PlanId
+        if ($receipt) {
+            if ($receipt.readerPath) { $readerPath=$receipt.readerPath }
+            if ($receipt.state -ne 'running') {
+                AssertTerminal $receipt
+                # Read once through the installed CLI too. The SDK can then retire its staged reader.
+                if ($installed) { return $receipt }
+            }
         }
         $index++;Start-Sleep -Seconds 2
     } while([datetime]::UtcNow -lt $deadline)
