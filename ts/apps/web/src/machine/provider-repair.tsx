@@ -47,7 +47,7 @@ export function LaneRepair({ lane, onNavigate }: { lane: Lane; onNavigate?: () =
   const repair = () => {
     if (act === "add-key" || act === "fix-gateway") {
       onNavigate?.();
-      void navigation?.open(visit(), "settings", { section: "pea", lane: lane.id });
+      void navigation?.open(visit(), "settings", { section: "pea", lane: lane.id }, {});
       return;
     }
     if (act === "install" || act === "sign-in") setStarted(true);
