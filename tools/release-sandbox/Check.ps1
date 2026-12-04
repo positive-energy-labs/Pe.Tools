@@ -260,15 +260,19 @@ try {
         New-Item -ItemType File -Path $snapshot.readerPath | Out-Null
         @{ requestId = $request; planId = $planId; receipt = $snapshot } |
             ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'state\host-update.json')
+        $fixtureEnvelope = $poll
         function NoRevit {}
-        function Start-Sleep { param([int]$Seconds) }
+        function Start-Sleep {
+            param([int]$Seconds)
+            if ($index -gt 1) { throw 'The reader fixture did not settle after the installed CLI returned.' }
+        }
         function Invoke-GateSdk($exe, $arguments, $name) {
             if ($exe -eq $snapshot.readerPath -and !($arguments -contains '--installed')) {
                 New-Item -ItemType File -Path $cli | Out-Null
-                return $poll
+                return $fixtureEnvelope
             }
             if ($exe -eq $cli -and $arguments[0] -eq '--installed') {
-                return $poll
+                return $fixtureEnvelope
             }
             throw "Unexpected reader: $exe $arguments"
         }
