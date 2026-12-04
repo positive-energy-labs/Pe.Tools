@@ -5,7 +5,7 @@
  * (vendored contract beside this file) plus the host's; a code with no line here says its first
  * sentence. A door names a settings destination; the consuming surface builds its address.
  */
-import type { CoreDiagnosticCode } from "./pe-revit-contract.ts";
+import type { CoreDiagnosticCode } from "./sdk-contract.ts";
 
 export interface FailureSummary {
   /** The refusal code the text opened with, when it opened with one. */

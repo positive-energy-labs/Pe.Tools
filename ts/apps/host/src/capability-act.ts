@@ -36,6 +36,7 @@ import { recoverAction } from "@pe/mcps/actions";
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
+import { pagePressOf } from "./control.ts";
 
 export const actRefusal = (
   code: string,
@@ -66,12 +67,16 @@ const capabilityScope = (target: CapabilityActRequest["target"]): HostSessionSco
   }
 };
 
-type ScriptSource = { mode?: import("@pe/agent-contracts").ScriptMode; sourceBundle: unknown };
+type ScriptSource = {
+  mode?: import("@pe/agent-contracts").ScriptMode;
+  sourceBundle: unknown;
+};
 function executionOutcome(key: string, raw: unknown, immediate: unknown): CapabilityActOutcome {
   if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached")
     return actRefusal(
       "capability.pending",
       `The result is still unconfirmed. Recover the original action ${"id" in raw ? raw.id : ""}.`,
+      "id" in raw && typeof raw.id === "string" ? raw.id : undefined,
     );
   const receipt = actionReceiptSchema.safeParse(raw).data;
   if (key.startsWith("revit:")) {
@@ -145,6 +150,7 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = capabilityScope(target);
+  const panePress = pagePressOf(caller);
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
   // A registered journal command can share its key with an Internal native leaf.
@@ -202,7 +208,7 @@ export async function actCapability(
       ...(input.input === undefined ? {} : { input: input.input }),
       ...(input.timeoutSeconds === undefined ? {} : { timeoutSeconds: input.timeoutSeconds }),
     };
-    if (request.id && (kind === "revit" || kind === "script")) {
+    if (!panePress && request.id && (kind === "revit" || kind === "script")) {
       const recovered = await recoverAction(
         request.id,
         kind === "revit" ? "revit.apply.command.execute" : key,

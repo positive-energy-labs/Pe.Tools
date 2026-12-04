@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { sessionMayBeLive } from "../src/pe-api.ts";
-import type { SessionObservation } from "../src/pe-revit-contract.ts";
+import type { SessionObservation } from "../src/sdk-contract.ts";
 
 const atUtc = "2026-12-03T12:00:00Z";
 const session = {

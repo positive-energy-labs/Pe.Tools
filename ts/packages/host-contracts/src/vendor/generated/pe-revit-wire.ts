@@ -1,6 +1,6 @@
 // DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.
 // Product Zod composition only. The SDK client decodes CLI envelopes and results.
-import type * as SDK from "../../pe-revit-contract.ts";
+import type * as SDK from "../../sdk-contract.ts";
 export interface SelectedSdkTypes {
   readonly SessionObservation: SDK.SessionObservation;
   readonly ProcessIdentity: SDK.ProcessIdentity;

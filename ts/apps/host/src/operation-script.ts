@@ -64,7 +64,7 @@ export async function resolvePodActScript(key: string, page?: string, pointer?: 
   return { sourceBundle, mode: script.mode };
 }
 
-const sourceBundleSchema = z.object({
+export const sourceBundleSchema = z.object({
   files: z.array(z.object({ path: z.string(), bytesBase64: z.string() })),
 });
 

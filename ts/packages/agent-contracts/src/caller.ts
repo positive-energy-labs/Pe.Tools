@@ -30,6 +30,14 @@ export const callerRunSchema = callerRunRefSchema.extend({
   engineCallId: z.string().min(1).optional(),
 });
 
+const peaCallerSchema = z.strictObject({
+  kind: z.literal("pea"),
+  context: z.string(),
+  thread: z.string(),
+  run: callerRunSchema.optional(),
+  root: callerRunRefSchema.optional(),
+});
+
 export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("human"),
@@ -38,13 +46,7 @@ export const callerSchema = z.discriminatedUnion("kind", [
     device: z.string().optional(),
   }),
   // Pea carries the run and its causal root when the host has bound the call.
-  z.strictObject({
-    kind: z.literal("pea"),
-    context: z.string(),
-    thread: z.string(),
-    run: callerRunSchema.optional(),
-    root: callerRunRefSchema.optional(),
-  }),
+  peaCallerSchema,
   z.strictObject({
     kind: z.literal("external-mcp"),
     context: z.string(),
@@ -54,6 +56,8 @@ export const callerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("page"),
     page: pageKeySchema,
+    /** Server-stamped initiator of a registered pane press. The Page still owns admission. */
+    initiator: peaCallerSchema.optional(),
     /**
      * Present only on a Page's own browser request: the load the host minted when it served that
      * document (ADR 0062 rule 7). Its document is the one in the served address, and the Page's
@@ -61,12 +65,13 @@ export const callerSchema = z.discriminatedUnion("kind", [
      */
     load: z
       .strictObject({
+        id: z.uuid().optional(),
         document: documentKeySchema.nullable(),
         expiresAt: z.number(),
         view: z
           .strictObject({
             id: z.uuid(),
-            surface: z.literal("revit-strip"),
+            surface: z.enum(["revit-strip", "revit-pane"]),
             session: z.string().min(1),
           })
           .optional(),

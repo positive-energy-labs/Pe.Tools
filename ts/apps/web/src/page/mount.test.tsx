@@ -30,7 +30,9 @@ afterEach(() => {
 test("the pane relays focus only from its own opaque Page frame", () => {
   host.surface = "revit-pane";
   const postMessage = vi.fn();
-  vi.stubGlobal("chrome", { webview: { postMessage } });
+  vi.stubGlobal("chrome", {
+    webview: { postMessage, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+  });
   render(<PageFrame slug="report" target={null} query={{}} fragment="" />);
   const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
   post(window, { kind: "pe.focus-return" });
@@ -46,6 +48,79 @@ test("the pane relays focus only from its own opaque Page frame", () => {
     ),
   );
   expect(postMessage).toHaveBeenCalledExactlyOnceWith({ kind: "pe.focus-return" });
+});
+
+test("a native pane press returns only to the visible Page load that disclosed the control", () => {
+  host.surface = "revit-pane";
+  const nativeEvents = new EventTarget();
+  const postMessage = vi.fn();
+  vi.stubGlobal("chrome", {
+    webview: {
+      postMessage,
+      addEventListener: nativeEvents.addEventListener.bind(nativeEvents),
+      removeEventListener: nativeEvents.removeEventListener.bind(nativeEvents),
+    },
+  });
+  const rect = new DOMRect(0, 0, 100, 100);
+  vi.spyOn(HTMLIFrameElement.prototype, "getClientRects").mockReturnValue(
+    Object.assign([rect], { item: () => rect }),
+  );
+  const { rerender } = render(<PageFrame slug="report" target="first" query={{}} fragment="" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  const source = frame.contentWindow!;
+  const delivered = vi.spyOn(source, "postMessage");
+  const load = crypto.randomUUID();
+  const control = {
+    id: crypto.randomUUID(),
+    key: "script:@witness/src/Witness.cs",
+    name: "Write witness",
+    input: {},
+    mode: "full",
+    sourceRevision: "a".repeat(64),
+    document: { key: "first", fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 } },
+  };
+  const presentation = { load, document: "first", controls: [control] };
+  const disclose = (sender: Window) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: sender,
+          origin: "null",
+          data: { kind: "pe.pane-presented", presentation },
+        }),
+      );
+    });
+  const intent = { id: crypto.randomUUID(), load, control };
+  const press = (id: string, confirmation?: string) =>
+    act(() => {
+      nativeEvents.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            kind: "pe.pane-press",
+            intent: { ...intent, load: id, ...(confirmation && { confirmation }) },
+          },
+        }),
+      );
+    });
+  disclose(window);
+  expect(postMessage).not.toHaveBeenCalled();
+  disclose(source);
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ kind: "pe.pane-presented", presentation });
+  press(crypto.randomUUID());
+  expect(delivered).not.toHaveBeenCalled();
+  press(load);
+  expect(delivered).toHaveBeenCalledExactlyOnceWith({ kind: "pe.pane-press", intent }, "*");
+  frame.hidden = true;
+  press(load, crypto.randomUUID());
+  expect(delivered).toHaveBeenCalledTimes(1);
+  frame.hidden = false;
+
+  rerender(<PageFrame slug="report" target="reopened" query={{}} fragment="" />);
+  const replaced = (screen.getByTitle("Page report") as HTMLIFrameElement).contentWindow!;
+  const deliveredToReplacement = vi.spyOn(replaced, "postMessage");
+  press(load);
+  expect(delivered).toHaveBeenCalledTimes(1);
+  expect(deliveredToReplacement).not.toHaveBeenCalled();
 });
 
 const refusal: PageFrameMessage = {

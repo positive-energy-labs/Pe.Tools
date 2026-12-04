@@ -446,8 +446,8 @@
   };
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument, mode, canOpen = () => true) => {
-    const requestId = crypto.randomUUID();
+  const act = async (key, input, expectedDocument, mode, canOpen = () => true, paneIntent) => {
+    const requestId = paneIntent ?? crypto.randomUUID();
     const opens = key.startsWith("page:") || (key.startsWith("route:") && key.endsWith(".open"));
     const frameOpen = opens && window.parent && window.parent !== window ? beginFrameOpen() : null;
     let reply = null;
@@ -463,10 +463,10 @@
         : undefined;
       const outcome = await json(
         await sendAct(() =>
-          client.response(
-            "page.act",
-            doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
-          ),
+          client.response("page.act", {
+            ...doorInput({ key, input, expectedDocument, mode, id: requestId, opening }),
+            ...(paneIntent && { query: { paneIntent } }),
+          }),
         ),
       );
       if (outcome.kind === "refused")
@@ -961,6 +961,45 @@
     ]);
   // Replacing a button keeps the pending act in this Page runtime. Reloading starts a new intent.
   const pendingPresses = new Map();
+  const paneLoad = nativeSurface === "revit-pane" && nativeView?.getAttribute("data-load");
+  const paneControls = new WeakMap();
+  if (paneLoad && target && window.parent !== window) {
+    const present = (elements, source, origin, confirmation) => {
+      const controls = [];
+      for (const element of elements) {
+        const control = paneControls.get(element)?.();
+        if (control) controls.push(control);
+        if (controls.length === 80) break;
+      }
+      source.postMessage(
+        {
+          kind: "pe.pane-presented",
+          presentation: { load: paneLoad, document: target, controls, confirmation },
+        },
+        origin,
+      );
+    };
+    window.addEventListener("message", ({ source, origin, data }) => {
+      if (source !== window.parent || origin !== location.origin) return;
+      if (data?.kind === "pe.pane-probe") {
+        present(document.querySelectorAll("pe-do"), source, origin);
+      }
+      if (data?.kind === "pe.pane-press" && data.intent?.load === paneLoad) {
+        const intent = data.intent;
+        const elements = document.querySelectorAll("pe-do");
+        for (const element of elements) {
+          if (
+            paneControls.get(element)?.(intent.confirmation ? intent.id : undefined)?.id !==
+            intent.control?.id
+          )
+            continue;
+          if (intent.confirmation) present(elements, source, origin, intent.confirmation);
+          else element.press(intent);
+          break;
+        }
+      }
+    });
+  }
   const pressListeners = new Set();
   const notifyPress = (id, settledRow) => {
     for (const listener of pressListeners) listener(id, settledRow);
@@ -986,6 +1025,8 @@
         // mode), run only if the re-read answers that same act.
         #queued = null;
         #unfollow;
+        #lastPaneIntent;
+        #panePressing;
         #pressChanged = (id, settledRow) => {
           if (this.#row?.id === id && this.#row !== settledRow) this.#ready();
         };
@@ -1023,6 +1064,7 @@
             this.append(this.button, this.status);
           }
           this.button.addEventListener("click", () => this.press());
+          if (paneLoad) paneControls.set(this, (id) => this.#paneControl(id));
           void this.resolve();
         }
         /** A row from a `pe.find` answer: shown at once and in place, with no read of its own, while it answers the
@@ -1181,20 +1223,94 @@
           this.#disable(true);
           this.#show("refused", message);
         }
+        #pressInput() {
+          return {
+            input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
+            inputText: this.getAttribute("input"),
+            mode: this.getAttribute("mode"),
+          };
+        }
+        #paneControl(confirming) {
+          const opening = this.#row;
+          const pressing = opening && pendingPresses.get(opening.id);
+          if (
+            !opening ||
+            !answeredFor.has(opening.row) ||
+            this.#blocked(opening) ||
+            (pressing && (pressing !== opening || this.#panePressing?.opening !== opening)) ||
+            (confirming && (this.#panePressing?.intent !== confirming || !pressing)) ||
+            !this.isConnected ||
+            this.button === this ||
+            this.closest("[hidden], [inert], [aria-hidden=true]") ||
+            !this.button.checkVisibility({
+              checkOpacity: true,
+              checkVisibilityCSS: true,
+            }) ||
+            opening.row.kind !== "script" ||
+            opening.target?.kind !== "document" ||
+            !opening.target.fence
+          )
+            return undefined;
+          const name = this.label.textContent?.trim();
+          if (!name || name.length > 240) return undefined;
+          const sourceRevision = opening.row.package?.sha256;
+          if (!/^[a-f0-9]{64}$/.test(sourceRevision ?? "")) return undefined;
+          let input, mode;
+          try {
+            const click = this.#pressInput();
+            input = click.input ?? JSON.parse(click.inputText ?? "{}");
+            mode = click.mode ?? undefined;
+          } catch {
+            return undefined;
+          }
+          if (
+            !input ||
+            typeof input !== "object" ||
+            Array.isArray(input) ||
+            (mode !== undefined && mode !== "safe" && mode !== "full")
+          )
+            return undefined;
+          const binding = {
+            key: opening.row.key,
+            name,
+            document: { key: opening.target.key, fence: opening.target.fence },
+            input,
+            mode,
+            sourceRevision,
+          };
+          const signature = JSON.stringify(binding);
+          if (opening.paneControl?.signature !== signature)
+            opening.paneControl = { id: crypto.randomUUID(), signature };
+          return { id: opening.paneControl.id, ...binding };
+        }
         /** Starts the action unless it is unresolved, unavailable or already running. Answers undefined when it did
          * not start, else this run's handle `{ key, settled }`: `settled` resolves to its outcome
          * (`{ key, state, receipt, error }`), also when the element has left the page meanwhile. The outcome is also
          * the bubbling `pe-do` event, shown here until the next press; a finished or failed action can run again. */
-        press() {
+        press(intent) {
           if (!this.isConnected || !this.#row) return undefined;
           const opening = this.#row;
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
+          let click;
+          if (intent) {
+            const current = this.#paneControl();
+            if (
+              !current ||
+              current.id !== intent.control?.id ||
+              current.key !== intent.control?.key ||
+              current.name !== intent.control?.name ||
+              intent.load !== paneLoad ||
+              this.#lastPaneIntent === intent.id
+            )
+              return undefined;
+            this.#lastPaneIntent = intent.id;
+            click = { input: current.input, mode: current.mode };
+          }
           const clicked = {
             id: opening.id,
             // By value: a press held for a re-read runs the input that was clicked, not a later edit of it.
-            input: this.input === undefined ? undefined : JSON.parse(JSON.stringify(this.input)),
-            inputText: this.getAttribute("input"),
-            mode: this.getAttribute("mode"),
+            ...(click ?? this.#pressInput()),
+            paneIntent: intent?.id,
           };
           // Only a row from the catalog's current answer runs. A press on a row read before the last change is held
           // (shown busy at once) and runs when the re-read lands, if it still answers the act that was clicked.
@@ -1209,6 +1325,8 @@
           const opening = this.#row;
           if (this.#blocked(opening) || pendingPresses.has(opening.id)) return undefined;
           pendingPresses.set(opening.id, opening);
+          // Keep disclosing this exact mounted control while the Host verifies its press.
+          if (clicked.paneIntent) this.#panePressing = { opening, intent: clicked.paneIntent };
           this.#receipt = null;
           notifyPress(opening.id);
           return { key: opening.row.key, settled: this.#run(opening, clicked) };
@@ -1230,7 +1348,7 @@
             }
             const receipt =
               row.kind === "script"
-                ? await act(row.key, input, expectedDocument, mode, isCurrent)
+                ? await act(row.key, input, expectedDocument, mode, isCurrent, clicked.paneIntent)
                 : await opAct(row.key, input, expectedDocument, isCurrent);
             const run = row.kind === "script" ? (receipt.result ?? receipt.evidence?.result) : null;
             const state = run && run.status !== "Succeeded" ? "failed" : receipt.state;
@@ -1243,6 +1361,7 @@
           }
           const current = isCurrent();
           pendingPresses.delete(id);
+          if (this.#panePressing?.opening === opening) this.#panePressing = undefined;
           if (current) {
             this.dataset.receipt = detail.receipt?.id ?? "";
             this.#receipt = {

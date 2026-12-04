@@ -25,7 +25,6 @@ export type {
   Viewport,
 } from "./browser.ts";
 export { gestures, describeTarget } from "./gestures.ts";
-export { evaluator } from "./evaluate.ts";
 export type {
   BlockedReason,
   GestureOptions,

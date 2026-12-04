@@ -2,6 +2,7 @@ import type {
   Basis,
   Caller,
   DocumentActTarget,
+  DocumentExecutionTarget,
   DocumentKey,
   ExecutionTarget,
   Footprint,
@@ -209,8 +210,9 @@ export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
 /** Origin comes only from authenticated transport, never a caller-supplied body. */
 export const originOf = (caller: Caller): Origin => {
   // The engine's call id names a call, not a run: run identity and admission never see it.
-  const run = caller.kind === "pea" && caller.run ? runRefOf(caller.run) : null;
-  return { caller, run, root: caller.kind === "pea" ? (caller.root ?? run) : null };
+  const actor = caller.kind === "page" ? (caller.initiator ?? caller) : caller;
+  const run = actor.kind === "pea" && actor.run ? runRefOf(actor.run) : null;
+  return { caller: actor, run, root: actor.kind === "pea" ? (actor.root ?? run) : null };
 };
 const runRefOf = ({
   engineCallId: _,
@@ -252,11 +254,12 @@ export const OPAQUE_ORIGIN = "null";
  * record also carries the identity of the native view when Revit made the document request.
  */
 export type PageLoad = {
+  readonly id: string;
   readonly page: string;
   readonly target: DocumentKey | null;
   readonly view: {
     readonly id: string;
-    readonly surface: "revit-strip";
+    readonly surface: "revit-strip" | "revit-pane";
     readonly session: string;
   } | null;
   readonly issuedAt: number;
@@ -275,7 +278,14 @@ export function mintPageLoad(
   view: PageLoad["view"] = null,
 ) {
   const token = mintHostCredential("page-load");
-  pageLoads.set(token, { page, target, view, issuedAt: now, lifetimeMs: PAGE_LOAD_LIFETIME_MS });
+  pageLoads.set(token, {
+    id: randomUUID(),
+    page,
+    target,
+    view,
+    issuedAt: now,
+    lifetimeMs: PAGE_LOAD_LIFETIME_MS,
+  });
   expireHostCredential(token, PAGE_LOAD_LIFETIME_MS, () => pageLoads.delete(token));
   return token;
 }
@@ -352,6 +362,7 @@ export function callerOf(
             kind: "page",
             page: load.page,
             load: {
+              ...(load.view?.surface === "revit-pane" && { id: load.id }),
               document: load.target,
               expiresAt: load.issuedAt + load.lifetimeMs,
               ...(load.view && { view: load.view }),
@@ -702,9 +713,20 @@ export function admitCrossing(
  * request. Only a caller minted here may cross; a page's own browser request to
  * `/actions` (a Referer-minted `page`) is `page.use-page-door`.
  */
-const pageDoors = new WeakMap<Caller, { door: string; catalogSession?: string }>();
+export type PanePress = {
+  initiator: Extract<Caller, { kind: "pea" }>;
+  actionId: string;
+  target: DocumentExecutionTarget;
+  script: string;
+  sourceRevision: string;
+};
+const pageDoors = new WeakMap<
+  Caller,
+  { door: string; catalogSession?: string; panePress?: PanePress }
+>();
 
 export const pageCatalogSession = (caller: Caller) => pageDoors.get(caller)?.catalogSession;
+export const pagePressOf = (caller: Caller) => pageDoors.get(caller)?.panePress;
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
 export function retainActionCaller(caller: Caller): Caller {
@@ -715,11 +737,20 @@ export function retainActionCaller(caller: Caller): Caller {
   return retained;
 }
 
-export function mintPageDoor(page: string, door: string, catalogSession?: string) {
-  const caller: Caller = { kind: "page", page };
+export function mintPageDoor(
+  page: string,
+  door: string,
+  catalogSession?: string,
+  panePress?: PanePress,
+) {
+  const caller: Caller = {
+    kind: "page",
+    page,
+    ...(panePress && { initiator: panePress.initiator }),
+  };
   const token = mintHostCredential("page-request");
   contexts.set(token, caller);
-  pageDoors.set(caller, { door, catalogSession });
+  pageDoors.set(caller, { door, catalogSession, panePress });
   return {
     token,
     retire: () => {

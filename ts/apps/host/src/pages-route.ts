@@ -12,6 +12,7 @@ import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
+import { paneIntentQuery, paneSyncSchema } from "@pe/agent-contracts/browser";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
@@ -33,6 +34,7 @@ import {
   oneName,
   addressSchema,
   capabilityActRequestSchema,
+  capabilityActOutcomeSchema,
   placesReadingSchema,
   defaultCapabilityIcon,
   DO_CAPABILITY_KINDS,
@@ -62,6 +64,7 @@ import {
   currentCaller,
   mintPageDoor,
   mintPageLoad,
+  pageLoadOf,
   OPAQUE_ORIGIN,
   pairedDevice,
   PAGE_LOAD_HEADER,
@@ -102,7 +105,7 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
-import { nativeViews } from "./page-native-view.ts";
+import { nativeViews, type NativeViews } from "./page-native-view.ts";
 import { pageSeenCodes } from "@pe/host-contracts/pe-api";
 import { engineDiagnostics } from "./engine/diagnostic.ts";
 
@@ -347,15 +350,21 @@ function fromRevitView(caller: Caller, request: Request, views: ReturnType<typeo
   if (!/^\/pages\/[^/]+\/$/.test(path)) return null;
   const view = views.read(request);
   const destination = request.headers.get("sec-fetch-dest");
-  return view?.surface === "revit-strip" && destination === "document"
-    ? { ...view, surface: view.surface }
-    : null;
+  if (
+    !view ||
+    (view.surface === "revit-strip"
+      ? destination !== "document"
+      : caller.kind !== "human" || destination !== "iframe" || !fromAppOrigin(request))
+  )
+    return null;
+  const { id, surface, session } = view;
+  return { id, surface, session };
 }
 
 // ADR 0062 rule 7: the browser's caller comes from callerOf. A native document navigation
 // presents the credential of the view the local operator registered, even on its first load.
 const fromPersonsSurface = (caller: Caller, request: Request, view: PageLoad["view"]) =>
-  (caller.kind === "human" && fromAppOrigin(request)) || !!view;
+  (caller.kind === "human" && fromAppOrigin(request)) || view?.surface === "revit-strip";
 
 /** A receipt whose target is not a document: what a Page loaded on no document acted on. */
 const onNoDocument = (row: unknown) =>
@@ -756,6 +765,7 @@ export function createPagesHandler(
           page,
           load === undefined ? undefined : reveal(load),
           mints ? view?.surface : undefined,
+          load && view?.surface === "revit-pane" ? pageLoadOf(load)?.id : undefined,
         ),
         extension,
       );
@@ -859,9 +869,10 @@ export function createPagesHandler(
     headers: Record<string, string>,
     body?: unknown,
     catalogSession?: string,
+    panePress?: Parameters<typeof mintPageDoor>[3],
   ) {
     signal.throwIfAborted();
-    const minted = mintPageDoor(page, door, catalogSession);
+    const minted = mintPageDoor(page, door, catalogSession, panePress);
     signal.addEventListener("abort", minted.retire, { once: true });
     try {
       return await live.forward(
@@ -1128,6 +1139,7 @@ export function createPagesHandler(
       if (!body.success)
         return problem(400, "a page act is { key, input?, mode?, id?, expectedDocument? }");
       const { input, mode, id, opening, expectedDocument: expected } = body.data;
+      const intent = new URL(request.url).searchParams.get(paneIntentQuery);
       const surface = caller.kind === "page" ? (caller.load?.view?.surface ?? "web") : "web";
       const chosen = documentOf(caller, named ?? expected?.key ?? null, at);
       if (chosen instanceof Response) return chosen;
@@ -1144,6 +1156,8 @@ export function createPagesHandler(
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       // Opening a tool or a Page names where it opens, not an opening it writes: no fence to hold.
       const opens = kind === "tool" || kind === "page";
+      if (intent !== null && (intent !== id || kind !== "script" || !expected || opening))
+        return problem(409, "The registered PE Tools press does not match this Page action.");
       if (opens && !opening) return problem(400, "Open the tool again from the current Page.");
       if (opens && !expected)
         return await cross(
@@ -1181,6 +1195,54 @@ export function createPagesHandler(
         opening,
       });
       if (!sent.success) return problem(400, "Invalid Do request");
+      if (intent !== null) {
+        const boundTarget = sent.data.target;
+        if (!id || boundTarget?.kind !== "document") return stalePageAct(at);
+        const claim = await views.claim(intent, caller, doKey, expected, input, mode);
+        if (!claim) return problem(409, "The PE Tools press expired or was already delivered.");
+        try {
+          const response = await cross(
+            request.signal,
+            page,
+            at,
+            capabilityActPath,
+            {},
+            sent.data,
+            undefined,
+            { ...claim, actionId: id, target: boundTarget, script: doKey },
+          );
+          const outcome = capabilityActOutcomeSchema.safeParse(
+            await response
+              .clone()
+              .json()
+              .catch(() => undefined),
+          ).data;
+          if (
+            outcome?.kind === "executed" &&
+            outcome.result.kind === "receipt" &&
+            outcome.result.receipt.id === id
+          ) {
+            claim.finish({ receipt: outcome.result.receipt });
+            return response;
+          }
+          claim.finish({
+            isError: true,
+            text:
+              outcome?.kind === "refused"
+                ? outcome.reason
+                : "The host did not confirm this press. Check the action receipt.",
+            actionId: id,
+          });
+          return response;
+        } catch (error) {
+          claim.finish({
+            isError: true,
+            text: "The host did not confirm this press. Check the action receipt.",
+            actionId: id,
+          });
+          throw error;
+        }
+      }
       return await cross(request.signal, page, at, capabilityActPath, {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
@@ -1493,6 +1555,7 @@ export const pagesRoute = (
   root: (pointer?: string | null) => PagesRoots = productPagesRoots,
   pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
   frontendOrigin: Effect.Effect<string | undefined> = Effect.succeed(undefined),
+  views: NativeViews = nativeViews(),
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -1501,7 +1564,6 @@ export const pagesRoute = (
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const diagnostics = yield* FiberSet.make();
       const writeDiagnostic = yield* FiberSet.runtimePromise(diagnostics)();
-      const views = nativeViews();
       if (bridge) {
         const stop = bridge.subscribe((event) => {
           if (event.kind === "disconnected") views.retireSession(event.sessionId);
@@ -1565,6 +1627,14 @@ export const pagesRoute = (
         if (request.method === "DELETE") {
           views.retire(request);
           return json({ ok: true });
+        }
+        if (new URL(request.url).searchParams.has("pane")) {
+          const view = views.read(request);
+          if (view?.surface !== "revit-pane")
+            return problem(403, "This pane registration is unavailable.");
+          const pulse = paneSyncSchema.safeParse(await request.json().catch(() => undefined));
+          if (!pulse.success) return problem(400, "The PE Tools pane presentation is invalid.");
+          return json({ intent: views.present(view, pulse.data) });
         }
         const body = peRoutes["page.native-view.register"].body.safeParse(
           await request.json().catch(() => undefined),

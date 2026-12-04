@@ -32,7 +32,16 @@ import { NoticePreview } from "./notice-preview";
 
 declare global {
   interface PeBrowserChrome {
-    webview?: NativeWebView & { postMessage(message: { kind: "pe.focus-return" }): void };
+    webview?: NativeWebView & {
+      postMessage(
+        message:
+          | { kind: "pe.focus-return" }
+          | {
+              kind: "pe.pane-presented";
+              presentation: import("@pe/agent-contracts/browser").PanePresentation;
+            },
+      ): void;
+    };
   }
 }
 

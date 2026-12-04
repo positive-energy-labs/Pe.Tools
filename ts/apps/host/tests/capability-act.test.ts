@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -29,7 +29,10 @@ import { createShellState } from "../src/shell-state.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import type { CapabilityActPorts } from "../src/capability-act.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
-import { callerOf } from "../src/control.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
+import { callerOf, mintPageDoor, originOf } from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { markDispatched, recordNativeTerminal } from "../src/action-dispatch.ts";
 import { nativeReceiptArgs } from "../src/native-receipts.ts";
@@ -45,7 +48,10 @@ import {
 import { originalProcess, sdkEnvelope, sdkSessions } from "./native-receipt-fixture.ts";
 import { serveRoutes } from "./real-server.ts";
 
-const dispatch = vi.hoisted(() => vi.fn());
+const { dispatch, recoverEarly } = vi.hoisted(() => ({
+  dispatch: vi.fn(),
+  recoverEarly: vi.fn(async () => undefined),
+}));
 vi.mock("../../../packages/mcps/src/shared/admission.ts", async (original) => ({
   ...(await original<object>()),
   runCapability: dispatch,
@@ -57,13 +63,14 @@ vi.mock("../../../packages/mcps/src/shared/admission.ts", async (original) => ({
 }));
 vi.mock("../../../packages/mcps/src/shared/action-client.ts", async (original) => ({
   ...(await original<object>()),
-  recoverAction: async () => undefined,
+  recoverAction: recoverEarly,
 }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   dispatch.mockReset();
+  recoverEarly.mockClear();
 });
 
 const keys = {
@@ -102,6 +109,10 @@ const catalogRow = (kind: "page" | "revit"): Capability => ({
 function host(
   scriptMode: ScriptMode | null = "ReadOnly",
   postPort?: CapabilityActPorts["postRevit"],
+  script = vi.fn<CapabilityActPorts["script"]>(async () => ({
+    sourceBundle: scriptSource,
+    mode: scriptMode ?? undefined,
+  })),
 ) {
   const postRevit = vi.fn<CapabilityActPorts["postRevit"]>(async (id, exact, commandId) =>
     actionReceiptSchema.parse({
@@ -162,7 +173,7 @@ function host(
         ...(scope.documentKey === key ? [{ ...catalogRow("page"), key: keys.projectPage }] : []),
       ],
       postRevit: postPort ?? postRevit,
-      script: async () => ({ sourceBundle: scriptSource, mode: scriptMode ?? undefined }),
+      script,
     },
     capabilityCatalog: {
       read,
@@ -185,8 +196,119 @@ function host(
       ),
     );
   };
-  return { routes, post, postRevit, read, shell, ready };
+  return { routes, post, postRevit, read, shell, ready, script };
 }
+
+test("a pane press keeps the Page resolver and skips recovery before sealing the source", async () => {
+  const { post, script } = host();
+  const run = { thread: "pane", turn: "turn", attempt: "attempt" };
+  const initiator = {
+    kind: "pea",
+    context: "current-call-context",
+    thread: run.thread,
+    run: { ...run, engineCallId: "tool-call" },
+    root: run,
+  } as const;
+  const id = randomUUID();
+  const grant = mintPageDoor(keys.page, "/pages/todo/act", "S1", {
+    initiator,
+    sourceRevision: scriptSourceBundleRevision(scriptSource),
+    actionId: id,
+    target,
+    script: keys.script,
+  });
+  try {
+    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(grant.token) });
+    if ("refusal" in identity) throw Error(identity.refusal.detail);
+    expect(identity.caller).toMatchObject({ ...page, initiator });
+    expect(originOf(identity.caller)).toEqual({ caller: initiator, run, root: run });
+    const outcome = await (
+      await post(
+        {
+          key: keys.script,
+          target,
+          mode: "full",
+          id,
+          input: { scriptContent: "inline source" },
+        },
+        identity.caller,
+      )
+    ).json();
+    expect(outcome).toMatchObject({ kind: "executed" });
+  } finally {
+    grant.retire();
+  }
+  expect(recoverEarly).not.toHaveBeenCalled();
+  expect(script).toHaveBeenLastCalledWith(
+    keys.script,
+    expect.objectContaining({ documentKey: key }),
+    keys.page,
+  );
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+    "scripting.execute",
+    {
+      sourceBundle: scriptSource,
+      sourcePath: "Run.cs",
+      permissionMode: "ReadOnly",
+    },
+    expect.anything(),
+  );
+});
+
+test("the pane's one journal lookup recovers only its sealed receipt and gives Pea the same action ID", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pane-receipt-"));
+  const journal = journalAt(join(root, "journal.jsonl"), Date.now);
+  const id = randomUUID();
+  const initiator = {
+    kind: "pea",
+    context: "original",
+    thread: "pane",
+    run: { thread: "pane", turn: "turn", engineCallId: "press" },
+  } as const;
+  const sourceRevision = scriptSourceBundleRevision(scriptSource);
+  const mint = (spec: Parameters<typeof mintPageDoor>[3]) => {
+    const grant = mintPageDoor(keys.page, "/pages/todo/act", "S1", spec);
+    onTestFinished(grant.retire);
+    const identity = callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(grant.token) });
+    if ("refusal" in identity) throw Error(identity.refusal.detail);
+    return identity.caller;
+  };
+  onTestFinished(async () => {
+    await journal.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const press = { initiator, sourceRevision, actionId: id, target, script: keys.script };
+  const scoped = mint(press);
+  const ordinary = mint(undefined);
+  const intent = {
+    id,
+    target,
+    key: "scripting.execute",
+    input: { sourcePath: "Run.cs", sourceBundle: scriptSource, permissionMode: "ReadOnly" },
+  };
+  const submit = (caller: typeof scoped, action = intent) =>
+    journal.invoke(action, { caller, basis: null });
+  await submit(ordinary);
+  await expect(journal.readFor(scoped, key, id)).rejects.toThrow();
+  await expect(submit(scoped)).rejects.toThrow(/belongs to another caller/);
+
+  const fresh = { ...intent, id: randomUUID() };
+  const freshCaller = mint({ ...press, actionId: fresh.id });
+  await expect(
+    submit(freshCaller, { ...fresh, input: { ...fresh.input, sourceBundle: { files: [] } } }),
+  ).rejects.toThrow(/disclosed script or its opening changed/);
+  await expect(
+    submit(freshCaller, {
+      ...fresh,
+      target: { ...target, fence: { ...fence, openId: "replacement" } },
+    }),
+  ).rejects.toThrow(/disclosed script or its opening changed/);
+  await submit(freshCaller, fresh);
+  const wire = (await journal.readFor(initiator, key, fresh.id))[0];
+  expect(wire).toMatchObject({ id: fresh.id, caller: { ...page, initiator }, target });
+  await expect(journal.readFor(freshCaller, key, fresh.id)).resolves.toEqual([wire]);
+  await expect(journal.readFor(pea("another-thread"), key, fresh.id)).rejects.toThrow();
+});
 
 test("the five HTTP keys resolve once and a tool opens without a surface", async () => {
   const { post, shell } = host();

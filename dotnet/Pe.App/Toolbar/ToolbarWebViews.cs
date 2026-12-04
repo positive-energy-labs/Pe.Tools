@@ -155,6 +155,7 @@ internal sealed class ToolbarPageView : WebView2 {
     private bool _ready;
     private bool _navigating;
     private bool _disposed;
+    private bool _syncingPane;
 
     internal ToolbarPageView(ToolbarWebViews owner, string? tier = null) {
         this._owner = owner;
@@ -192,19 +193,42 @@ internal sealed class ToolbarPageView : WebView2 {
     internal bool IsReadyFor(Uri destination) =>
         this._ready && ToolbarPageNavigation.MatchesDestination(this.Source, destination);
 
-    private void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
+    private async void OnPaneMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         try {
-            if (this.IsVisible && this.IsEnabled &&
-                this.CoreWebView2?.Source == args.Source &&
-                Uri.TryCreate(args.Source, UriKind.Absolute, out var source) &&
-                this._view?.Origins.Contains(source.GetLeftPart(UriPartial.Authority)) == true &&
-                JToken.Parse(args.WebMessageAsJson) is JObject message &&
-                (string?)message["kind"] == "pe.focus-return")
+            if (this._view is not { } view || !this.IsCurrentPane(view, args.Source, this.NavigationVersion) ||
+                JToken.Parse(args.WebMessageAsJson) is not JObject message) return;
+            if ((string?)message["kind"] == "pe.focus-return") {
                 this._owner.Focus.Restore(this.Handle);
+                return;
+            }
+            if ((string?)message["kind"] != "pe.pane-presented" || message["presentation"] is not JObject presentation ||
+                this._syncingPane) return;
+            var navigation = this.NavigationVersion;
+            presentation["navigation"] = $"{navigation}:{args.Source}";
+            this._syncingPane = true;
+            try {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var request = CapabilityCatalogClient.Request(HttpMethod.Post, new(view.Host, "/pe/native-view?pane"),
+                    new(view.Session, null, null));
+                request.Headers.Add(NativeViewHeader, view.Credential);
+                request.Content = new StringContent(presentation.ToString(Formatting.None), Encoding.UTF8, "application/json");
+                var answer = await CapabilityCatalogClient.SendAsync(request, timeout.Token);
+                if (answer["intent"] is JObject intent && this.IsCurrentPane(view, args.Source, navigation))
+                    this.CoreWebView2.PostWebMessageAsJson(new JObject {
+                        ["kind"] = "pe.pane-press", ["intent"] = intent
+                    }.ToString(Formatting.None));
+            } finally { this._syncingPane = false; }
         } catch (Exception error) {
-            Log.Debug(error, "Could not return focus from the Revit pane");
+            Log.Debug(error, "Could not exchange the registered Revit pane presentation");
         }
     }
+
+    private bool IsCurrentPane(NativeView view, string source, ulong navigation) =>
+        !this._disposed && this._ready && this.IsVisible && this.IsEnabled &&
+        this._view == view && view.Generation == HostRuntime.ConnectionGeneration &&
+        this.NavigationVersion == navigation && this.CoreWebView2?.Source == source &&
+        Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
+        view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority));
 
     private async void NavigateToDestination(Uri destination) {
         this.NavigationVersion++;
@@ -321,7 +345,8 @@ internal sealed class ToolbarPageView : WebView2 {
         if (headers.Contains("Origin") && headers.GetHeader("Origin") == "null") return;
         if (this.IsStrip
             ? args.ResourceContext == CoreWebView2WebResourceContext.Document && this.MatchesCurrentPage(uri)
-            : uri.AbsolutePath == "/pe/native-view")
+            : uri.AbsolutePath == "/pe/native-view" ||
+                args.ResourceContext == CoreWebView2WebResourceContext.Document && ToolbarPageNavigation.IsCanonicalPage(uri))
             headers.SetHeader(NativeViewHeader, view.Credential);
     }
 

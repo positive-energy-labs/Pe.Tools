@@ -2,7 +2,7 @@
 // once produced this file is deleted; changes here are ordinary code review, not regeneration.
 
 import { Effect, Schema } from "effect";
-import type { SessionObservation } from "../pe-revit-contract.ts";
+import type { SessionObservation } from "../sdk-contract.ts";
 import type { HostLane } from "../service-identity.ts";
 
 // 58: host.ops.catalog answers { hostContractVersion, keys }; the generated catalog owns every row.

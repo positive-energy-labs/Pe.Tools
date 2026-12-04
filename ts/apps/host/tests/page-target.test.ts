@@ -4,8 +4,13 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
-import { capabilityActRequestSchema, type Caller, type DocumentKey } from "@pe/agent-contracts";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import {
+  actionReceiptSchema,
+  capabilityActRequestSchema,
+  type Caller,
+  type DocumentKey,
+} from "@pe/agent-contracts";
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { HOST_CONTEXT_HEADER, HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
 import { CommandRejected } from "@pe/host-internal/command-executor";
@@ -20,6 +25,8 @@ import {
   admitScript,
   bindControl,
   callerOf,
+  originOf,
+  pagePressOf,
   mintContext as registeredMintContext,
   readsOnly,
   retireContext,
@@ -34,6 +41,8 @@ import { guardSave } from "../src/guards.ts";
 import { scratchPageDescriptors } from "../src/page-libraries.ts";
 import { createPagesHandler, type LiveSession, type PageLive } from "../src/pages-route.ts";
 import { asCaller, human } from "./callers.ts";
+import { nativeViews, nativeViewHeader, type NativeViews } from "../src/page-native-view.ts";
+import { testRegistry } from "./effect-test.ts";
 
 /*
  * ADR 0062: a Page is a tool, and its document is in its address. A Page's own request works on
@@ -75,6 +84,7 @@ const actOn = (doc: Open) => ({ expectedDocument: { key: doc.key, fence: fenceOf
 async function fixture(
   sessions = [inventory(first), inventory(second)],
   beforeReply?: () => Promise<void>,
+  views?: NativeViews,
 ) {
   const root = await mkdtemp(join(tmpdir(), "pe-page-target-"));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -101,7 +111,7 @@ async function fixture(
       const key = sent.key.replace(/^op:/, "");
       const input = (sent.input ?? {}) as Record<string, unknown>;
       const target = sent.target ?? { kind: "host" as const };
-      if (target.kind === "document") delete target.session;
+      if (target.kind === "document" && !views) delete target.session;
       const readOnly = readsOnly(key, input);
       const basis = admitCrossing(caller, target, path, readOnly);
       if (target.kind !== "document") return Response.json({ caller, target, basis });
@@ -119,6 +129,33 @@ async function fixture(
       }
       const footprint =
         key === "scripting.execute" ? admitScript(caller, target, path, readOnly) : undefined;
+      if (views && caller.kind === "page" && caller.initiator) {
+        expect(pagePressOf(caller)).toMatchObject({
+          actionId: sent.id,
+          target,
+          sourceRevision: "a".repeat(64),
+        });
+        return Response.json({
+          kind: "executed",
+          result: {
+            kind: "receipt",
+            receipt: actionReceiptSchema.parse({
+              id: sent.id,
+              key: sent.key,
+              caller,
+              target,
+              basis,
+              input,
+              steps: [],
+              recovery: [],
+              prepared: { state: "unprepared" },
+              startedAt: new Date().toISOString(),
+              state: "succeeded",
+              result: { status: "Succeeded" },
+            }),
+          },
+        });
+      }
       return Response.json({ caller, target, basis, footprint });
     },
   };
@@ -128,6 +165,8 @@ async function fixture(
     live,
     undefined,
     stateFixture(state),
+    undefined,
+    views,
   );
   const request = (caller: Caller, path: string, body: unknown) =>
     asCaller(
@@ -142,6 +181,254 @@ async function fixture(
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
+});
+
+test("a registered pane claims one Page act for the live Pea turn and exact opening", async () => {
+  const views = nativeViews();
+  const credential = views.register({ session: first.session, surface: "revit-pane" });
+  const view = views.read(
+    new Request("http://host/pe/native-view", {
+      headers: { [nativeViewHeader]: credential },
+    }),
+  )!;
+  const document = actOn(first).expectedDocument;
+  const control = {
+    id: crypto.randomUUID(),
+    key: "script:@witness/src/Witness.cs",
+    name: "Write witness",
+    document,
+    mode: "full" as const,
+    input: { input: { witness: "original" } },
+    sourceRevision: "a".repeat(64),
+  };
+  const mount = {
+    load: crypto.randomUUID(),
+    document: first.key,
+    navigation: "1:/page",
+    controls: [control],
+  };
+  const runs = testRegistry();
+  const run = { thread: "pane-test", turn: "native-turn" };
+  runs.allowBrowserMessage(run.thread, "local", {});
+  runs.register(run, [], "local");
+  const pea = {
+    kind: "pea",
+    context: "original-context",
+    thread: run.thread,
+    run: { ...run, engineCallId: "original-tool-call" },
+    root: run,
+  } as const;
+  const origin = originOf(pea);
+  const openTurn = () => !!runs.browserGrant(origin);
+  const bind = () => views.bind(first.session, document, async () => openTurn(), openTurn)!;
+  views.present(view, mount);
+  const old = bind().press(origin, control);
+  await Promise.resolve();
+  expect(
+    views.present(view, { ...mount, load: crypto.randomUUID(), navigation: "2:/page" }),
+  ).toBeNull();
+  await expect(old).resolves.toMatchObject({ isError: true });
+  views.present(view, mount);
+
+  const received = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const f = await fixture(
+    [inventory(first)],
+    () => {
+      received.resolve();
+      return gate.promise;
+    },
+    views,
+  );
+  const answer = bind().press(origin, control);
+  await Promise.resolve();
+  const intent = views.present(view, mount)!;
+  expect(intent.load).toBe(mount.load);
+  const viewer = (load: string): Caller => ({
+    ...page,
+    load: {
+      id: load,
+      document: first.key,
+      expiresAt: Date.now() + 10000,
+      view: { id: view.id, surface: "revit-pane", session: first.session },
+    },
+  });
+  const path = `/pages/probe/act?paneIntent=${intent.id}`;
+  const input = {
+    key: control.key,
+    id: intent.id,
+    ...actOn(first),
+    mode: control.mode,
+    input: control.input,
+  };
+  expect((await f.request(viewer(crypto.randomUUID()), path, input)).status).toBe(409);
+  expect((await f.request(viewer(mount.load), path, { ...input, mode: "safe" })).status).toBe(409);
+  expect(
+    (await f.request(viewer(mount.load), path, { ...input, input: { script: "inline" } })).status,
+  ).toBe(409);
+  expect(
+    (await f.request(viewer(mount.load), path, { ...input, key: "op:scripting.execute" })).status,
+  ).toBe(409);
+  const accepted = f.request(viewer(mount.load), path, input);
+  const challenge = () => views.present(view, mount)?.confirmation;
+  await expect.poll(challenge).toEqual(expect.any(String));
+  const confirmation = challenge()!;
+  expect(views.present(view, { ...mount, confirmation: crypto.randomUUID() })?.confirmation).toBe(
+    confirmation,
+  );
+  expect(f.forwarded).toEqual([]);
+  expect(views.present(view, { ...mount, confirmation })).toBeNull();
+  await received.promise;
+  expect((await f.request(viewer(mount.load), path, input)).status).toBe(409);
+  gate.resolve();
+  const response = await accepted;
+  expect(response.status).toBe(200);
+  const { result } = await response.json();
+  expect(f.forwarded).toHaveLength(1);
+  expect(f.forwarded[0]?.body).toMatchObject({
+    id: intent.id,
+    mode: "full",
+    key: control.key,
+    input: control.input,
+    surface: "revit-pane",
+  });
+  await expect(answer).resolves.toMatchObject({
+    receipt: {
+      id: intent.id,
+      caller: { ...page, initiator: pea },
+      state: "succeeded",
+      target: { kind: "document", ...document, session: first.session },
+    },
+  });
+  await expect(answer).resolves.toEqual({ receipt: result.receipt });
+
+  const removed = bind().press(origin, control);
+  await Promise.resolve();
+  const removedIntent = views.present(view, mount)!;
+  const unconfirmed = f.request(
+    viewer(mount.load),
+    `/pages/probe/act?paneIntent=${removedIntent.id}`,
+    {
+      ...input,
+      id: removedIntent.id,
+    },
+  );
+  await expect.poll(challenge).toEqual(expect.any(String));
+  expect(views.present(view, { ...mount, controls: [], confirmation: challenge() })).toBeNull();
+  await expect(unconfirmed).resolves.toMatchObject({ status: 409 });
+  await expect(removed).resolves.toMatchObject({ isError: true });
+  views.present(view, mount);
+
+  vi.useFakeTimers();
+  try {
+    const expired = bind().press(origin, control);
+    await Promise.resolve();
+    const lostReply = views.present(view, mount)!;
+    const claim = views.claim(
+      lostReply.id,
+      viewer(mount.load),
+      control.key,
+      document,
+      control.input,
+      control.mode,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(challenge()).toEqual(expect.any(String));
+    views.present(view, { ...mount, confirmation: challenge() });
+    await expect(claim).resolves.toMatchObject({ initiator: pea });
+    await vi.advanceTimersByTimeAsync(150_000);
+    await expect(expired).resolves.toMatchObject({
+      isError: true,
+      actionId: lostReply.id,
+      text: expect.stringContaining("submitted"),
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  views.present(view, mount);
+  const stopped = bind().press(origin, control);
+  await Promise.resolve();
+  const unsettled = views.present(view, mount)!;
+  runs.stop(run);
+  expect(
+    (
+      await f.request(viewer(mount.load), `/pages/probe/act?paneIntent=${unsettled.id}`, {
+        ...input,
+        id: unsettled.id,
+      })
+    ).status,
+  ).toBe(409);
+  views.retireSession(first.session);
+  await expect(stopped).resolves.toMatchObject({ isError: true });
+  expect(f.forwarded).toHaveLength(1);
+});
+
+test("a replacement native view invalidates the old registration during claim", async () => {
+  const views = nativeViews();
+  const registration = { session: first.session, surface: "revit-pane" } as const;
+  const access = (credential: string) =>
+    new Request("http://host/pe/native-view", { headers: { [nativeViewHeader]: credential } });
+  const oldRequest = access(views.register(registration));
+  const old = views.read(oldRequest)!;
+  const document = actOn(first).expectedDocument;
+  const control = {
+    id: crypto.randomUUID(),
+    key: "script:@witness/src/Witness.cs",
+    name: "Witness",
+    document,
+    input: {},
+    sourceRevision: "a".repeat(64),
+  };
+  const mount = {
+    load: crypto.randomUUID(),
+    document: document.key,
+    navigation: "1:/page",
+    controls: [control],
+  };
+  views.present(old, mount);
+  const check = Promise.withResolvers<boolean>();
+  const checking = Promise.withResolvers<void>();
+  let checks = 0;
+  const bound = views.bind(
+    first.session,
+    document,
+    async () => {
+      if (++checks === 1) return true;
+      checking.resolve();
+      return check.promise;
+    },
+    () => true,
+  )!;
+  const initiating = originOf({ kind: "pea", context: "original", thread: "pane" });
+  const settled = bound.press(initiating, control);
+  await Promise.resolve();
+  const intent = views.present(old, mount)!;
+  const claim = views.claim(
+    intent.id,
+    {
+      ...page,
+      load: {
+        id: mount.load,
+        document: document.key,
+        expiresAt: Date.now() + 10_000,
+        view: { id: old.id, surface: "revit-pane", session: first.session },
+      },
+    },
+    control.key,
+    document,
+    control.input,
+    undefined,
+  );
+  await checking.promise;
+  const replacementRequest = access(views.register(registration));
+  const replacement = views.read(replacementRequest)!;
+  expect(replacement.id).not.toBe(old.id);
+  expect(views.read(oldRequest)).toBeUndefined();
+  expect(views.retire(oldRequest)).toBe(false);
+  expect(views.read(replacementRequest)).toBe(replacement);
+  check.resolve(true);
+  await expect(claim).resolves.toBeNull();
+  await expect(settled).resolves.toMatchObject({ isError: true });
 });
 
 test("one Page writes two documents, one per load, with no grant, pin, acquisition or binding file", async () => {

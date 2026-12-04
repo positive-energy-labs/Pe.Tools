@@ -190,6 +190,7 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   sameCaller,
+  parseContributionKey,
   actionReceiptSchema,
   executableActionReceiptSchema,
   actionRetirementsSchema,
@@ -244,10 +245,30 @@ import {
   subscribeRunChanges,
   validateFootprintCaller,
   retainActionCaller,
+  pagePressOf,
+  type PanePress,
   readsOnly,
 } from "./control.ts";
+import { sourceBundleSchema } from "./operation-script.ts";
+import { scriptSourceBundleRevision } from "@pe/host-contracts/script-revision";
 import { Refused } from "@pe/host-internal/refused";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
+
+function matchesPanePress(
+  press: PanePress,
+  action: Pick<ActionReceipt, "id" | "key" | "input" | "target">,
+) {
+  if (
+    action.id !== press.actionId ||
+    action.key !== "scripting.execute" ||
+    action.input.sourcePath !== parseContributionKey(press.script)?.path ||
+    action.input.scriptContent != null ||
+    canonicalRouteInput(action.target) !== canonicalRouteInput(press.target)
+  )
+    return false;
+  const bundle = sourceBundleSchema.safeParse(action.input.sourceBundle).data;
+  return !!bundle && scriptSourceBundleRevision(bundle) === press.sourceRevision;
+}
 
 /** Who crossed and why it was admitted: host-minted, stamped on the receipt beside the admission. */
 export type Crossing = {
@@ -1310,15 +1331,20 @@ export class ActionJournal implements ReceiptReader {
           row.caller.device === caller.device &&
           row.caller.login === caller.login)
       );
-    if (caller.kind === "pea")
+    if (caller.kind === "pea") {
+      const owner = originOf(row.caller);
       return (
-        row.caller.kind === "pea" &&
-        (row.caller.thread === caller.thread ||
+        owner.caller.kind === "pea" &&
+        (owner.caller.thread === caller.thread ||
           (caller.root !== undefined &&
-            canonicalRouteInput(originOf(row.caller)?.root) === canonicalRouteInput(caller.root)))
+            canonicalRouteInput(owner.root) === canonicalRouteInput(caller.root)))
       );
-    if (caller.kind === "page")
+    }
+    if (caller.kind === "page") {
+      const press = pagePressOf(caller);
+      if (press) return sameCaller(row.caller, caller) && matchesPanePress(press, row);
       return row.caller.kind === "page" && row.caller.page === caller.page;
+    }
     if (caller.kind === "external-mcp")
       return (
         row.caller.kind === "external-mcp" &&
@@ -1625,7 +1651,13 @@ export class ActionJournal implements ReceiptReader {
         "journal.discarded",
       );
     const retained = this.rows.get(request.id);
+    const press = pagePressOf(crossing.caller);
     if (retained?.target.kind === "unavailable-original") {
+      if (press)
+        throw refused(
+          "The disclosed script opening is unavailable. Read the pane again.",
+          "stale-fence",
+        );
       if (!sameCaller(retained.caller, crossing.caller))
         throw refused("Original command belongs to another caller", "context.foreign-caller");
       const original = persistActionReceipt(retained);
@@ -1642,6 +1674,11 @@ export class ActionJournal implements ReceiptReader {
     const attempts = this.owners?.attempts;
     if (!attempts) throw Error("This journal has no attempt owner; it admits nothing");
     const admission = actionAdmissionSchema.parse(structuredClone(raw));
+    if (press && !matchesPanePress(press, admission))
+      throw refused(
+        "The disclosed script or its opening changed. Read the pane again.",
+        "stale-fence",
+      );
     const portable = commands[admission.key as keyof typeof commands];
     if (portable)
       admission.input = portable.input.parse(admission.input) as Record<string, unknown>;

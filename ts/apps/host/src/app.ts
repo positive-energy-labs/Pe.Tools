@@ -50,7 +50,7 @@ import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { ChatBrowser } from "./chat-browser.ts";
-import { runSdkBoundary } from "./sdk-session.ts";
+import { nativeViews } from "./page-native-view.ts";
 import { chatBrowserRoutes } from "./chat-browser-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { pagesRoute } from "./pages-route.ts";
@@ -387,6 +387,7 @@ function liveHttpLive(options: HttpLiveOptions) {
       ? () => Effect.sync(() => Response.html(readFileSync(join(webRoot, "index.html"), "utf8")))
       : () => emptyNotFound;
   const revit = options.capabilities.revit;
+  const views = nativeViews();
   const composition = revit
     ? (options.revitCompositionFactory ?? makeRevitComposition)(
         spa,
@@ -431,7 +432,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         chatBrowserRoutes,
         capturesRoute,
         ...(revit && options.inputs.lane.kind === "live" ? [revitWindowCaptureRoute] : []),
-        pagesRoute(undefined, undefined, frontendOrigin),
+        pagesRoute(undefined, undefined, frontendOrigin, views),
         historyRoutes(reads.history),
         adminShutdownRoute,
         adminWindowRoute,
@@ -478,15 +479,7 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(
       ChatBrowser.layer(
         () => [`http://127.0.0.1:${port()}`, share.current().url ?? ""],
-        revit && options.inputs.lane.kind === "live" && hostOwnership.lane === "dev"
-          ? async () => {
-              const frontend = await runSdkBoundary(frontendOrigin);
-              return [
-                `http://127.0.0.1:${port()}`,
-                ...(frontend ? [new URL(frontend).origin] : []),
-              ];
-            }
-          : undefined,
+        revit && options.inputs.lane.kind === "live" ? views : undefined,
       ),
     ),
     Layer.provide(composition.provider),

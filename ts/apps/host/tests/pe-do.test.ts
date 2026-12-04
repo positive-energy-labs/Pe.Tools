@@ -131,7 +131,12 @@ function page(
   const catalog = () => {
     for (const stream of streams) stream.listeners.get("catalog")?.();
   };
-  return { window, document: window.document, sent, native, parent, opened, catalog };
+  const fromParent = (data: unknown, origin = window.location.origin) => {
+    const event = new window.MessageEvent("message", { data, origin });
+    Object.defineProperty(event, "source", { value: frame });
+    window.dispatchEvent(event);
+  };
+  return { window, document: window.document, sent, native, parent, opened, catalog, fromParent };
 }
 const settle = () => new Promise((ok) => setTimeout(ok, 0));
 const until = async (check: () => boolean) => {
@@ -139,6 +144,111 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 describe("<pe-do>", () => {
+  it("runs a pane intent through the mounted button with its existing request and receipt identity", async () => {
+    const key = "script:@witness/src/Witness.cs";
+    const load = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const sourceRevision = "a".repeat(64);
+    const settled = Promise.withResolvers<void>();
+    const target = {
+      key: "C:/model.rvt",
+      fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
+    };
+    const { window, document, fromParent, sent, parent } = page(
+      async (url) => {
+        if (url.pathname.endsWith("/find"))
+          return foundFor(target, {
+            capabilities: [row(key, { needs: "document", package: { sha256: sourceRevision } })],
+          });
+        if (url.pathname.endsWith("/act")) {
+          await settled.promise;
+          return Response.json({
+            kind: "executed",
+            result: {
+              kind: "receipt",
+              receipt: { id, state: "succeeded", result: { status: "Succeeded" } },
+            },
+          });
+        }
+      },
+      {
+        document: target.key,
+        framed: true,
+        html: `<meta name="pe-native-view" data-surface="revit-pane" data-load="${load}"><pe-do key="${key}" mode="full"></pe-do>`,
+        setup: (window) =>
+          Reflect.set(
+            Object.getPrototypeOf(window.document.createElement("button")),
+            "checkVisibility",
+            () => true,
+          ),
+      },
+    );
+    try {
+      const button = document.querySelector<HTMLElement>("pe-do")!;
+      await until(() => button.dataset.state === "ready");
+      const disclosed = () => {
+        fromParent({ kind: "pe.pane-probe" });
+        const { presentation } = parent.at(-1)?.message as {
+          presentation: { controls: { id: string }[] };
+        };
+        return presentation.controls[0]!;
+      };
+      const control = disclosed();
+      expect(control).toMatchObject({
+        key,
+        document: target,
+        input: {},
+        mode: "full",
+        sourceRevision,
+      });
+      const press = { kind: "pe.pane-press", intent: { id, load, control } };
+      fromParent(press, "http://127.0.0.1:1");
+      fromParent({ ...press, intent: { ...press.intent, load: crypto.randomUUID() } });
+      button.setAttribute("input", '{"input":{"witness":"new"}}');
+      fromParent(press);
+      expect(sent.filter(({ url }) => url.includes("/act"))).toHaveLength(0);
+      const current = disclosed();
+      expect(current.id).not.toBe(control.id);
+      const currentPress = { ...press, intent: { ...press.intent, control: current } };
+      fromParent(currentPress);
+      fromParent(currentPress);
+      expect(disclosed()).toEqual(current);
+      const confirmation = crypto.randomUUID();
+      const challenge = { ...currentPress, intent: { ...currentPress.intent, confirmation } };
+      button.hidden = true;
+      const presented = parent.length;
+      fromParent(challenge);
+      expect(parent).toHaveLength(presented);
+      button.hidden = false;
+      fromParent({ ...challenge, intent: { ...challenge.intent, id: crypto.randomUUID() } });
+      expect(parent).toHaveLength(presented);
+      fromParent(challenge);
+      expect(parent.at(-1)?.message).toMatchObject({
+        presentation: { confirmation, controls: [current] },
+      });
+      button.remove();
+      fromParent(challenge);
+      expect(parent).toHaveLength(presented + 1);
+      document.body.append(button);
+      settled.resolve();
+      await until(() => button.dataset.receipt === id);
+      fromParent(currentPress);
+      expect(sent.filter(({ url }) => url.includes("/act"))).toEqual([
+        {
+          url: `/pages/todo/act?paneIntent=${id}`,
+          body: {
+            key,
+            mode: "full",
+            id,
+            expectedDocument: target,
+            input: { input: { witness: "new" } },
+          },
+        },
+      ]);
+    } finally {
+      window.close();
+    }
+  });
   // Review 65b5d841 #1: a held press keeps what was clicked; a different act on the re-read runs nothing.
   it.each(["key", "opening"])(
     "a held press does not run when its %s changed before the re-read",

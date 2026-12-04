@@ -20,11 +20,6 @@ const listenerSnapshotSchema = z.object({
 });
 type ListenerSnapshot = z.infer<typeof listenerSnapshotSchema>;
 
-export interface RevitSessionAdmission {
-  process: { pid: number; startedAt: number };
-  list: (id: string) => Promise<readonly unknown[]>;
-}
-
 async function listSessions(id: string) {
   const { lane, sourceRoot } = resolveLaneAndRoot();
   const envelope = await run(
@@ -58,7 +53,7 @@ async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
   // The caller has already validated port as an integer in the TCP port range.
   const script = [
     `$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)`,
-    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,@{Name='StartUtc';Expression={$_.CreationDate.ToUniversalTime().ToString('o')}})",
+    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name)",
     "@{listeners=$listeners;processes=$processes} | ConvertTo-Json -Compress",
   ].join("\n");
   const { stdout } = await promisify(execFile)(
@@ -78,7 +73,6 @@ export async function revitSessionEndpoint(
   id: string,
   list: (id: string) => Promise<readonly unknown[]> = listSessions,
   snapshot: (port: number) => Promise<ListenerSnapshot> = listenerSnapshot,
-  expected?: RevitSessionAdmission["process"],
 ): Promise<string> {
   try {
     const rows = (await list(id)).filter(
@@ -88,27 +82,10 @@ export async function revitSessionEndpoint(
     const [row] = rows;
     if (rows.length !== 1 || !row)
       throw new Error(`Expected one controlled-active Revit session matching ${id}`);
-    const { process, devtoolsPort: port, bridge, custody } = row;
+    const { process, devtoolsPort: port } = row;
     const pid = isRecord(process) ? process.pid : undefined;
     if (!positiveInteger(port) || port > 65535 || !positiveInteger(pid))
       throw new Error(`Revit session ${id} needs a Revit PID and a debugging port from --devtools`);
-    if (
-      expected &&
-      (expected.pid !== pid ||
-        !isRecord(process) ||
-        typeof process.processStartUtc !== "string" ||
-        Date.parse(process.processStartUtc) !== expected.startedAt)
-    )
-      throw new Error("The SDK session no longer matches the observed Revit process.");
-    if (
-      expected &&
-      (custody !== "controlled" ||
-        !isRecord(bridge) ||
-        bridge.bridge !== "ready" ||
-        typeof bridge.sessionDescriptor !== "string" ||
-        !bridge.sessionDescriptor)
-    )
-      throw new Error("The SDK cannot verify the Revit bridge session descriptor.");
     const { listeners, processes } = await snapshot(port);
     const owners = new Set(listeners);
     const owner = owners.values().next().value;
@@ -118,22 +95,13 @@ export async function revitSessionEndpoint(
     const browser = byPid.get(owner);
     if (browser?.Name.toLowerCase() === "msedgewebview2.exe") {
       const seen = new Set([owner]);
-      let child = browser;
       for (
-        let parent = byPid.get(child.ParentProcessId);
+        let parent = byPid.get(browser.ParentProcessId);
         parent && !seen.has(parent.ProcessId);
-        parent = byPid.get(child.ParentProcessId)
+        parent = byPid.get(parent.ParentProcessId)
       ) {
-        const parentStart = Date.parse(parent.StartUtc ?? "");
-        if (expected && !(parentStart <= Date.parse(child.StartUtc ?? ""))) break;
-        if (
-          parent.ProcessId === pid &&
-          parent.Name.toLowerCase() === "revit.exe" &&
-          (!expected || parentStart === expected.startedAt)
-        )
-          return `http://127.0.0.1:${port}`;
+        if (parent.ProcessId === pid) return `http://127.0.0.1:${port}`;
         seen.add(parent.ProcessId);
-        child = parent;
       }
     }
     throw new Error(
@@ -143,10 +111,7 @@ export async function revitSessionEndpoint(
     throw new BrowserError(
       "RevitSessionUnavailable",
       cause instanceof Error ? cause.message : String(cause),
-      {
-        cause,
-        outcome: "not-sent",
-      },
+      { cause, outcome: "not-sent" },
     );
   }
 }

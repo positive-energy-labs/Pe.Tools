@@ -65,10 +65,7 @@ function jsonData(value: unknown, path = "$", ancestors = new Set<object>()): un
 }
 
 /** Each adapter supplies its own transport, including the guardian's forwarded transport. */
-export function evaluator(
-  sendRaw: CdpClient["sendRaw"],
-  contextId?: number,
-): Evaluation["evaluate"] {
+export function evaluator(sendRaw: CdpClient["sendRaw"]): Evaluation["evaluate"] {
   return (async (callback: (...args: unknown[]) => unknown, ...args: unknown[]) => {
     let source: string;
     let argumentsJson: string;
@@ -98,7 +95,6 @@ export function evaluator(
       expression: `(async () => { const value = await (${source})(...JSON.parse(${JSON.stringify(argumentsJson)})); try { return {ok:true,value:(${jsonData.toString()})(value)}; } catch (error) { return {ok:false,message:error.message,path:error.path}; } })()`,
       returnByValue: true,
       awaitPromise: true,
-      contextId,
     })) as Protocol.Runtime.EvaluateResponse;
     if (response.exceptionDetails) {
       const detail = response.exceptionDetails;

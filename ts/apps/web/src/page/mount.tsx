@@ -1,5 +1,6 @@
 import { historyOf, captureVisit } from "#/route/address-transport";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
+import { paneIntentSchema, panePresentationSchema } from "@pe/agent-contracts/browser";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { nameOf } from "@pe/web-kernel/route/typed-route";
@@ -68,10 +69,43 @@ export function PageFrame({
     const openings = new Set<MessagePort>();
     let active = true;
     const current = () => active && frame.current === viewer && viewer?.contentWindow === source;
+    const native = surface === "revit-pane" ? window.chrome?.webview : undefined;
+    const visible = () =>
+      current() &&
+      !viewer?.closest("[hidden], [inert]") &&
+      !!viewer?.getClientRects().length &&
+      viewer.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false;
+    let load: string | undefined;
+    const probe = () => {
+      if (visible()) source?.postMessage({ kind: "pe.pane-probe" }, "*");
+    };
+    const receive = ({ data }: { data: unknown }) => {
+      if (
+        !visible() ||
+        typeof data !== "object" ||
+        !data ||
+        !("kind" in data) ||
+        data.kind !== "pe.pane-press" ||
+        !("intent" in data)
+      )
+        return;
+      const intent = paneIntentSchema.safeParse(data.intent).data;
+      if (intent && intent.load === load)
+        source?.postMessage({ kind: "pe.pane-press", intent }, "*");
+    };
+    const pulse = native && window.setInterval(probe, 1000);
+    native?.addEventListener("message", receive);
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
       if (!viewer || !source || event.source !== source || !current()) return;
       const { data } = event;
+      if (native && visible() && event.origin === "null" && data?.kind === "pe.pane-presented") {
+        const presentation = panePresentationSchema.safeParse(data.presentation).data;
+        if (presentation && presentation.document === target) {
+          load = presentation.load;
+          native.postMessage({ kind: "pe.pane-presented", presentation });
+        }
+      }
       if (data?.pe === "page" && data.kind === "begin-open") {
         const [port] = event.ports;
         if (!port) return;
@@ -102,9 +136,12 @@ export function PageFrame({
       }
     };
     window.addEventListener("message", hear);
+    if (native) probe();
     return () => {
       active = false;
       window.removeEventListener("message", hear);
+      if (pulse !== undefined) window.clearInterval(pulse);
+      native?.removeEventListener("message", receive);
       for (const port of openings) port.close();
     };
   }, [src, surface, slug, target, history]);

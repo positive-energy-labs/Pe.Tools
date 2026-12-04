@@ -3,7 +3,7 @@ import { hostDescriptorSchema } from "./host-descriptor.ts";
 import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
 import { deviceListingSchema, deviceSessionSchema, pairingSchema } from "./remote-device.ts";
-import type { SessionObservation } from "./pe-revit-contract.ts";
+import type { SessionObservation } from "./sdk-contract.ts";
 export * from "./remote-device.ts";
 
 /** An authored scratch Page. Publication needs no document target. */

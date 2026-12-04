@@ -6,8 +6,8 @@ import { peaHostBaseUrl } from "./capability-tools.ts";
 const descriptions = {
   open: "Open a website in Pea's visible browser window, or attach to the existing PE Tools pane in controlled Revit. For the pane, use the SDK session from capture_view's window observation and the exact open model's document key.",
   snapshot:
-    "Read the current browser tab's visible text and accessible controls, without form values.",
-  act: "Click, type ordinary text, or navigate in Pea's website tab. In the PE Tools pane, click available controls by accessible name. Use browser_takeover for website sign-in, passwords, and codes.",
+    "Read a website tab's visible text and controls, or list the mounted PE Tools Page's available script buttons.",
+  act: "Click, type ordinary text, or navigate in Pea's website tab. In the PE Tools pane, click a listed script button by accessible name. Use browser_takeover for website sign-in, passwords, and codes.",
   takeover:
     "Give the person control of the visible browser. Tell them to finish there and press Hand back to Pea in chat. End this turn.",
   resume:

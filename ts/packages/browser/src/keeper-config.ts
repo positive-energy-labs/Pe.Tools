@@ -66,7 +66,6 @@ const keeperConfigSchema = z.object({
       home: z.string().optional(),
       timeoutMs: z.number().positive().optional(),
       clientId: z.string().optional(),
-      privateControl: z.boolean().optional(),
     })
     .optional(),
 });

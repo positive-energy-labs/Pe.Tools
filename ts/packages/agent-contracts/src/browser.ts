@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { sdkSessionReferenceSchema } from "./sdk-session.ts";
 
 export const browserAgentPath = "/pe/browser/agent";
@@ -28,6 +28,36 @@ const revitPane = z.strictObject({
   ),
 });
 export type RevitPaneSelector = z.infer<typeof revitPane>;
+
+/** Private messages between the registered Pe.App view, its current Page and the host. */
+export const paneControlSchema = z.strictObject({
+  id: z.uuid(),
+  key: z.string().startsWith("script:").max(512),
+  name: z.string().min(1).max(240),
+  document: documentActTargetSchema,
+  input: z.record(z.string(), z.json()),
+  mode: z.enum(["safe", "full"]).optional(),
+  sourceRevision: z.hash("sha256"),
+});
+export const panePresentationSchema = z.strictObject({
+  load: z.uuid(),
+  document: documentKeySchema,
+  controls: z.array(paneControlSchema).max(80),
+  confirmation: z.uuid().optional(),
+});
+export const paneSyncSchema = panePresentationSchema.extend({
+  navigation: z.string().min(1).max(4096),
+});
+export const paneIntentSchema = z.strictObject({
+  id: z.uuid(),
+  load: z.uuid(),
+  control: paneControlSchema,
+  confirmation: z.uuid().optional(),
+});
+export const paneIntentQuery = "paneIntent";
+export type PaneIntent = z.infer<typeof paneIntentSchema>;
+export type PanePresentation = z.infer<typeof panePresentationSchema>;
+export type PaneSync = z.infer<typeof paneSyncSchema>;
 
 export const browserInputs = {
   open: z
