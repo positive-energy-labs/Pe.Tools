@@ -13,10 +13,9 @@ import {
 import type {
   DocumentInfo,
   SessionShape,
-  UpdatePlan,
   UpdateReceipt,
-  UpdateRevit,
 } from "@pe/host-contracts/pe-revit-contract";
+import type { MachineUpdatePlan } from "@pe/host-contracts/decoders";
 
 const AT = "2026-10-08T17:12:00.000Z";
 const STARTED = "2026-10-08T14:10:00.000Z";
@@ -227,7 +226,10 @@ const SESSIONS = [
   BACKGROUND_BOOTING,
 ];
 
-const revitOf = (session: MachineSession, blocked: boolean): UpdateRevit => {
+const revitOf = (
+  session: MachineSession,
+  blocked: boolean,
+): MachineUpdatePlan["revits"][number] => {
   const process =
     session.row.case === "controlled-pending" && session.row.attempt.attempt === "launched"
       ? session.row.attempt.process
@@ -267,7 +269,7 @@ const revitOf = (session: MachineSession, blocked: boolean): UpdateRevit => {
   };
 };
 
-const plan = (sessions: readonly MachineSession[], blocked: boolean): UpdatePlan => {
+const plan = (sessions: readonly MachineSession[], blocked: boolean): MachineUpdatePlan => {
   const revits = sessions.map((session) => revitOf(session, blocked));
   return {
     available: true,
@@ -295,7 +297,7 @@ const plan = (sessions: readonly MachineSession[], blocked: boolean): UpdatePlan
   };
 };
 
-const UP_TO_DATE: UpdatePlan = {
+const UP_TO_DATE: MachineUpdatePlan = {
   ...plan([], false),
   available: false,
   latest: null,

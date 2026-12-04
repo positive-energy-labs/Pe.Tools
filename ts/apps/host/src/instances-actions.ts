@@ -56,6 +56,7 @@ import {
   type SessionDialogsResult,
   type SessionObservation,
   type SessionStartResult,
+  type ControlledObservation,
 } from "@pe/host-contracts/pe-revit-contract";
 import { ActionIncomplete } from "./action-journal.ts";
 import { type ActionExecution } from "@pe/host-internal/action-execution";
@@ -223,6 +224,18 @@ async function reserveFolder(root: string, folder: string) {
 
 type RunningRow = Extract<SessionObservation, { case: "controlled-active" | "observed-active" }>;
 
+function sessionReceiptPath(session: ControlledObservation) {
+  const receipt = "receipt" in session ? session.receipt : undefined;
+  if (
+    !receipt ||
+    receipt.payload === "unrecognised" ||
+    !receipt.receiptPath ||
+    receipt.receiptPath === "absent"
+  )
+    throw refused("The SDK did not attest a recognized session receipt.");
+  return receipt.receiptPath;
+}
+
 /**
  * The one running SDK session a selection names. With an expected incarnation, a row of any other
  * pid/start pair is refused: a mutable session name alone never selects a restarted Revit.
@@ -245,7 +258,10 @@ async function readTarget(
   const args = sessionListArgv(selection ?? {});
   const envelope = await sdkEnvelope<SessionListResult>(args, read);
   // A refused list (`session.no-match` for a gone name) answers `result: {}`, with no sessions.
-  const rows = (envelope.diagnostics.length ? [] : envelope.result.sessions).filter(
+  const observed = envelope.diagnostics.length ? [] : envelope.result.sessions;
+  if (observed.some((row) => row.case === "unrecognised"))
+    throw refused("The SDK session census contains an unrecognized row.");
+  const rows = observed.filter(
     (row): row is RunningRow =>
       (row.case === "controlled-active" || row.case === "observed-active") &&
       (!expected ||
@@ -269,7 +285,7 @@ async function readTarget(
   return {
     process,
     selection: selection ?? { id: row.id },
-    expectSession: row.receipt.receiptPath,
+    expectSession: sessionReceiptPath(row),
   };
 }
 
@@ -544,18 +560,17 @@ function controlledRequest(
               adopted.process.pid !== target.process.pid ||
               adopted.process.processStartUtc !== target.process.processStartUtc ||
               adopted.id !== envelope.resolved.id ||
-              envelope.result.id !== adopted.id ||
-              !adopted.receipt?.receiptPath ||
-              adopted.receipt.receiptPath === "absent"
+              envelope.result.id !== adopted.id
             )
               throw refused(
                 "SDK adoption did not return the original process and a controlled receipt",
               );
+            sessionReceiptPath(adopted);
           },
         },
         true,
       );
-      expectSession = answer.result.session.receipt!.receiptPath;
+      expectSession = sessionReceiptPath(answer.result.session);
       if (prior && expectSession !== (prior.input as StepInput).expectSession)
         throw refused("The recorded mutation does not expect the adopted receipt");
     }
@@ -1009,7 +1024,8 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             if (
               result.state !== "ok" ||
               result.pid !== target.process.pid ||
-              result.processStartUtc !== target.process.processStartUtc
+              result.processStartUtc !== target.process.processStartUtc ||
+              !result.windows
             )
               throw refused("Dialog read did not return the exact process incarnation");
             input = {
@@ -1075,7 +1091,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             selected = {
               id: started.id,
               requestId: REQUEST_ID,
-              expectSession: active.receipt.receiptPath,
+              expectSession: sessionReceiptPath(active),
             };
             process = nativeProcessSchema.parse(active.process);
           } else {

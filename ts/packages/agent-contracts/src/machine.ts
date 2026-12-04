@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { sdkSchema } from "@pe/host-contracts/decoders";
+import {
+  machineSessionObservationSchema,
+  machineUpdatePlanSchema,
+  sdkSchema,
+  type MachineUpdatePlan,
+} from "@pe/host-contracts/decoders";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import type { NativeNotice } from "@pe/host-contracts/native-adapter";
-import type { UpdateBlocker, UpdatePlan, UpdateRevit } from "@pe/host-contracts/pe-revit-contract";
+import type { UpdateBlocker } from "@pe/host-contracts/pe-revit-contract";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 import { addressSchema, type TargetInventory } from "./target.ts";
@@ -92,7 +97,7 @@ export const machineSessionSchema = z
   .object({
     /** Acquisition provenance, never write authority. */
     whose: z.enum(["you", "pea"]),
-    row: sdkSchema("SessionObservation"),
+    row: machineSessionObservationSchema,
     attachment: machineAttachmentSchema.nullable(),
     /** Observed SDK documents have no persistence metadata. */
     documents: z
@@ -201,7 +206,7 @@ export function updateAppReady(state: UpdateProgress) {
 
 export const machineUpdateSchema = z
   .object({
-    plan: sdkSchema("UpdatePlan").nullable(),
+    plan: machineUpdatePlanSchema.nullable(),
     receipt: sdkSchema("UpdateReceipt").nullable(),
     requestId: z.string().nullable(),
     admittedPlanId: z.string().nullable(),
@@ -328,8 +333,8 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
    Settings body (web) say the same sentences. */
 
 /** The SDK only offers a release when it has a version to install. */
-export type OfferedUpdatePlan = UpdatePlan & { available: true; latest: string };
-export function isOfferedUpdate(plan: UpdatePlan): plan is OfferedUpdatePlan {
+export type OfferedUpdatePlan = MachineUpdatePlan & { available: true; latest: string };
+export function isOfferedUpdate(plan: MachineUpdatePlan): plan is OfferedUpdatePlan {
   return plan.available && !!plan.latest;
 }
 
@@ -354,8 +359,8 @@ export const planWaits = (machine: Machine): OfferedUpdatePlan | null => {
 
 /** `UpdateBlocker` has no pid: the Revit is the `plan.revits[]` row holding the same blocker. */
 export function blockersOf(
-  plan: UpdatePlan,
-): { blocker: UpdateBlocker; revit: UpdateRevit | null }[] {
+  plan: MachineUpdatePlan,
+): { blocker: UpdateBlocker; revit: MachineUpdatePlan["revits"][number] | null }[] {
   const same = (a: UpdateBlocker, b: UpdateBlocker) => a.code === b.code && a.detail === b.detail;
   const held = plan.revits.flatMap((revit) =>
     revit.blockers.map((blocker) => ({ blocker, revit })),
@@ -366,7 +371,7 @@ export function blockersOf(
   return [...held, ...loose];
 }
 
-const blockedBy = (plan: UpdatePlan) => {
+const blockedBy = (plan: MachineUpdatePlan) => {
   const first = blockersOf(plan)[0];
   return (
     first?.revit?.documents.find((document) => document.isModified)?.title ??

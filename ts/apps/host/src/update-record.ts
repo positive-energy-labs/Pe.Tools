@@ -1,7 +1,10 @@
 import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/agent-contracts";
-import { sdkSchema } from "@pe/host-contracts/decoders";
+import {
+  machineUpdatePlanSchema,
+  sdkSchema,
+  type MachineUpdatePlan,
+} from "@pe/host-contracts/decoders";
 import { fenceKind } from "@pe/host-contracts/kinds";
-import { type UpdatePlan } from "@pe/host-contracts/pe-revit-contract";
 import { z } from "zod";
 
 const blocker = z.object({ code: z.string(), detail: z.string() });
@@ -56,7 +59,7 @@ const receiptSchema = z.object({
 });
 export type Receipt = z.infer<typeof receiptSchema>;
 export type ReceiptLeg = Receipt["legs"][number];
-const planSchema: z.ZodType<UpdatePlan> = z.object({
+const planSchema: z.ZodType<MachineUpdatePlan> = z.object({
   installedRoot: z.string(),
   available: z.boolean(),
   blockers: z.array(blocker),
@@ -75,16 +78,16 @@ const planSchema: z.ZodType<UpdatePlan> = z.object({
   planId: z.string().min(1),
   product: z.string(),
   quiet: z.boolean(),
-  revits: sdkSchema("UpdatePlan").shape.revits,
+  revits: machineUpdatePlanSchema.shape.revits,
 });
 
 /** Validate without projecting: all confirmed SDK fields survive unchanged. */
-function assertUpdatePlan(value: unknown): asserts value is UpdatePlan {
+function assertUpdatePlan(value: unknown): asserts value is MachineUpdatePlan {
   const plan = planSchema.parse(value);
   if (plan.available && !isOfferedUpdate(plan))
     throw Error("An available update must name its version.");
 }
-export function validateUpdatePlan(value: unknown): UpdatePlan {
+export function validateUpdatePlan(value: unknown): MachineUpdatePlan {
   assertUpdatePlan(value);
   return value;
 }

@@ -5,7 +5,9 @@
  */
 import { unsaved } from "@pe/agent-contracts";
 import type { MachineSession } from "@pe/agent-contracts";
-import type { ProcessIdentity, SessionObservation } from "@pe/host-contracts/pe-revit-contract";
+import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
+
+type SessionObservation = MachineSession["row"];
 
 export type Phase = "ready" | "booting" | "no add-in" | "unresponsive" | "gone" | "failed";
 

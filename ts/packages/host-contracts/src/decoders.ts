@@ -61,6 +61,21 @@ function sdkShape(shape: SdkWireShape): z.ZodType {
 export const sdkSchema = <K extends keyof SelectedSdkTypes>(name: K): SdkSchema<K> =>
   sdkNamed(name) as SdkSchema<K>;
 
+export const machineSessionObservationSchema = sdkSchema("SessionObservation").refine(
+  (row): row is Exclude<typeof row, { case: "unrecognised" }> => row.case !== "unrecognised",
+  "The SDK returned a Revit session state Pe.Tools cannot interpret.",
+);
+
+const updateRevitSchema = sdkSchema("UpdateRevit").refine(
+  (row): row is Exclude<typeof row, { kind: "unrecognised" }> => row.kind !== "unrecognised",
+  "The SDK returned a Revit update consequence Pe.Tools cannot interpret.",
+);
+
+export const machineUpdatePlanSchema = sdkSchema("UpdatePlan").extend({
+  revits: z.array(updateRevitSchema).readonly(),
+});
+export type MachineUpdatePlan = z.infer<typeof machineUpdatePlanSchema>;
+
 export const effectDecoder = <S extends Schema.ConstraintDecoder<unknown, never>>(schema: S) =>
   z.unknown().transform((value, ctx) => {
     try {

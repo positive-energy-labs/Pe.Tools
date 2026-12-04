@@ -8,7 +8,7 @@
  * `ready` means one press from installing, with nothing left to resolve.
  */
 import type { Machine } from "@pe/agent-contracts";
-import type { UpdatePlan } from "@pe/host-contracts/pe-revit-contract";
+import type { MachineUpdatePlan } from "@pe/host-contracts/decoders";
 
 import {
   planWaits,
@@ -22,8 +22,8 @@ export type UpdateStatus =
   | { readonly state: "idle"; readonly current: string | null; readonly checkError: string | null }
   | { readonly state: "checking" }
   | { readonly state: "result"; readonly outcome: FinalUpdateOutcome }
-  | { readonly state: "available"; readonly plan: UpdatePlan }
-  | { readonly state: "ready"; readonly plan: UpdatePlan }
+  | { readonly state: "available"; readonly plan: MachineUpdatePlan }
+  | { readonly state: "ready"; readonly plan: MachineUpdatePlan }
   | { readonly state: "applying"; readonly label: string }
   | { readonly state: "failed"; readonly during: "check" | "apply"; readonly message: string };
 

@@ -102,6 +102,7 @@ export const sessionMayBeLive = (row: SessionObservation) =>
 export function bootstrapBlockers(rows: readonly SessionObservation[]): string[] {
   return rows.flatMap((row) => {
     if (!sessionMayBeLive(row)) return [];
+    if (row.case === "unrecognised") return ["Revit process state could not be verified"];
     const process =
       "process" in row
         ? row.process
