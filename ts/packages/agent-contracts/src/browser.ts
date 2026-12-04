@@ -19,21 +19,23 @@ const target = z.union([
   z.string().min(1).max(500).describe("A CSS selector"),
   z.strictObject({ role: z.string().optional(), name: z.string().min(1).max(500) }),
 ]);
+const revitPane = z.strictObject({
+  sdkSession: sdkSessionReferenceSchema.describe(
+    "The SDK session from a Revit window observation.",
+  ),
+  documentKey: documentKeySchema.describe(
+    "Exact key of the open model shown in the PE Tools pane.",
+  ),
+});
+export type RevitPaneSelector = z.infer<typeof revitPane>;
 
 export const browserInputs = {
-  open: z.union([
-    z.strictObject({ url }),
-    z.strictObject({
-      revitPane: z.strictObject({
-        sdkSession: sdkSessionReferenceSchema.describe(
-          "The SDK session from a Revit window observation.",
-        ),
-        documentKey: documentKeySchema.describe(
-          "Exact key of the open model shown in the PE Tools pane.",
-        ),
-      }),
-    }),
-  ]),
+  open: z
+    .strictObject({ url: url.optional(), revitPane: revitPane.optional() })
+    .refine(
+      (input) => (input.url === undefined) !== (input.revitPane === undefined),
+      "Pass either a website URL or a Revit pane.",
+    ),
   snapshot: z.strictObject({}),
   act: z.discriminatedUnion("action", [
     z.strictObject({ action: z.literal("navigate"), url }),

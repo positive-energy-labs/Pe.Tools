@@ -78,7 +78,7 @@ export async function revitSessionEndpoint(
     );
     if (rows.length !== 1)
       throw new Error(`Expected one controlled-active Revit session matching ${id}`);
-    const { process, devtoolsPort: port } = rows[0]!;
+    const { process, devtoolsPort: port, bridge, custody } = rows[0]!;
     const pid = isRecord(process) ? process.pid : undefined;
     if (!positiveInteger(port) || port > 65535 || !positiveInteger(pid))
       throw new Error(`Revit session ${id} needs a Revit PID and a debugging port from --devtools`);
@@ -90,6 +90,15 @@ export async function revitSessionEndpoint(
         Date.parse(process.processStartUtc) !== expected.startedAt)
     )
       throw new Error("The SDK session no longer matches the observed Revit process.");
+    if (
+      expected &&
+      (custody !== "controlled" ||
+        !isRecord(bridge) ||
+        bridge.bridge !== "ready" ||
+        typeof bridge.sessionDescriptor !== "string" ||
+        !bridge.sessionDescriptor)
+    )
+      throw new Error("The SDK cannot verify the Revit bridge session descriptor.");
     const { listeners, processes } = await snapshot(port);
     const owners = new Set(listeners);
     const owner = owners.values().next().value;

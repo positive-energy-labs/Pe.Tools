@@ -1,13 +1,11 @@
 import { attachBrowser, evaluator, type BrowserPage, type BrowserSession } from "@pe/browser";
 import { documentActTargetSchema, sameOpenFence } from "@pe/agent-contracts";
-import type { BrowserCommand } from "@pe/agent-contracts/browser";
+import type { RevitPaneSelector } from "@pe/agent-contracts/browser";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import type { BridgeSessionView } from "@pe/host-internal/bridge";
 import { hostOwnership } from "./host-ownership.ts";
 
-type Open = Extract<BrowserCommand, { kind: "open" }>["input"];
-export type RevitPaneSelector = Extract<Open, { revitPane: unknown }>["revitPane"];
 type Frame = { id: string; loaderId: string; url: string };
 type Point = { x: number; y: number };
 

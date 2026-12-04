@@ -12,6 +12,7 @@ import {
   type ControlledActive,
   type Envelope,
   type SessionSeeResult,
+  type VerbResults,
 } from "@pe/host-contracts/pe-revit-contract";
 import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
@@ -79,9 +80,13 @@ const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (request: {
   return yield* Effect.try(() => {
     const answer = decodeEnvelope(JSON.parse(raw));
     const result = answer.exitCode === 0 ? decodeVerbEnvelope("session see", answer).result : null;
-    return { ...answer, result: result && "observationId" in result ? result : null };
+    return { ...answer, result: isWindowFrame(result) ? result : null };
   });
 });
+
+function isWindowFrame(result: VerbResults["session see"] | null): result is SessionSeeResult {
+  return result !== null && "observationId" in result;
+}
 
 export const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
   defaultValue: () => ({ list: listControlledSessions, see: seeWindow }),
@@ -255,39 +260,42 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
 });
 
 export const revitWindowCaptureRoute = Layer.unwrap(
-  Effect.sync(() =>
-    HttpRouter.add(...requireHostMount("POST", revitWindowCapturePath, "Reading").address, (req) =>
-      Effect.gen(function* () {
-        const { caller } = yield* RequestIdentity;
-        const runs = yield* RunRegistry;
-        const localPerson =
-          caller.kind === "human" && (caller.via === "local" || caller.via === "cli");
-        const localTurn = caller.kind === "pea" && runs.browserGrant(originOf(caller));
-        if (!localPerson && !localTurn)
-          return yield* new WindowCaptureProblem({
-            status: 403,
-            problem: "capture.caller-refused",
-            message:
-              "Revit window capture requires a person or an active Pea chat turn at this computer.",
-          });
-        const body = yield* req.json.pipe(Effect.orElseSucceed(() => null));
-        const input = revitWindowCaptureRequestSchema.safeParse(body);
-        if (!input.success)
-          return yield* new WindowCaptureProblem({
-            status: 400,
-            problem: "capture.bad-request",
-            message: "Pass an exact SDK session ID and, optionally, a previous window observation.",
-          });
-        const capture = yield* captureWindow(
-          input.data,
-          caller.kind === "human" ? "human" : "agent",
-        );
-        return Response.jsonUnsafe({ capture }, { headers: { "cache-control": "no-store" } });
-      }).pipe(
-        Effect.catchTag("WindowCaptureProblem", ({ status, problem, message, diagnostics }) =>
-          Effect.succeed(Response.jsonUnsafe({ problem, message, diagnostics }, { status })),
+  Effect.gen(function* () {
+    const runs = yield* RunRegistry;
+    return HttpRouter.add(
+      ...requireHostMount("POST", revitWindowCapturePath, "Reading").address,
+      (req) =>
+        Effect.gen(function* () {
+          const { caller } = yield* RequestIdentity;
+          const localPerson =
+            caller.kind === "human" && (caller.via === "local" || caller.via === "cli");
+          const localTurn = caller.kind === "pea" && runs.browserGrant(originOf(caller));
+          if (!localPerson && !localTurn)
+            return yield* new WindowCaptureProblem({
+              status: 403,
+              problem: "capture.caller-refused",
+              message:
+                "Revit window capture requires a person or an active Pea chat turn at this computer.",
+            });
+          const body = yield* req.json.pipe(Effect.orElseSucceed(() => null));
+          const input = revitWindowCaptureRequestSchema.safeParse(body);
+          if (!input.success)
+            return yield* new WindowCaptureProblem({
+              status: 400,
+              problem: "capture.bad-request",
+              message:
+                "Pass an exact SDK session ID and, optionally, a previous window observation.",
+            });
+          const capture = yield* captureWindow(
+            input.data,
+            caller.kind === "human" ? "human" : "agent",
+          );
+          return Response.jsonUnsafe({ capture }, { headers: { "cache-control": "no-store" } });
+        }).pipe(
+          Effect.catchTag("WindowCaptureProblem", ({ status, problem, message, diagnostics }) =>
+            Effect.succeed(Response.jsonUnsafe({ problem, message, diagnostics }, { status })),
+          ),
         ),
-      ),
-    ),
-  ),
+    );
+  }),
 );

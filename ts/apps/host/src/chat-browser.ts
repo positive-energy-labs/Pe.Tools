@@ -127,10 +127,9 @@ function makeChatBrowser(
     }
     if (owned.closing) return closed;
     if (owned.busy) return refuse("The PE Tools pane is finishing another action.");
-    if (
-      command.kind !== "snapshot" &&
-      !(command.kind === "act" && command.input.action === "click")
-    )
+    const click =
+      command.kind === "act" && command.input.action === "click" ? command.input : undefined;
+    if (command.kind !== "snapshot" && !click)
       return refuse(
         "Use browser_snapshot and click in the current PE Tools Page, or close its attachment.",
       );
@@ -143,7 +142,7 @@ function makeChatBrowser(
         actor: attached.actor,
         targetId: attached.page.targetId,
       };
-      if (command.kind === "snapshot")
+      if (!click)
         return { ...state, ...(await snapshotWorld(attached.content, contextId, attached.url)) };
       const result = await gestures(
         { send: attached.page.send, evaluate },
@@ -151,7 +150,7 @@ function makeChatBrowser(
           protectCredentials: true,
           pointer: attached.pointer,
         },
-      ).click(command.input.target);
+      ).click(click.target);
       return { ...state, ...gestureReading(result) };
     } catch (error) {
       await closePane(owned).catch(() => undefined);
@@ -333,7 +332,7 @@ function makeChatBrowser(
       if (ended || !run || origin.caller.kind !== "pea" || !grant)
         return refuse("Pea’s browser requires a turn sent by the person at this computer.");
       if (pane) return actInPane(pane, origin, command);
-      if (command.kind === "open" && "revitPane" in command.input) {
+      if (command.kind === "open" && command.input.revitPane) {
         if (!attachPane)
           return refuse("PE Tools pane attachment requires a controlled checkout session.");
         if (window) return refuse("Close Pea’s website tab before attaching to the PE Tools pane.");
@@ -370,7 +369,7 @@ function makeChatBrowser(
       }
       const { thread, turn } = run;
       let owned = window;
-      if (command.kind === "open" && !owned && "url" in command.input) {
+      if (command.kind === "open" && !owned && command.input.url) {
         if (signingOut) return refuse("Pea is signing out of its browser. Try again shortly.");
         const proxy = openBrowserProxy(() => {
           const { firm, override } = readGatewaySettings(hostState());

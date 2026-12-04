@@ -11,7 +11,11 @@ import { expect, test, vi } from "vite-plus/test";
 import { createCaptureViewTool } from "../../../packages/mcps/src/shared/capture-view.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { decodeVerbEnvelope, sessionSeeArgv } from "@pe/host-contracts/pe-revit-contract";
+import {
+  decodeVerbEnvelope,
+  sessionSeeArgv,
+  type Diagnostic,
+} from "@pe/host-contracts/pe-revit-contract";
 import { capturesRoute, PictureCaptureStore } from "../src/captures-route.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { RevitWindowSdk, revitWindowCaptureRoute } from "../src/revit-window-capture.ts";
@@ -93,7 +97,9 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
   ).toEqual(frame);
   const minimized = {
     exitCode: 3,
-    diagnostics: [{ code: "session.see-minimized", detail: "The window is minimized.", fix: null }],
+    diagnostics: [
+      { code: "session.see-minimized", detail: "The window is minimized.", fix: null, data: null },
+    ] satisfies Diagnostic[],
     resolved,
     result: null,
   };
@@ -101,7 +107,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
   const see = vi.fn(() =>
     Effect.succeed<{
       exitCode: number;
-      diagnostics: typeof minimized.diagnostics;
+      diagnostics: readonly Diagnostic[];
       resolved: typeof resolved;
       result: typeof frame | null;
     }>(success),
@@ -151,12 +157,22 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     expect(refusal.status).toBe(409);
     expect(await refusal.json()).toMatchObject({
       problem: "session.see-minimized",
-      diagnostics: minimized.diagnostics,
+      diagnostics: [
+        { code: "session.see-minimized", detail: "The window is minimized.", fix: null },
+      ],
     });
-    const gone = { code: "session.see-window-gone", detail: "The window closed.", fix: null };
+    const gone = {
+      code: "session.see-window-gone",
+      detail: "The window closed.",
+      fix: null,
+      data: null,
+    } satisfies Diagnostic;
     see.mockReturnValueOnce(Effect.succeed({ ...minimized, diagnostics: [gone] }));
     const closed = await web.handler(post({ ...selector, previous: first.window }), context);
-    expect(await closed.json()).toMatchObject({ problem: gone.code, diagnostics: [gone] });
+    expect(await closed.json()).toMatchObject({
+      problem: gone.code,
+      diagnostics: [{ code: gone.code, detail: gone.detail, fix: null }],
+    });
     see.mockReturnValueOnce(Effect.succeed({ ...success, result: { ...frame, dpi: 120 } }));
     const stale = await web.handler(post({ ...selector, previous: first.window }), context);
     expect(stale.status).toBe(409);

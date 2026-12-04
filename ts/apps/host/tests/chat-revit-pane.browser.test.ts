@@ -92,7 +92,7 @@ test("the registered pane alone receives a trusted click on the bound sandboxed 
     try {
       expect(pane.page.targetId).toBe(targetId);
       const { evaluate } = await pane.read();
-      expect(await evaluate(() => document.querySelector("button")?.textContent)).toBe(
+      expect(await evaluate(() => document.querySelector("button")?.textContent ?? null)).toBe(
         "Write witness",
       );
       const click = gestures({ send: pane.page.send, evaluate }, { pointer: pane.pointer }).click;

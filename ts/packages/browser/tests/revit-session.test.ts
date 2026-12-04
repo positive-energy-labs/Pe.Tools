@@ -23,7 +23,13 @@ test("requires a controlled-active match and finds Revit among the listener's an
 test("an exact Revit attachment verifies the SDK and listener ancestry against process start", async () => {
   const processStartUtc = "2026-12-04T14:00:00.000Z";
   const expected = { pid: 100, startedAt: Date.parse(processStartUtc) };
-  const list = async () => [{ ...row, process: { pid: 100, processStartUtc } }];
+  const active = {
+    ...row,
+    custody: "controlled",
+    bridge: { bridge: "ready", sessionDescriptor: "fixture/Pe.App.session.json" },
+    process: { pid: 100, processStartUtc },
+  };
+  const list = async () => [active];
   const current = processes.map((process) => ({
     ...process,
     StartUtc: process.ProcessId === 100 ? processStartUtc : "2026-12-04T14:00:01.000Z",
@@ -35,6 +41,15 @@ test("an exact Revit attachment verifies the SDK and listener ancestry against p
   await expect(
     revitSessionEndpoint(id, list, probe, { ...expected, startedAt: expected.startedAt + 1 }),
   ).rejects.toMatchObject({ code: "RevitSessionUnavailable", outcome: "not-sent" });
+  expect(probe).toHaveBeenCalledTimes(1);
+  await expect(
+    revitSessionEndpoint(
+      id,
+      async () => [{ ...active, bridge: { bridge: "not-read" } }],
+      probe,
+      expected,
+    ),
+  ).rejects.toThrow("session descriptor");
   expect(probe).toHaveBeenCalledTimes(1);
   await expect(
     revitSessionEndpoint(
