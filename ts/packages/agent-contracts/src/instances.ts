@@ -6,8 +6,8 @@ import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-sessi
 
 /**
  * A new Revit. `owner: "pea"` starts it in the background (no window brought forward) as an
- * acquisition: Pea may stop it while every document in it is its own. `addins: "off"` quarantines
- * third-party add-ins for that Revit.
+ * acquisition: Pea may stop it while every document in it is its own. `addins: "on"` opts into all
+ * add-ins. The SDK defaults to private add-ins on Revit 2026 and reports when a year cannot use them.
  */
 export const instancesStartSchema = z.strictObject({
   year: z.string().regex(/^20\d{2}$/),
@@ -95,7 +95,7 @@ const saveTo = z.discriminatedUnion("kind", [
 export const instancesActions = {
   "instances.start": {
     catalogEffect: "SessionWrite",
-    says: "Start an empty Revit of one installed year. owner pea starts it in the background; addins off quarantines third-party add-ins. The receipt is the SDK envelope.",
+    says: "Start an empty Revit of one installed year. Pea starts it in the background. Revit 2026 uses private add-ins by default. Set addins on to load all add-ins. The receipt is the SDK envelope.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",

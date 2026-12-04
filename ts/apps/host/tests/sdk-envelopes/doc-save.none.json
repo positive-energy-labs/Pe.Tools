@@ -4,6 +4,7 @@
   "diagnostics": [
     {
       "code": "doc.output-exists",
+      "data": null,
       "detail": "--out 'C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\B-copy.rvt' already exists; an existing file is never overwritten.",
       "fix": "choose a different --out path"
     }

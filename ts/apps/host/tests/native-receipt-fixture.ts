@@ -28,6 +28,7 @@ export const sdkEnvelope = (result: unknown, resolved: Resolved | null = null) =
   });
 const observedProcess: ObservedActive = {
   case: "observed-active",
+  custody: "observed",
   execution: null,
   process: originalProcess,
   bridge: { bridge: "missing-endpoint" },

@@ -22,6 +22,7 @@
   "diagnostics": [
     {
       "code": "op.failed",
+      "data": null,
       "detail": "TS host call 'pod.list' failed (403): {\"error\":{\"code\":\"context.missing\",\"message\":\"Refused at POST /call: anonymous callers are read-only.\",\"details\":{\"refusal\":{\"code\":\"context.missing\",\"detail\":\"Refused at POST /call: anonymous callers are read-only.\"}}}}",
       "fix": "pe-revit op result 6bc3ba42-04df-4e31-886a-b913cf67a964"
     }

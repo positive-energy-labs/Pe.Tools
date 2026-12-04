@@ -219,9 +219,10 @@ class Journey:
         rows = [s for s in sessions if s and s.get("id") == self.session]
         require(len(rows) == 1, "The acceptance session is absent or ambiguous")
         observation = rows[0]
-        require(observation.get("case") == "controlled-active" and observation.get("year") == 2025
+        require(observation.get("case") == "controlled-active"
+                and observation.get("year") == int(accept.DEV_REVIT_YEAR)
                 and accept.same_path(observation.get("worktree"), self.state["checkout"]),
-                "Expected an active controlled Revit 2025 from the candidate checkout")
+                "Expected an active controlled Revit 2026 from the candidate checkout")
         self.pid = accept.session_pid(observation)
         require(self.pid and self.pid in accept.load(self.run).get("revitPids", []),
                 "Cannot prove current Revit process custody")
@@ -243,11 +244,13 @@ class Journey:
     def restart(self):
         self.stop()
         accept.require_setup_admission("revit-drive")
-        self.sdk("restart-plan", "session", "start", "--year", "2025", "--quarantine", "--plan")
-        self.sdk("restart", "session", "start", "--year", "2025", "--quarantine")
+        plan = self.sdk("restart-plan", "session", "start", "--year", accept.DEV_REVIT_YEAR, "--plan")
+        require((plan.get("shape") or {}).get("quarantine") is True,
+                "Restart requires a private add-in startup plan")
+        self.sdk("restart", "session", "start", "--year", accept.DEV_REVIT_YEAR)
         doc, = self.state["docs"]
-        self.sdk("reopen", "doc", "open", doc, "--links", "allow",
-                 *(["--detach"] if self.state.get("detach") else []))
+        require(accept.sdk_ok(accept.open_dev_model(self.run, f"{self.row}-reopen", self.state, doc, self.session)),
+                "The SDK could not reopen the acceptance model copy")
         old = self.pid
         native = self.native()
         assert native.pid != old, "Restart reused the prior Revit process"
@@ -440,7 +443,7 @@ def shortcut_rows(raw, ignored=()):
 
 @contextmanager
 def protected_shortcuts(journey):
-    profile = Path(os.environ["APPDATA"]) / "Autodesk/Revit/Autodesk Revit 2025/KeyboardShortcuts.xml"
+    profile = Path(os.environ["APPDATA"]) / "Autodesk/Revit/Autodesk Revit 2026/KeyboardShortcuts.xml"
     raw = profile.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == PROFILE_SHA, "Shortcut profile differs from the approved baseline")
     backup = journey.ev / "KeyboardShortcuts.before.xml"

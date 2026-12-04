@@ -37,6 +37,7 @@ export function machineFixture(
         whose: "you",
         row: {
           case: "controlled-active",
+          custody: "controlled",
           id: `sdk-${index}`,
           year: 2025,
           observedAtUtc: at,

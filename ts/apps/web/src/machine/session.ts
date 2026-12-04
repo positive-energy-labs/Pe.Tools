@@ -24,6 +24,8 @@ export function processOf(row: SessionObservation): ProcessIdentity | null {
     case "observed-active":
     case "gone-receipt":
       return row.process;
+    case "stopped-receipt":
+      return null;
     case "controlled-pending":
       return row.attempt.attempt === "launched" ? row.attempt.process : null;
     case "failed-receipt":
@@ -57,6 +59,7 @@ export function phaseOf(row: SessionObservation): Phase {
           ? "no add-in"
           : "unresponsive";
     case "gone-receipt":
+    case "stopped-receipt":
       return "gone";
     case "failed-receipt":
       return "failed";

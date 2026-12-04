@@ -22,6 +22,11 @@ const SHUTDOWN_TOKEN_HEADER = "x-pe-service-token";
 
 export type ServiceTier = "managed" | "plain";
 
+// The host keeps SDK service tokens in its credential store so diagnostics can redact them.
+export type ServiceTokenWrapper = (token: string, sourcePath?: string) => Secret;
+const holdToken: ServiceTokenWrapper = (token, sourcePath) =>
+  readCredential(sourcePath ? `service:${sourcePath}` : "service:local", () => token);
+
 /** The runtime service file: { pid, port, version, lane, token }. `port` is the port actually bound. */
 export interface ServiceFile {
   readonly schemaVersion: 3;
@@ -103,6 +108,7 @@ export type EnsureRunningResult =
   | { readonly state: "failed"; readonly reason: string };
 
 export interface TakeOverOptions {
+  readonly wrapToken?: ServiceTokenWrapper;
   /** POST path for a token-authenticated graceful stop, e.g. "/admin/shutdown". Loopback absolute path. */
   readonly shutdown: string;
   /** managed (default, token shutdown) vs plain. A plain owner cannot be taken over cooperatively. */
@@ -226,17 +232,23 @@ export function serviceFilePath(appBase: string, name: string): string {
 }
 
 /** Read the service file (null when absent/unparseable/missing pid|port — never throws). */
-export async function readServiceFile(appBase: string, name: string): Promise<ServiceFile | null> {
+export async function readServiceFile(
+  appBase: string,
+  name: string,
+  wrapToken = holdToken,
+): Promise<ServiceFile | null> {
   const path = serviceFilePath(appBase, name);
+  let raw: Partial<StoredServiceFile>;
   try {
     if (!existsSync(path)) {
       releaseCredential(`service:${path}`);
       return null;
     }
-    return validateServiceFile(path, JSON.parse(await readFile(path, "utf8")) as Partial<ServiceFile>);
+    raw = JSON.parse(await readFile(path, "utf8"));
   } catch {
     return null;
   }
+  return validateServiceFile(path, raw, wrapToken);
 }
 
 /** Sync {@link readServiceFile} for synchronous resolution paths (CLI arg defaults etc.). */
@@ -247,14 +259,21 @@ export function readServiceFileSync(appBase: string, name: string): ServiceFile 
       releaseCredential(`service:${path}`);
       return null;
     }
-    return validateServiceFile(path, JSON.parse(readFileSync(path, "utf8")) as Partial<ServiceFile>);
+    return validateServiceFile(path, JSON.parse(readFileSync(path, "utf8")));
   } catch {
     return null;
   }
 }
 
-function validateServiceFile(path: string, raw: Partial<ServiceFile>): ServiceFile | null {
+type StoredServiceFile = Omit<ServiceFile, "token"> & { readonly token: string };
+
+function validateServiceFile(
+  path: string,
+  raw: Partial<StoredServiceFile>,
+  wrapToken = holdToken,
+): ServiceFile | null {
   if (
+    !raw ||
     !SERVICE_FILE_READABLE_SCHEMA_VERSIONS.includes(raw.schemaVersion as 2 | 3) ||
     typeof raw.instanceId !== "string" ||
     !raw.instanceId ||
@@ -274,7 +293,7 @@ function validateServiceFile(path: string, raw: Partial<ServiceFile>): ServiceFi
     port: raw.port,
     version: typeof raw.version === "string" ? raw.version : "",
     lane: typeof raw.lane === "string" ? raw.lane : "",
-    token: readCredential(`service:${path}`, () => (typeof raw.token === "string" ? raw.token : "")),
+    token: wrapToken(typeof raw.token === "string" ? raw.token : "", path),
     ...(typeof raw.executablePath === "string" ? { executablePath: raw.executablePath } : {}),
     ...(typeof raw.sourceRoot === "string" ? { sourceRoot: raw.sourceRoot } : {}),
     ...(typeof raw.health === "string" ? { health: raw.health } : {}),
@@ -396,29 +415,48 @@ export async function writeServiceFile(
   }
 }
 
-/**
- * Compare-and-delete the named launch's service file. Idempotent by intent: the goal is "no file naming
- * `instanceId` remains", so an already-absent file is success, a file naming a SUCCESSOR is left
- * untouched (returns false — never delete another launch's identity), and a concurrent delete that wins
- * the race (the file vanishes mid-delete) is also success. This tolerance is what lets an exiting owner's
- * delete-on-exit and a taker's post-verified-exit cleanup run without either racing the other into a
- * spurious failure.
- */
+type Incarnation = Pick<ServiceFile, "instanceId" | "processStartUtc">;
+
+function startKey(value: string): string | undefined {
+  const parts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,7}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!parts) return;
+  const [, seconds, fraction = "", zone] = parts;
+  const local = new Date(seconds + "Z");
+  const utc = new Date(seconds + zone);
+  if (!Number.isFinite(local.getTime()) || local.toISOString().slice(0, 19) !== seconds
+    || !Number.isFinite(utc.getTime()) || Math.abs(utc.getTime() - local.getTime()) > 14 * 3_600_000
+    || local.getUTCFullYear() < 1 || utc.getUTCFullYear() < 1 || utc.getUTCFullYear() > 9999) return;
+  // Date only keeps milliseconds. Preserve all seven fractional digits for service identity.
+  return utc.getTime() + ":" + fraction.padEnd(7, "0");
+}
+
+export function sameIncarnation(leftName: string, left: Incarnation, rightName: string, right: Incarnation): boolean {
+  if (leftName.toUpperCase() !== rightName.toUpperCase() || leftName.length !== rightName.length
+    || !left.instanceId || left.instanceId !== right.instanceId) return false;
+  const start = startKey(left.processStartUtc);
+  return start !== undefined && start === startKey(right.processStartUtc);
+}
+
+/** Remove the named incarnation's service file. A successor's file stays in place. */
 export async function deleteServiceFile(
   appBase: string,
   name: string,
-  instanceId: string,
+  expected: Incarnation & Pick<ServiceFile, "token">,
 ): Promise<boolean> {
-  const current = await readServiceFile(appBase, name);
-  if (!current) return true; // already absent — the delete's goal is reached
-  if (current.instanceId !== instanceId) return false; // a successor owns it
   try {
+    const current = await readServiceFile(appBase, name);
+    if (!current) return true;
+    if (!sameIncarnation(name, current, name, expected)) return false;
     const path = serviceFilePath(appBase, name);
-    await rm(path);
+    try {
+      await rm(path);
+    } catch {
+      return (await readServiceFile(appBase, name)) === null;
+    }
     releaseCredential(`service:${path}`, current.token);
     return true;
-  } catch {
-    return (await readServiceFile(appBase, name)) === null; // a concurrent compare-and-delete won ⇒ still success
+  } finally {
+    releaseCredential("service:local", expected.token);
   }
 }
 
@@ -428,26 +466,31 @@ export async function deleteServiceFile(
  * {@link ensureRunning} can match on it; `sourceRoot` records a dev-lane checkout. Both are optional
  * and, when omitted, produce a thin file (which {@link ensureRunning} treats as no-match).
  */
-export function createServiceFile(
+export async function createServiceFile(
   port: number,
   version: string,
   lane: string,
-  token: string,
+  token: Secret,
   executablePath?: string,
   sourceRoot?: string,
   health?: string,
   sessionId?: string,
   instanceId: string = randomUUID(),
-): ServiceFile {
+): Promise<ServiceFile | null> {
+  const processIdentity = await pidIdentity(process.pid);
+  if (process.platform === "win32" && !processIdentity) {
+    releaseCredential("service:local", token);
+    return null;
+  }
   return {
     schemaVersion: SERVICE_FILE_SCHEMA_VERSION,
     instanceId,
     pid: process.pid,
-    processStartUtc: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+    processStartUtc: processIdentity?.startUtc ?? new Date(Date.now() - process.uptime() * 1000).toISOString(),
     port,
     version,
     lane,
-    token: readCredential("service:local", () => token),
+    token,
     ...(executablePath !== undefined ? { executablePath } : {}),
     ...(sourceRoot !== undefined ? { sourceRoot } : {}),
     ...(health !== undefined ? { health } : {}),
@@ -512,7 +555,7 @@ export async function ensureRunning(
           state: "failed",
           reason: `service '${name}' changed identity while stopping; retry`,
         };
-      if (current && !(await deleteServiceFile(appBase, name, existing.instanceId)))
+      if (current && !(await deleteServiceFile(appBase, name, existing)))
         return { state: "failed", reason: `service '${name}' state could not be cleared; retry` };
     }
     return await spawnAndWait(appBase, name, opts, lease);
@@ -562,15 +605,15 @@ export async function takeOver(
     };
   }
   try {
-    const existing = await readServiceFile(appBase, name);
+    const existing = await readServiceFile(appBase, name, opts.wrapToken);
     if (
       !existing ||
-      existing.instanceId === identity.instanceId ||
+      sameIncarnation(name, existing, name, identity) ||
       !(await recordedProcessAlive(existing))
     ) {
       // No verified foreign owner: clear a stale file naming a dead owner, then install our identity.
-      if (existing && existing.instanceId !== identity.instanceId)
-        await deleteServiceFile(appBase, name, existing.instanceId);
+      if (existing && !sameIncarnation(name, existing, name, identity))
+        await deleteServiceFile(appBase, name, existing);
       await writeServiceFile(appBase, name, identity);
       return { outcome: "no-current-owner", file: identity };
     }
@@ -593,7 +636,7 @@ export async function takeOver(
           `${(timeoutMs / 1000).toFixed(1)}s of an accepted shutdown`,
       };
     // Verified exit: compare-and-delete whatever the exiting owner did not remove, then install ours.
-    await deleteServiceFile(appBase, name, existing.instanceId);
+    await deleteServiceFile(appBase, name, existing);
     await writeServiceFile(appBase, name, identity);
     return { outcome: "owner-stopped-and-claimed", file: identity };
   } finally {
@@ -793,7 +836,7 @@ async function spawnAndWait(
   const cleaned = child?.pid ? await killByPid(appBase, child.pid, childStartUtc) : false;
   const timedOutFile = await readServiceFile(appBase, name);
   if (cleaned && timedOutFile && !(await pidIsAlive(timedOutFile.pid)))
-    await deleteServiceFile(appBase, name, timedOutFile.instanceId);
+    await deleteServiceFile(appBase, name, timedOutFile);
   return {
     state: "failed",
     reason:
@@ -977,8 +1020,8 @@ function describe(error: unknown): string {
 // isAuthorizedShutdown.
 
 /** Mint a per-launch shutdown token — write it into the service file's `token` field at bind. */
-export function createServiceToken(): string {
-  return randomUUID();
+export function createServiceToken(wrapToken = holdToken): Secret {
+  return wrapToken(randomUUID());
 }
 
 /**

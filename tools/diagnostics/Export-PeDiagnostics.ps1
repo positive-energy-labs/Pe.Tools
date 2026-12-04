@@ -233,6 +233,8 @@ Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
 Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
 Export-NamedText (Join-Path $state 'install') 'state\install' '^(?:receipt|install)\.json$'
 Export-NamedText (Join-Path $state 'msi-bootstrap') 'installer\bootstrap' '^[\w.-]+\.log$' $MaxFullTextBytes -LogKind 'installer logs'
+# K6 exception (2026-12-03): Tools exports and redacts its own free-form SDK logs.
+# Update receipts and MSI logs are in the files store. The registry holds per-session rows.
 $updates = Join-Path $local 'Pe.Revit.Sdk\sessions\receipts\_update'
 Export-NamedText $updates 'update-receipts\dir' '^[a-f0-9-]+[.\d-]*\.(?:started|done|failed|waiting|handoff)\.json(?:\.(?:timings\.json|legs\.jsonl))?$'
 Export-NamedText $updates 'installer\update' '^[a-f0-9-]+[.\d-]*\.started\.json\.msi\.log$' $MaxFullTextBytes -LogKind 'installer logs'

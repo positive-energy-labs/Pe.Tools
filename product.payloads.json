@@ -5,7 +5,7 @@
   "version": "0.7.37",
   "sdk": {
     "feed": null,
-    "clientDir": "ts/packages/host-contracts/src/vendor/generated"
+    "tsPackage": "ts/packages/host-contracts/package.json"
   },
   "telemetry": {
     "posthog": {

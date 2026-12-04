@@ -196,6 +196,7 @@ test("an SDK journal failure still names an open Revit and blocks installation",
   const {
     process,
     bridge: _bridge,
+    custody: _custody,
     dialogs: _dialogs,
     ...row
   } = JSON.parse(replay("session-list")).result.sessions[0];
@@ -204,6 +205,7 @@ test("an SDK journal failure still names an open Revit and blocks installation",
     case: "failed-receipt",
     failure: {
       source: "journal",
+      custody: "controlled",
       process,
       event: "startup-failed",
       message: "payload failed",

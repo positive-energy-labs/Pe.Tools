@@ -60,6 +60,7 @@ const receipt = (requestId: string, state: UpdateReceipt["state"] = "running"): 
   requestId,
   state,
   planId: plan.planId,
+  readerPath: null,
   receiptPath: "exact.receipt.json",
   reopen: ["C:/saved.rvt"],
   restartYears: [2025],
@@ -661,6 +662,7 @@ test("installer success retains both document reopen and app restart failures", 
   const f = await fixture();
   const cloudSource = "cld://project/model";
   const observed: UpdatePlan["revits"][number] = {
+    kind: "identified",
     pid: 11,
     year: 2025,
     processStartUtc: null,
@@ -843,6 +845,7 @@ test("GET carries the full validated plan, POST returns persisted request and re
       accepted: true,
       planId: plan.planId,
       requestId: saved.requestId,
+      readerPath: null,
       receiptPath: "exact.receipt.json",
       receipt: saved.receipt,
     });
@@ -1449,7 +1452,9 @@ test("an authoritative pre-effect refusal survives restart without locking the n
       if (args[1] === "apply")
         return {
           ...envelope(receipt(args[args.indexOf("--request-id") + 1]!, "refused"), 3),
-          diagnostics: [{ code: "update.plan-stale", detail: "Revit census changed", fix: null }],
+          diagnostics: [
+            { code: "update.plan-stale", data: null, detail: "Revit census changed", fix: null },
+          ],
         };
       throw Error("there was no SDK operation");
     };
@@ -1483,7 +1488,9 @@ test("lost acknowledgement recovers a terminal refusal even when op result inclu
         return {
           ...recovered(receipt(id, "refused")),
           exitCode: 3,
-          diagnostics: [{ code: "update.plan-stale", detail: "census changed", fix: null }],
+          diagnostics: [
+            { code: "update.plan-stale", data: null, detail: "census changed", fix: null },
+          ],
         };
       return envelope(plan);
     };

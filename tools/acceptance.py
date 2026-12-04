@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--host-only] [--foreground] [--no-quarantine] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -39,6 +39,7 @@ from clean import writable
 CHECKOUT = Path(__file__).resolve().parents[1]
 # Local fixture in the main checkout's ignored artifacts; never searched for. Without it, --model is required.
 DEFAULT_MODEL = Path(".artifacts/revit/detached/MEP_YoramLePairArchitects_ChaddsFord_R25_standalone_20261019.rvt")
+DEV_REVIT_YEAR = "2026"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
 LOCAL = Path(os.environ["LOCALAPPDATA"]) / "Positive Energy" / "Pe.Tools"
 
@@ -618,14 +619,15 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
-    opt_out = "--no-quarantine" in args
-    start = ["session", "start", "--id", session, "--year", "2025",
-             "--no-quarantine" if opt_out else "--quarantine", *window]
-    if opt_out:
-        plan = sdk(run, "session-start-plan", [*start, "--plan"])
-        result = plan.get("result") or {}
-        if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not False:
-            sys.exit("Start requires a plan with effective quarantine off; no session was started")
+    all_addins = "--all-addins" in args
+    private_addins = not all_addins
+    # Revit 2026 is the SDK's proven year for private startup.
+    start = ["session", "start", "--id", session, "--year", DEV_REVIT_YEAR,
+             *(["--all-addins"] if all_addins else []), *window]
+    plan = sdk(run, "session-start-plan", [*start, "--plan"])
+    result = plan.get("result") or {}
+    if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not private_addins:
+        sys.exit("The start plan must confirm the requested add-ins policy before launch")
     state["sessions"].append(session)
     save(run, state)
     started = sdk(run, "session-start", start)
@@ -633,14 +635,26 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     session_row = result.get("session") or {}
     if not sdk_ok(started) or session_row.get("case") != "controlled-active":
         sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
-    if opt_out and (session_row.get("shape") or {}).get("quarantine") is not False:
-        sys.exit("Start did not establish an unquarantined controlled session; inspect receipts and use acceptance teardown")
+    if (session_row.get("shape") or {}).get("quarantine") is not private_addins:
+        sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
     for i, doc in enumerate(docs):
         # Copied models keep their link paths; a link that did not travel stays unloaded.
-        sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
-                                   *(["--detach"] if state.get("detach") else []),
-                                   *(["--window", "headless"] if window else [])])
+        open_dev_model(run, f"doc-open-{i}", state, doc, session,
+                       ["--window", "headless"] if window else [])
     census(run, "setup")
+
+
+def open_dev_model(run, label, state, doc, session, extra=()):
+    argv = ["doc", "open", doc, "--id", session, "--year", DEV_REVIT_YEAR, "--links", "allow",
+            *(["--detach"] if state.get("detach") else []), *extra]
+    opened = sdk(run, label, argv)
+    # The default Revit 2025 fixture is a disposable copy. It can already be upgraded after a restart.
+    if (opened.get("exitCode") == 3
+            and any(d.get("code") == "doc.revit-year-mismatch" for d in opened.get("diagnostics", []))
+            and any(model["copy"] == doc and Path(model["source"]).name == DEFAULT_MODEL.name
+                    for model in state.get("modelCopies", []))):
+        opened = sdk(run, f"{label}-upgrade", [*argv, "--upgrade"])
+    return opened
 
 
 def census(run: str, label: str = "census") -> None:

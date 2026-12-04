@@ -102,6 +102,7 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
     execution: { allowed: false, code: "session.boot-blocked", detail: "Payload failed" },
     failure: {
       source: "journal" as const,
+      custody: "controlled",
       event: "failed",
       journalFile: "journal",
       message: "Payload failed",

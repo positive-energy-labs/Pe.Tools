@@ -259,6 +259,8 @@ public sealed class DeploymentRuntimeContractTests {
                 $$"""
                 {
                   "schemaVersion": 3,
+                  "instanceId": "discovery-test",
+                  "processStartUtc": "{{System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime():O}}",
                   "pid": {{Environment.ProcessId}},
                   "port": 58040,
                   "version": "dev",

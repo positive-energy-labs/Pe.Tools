@@ -77,12 +77,12 @@
     "receipt-roots": 10
   },
   "vendor": {
-    "dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs": 148,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 2712,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 86,
+    "dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs": 184,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 3092,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 93,
     "ts/packages/host-contracts/src/vendor/generated/product.g.ts": 96,
     "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": 205,
-    "ts/packages/host-contracts/src/vendor/pe-service-host.ts": 240,
-    "ts/packages/host-contracts/src/vendor/pe-service.ts": 1001
+    "ts/packages/host-contracts/src/vendor/pe-service-host.ts": 237,
+    "ts/packages/host-contracts/src/vendor/pe-service.ts": 1044
   }
 }

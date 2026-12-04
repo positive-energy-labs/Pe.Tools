@@ -110,6 +110,7 @@
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.232.tgz",
     "effect": "4.0.2",
     "json-schema-to-typescript": "catalog:",
     "zod": "4.3.6"

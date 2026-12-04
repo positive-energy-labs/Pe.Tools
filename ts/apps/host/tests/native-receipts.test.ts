@@ -33,7 +33,12 @@ test("a timed-out result without a receipt records an unknown verdict", async ()
 test("process-exit recovery marks only a dispatched bridge request uncertain", async () => {
   const envelope = JSON.parse(sdkEnvelope({ requestId: step.id, state: "abandoned" }));
   envelope.diagnostics = [
-    { code: "op.process-dead", detail: "Original process exited", fix: null },
+    {
+      code: "op.process-dead",
+      data: { kind: "process", pid: null, processStartUtc: null, sessionId: null },
+      detail: "Original process exited",
+      fix: null,
+    },
   ];
   const read = async () => JSON.stringify(envelope);
   const bridge = await readNativeReceipt(
@@ -246,7 +251,9 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
           receipt: { ...receipt, verdict: "cancelled" },
           response: { error: "stopped", statusCode: 499 },
         },
-        diagnostics: [{ code: "ambiguous", detail: "ambiguous evidence", fix: null }],
+        diagnostics: [
+          { code: "session.ambiguous", data: null, detail: "ambiguous evidence", fix: null },
+        ],
       }),
     );
     expect((await readNativeReceipt(step, originalProcess, read)).step).toEqual(step);
@@ -323,7 +330,9 @@ test("the original process reader accepts the target row with a document fence",
 test("the original process reader refuses SDK diagnostics before decoding evidence", async () => {
   const { census: valid, selected } = recordedCensus();
   valid.result = null;
-  valid.diagnostics = [{ code: "session.failed", detail: "read failed", fix: null }];
+  valid.diagnostics = [
+    { code: "session.row-unreadable", data: null, detail: "read failed", fix: null },
+  ];
   await expect(
     readOriginalProcess(
       selected.process.pid,

@@ -66,7 +66,8 @@ function shape(type: ts.Type): Shape {
       throw Error(`Unsupported structured SDK type ${checker.typeToString(type)}`);
     if ((type as ts.ObjectType).objectFlags & (ts.ObjectFlags.Mapped | ts.ObjectFlags.Class))
       throw Error(`Unsupported structured SDK type ${checker.typeToString(type)}`);
-    const name = type.symbol?.name;
+    // Each instantiated diagnostic has its own code and data fields.
+    const name = type.aliasTypeArguments?.length ? checker.typeToString(type) : type.symbol?.name;
     if (!name || name === "__type")
       throw Error(`Unsupported SDK type ${checker.typeToString(type)}`);
     if (!(name in definitions)) {

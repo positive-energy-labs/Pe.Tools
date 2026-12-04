@@ -1,5 +1,4 @@
 /** Recorded transport inputs. Production pe-revit-cli owns runtime wire decoding. */
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -22,23 +21,21 @@ const recorded = new Map<string, Shape>(
 
 const frame = recorded.get("session-list.ok")!;
 const generated = readFileSync(
-  join(
-    import.meta.dirname,
+  new URL(
     "../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts",
+    import.meta.url,
   ),
   "utf8",
 );
-const contractBody = generated
-  .split(/\r?\n/)
-  .filter((line) => !line.startsWith("export const GENERATED_FROM = "))
-  .join("\n");
+const contractHash = /const clientContractHash = "([0-9a-f]{64})"/.exec(generated)?.[1];
+if (!contractHash) throw Error("The pinned SDK contract has no hash");
 
-/** Metadata for simulated frames. The original pre-stamp recordings remain intact. */
+/** Metadata for simulated frames built from the pinned contract. */
 export const sdkFrame = {
   binary: frame.binary as unknown as Binary,
   command: frame.command as unknown as CommandContext,
   contract: {
-    hash: createHash("sha256").update(contractBody).digest("hex"),
+    hash: contractHash,
     sdkVersion: GENERATED_FROM,
   },
   effect: null,

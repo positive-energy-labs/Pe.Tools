@@ -37,6 +37,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import {
   docCloseArgv,
   docListArgv,
@@ -333,8 +334,7 @@ function processGone(
     Array.isArray(result.sessions) &&
     result.sessions.every((row) => {
       if (
-        row.case === "gone-receipt" ||
-        (row.case === "failed-receipt" && row.failure.source === "receipt") ||
+        !sessionMayBeLive(row) ||
         (row.case === "controlled-pending" && row.attempt.attempt === "awaiting-launch")
       )
         return true;
@@ -789,8 +789,7 @@ function startSession(
         ...(created
           ? { id: acquisitionSessionId(acquisition!.id), snapshot: project !== null }
           : {}),
-        quarantine: start.addins === "off",
-        noQuarantine: start.addins === "on",
+        allAddins: start.addins === "on",
         background: start.owner === "pea",
         requestId: REQUEST_ID,
         expectSession,
@@ -929,7 +928,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               // SDK wire: `--doc` names the open lifetime, taken from the act's fence.
               doc: ctx.admission.input.document.fence.openId,
               unsaved: ctx.admission.input.unsaved,
-              expectDoc: ctx.admission.input.document.fence.openId,
+              expectDoc: ctx.admission.input.document,
             }),
           ctx.admission.input.document,
         ),
@@ -974,7 +973,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               docSaveArgv({
                 ...session,
                 doc: document.fence.openId,
-                expectDoc: document.fence.openId,
+                expectDoc: document,
                 release,
                 ...(to.kind === "save-as" ? { out: to.out, worksets: to.worksets } : {}),
                 ...(to.kind === "central" ? { central: true, comment: to.comment } : {}),
@@ -1100,7 +1099,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               links: origin?.kind === "version-copy" ? "refuse" : spec.links,
               reload: !!spec.reload,
               unsynced: origin?.kind === "version-copy" ? undefined : launchUnsynced(spec),
-              expectDoc: spec.reload ? spec.reload.fence.openId : spec.template ? "new" : "absent",
+              expectDoc: spec.reload ?? (spec.template ? "new" : "absent"),
             }),
           };
           const document = yield* runSdk(
@@ -1220,7 +1219,7 @@ function handoverCommand(read: SdkReceiptReader) {
             release: "none",
             requestId: REQUEST_ID,
             expectSession,
-            expectDoc: sdkOpenId,
+            expectDoc: document,
           }),
         };
         yield* runSdk(
@@ -1366,7 +1365,7 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
               unsaved: unsaved!,
               requestId: REQUEST_ID,
               expectSession,
-              expectDoc: document.fence.openId,
+              expectDoc: document,
             }),
           };
           yield* runSdk(

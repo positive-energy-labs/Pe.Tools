@@ -352,6 +352,7 @@ test("the shared Open and Sessions publication follows a start through attachmen
           case: "failed-receipt",
           failure: {
             source: "journal",
+            custody: "controlled",
             event: "failed",
             journalFile: "launch.jsonl",
             message: "Startup failed.",

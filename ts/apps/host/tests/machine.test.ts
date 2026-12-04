@@ -54,6 +54,7 @@ vi.mock("../src/session-route.ts", async (original) => {
 
 const row: ObservedActive = {
   case: "observed-active",
+  custody: "observed",
   execution: { allowed: true, code: null, detail: null },
   year: 2025,
   observedAtUtc: "2026-10-09T00:00:00Z",
@@ -265,6 +266,7 @@ test("only an answering Revit in the SDK execution boundary is asked for holding
     },
     attempt: {
       attempt: "launched",
+      custody: "controlled",
       process: { ...row.process, pid: 44 },
       bridge: { bridge: "missing-endpoint" },
     },
@@ -404,6 +406,39 @@ test("automatic update requires two continuous Revit-free minutes and waits for 
     busy = false;
     await machine.refresh();
     expect(f.sources.update.apply).toHaveBeenCalledExactlyOnceWith("idle-plan", "automatic");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a Revit with a journal startup failure keeps the automatic update clock stopped", async () => {
+  vi.useFakeTimers(FAKE_CLOCK);
+  const f = fixture({ automaticUpdates: { peaActive: () => false } });
+  Object.assign(f.sources.update.current(), {
+    plan: { planId: "idle-plan", latest: "0.9.0", available: true, blockers: [], revits: [] },
+  });
+  const pending = machineFixture([{ session: "dev", documents: [] }]).revit.sessions![0]!.row;
+  if (pending.case !== "controlled-active") throw Error("controlled fixture expected");
+  vi.mocked(f.sources.sessions).mockResolvedValue([
+    {
+      ...pending,
+      case: "failed-receipt",
+      failure: {
+        source: "journal",
+        custody: "observed",
+        event: "startup-failed",
+        journalFile: "journal.txt",
+        message: "The add-in could not start",
+        process: pending.process,
+      },
+    },
+  ]);
+  vi.mocked(f.sources.attachments).mockResolvedValue([]);
+  try {
+    await f.machine.refresh();
+    vi.advanceTimersByTime(120_000);
+    await f.machine.refresh();
+    expect(f.sources.update.apply).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
   }

@@ -4,6 +4,7 @@
   "diagnostics": [
     {
       "code": "doc.no-match",
+      "data": null,
       "detail": "--doc '36720a38fc29437da66eac4e43db77f0' is neither the openId nor the exact path of an open document. Open now: A openId e54ad67d7ce64e61bf552c35c914e2a9.",
       "fix": "pe-revit doc list --id acc-r1  (copy the openId)"
     }

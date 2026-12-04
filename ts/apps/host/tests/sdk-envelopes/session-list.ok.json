@@ -6,6 +6,7 @@
     "sessions": [
       {
         "case": "controlled-active",
+        "custody": "controlled",
         "process": {
           "pid": 71464,
           "processStartUtc": "2026-10-14T04:06:31.8033171Z",
@@ -13,6 +14,7 @@
         },
         "bridge": {
           "bridge": "ready",
+          "phase": "ready",
           "lineage": null,
           "sessionDescriptor": "C:/Users/person/AppData/Local/Pe.Revit.Sdk/sessions/acc-r1/generations/20261014040555790/payload/Pe.App/Pe.App.session.json",
           "queue": {
@@ -151,7 +153,6 @@
     ],
     "unreadableReceipts": [],
     "processReadErrors": [],
-    "quarantines": [],
     "requestId": null,
     "state": "ok"
   },

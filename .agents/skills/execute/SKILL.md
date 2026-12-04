@@ -58,7 +58,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - `ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts` owns `pe-revit` argv and envelopes—do not hand-write them.
 - Revit-backed drives use their own controlled session, a disposable model copy, and an isolated `PE_TOOLS_PRODUCT_HOME` (pass the same `PE_TOOLS_PRODUCT_HOME` to `pea script`).
 - Unattended runs on the owner's desk machine: letting the display turn off locks Windows at the PIN prompt on wake (2026-12-01). Keep the display timeout at "never". Before a live drive, check `Get-Process LockApp,LogonUI`; if either is running, the desk is locked, so report "display blocked" and launch nothing.
-- Agent-driven Revit sessions default to `--quarantine` unless third-party add-ins are specifically under test (`--quarantine` disables third-party add-ins across sessions of one Revit year and restores them when the last session stops; if the last holder crashes, run any session start/stop/restart to restore them—`session list` does not).
+- Use Revit 2026 for private add-in startup. The SDK loads only its own, the payload's and Revit's built-in add-ins by default on that year. Use `--all-addins` only when third-party add-ins are under test. Earlier years can report that private startup is unproven.
 
 ## Host, web, Pea, and machine admission
 

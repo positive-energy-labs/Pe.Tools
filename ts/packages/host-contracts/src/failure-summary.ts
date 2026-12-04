@@ -60,6 +60,9 @@ const LINES: Partial<
     door: REVIT_DOOR,
   },
   "session.launch-failed": { line: "Revit did not start", door: REVIT_DOOR },
+  "session.bridge-startup-failed": {
+    line: "Revit is running, but its Tools add-in could not start",
+  },
   "doc.cloud-unavailable": { line: "The cloud model is not reachable from this Revit" },
   "op.outcome-unknown": {
     line: "Revit did not say whether this finished: check before running it again",
@@ -67,6 +70,7 @@ const LINES: Partial<
   "op.timed-out": { line: "Revit took too long and the request was stopped" },
   "update.download-failed": { line: "The update did not download", door: UPDATE_DOOR },
   "update.feed-unreachable": { line: "The update feed is not reachable", door: UPDATE_DOOR },
+  "update.stop-failed": { line: "The update could not confirm Revit stopped", door: UPDATE_DOOR },
 };
 
 const MAX = 120;

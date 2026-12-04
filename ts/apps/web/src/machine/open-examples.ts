@@ -97,6 +97,7 @@ export const CHECKOUT_HOT = {
   whose: "you",
   row: {
     case: "controlled-active",
+    custody: "controlled",
     execution: { allowed: true, code: null, detail: null },
     id: "pe-app-25-main",
     year: 2025,
@@ -146,6 +147,7 @@ export const OBSERVED_ICON: MachineSession = {
   whose: "you",
   row: {
     case: "observed-active",
+    custody: "observed",
     execution: { allowed: true, code: null, detail: null },
     year: 2024,
     observedAtUtc: AT,
@@ -194,6 +196,7 @@ export const BACKGROUND_BOOTING: MachineSession = {
     },
     attempt: {
       attempt: "launched",
+      custody: "controlled",
       bridge: { bridge: "missing-endpoint" },
       process: { executable: exe(2026), pid: 2603, processStartUtc: AT },
     },
@@ -232,6 +235,7 @@ const revitOf = (session: MachineSession, blocked: boolean): UpdateRevit => {
         ? session.row.process
         : null;
   return {
+    kind: "identified",
     answering: session.documents !== null,
     blockers:
       blocked && session.documents?.some(unsaved)
@@ -354,6 +358,7 @@ const withUpdate = (update: Partial<Machine["update"]>, over: Partial<Machine> =
 
 const BLOCKED = plan(SESSIONS, true);
 const RECEIPT: UpdateReceipt = {
+  readerPath: null,
   stub: null,
   outcome: { installation: "unknown", restoration: "unknown", successor: "unknown" },
   timings: null,
@@ -486,7 +491,7 @@ const CHECK_FAILED = withUpdate({
   },
 });
 
-/* ── The patch bay's world: one person's Revit, two of Pea's, recents from 2022 to 2027 ─────── */
+/* â”€â”€ The patch bay's world: one person's Revit, two of Pea's, recents from 2022 to 2027 â”€â”€â”€â”€â”€â”€â”€ */
 
 const PEA_WORK = "C:\\Users\\demo\\AppData\\Local\\Positive Energy\\Pe.Tools\\pea\\work";
 const HOSPITAL = "C:\\Projects\\Hospital\\Hospital-MEP_kaitp.rvt";
@@ -498,6 +503,7 @@ export const BAY_YOURS_25: MachineSession = {
   whose: "you",
   row: {
     case: "observed-active",
+    custody: "observed",
     execution: { allowed: true, code: null, detail: null },
     year: 2025,
     observedAtUtc: AT,
@@ -554,6 +560,7 @@ const peaSession = (
   whose: "pea",
   row: {
     case: "controlled-active",
+    custody: "controlled",
     execution: { allowed: true, code: null, detail: null },
     id,
     year,

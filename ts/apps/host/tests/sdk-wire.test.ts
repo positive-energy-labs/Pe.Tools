@@ -96,8 +96,6 @@ function sessionFrame() {
   const frame = JSON.parse(
     readFileSync(join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"), "utf8"),
   );
-  // Keep the recorded bytes intact. Beta.229 requires a phase on the ready bridge row.
-  frame.result.sessions[0].bridge.phase = "ready";
   return { ...sdkFrame, ...frame };
 }
 

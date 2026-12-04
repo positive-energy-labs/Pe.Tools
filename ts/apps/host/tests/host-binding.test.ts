@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
 import { claimServiceHost, type ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
+import { readCredential } from "@pe/host-contracts/credential-read";
 import {
   createServiceFile,
   discoverService,
@@ -258,7 +259,14 @@ test("an installed launch binds a free port after its peer never publishes a rec
 
 test("an installed launch refuses an unverifiable recorded peer after the boot-window wait", async () => {
   const ownership = owner("installed", temp());
-  const file = createServiceFile(53123, "0.7.31", "installed", "token", ownership.executablePath);
+  const file = await createServiceFile(
+    53123,
+    "0.7.31",
+    "installed",
+    readCredential("binding-test", () => "token"),
+    ownership.executablePath,
+  );
+  if (!file) throw Error("Cannot verify the test process start time");
   await writeServiceFile(ownership.rootPath, ownership.serviceName, file);
   const waits: number[] = [];
   const dependencies = {
@@ -316,13 +324,14 @@ test.each([false, true])(
   "an older verified incumbent is retired after discovery (boot window: %s)",
   async (bootWindow) => {
     const ownership = owner("installed", temp());
-    const file = createServiceFile(
+    const file = await createServiceFile(
       installedPort,
       "0.7.30",
       "installed",
-      "token",
+      readCredential("binding-test", () => "token"),
       ownership.executablePath,
     );
+    if (!file) throw Error("Cannot verify the test process start time");
     let shutdowns = 0;
     let discoveries = 0;
     let aliveChecks = 0;

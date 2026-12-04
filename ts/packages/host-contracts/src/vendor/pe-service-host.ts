@@ -1,5 +1,3 @@
-import { releaseCredential } from "../credential-read.ts";
-// SDK-owned copy-in primitive. Keep this file byte-identical across consumers.
 // It owns service identity, verified eviction, service-file claim, and shutdown-token validation.
 // It does not own the HTTP server or product routes.
 // Replacement policy is data: dev replaces installed; dev replaces dev only after explicit takeover.
@@ -11,6 +9,7 @@ import {
   createServiceFile,
   createServiceToken,
   deleteServiceFile,
+  sameIncarnation,
   discoverService,
   isAuthorizedShutdown,
   isRecordedOwnerAlive,
@@ -18,6 +17,7 @@ import {
   takeOver,
   type ServiceFile,
   type ServiceTier,
+  type ServiceTokenWrapper,
 } from "./pe-service.ts";
 
 // Re-exported so a consumer mints tokens and validates shutdowns through this one helper rather than
@@ -74,6 +74,7 @@ export interface ServiceHostDescriptor {
   readonly timeoutMs?: number;
   /** Invoked (best-effort) with the evicted owner's file when a live incumbent was displaced. */
   readonly onEvict?: (evicted: ServiceFile) => void;
+  readonly wrapToken?: ServiceTokenWrapper;
 }
 
 /** The live claim: the written identity plus a graceful-exit release that deletes the file. */
@@ -107,23 +108,24 @@ export async function claimServiceHost(
   appBase: string,
   descriptor: ServiceHostDescriptor,
 ): Promise<ClaimResult> {
-  const identity = createServiceFile(
+  const identity = await createServiceFile(
     descriptor.port,
     descriptor.version,
     descriptor.lane,
-    createServiceToken(),
+    createServiceToken(descriptor.wrapToken),
     descriptor.executablePath,
     descriptor.sourceRoot,
     descriptor.health,
     descriptor.sessionId,
   );
+  if (!identity) return { claimed: false, reason: "The host process start time could not be verified." };
 
   // Policy gate, applied on the current incumbent BEFORE any displacement. A dead/stale owner is not a
   // conflict — takeOver claims over it below regardless of policy.
-  const existing = await readServiceFile(appBase, descriptor.name);
+  const existing = await readServiceFile(appBase, descriptor.name, descriptor.wrapToken);
   if (
     existing &&
-    existing.instanceId !== identity.instanceId &&
+    !sameIncarnation(descriptor.name, existing, descriptor.name, identity) &&
     (await isRecordedOwnerAlive(existing)) &&
     !mayEvict(descriptor.policy, existing.lane)
   )
@@ -139,6 +141,7 @@ export async function claimServiceHost(
     shutdown: descriptor.shutdown,
     tier: descriptor.tier,
     timeoutMs: descriptor.timeoutMs,
+    wrapToken: descriptor.wrapToken,
   });
   if (result.outcome === "owner-stopped-and-claimed" && existing) {
     try {
@@ -157,13 +160,7 @@ function mayEvict(policy: ReplacementPolicy, incumbentLane: string): boolean {
 function makeHandle(appBase: string, name: string, serviceFile: ServiceFile): ServiceHostHandle {
   return {
     serviceFile,
-    release: async () => {
-      try {
-        await deleteServiceFile(appBase, name, serviceFile.instanceId);
-      } finally {
-        releaseCredential("service:local", serviceFile.token);
-      }
-    },
+    release: () => deleteServiceFile(appBase, name, serviceFile).then(() => {}),
   };
 }
 

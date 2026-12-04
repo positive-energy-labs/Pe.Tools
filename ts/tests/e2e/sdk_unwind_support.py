@@ -136,7 +136,7 @@ class OwnedDrive:
         plan = read_json(self.ev / "session-start-plan.json")
         require(plan["exitCode"] == 0 and plan["result"]["phase"] == "planned"
                 and plan["result"]["shape"]["quarantine"] is False and row["shape"]["quarantine"] is False,
-                "Use acceptance setup --no-quarantine with an effective unquarantined plan and session")
+                "Use acceptance setup --all-addins with a plan and session that both allow all add-ins")
         self.process = row["process"]
         self.accept.refuse_owner(self.state, self.process["pid"])
 

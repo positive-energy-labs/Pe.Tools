@@ -24,6 +24,7 @@
   "diagnostics": [
     {
       "code": "doc.missing-links",
+      "data": null,
       "detail": "missing configured external files: C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Architectural.rvt; C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Structural.rvt; C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Facades.rvt; C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Plumbing.rvt; C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Electrical.rvt; C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\Snowdon Towers Sample Site.rvt; newly opened openId '3e5337a4442944eeb4e5582e6a12c45a' was closed without saving",
       "fix": null
     }

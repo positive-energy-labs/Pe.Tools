@@ -69,6 +69,7 @@ const namedSessionResult = z.object({
           case: z.enum([
             "controlled-pending",
             "gone-receipt",
+            "stopped-receipt",
             "unverifiable-receipt",
             "failed-receipt",
           ]),

@@ -51,8 +51,7 @@ def require_store(store, addin_id):
     # Rows and disabled flags only: Revit rewrites its own LoadTime counters during a boot (root ruling 2026-12-03).
     before, during, after = store["before"], store["during"], store["after"]
     require(addin_id not in before, "The fixture already had a settings row; J3 needs a row-less add-in")
-    require(during.get(addin_id) is True, "Default quarantine did not create a disabled row for the fixture")
-    require(after == before, "Release did not restore the settings rows and disabled flags")
+    require(during == before == after, "Private startup changed the shared settings rows or disabled flags")
 
 
 def validate_plan(plan):
@@ -61,9 +60,7 @@ def validate_plan(plan):
     require(plan.get("exitCode") == 0 and result.get("phase") == "planned"
             and shape.get("payload") == "checkout" and shape.get("posture") == "foreground"
             and shape.get("quarantine") is True,
-            "The SDK did not plan default quarantine for a foreground checkout")
-    require(not any(row.get("code") == "session.quarantined" for row in plan.get("diagnostics", [])),
-            "The default boot would join an existing quarantine")
+            "The SDK did not plan private add-ins for a foreground checkout")
 
 
 def observe_registered_addin(manifest, root, hash_file):
@@ -90,7 +87,7 @@ def require_control_plan(plan, discovery_root):
     require(plan.get("exitCode") == 0 and result.get("phase") == "planned"
             and shape.get("payload") == "checkout" and shape.get("posture") == "foreground"
             and shape.get("quarantine") is False and discovery_root.name == "2026",
-            "Control must have an effective quarantine-off plan for a foreground Revit 2026 checkout")
+            "Control must plan all add-ins for a foreground Revit 2026 checkout")
 
 
 def require_control(control, fixture, discovery_root):
@@ -131,9 +128,7 @@ def check(observe):
     require(start["exitCode"] == 0 and active["case"] == "controlled-active" and active["year"] == 2026,
             "The default did not boot a controlled Revit 2026 process")
     require(active["shape"]["quarantine"] is True and active["id"] != control["start"]["result"]["id"],
-            "Use a fresh boot under default quarantine")
-    require(not any(row.get("code") == "session.quarantined" for row in start.get("diagnostics", [])),
-            "The default boot joined another session's quarantine")
+            "Use a fresh boot with private add-ins")
     dialogs = observe("j3-dialogs")
     require(dialogs["exitCode"] == 0 and dialogs["result"]["id"] == active["id"]
             and dialogs["result"]["pid"] == active["process"]["pid"],
@@ -176,7 +171,7 @@ def native(args, verify):
     sid = f"acc-{args.run}"
     argv = ["session", "start", "--id", sid, "--year", "2026"]
     control_id = f"{sid}-control"
-    control_argv = ["session", "start", "--id", control_id, "--year", "2026", "--no-quarantine"]
+    control_argv = ["session", "start", "--id", control_id, "--year", "2026", "--all-addins"]
     staged = observe_registered_addin(args.fixture_addin, root, accept.sha256_file)
     (ev / "j3-fixture.json").write_text(json.dumps(staged), encoding="utf8")
     (ev / "j3-seat-slot.json").write_text(json.dumps({"agreement": args.seat_slot}), encoding="utf8")
@@ -253,7 +248,7 @@ def fixture():
         "j3-dialogs": {"exitCode": 0, "result": {"id": "default", "pid": 42, "windows": []}},
         "j3-boot-log": {"exitCode": 0, "result": {"id": "default", "tail": BOOT_LOG_LIMIT, "events": ["Bridge ready"]}},
         "j3-stop": {"exitCode": 0, "result": {"id": "default", "phase": "stopped"}},
-        "j3-store": {"before": loaded, "during": {"other-id": True, "fixture-id": True}, "after": loaded},
+        "j3-store": {"before": loaded, "during": loaded, "after": loaded},
     }
 
 

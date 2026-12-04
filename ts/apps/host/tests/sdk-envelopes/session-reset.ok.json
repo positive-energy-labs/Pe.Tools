@@ -135,6 +135,7 @@
   "diagnostics": [
     {
       "code": "doc.no-active-replacement",
+      "data": null,
       "detail": "closing quote 'B' openId ccf966d3488249b399dd81f90c0b5ef5 ended 'refused': Revit will not close 'quote 'B'' from the API: it is the session's ACTIVE document and no other document is open to activate in its place (Document.Close and UIDocument.SaveAndClose refuse the active document). Nothing was saved. Open another document first, or stop the session with --unsaved.",
       "fix": "pe-revit op result 51648f3d-2daf-4da6-830a-2f65a5fd6e8e"
     }

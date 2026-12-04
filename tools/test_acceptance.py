@@ -342,7 +342,7 @@ class CustodyTests(unittest.TestCase):
 
 
 class DevSessionStartupTests(unittest.TestCase):
-    def test_opt_out_plan_must_show_quarantine_off_before_start(self):
+    def test_all_addins_plan_must_confirm_policy_before_start(self):
         for exit_code, quarantine in ((0, True), (2, False), (0, None)):
             with self.subTest(exit_code=exit_code, quarantine=quarantine):
                 state = {"docs": ["sample.rvt"], "sessions": []}
@@ -352,19 +352,19 @@ class DevSessionStartupTests(unittest.TestCase):
                 }}}
                 with (patch.object(a, "sdk", side_effect=[plan, started, {}]) as sdk,
                       patch.object(a, "save") as save, patch.object(a, "census")):
-                    with self.assertRaisesRegex(SystemExit, "effective quarantine off"):
-                        a.dev_session("fixture", state, ["--no-quarantine"])
+                    with self.assertRaisesRegex(SystemExit, "requested add-ins policy"):
+                        a.dev_session("fixture", state, ["--all-addins"])
                 sdk.assert_called_once_with("fixture", "session-start-plan", [
-                    "session", "start", "--id", "acc-fixture", "--year", "2025", "--no-quarantine",
+                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--all-addins",
                     "--background", "--plan",
                 ])
                 self.assertEqual(state["sessions"], [])
                 save.assert_not_called()
 
     def test_both_paths_require_a_controlled_active_start_before_opening_docs(self):
-        plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": False}}}
         for opt_out in (False, True):
-            args = ["--no-quarantine"] if opt_out else []
+            plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": not opt_out}}}
+            args = ["--all-addins"] if opt_out else []
             for exit_code, case in ((2, "controlled-active"), (0, "controlled-pending"), (0, "controlled-active")):
                 with self.subTest(opt_out=opt_out, exit_code=exit_code, case=case):
                     state = {"docs": ["sample.rvt"], "sessions": []}
@@ -372,7 +372,7 @@ class DevSessionStartupTests(unittest.TestCase):
                     started = {"exitCode": exit_code, "result": {"session": {
                         "case": case, "shape": {"quarantine": not opt_out},
                     }}}
-                    replies = ([plan] if opt_out else []) + [started, {}]
+                    replies = [plan, started, {}]
                     with (patch.object(a, "sdk", side_effect=replies) as sdk,
                           patch.object(a, "save"), patch.object(a, "census")):
                         if active:
@@ -380,12 +380,11 @@ class DevSessionStartupTests(unittest.TestCase):
                         else:
                             with self.assertRaisesRegex(SystemExit, "controlled-active"):
                                 a.dev_session("fixture", state, args)
-                    expected = (["session-start-plan"] if opt_out else []) + ["session-start"]
+                    expected = ["session-start-plan", "session-start"]
                     if active:
                         expected.append("doc-open-0")
                     self.assertEqual([call.args[1] for call in sdk.call_args_list], expected)
-                    self.assertIn("--no-quarantine" if opt_out else "--quarantine",
-                                  sdk.call_args_list[int(opt_out)].args[2])
+                    self.assertEqual("--all-addins" in sdk.call_args_list[1].args[2], opt_out)
                     self.assertEqual(state["sessions"], ["acc-fixture"])
 
     def test_opt_out_refuses_a_hold_seen_only_after_the_plan(self):
@@ -395,8 +394,8 @@ class DevSessionStartupTests(unittest.TestCase):
         }}}
         state = {"docs": ["sample.rvt"], "sessions": []}
         with patch.object(a, "sdk", side_effect=[plan, started]) as sdk, patch.object(a, "save"):
-            with self.assertRaisesRegex(SystemExit, "unquarantined"):
-                a.dev_session("fixture", state, ["--no-quarantine"])
+            with self.assertRaisesRegex(SystemExit, "requested add-ins policy"):
+                a.dev_session("fixture", state, ["--all-addins"])
         self.assertEqual([call.args[1] for call in sdk.call_args_list], ["session-start-plan", "session-start"])
 
     def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
@@ -415,7 +414,7 @@ class DevSessionStartupTests(unittest.TestCase):
                       patch.object(driver, "read_json", return_value=plan),
                       patch.object(a, "sdk", return_value=census)):
                     if planned or actual:
-                        with self.assertRaisesRegex(AssertionError, "effective unquarantined"):
+                        with self.assertRaisesRegex(AssertionError, "both allow all add-ins"):
                             driver.OwnedDrive("fixture", "j5")
                     else:
                         self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
@@ -459,11 +458,11 @@ class J3DisplayAndStoreTests(unittest.TestCase):
         before = self.j3.store_rows(raw(("a", False, 10)))
         during = self.j3.store_rows(raw(("a", True, 10), ("{FIX}", True, 0)))
         after = self.j3.store_rows(raw(("a", False, 99)))  # Revit's own LoadTime moved
-        self.j3.require_store({"before": before, "during": during, "after": after}, "fix")
+        self.j3.require_store({"before": before, "during": before, "after": after}, "fix")
         for store, message in (
                 ({"before": during, "during": during, "after": during}, "already had"),
-                ({"before": before, "during": before, "after": before}, "did not create"),
-                ({"before": before, "during": during, "after": during}, "did not restore")):
+                ({"before": before, "during": during, "after": after}, "changed the shared settings"),
+                ({"before": before, "during": before, "after": during}, "changed the shared settings")):
             with self.subTest(message=message), self.assertRaisesRegex(AssertionError, message):
                 self.j3.require_store(store, "fix")
 

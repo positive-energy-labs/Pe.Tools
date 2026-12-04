@@ -93,14 +93,15 @@ export const bootstrapAlignmentSchema = z.strictObject({
   confirmedVersion: z.string().min(1),
 });
 
-/** A journal failure is still a running incarnation; only gone and persisted failures are history. */
+/** A journal failure still names a running incarnation. Unverified and pending rows block by default. */
+export const sessionMayBeLive = (row: SessionObservation) =>
+  row.case !== "gone-receipt" &&
+  row.case !== "stopped-receipt" &&
+  (row.case !== "failed-receipt" || row.failure.source === "journal");
+
 export function bootstrapBlockers(rows: readonly SessionObservation[]): string[] {
   return rows.flatMap((row) => {
-    if (
-      row.case === "gone-receipt" ||
-      (row.case === "failed-receipt" && row.failure.source === "receipt")
-    )
-      return [];
+    if (!sessionMayBeLive(row)) return [];
     const process =
       "process" in row
         ? row.process

@@ -43,6 +43,7 @@ const receiptSchema = z.object({
   state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
   requestId: z.string().min(1),
   planId: z.string().min(1),
+  readerPath: sdkReceipt.readerPath,
   receiptPath: z.string().min(1),
   reopen: z.array(z.string()),
   restartYears: z.array(z.number().int()),
@@ -74,31 +75,7 @@ const planSchema: z.ZodType<UpdatePlan> = z.object({
   planId: z.string().min(1),
   product: z.string(),
   quiet: z.boolean(),
-  revits: z.array(
-    z.object({
-      ...processIdentity.shape,
-      answering: z.boolean(),
-      blockers: z.array(blocker),
-      custody: z.string(),
-      documents: z.array(
-        z.object({
-          central: z.string().nullable(),
-          isModified: z.boolean(),
-          openId: z.string().nullable(),
-          path: z.string().nullable(),
-          persistence: z.string().nullable(),
-          reopenSource: z.string().nullable(),
-          title: z.string().nullable(),
-        }),
-      ),
-      idle: z.boolean(),
-      modal: z.unknown().nonoptional().nullable(),
-      queue: z.unknown().nonoptional().nullable(),
-      sessionId: z.string().nullable(),
-      unknown: z.boolean(),
-      year: z.number().int(),
-    }),
-  ),
+  revits: sdkSchema("UpdatePlan").shape.revits,
 });
 
 /** Validate without projecting: all confirmed SDK fields survive unchanged. */
@@ -133,7 +110,8 @@ const admissionSchema = z.object({
   reopenNames: z.array(z.object({ source: z.string(), title: z.string() })),
   receiptObservedAtUtc: z.string().nullable(),
   bannerShownAtUtc: z.iso.datetime().nullable(),
-  receipt: receiptSchema.nullable(),
+  // Host history can predate the SDK copying a reader for the install window.
+  receipt: receiptSchema.extend({ readerPath: sdkReceipt.readerPath.default(null) }).nullable(),
   receiptError: z.string().nullable(),
   /** The version this request installs, read from the plan it was admitted against. */
   candidate: z.string().nullable(),

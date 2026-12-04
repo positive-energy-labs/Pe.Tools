@@ -69,7 +69,7 @@ test.each([
         expect(actual.at(-1)).toBe(id);
         return replay(argv[0] === "session" ? "session-stop" : "doc-save", {
           result: argv[0] === "session" ? { state, legs } : { state },
-          diagnostics: [{ code, detail: "SDK outcome", fix: null }],
+          diagnostics: [{ code, data: null, detail: "SDK outcome", fix: null }],
         });
       },
     ).catch((error: unknown) => error);
@@ -149,6 +149,11 @@ test("start recovery reads one exact SDK session name and ignores document fence
     process: row.process,
     receipt: { receiptPath: row.receipt.receiptPath },
   });
+  valid.result.sessions = [{ ...row, case: "stopped-receipt" }];
+  await expect(namedSdkSession("acc-r1", read)).resolves.toMatchObject({
+    case: "stopped-receipt",
+    receipt: { receiptPath: row.receipt.receiptPath },
+  });
   for (const sessions of [[row, row], [{ ...row, id: "another" }], [{ ...row, process: {} }]]) {
     valid.result.sessions = sessions;
     await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
@@ -156,7 +161,9 @@ test("start recovery reads one exact SDK session name and ignores document fence
     );
   }
   valid.result = null;
-  valid.diagnostics = [{ code: "session.failed", detail: "read failed", fix: null }];
+  valid.diagnostics = [
+    { code: "session.row-unreadable", data: null, detail: "read failed", fix: null },
+  ];
   await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
     "The SDK does not name one session 'acc-r1'",
   );
@@ -204,7 +211,7 @@ test.each([
         async () =>
           replay("session-start", {
             result: { state: "refused", legs: [] },
-            diagnostics: [{ code: "op.stale-expectation", detail, fix: null }],
+            diagnostics: [{ code: "op.stale-expectation", data: null, detail, fix: null }],
           }),
       ).catch((error: unknown) => error);
       expect(error).toMatchObject({ outcome: "refused" });

@@ -2,6 +2,7 @@ import { cliFence } from "./sdk-document-identity.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { readdir } from "node:fs/promises";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/windows-path";
+import { sessionMayBeLive } from "@pe/host-contracts/pe-api";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { z } from "zod";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
@@ -503,9 +504,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     if (
       !censusRead ||
       !attachmentsRead ||
-      (sessions ?? []).some(
-        (row) => row.case !== "gone-receipt" && row.case !== "failed-receipt",
-      ) ||
+      sessions?.some(sessionMayBeLive) ||
       attachments.length ||
       sessions === null
     )

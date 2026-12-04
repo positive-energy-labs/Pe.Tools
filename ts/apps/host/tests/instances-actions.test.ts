@@ -220,6 +220,7 @@ type Answer =
         code: string;
         detail: string;
         fix: null;
+        data?: unknown;
       }[];
       resolved?: unknown;
     }
@@ -295,7 +296,12 @@ async function setup(
           result: { state: "refused" },
           exitCode: 2,
           diagnostics: [
-            { code: "doc.bad-body", detail: "unsynced belongs to a cloud open.", fix: null },
+            {
+              code: "doc.bad-body",
+              data: null,
+              detail: "unsynced belongs to a cloud open.",
+              fix: null,
+            },
           ],
         }
       : peaLaunchWitness && args[0] === "session" && args[1] === "start"
@@ -644,7 +650,7 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
     "pea-launch",
   );
   expect(f.calls.find((args) => args[0] === "session" && args[1] === "start")).toContain(
-    "--no-quarantine",
+    "--all-addins",
   );
   const copy = await f.admit("instances.open", { source, into: into() }, undefined, "agent");
   expect(copy).toMatchObject({
@@ -720,8 +726,7 @@ test("each Pea acquisition starts its own named Revit, never the person's dev se
     expect(names[index]).toMatch(/^pea-[0-9a-f]{32}$/);
     // A checkout admits only one hot-reload session per key; Pea's is a snapshot beside it.
     expect(argv.includes("--snapshot")).toBe(argv.includes("--project"));
-    expect(argv).toContain("--quarantine");
-    expect(argv).not.toContain("--no-quarantine");
+    expect(argv).not.toContain("--all-addins");
   }
 });
 test("a Pea launch of a workshared model copies first, then opens the copy detached", async () => {
@@ -865,6 +870,7 @@ async function acquisitionSetup(beforeClose?: () => void, saveAsRekeys = false) 
             diagnostics: [
               {
                 code: "doc.bad-invocation",
+                data: null,
                 detail: `--out parent directory does not exist: '${dirname(out)}'.`,
                 fix: null,
               },
@@ -1186,6 +1192,7 @@ const abandonedOp = (
   diagnostics: [
     {
       code: "op.process-dead",
+      data: { kind: "process", pid: null, processStartUtc: null, sessionId: null },
       detail: `pid ${process.pid} is gone; it can never complete.`,
       fix: null,
     },
@@ -1222,7 +1229,9 @@ async function crashWorld() {
       return (
         world.ops[args[2]!] ?? {
           result: { state: "refused", requestId: args[2] },
-          diagnostics: [{ code: "op.unknown-request", detail: "No receipt exists", fix: null }],
+          diagnostics: [
+            { code: "op.unknown-request", data: null, detail: "No receipt exists", fix: null },
+          ],
         }
       );
     const verb = args[1];
@@ -1240,7 +1249,9 @@ async function crashWorld() {
         return {
           result: { state: "refused", legs: [] },
           exitCode: 2,
-          diagnostics: [{ code: "op.stale-expectation", detail: "expectation", fix: null }],
+          diagnostics: [
+            { code: "op.stale-expectation", data: null, detail: "expectation", fix: null },
+          ],
         };
       if (named) rows.splice(rows.indexOf(named), 1);
       const process = { ...originalProcess, pid: ++world.pid };
@@ -1264,7 +1275,14 @@ async function crashWorld() {
         : {
             result: { state: "failed" },
             exitCode: 1,
-            diagnostics: [{ code: "doc.bridge-unreachable", detail: "gone", fix: null }],
+            diagnostics: [
+              {
+                code: "doc.bridge-unreachable",
+                data: { kind: "process", pid: null, processStartUtc: null, sessionId: null },
+                detail: "gone",
+                fix: null,
+              },
+            ],
           };
     if (verb === "close") {
       f.census.documents = f.census.documents.filter((each) => each !== flag(args, "--doc"));
@@ -1396,7 +1414,9 @@ test("restart, stop and close run for a human; stop and close require an unsaved
   const closeArgv = f.calls.at(-1)!;
   expect(closeArgv.slice(0, 4)).toEqual(["doc", "close", "--doc", openId]);
   expect(flag(closeArgv, "--unsaved")).toBe("keep");
-  expect(flag(closeArgv, "--expect-doc")).toBe(openId);
+  expect(flag(closeArgv, "--expect-doc")).toBe(
+    `${document.fence.incarnationId}|${openId}|${document.fence.keyEpoch}|${document.key}`,
+  );
 });
 test("a document arriving after admission refuses stop at effect entry", async () => {
   const f = await setup(() => ({ result: { state: "ok" } }));
@@ -1741,14 +1761,15 @@ test("guard 2: Pea's discard cleanup is held over unsaved changes on its open pr
 });
 
 // Mutant: drop the refused-tail branch, so the row reads "incomplete" with no reason or cleanup line.
-test("a quarantined launch refused through /actions reads refused in the feed and still waits on cleanup of its local copies", async () => {
+test("a Revit startup refused through /actions reads refused in the feed and still waits on cleanup of its local copies", async () => {
   const f = await setup(() => ({
     result: null,
     exitCode: 2,
     diagnostics: [
       {
-        code: "session.quarantine-unavailable",
-        detail: "Another session holds the quarantine lease.",
+        code: "session.journal-build-unavailable",
+        data: null,
+        detail: "The Revit build could not be verified for private startup.",
         fix: null,
       },
     ],
@@ -1766,7 +1787,7 @@ test("a quarantined launch refused through /actions reads refused in the feed an
     method: "POST",
     headers,
     body: JSON.stringify({
-      id: "quarantine-refused",
+      id: "startup-refused",
       key: "instances.open",
       target: { kind: "host" },
       input: { source: path, into: newRevit({ owner: "pea", addins: "off" }) },
@@ -1774,7 +1795,7 @@ test("a quarantined launch refused through /actions reads refused in the feed an
   });
   expect(posted.status, await posted.clone().text()).toBeLessThan(300);
   const [receipt] = await (
-    await fetch(`${server.base}/actions?id=quarantine-refused&wait=10000`, { headers })
+    await fetch(`${server.base}/actions?id=startup-refused&wait=10000`, { headers })
   ).json();
   expect(receipt, JSON.stringify(receipt)).toMatchObject({ state: "incomplete" });
   expect(receipt.steps.at(-1)).toMatchObject({ state: "failed", notDispatched: true });
@@ -1789,7 +1810,11 @@ test("a quarantined launch refused through /actions reads refused in the feed an
   );
   // Its local copies were made before the refused launch, so the row still waits on cleanup.
   expect(rows).toMatchObject([
-    { group: "waits", verb: "refused", says: expect.stringMatching(/quarantine[\s\S]*clean up/) },
+    {
+      group: "waits",
+      verb: "refused",
+      says: expect.stringMatching(/private startup[\s\S]*clean up/),
+    },
   ]);
   // The cleanup line rides on the refused tail itself, not on the receipt carrying an error.
   const { error: _error, ...bare } = receipt;
@@ -1901,6 +1926,7 @@ const beside =
             diagnostics: [
               {
                 code: "op.stale-expectation",
+                data: null,
                 detail: "expected no session row, but 'dev' exists. Nothing was dispatched.",
                 fix: null,
               },
