@@ -52,8 +52,7 @@
       "entry": ["src/*.typecheck.ts", "src/tests/*.typecheck.ts"]
     },
     "packages/host-contracts": {
-      "entry": ["scripts/*.ts", "src/generated/native-effect-direction.typecheck.ts"],
-      "ignoreDependencies": ["@pe/revit-client"]
+      "entry": ["scripts/*.ts", "src/generated/native-effect-direction.typecheck.ts"]
     },
     "packages/host-internal": {
       "entry": ["src/request-contracts.typecheck.ts", "src/tests/*.typecheck.ts"]

@@ -16,7 +16,7 @@ import type {
 import type { InvocationBasis } from "../../agent-contracts/src/route-kernel-page.ts";
 import type { Immutable } from "../../agent-contracts/src/route-kernel-data.ts";
 import type { HostSessionScope } from "../../host-contracts/src/operation-types.ts";
-import type { Resolved } from "../../host-contracts/src/vendor/generated/pe-revit-contract.ts";
+import type { Resolved } from "../../host-contracts/src/pe-revit-contract.ts";
 import type { NativeOutcome } from "../../agent-contracts/src/work-journal-door.ts";
 
 export type {

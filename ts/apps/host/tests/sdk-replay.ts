@@ -1,5 +1,6 @@
 /** Recorded transport inputs. Production pe-revit-cli owns runtime wire decoding. */
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import {
   GENERATED_FROM,
@@ -20,15 +21,13 @@ const recorded = new Map<string, Shape>(
 );
 
 const frame = recorded.get("session-list.ok")!;
-// Read the generated contract from disk across Node and jsdom test projects.
-const generated = readFileSync(
-  join(
-    import.meta.dirname,
-    "../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts",
-  ),
+// Resolve the same package bytes the host reads, including in jsdom fixtures.
+const hostContracts = createRequire(import.meta.resolve("@pe/host-contracts/pe-revit-contract"));
+export const sdkContractSource = readFileSync(
+  hostContracts.resolve("@pe/revit-client/generated/pe-revit-contract"),
   "utf8",
 );
-const contractHash = /const clientContractHash = "([0-9a-f]{64})"/.exec(generated)?.[1];
+const contractHash = /const clientContractHash = "([0-9a-f]{64})"/.exec(sdkContractSource)?.[1];
 if (!contractHash) throw Error("The pinned SDK contract has no hash");
 
 /** Metadata for simulated frames built from the pinned contract. */

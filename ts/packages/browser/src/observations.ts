@@ -1,4 +1,5 @@
 import type { Duplex } from "node:stream";
+import { z } from "zod";
 import type { ObservationEnd, ObservationRecord } from "./browser.ts";
 import type { CdpClient } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
@@ -12,6 +13,8 @@ interface Subscription {
   detached?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
+
+const targetSnapshot = z.object({ targetInfos: z.array(z.object({ targetId: z.string() })) });
 
 export function keeperObservations(cdp: CdpClient) {
   const subscriptions = new Map<string, Subscription>();
@@ -67,7 +70,7 @@ export function keeperObservations(cdp: CdpClient) {
         void cdp
           .sendRaw("Target.getTargets", {}, { timeoutMs: 1000 })
           .then((result) => {
-            const { targetInfos } = result as { targetInfos: { targetId: string }[] };
+            const { targetInfos } = targetSnapshot.parse(result);
             retire(
               sub,
               targetInfos.some((target) => target.targetId === sub.targetId)

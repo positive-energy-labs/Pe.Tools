@@ -7,10 +7,12 @@ import {
   runtimeOwnerRejection,
 } from "@pe/host-contracts/service-identity";
 import type { BridgeSessionView } from "@pe/host-internal/bridge";
+import { z } from "zod";
 import { hostOwnership } from "./host-ownership.ts";
 
 type Frame = { id: string; loaderId: string; url: string };
-type Point = { x: number; y: number };
+const pointSchema = z.object({ x: z.number(), y: z.number() });
+type Point = z.infer<typeof pointSchema>;
 
 const nativeView = peRoutes["page.native-view.read"];
 const sameFrame = (a: Frame, b: Frame) =>
@@ -120,7 +122,7 @@ async function framePoint(page: BrowserPage, top: Frame, frameId: string, point?
       arguments: [{ value: point ?? null }],
       returnByValue: true,
     });
-    return answer.result.value as Point | null;
+    return pointSchema.safeParse(answer.result.value).data ?? null;
   } finally {
     await page.send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => undefined);
   }

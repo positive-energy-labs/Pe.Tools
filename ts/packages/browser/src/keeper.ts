@@ -492,13 +492,14 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           }
         }
       });
-      cdp!.subscribe((event) => {
+      if (!cdp) throw new BrowserError("SessionClosed", "The browser connection is unavailable.");
+      cdp.subscribe((event) => {
         if (!event.sessionId) return;
         for (const [targetId, lease] of leases)
           if (lease.sessionId === event.sessionId && !lease.socket.destroyed)
             lease.socket.write(JSON.stringify({ targetId, event }) + "\n");
       });
-      const observations = keeperObservations(cdp!);
+      const observations = keeperObservations(cdp);
       const locked = <A>(body: () => Promise<A>) =>
         // effect-edge: island, phase 5
         Effect.runPromise(mutex.withPermit(attempt(body)));
@@ -530,11 +531,10 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             return getProtocol(info.endpoint, { allowBundled: true, client: cdp! });
           case "observe.start":
             try {
-              return await observations.start(
-                socket,
-                args,
-                pending.get(request.id)!.controller.signal,
-              );
+              const observation = pending.get(request.id);
+              if (!observation)
+                throw new BrowserError("SessionClosed", "The observation request ended.");
+              return await observations.start(socket, args, observation.controller.signal);
             } finally {
               pending.delete(request.id);
             }

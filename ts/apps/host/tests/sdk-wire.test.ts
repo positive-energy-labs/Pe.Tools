@@ -5,18 +5,12 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { decodeVerbEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { isPeRevitEnvelope, parsePeRevitEnvelope } from "@pe/host-contracts/pe-revit-cli";
-import { replay, sdkFrame } from "./sdk-replay.ts";
+import { replay, sdkContractSource, sdkFrame } from "./sdk-replay.ts";
 
 test("runtime wire projection belongs to the pinned generated contract", () => {
-  const contract = readFileSync(
-    join(
-      import.meta.dirname,
-      "../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts",
-    ),
+  expect(createHash("sha256").update(sdkContractSource.replace(/\r\n/g, "\n")).digest("hex")).toBe(
+    contractSha256,
   );
-  expect(
-    createHash("sha256").update(contract.toString("utf8").replace(/\r\n/g, "\n")).digest("hex"),
-  ).toBe(contractSha256);
 });
 
 const launch = { cmd: "recorded-sdk", args: [] };

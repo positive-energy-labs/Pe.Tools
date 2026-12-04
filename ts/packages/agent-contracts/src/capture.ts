@@ -71,7 +71,7 @@ export const captureReceiptSchema = z.object({
       >(VIEW_IMAGE_KEY, "RevitViewImageMark"),
     )
     .default([]),
-  /** Present for a native window taking. Older model-view receipts omit it. */
+  /** Captured Revit window identity and frame details for a native UI capture. */
   window: revitWindowObservationSchema.optional(),
   byteSize: z.number().int().nonnegative(),
   url: z.string(),

@@ -43,13 +43,15 @@ class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
   },
 ) {}
 
-type WindowRequest = { id: string; hwnd?: number };
+type WindowRequest = { id: string; expectSession: string; hwnd?: number };
 type WindowAnswer = Pick<Envelope<unknown>, "exitCode" | "diagnostics" | "resolved">;
 type WindowSdk = {
   list: (
     id: string,
-  ) => Effect.Effect<readonly Pick<ControlledActive, "id" | "process" | "custody">[], unknown>;
-  plan: (request: WindowRequest) => Effect.Effect<WindowAnswer, unknown>;
+  ) => Effect.Effect<
+    readonly Pick<ControlledActive, "id" | "process" | "custody" | "execution" | "receipt">[],
+    unknown
+  >;
   see: (
     request: WindowRequest,
   ) => Effect.Effect<WindowAnswer & { result: SessionSeeResult | null }, unknown>;
@@ -73,9 +75,7 @@ export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function*
   });
 });
 
-const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (
-  request: WindowRequest & { plan?: boolean },
-) {
+const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (request: WindowRequest) {
   const argv = sessionSeeArgv(request);
   const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
   return yield* Effect.try(() => {
@@ -90,11 +90,7 @@ function isWindowFrame(result: VerbResults["session see"] | null): result is Ses
 }
 
 export const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
-  defaultValue: () => ({
-    list: listControlledSessions,
-    plan: (request) => seeWindow({ ...request, plan: true }),
-    see: seeWindow,
-  }),
+  defaultValue: () => ({ list: listControlledSessions, see: seeWindow }),
 });
 
 const stale = () =>
@@ -158,16 +154,13 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   request: RevitWindowCaptureRequest,
   origin: "agent" | "human",
 ) {
-  const { see, list, plan } = yield* RevitWindowSdk;
+  const { see, list } = yield* RevitWindowSdk;
   const { session, previous } = request;
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
-  const readSessions = () =>
-    list(session).pipe(
-      Effect.mapError(sdkUnavailable),
-      Effect.map((rows) => rows.filter((row) => row.id === session)),
-    );
-  const rows = yield* readSessions();
+  const rows = (yield* list(session).pipe(Effect.mapError(sdkUnavailable))).filter(
+    (row) => row.id === session,
+  );
   if (rows.length > 1)
     return yield* new WindowCaptureProblem({
       status: 409,
@@ -175,7 +168,12 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
       message: "More than one active SDK session matches this ID.",
     });
   const row = rows[0];
-  if (row?.custody !== "controlled") {
+  if (
+    row?.custody !== "controlled" ||
+    row.execution?.allowed !== true ||
+    row.receipt.payload === "unrecognised" ||
+    !row.receipt.receiptPath
+  ) {
     if (previous) return yield* stale();
     return yield* new WindowCaptureProblem({
       status: 409,
@@ -199,16 +197,11 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   )
     return yield* stale();
 
-  const target = {
+  const answer = yield* see({
     id: session,
+    expectSession: row.receipt.receiptPath,
     ...(previous ? { hwnd: previous.hwnd } : {}),
-  };
-  const planned = yield* plan(target).pipe(Effect.mapError(sdkUnavailable));
-  if (planned.exitCode !== 0) return yield* sdkUnavailable();
-  const preflight = captureOwner(planned.resolved, session, process.pid, startedAt);
-  if (preflight) return yield* preflight;
-
-  const answer = yield* see(target).pipe(Effect.mapError(sdkUnavailable));
+  }).pipe(Effect.mapError(sdkUnavailable));
   if (answer.exitCode !== 0)
     return yield* new WindowCaptureProblem({
       status: 409,
@@ -246,16 +239,6 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     (previous.hwnd !== frame.hwnd || previous.pid !== frame.pid || previous.dpi !== frame.dpi)
   )
     return yield* stale();
-  const current = yield* readSessions();
-  const [currentRow] = current;
-  if (
-    current.length !== 1 ||
-    currentRow?.custody !== "controlled" ||
-    currentRow.process.pid !== process.pid ||
-    currentRow.process.processStartUtc !== process.processStartUtc
-  )
-    return yield* stale();
-
   const bytes = yield* Effect.tryPromise({
     try: (signal) => readFile(evidence.resultsFile, { signal }),
     catch: pngUnavailable,

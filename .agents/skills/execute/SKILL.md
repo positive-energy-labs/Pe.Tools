@@ -55,7 +55,7 @@ HTTP responses, source reads, screenshots, logs, and hot-reload verdicts are evi
 - Hot reload (`session hr`) proves delivery, not behavior—re-run the behavior after it. Cold swaps discard unsaved edits.
 - Never open a `.rvt` by file association while `session list` shows a controlled session (it joins the running session, including quarantined ones). Stop only session IDs you started, and confirm the user's Revit PID stays alive before and after.
 - Never mutate installed product state without explicit user authority.
-- `ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts` owns `pe-revit` argv and envelopes—do not hand-write them.
+- The pinned `@pe/revit-client` package owns `pe-revit` argv and envelopes. Product code imports them from `@pe/host-contracts/pe-revit-contract`.
 - Revit-backed drives use their own controlled session, a disposable model copy, and an isolated `PE_TOOLS_PRODUCT_HOME` (pass the same `PE_TOOLS_PRODUCT_HOME` to `pea script`).
 - Unattended runs on the owner's desk machine: letting the display turn off locks Windows at the PIN prompt on wake (2026-12-01). Keep the display timeout at "never". Before a live drive, check `Get-Process LockApp,LogonUI`; if either is running, the desk is locked, so report "display blocked" and launch nothing.
 - Use Revit 2026 for private add-in startup. The SDK loads only its own, the payload's and Revit's built-in add-ins by default on that year. Use `--all-addins` only when third-party add-ins are under test. Earlier years can report that private startup is unproven.

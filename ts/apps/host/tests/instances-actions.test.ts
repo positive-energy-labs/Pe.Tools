@@ -12,7 +12,7 @@ import { existsSync, symlinkSync, unlinkSync } from "node:fs";
 import { mkdir, readFile, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { instancesSessionSelection } from "@pe/agent-contracts";
+import { instancesSessionSelection, type MachineSession } from "@pe/agent-contracts";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";
@@ -22,13 +22,16 @@ import { detachedBridge, captureStore, machineOwner } from "./effect-test.ts";
 import { bindControl, mintContext as registeredMintContext } from "../src/control.ts";
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
-import { docListArgv, type SessionObservation } from "@pe/host-contracts/pe-revit-contract";
+import { docListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { unreadLeg } from "../src/update-reader.ts";
 import { crossingOf, contextHeaders } from "./callers.ts";
 import { serveRoutes } from "./real-server.ts";
 import { acquisitionSessionId, foldAcquisitions } from "../src/acquisition.ts";
 import { runSemanticAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { hostRevitState } from "../src/host-ownership.ts";
+
+type SessionObservation = MachineSession["row"];
+
 // Instances owns its SDK transport. These HTTP witnesses expose no bridge attachment or dispatch.
 const sdkOnlyBridge = detachedBridge();
 vi.mock("../src/acquisition.ts", async (original) => {

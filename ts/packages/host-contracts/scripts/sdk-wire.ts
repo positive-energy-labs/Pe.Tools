@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 // Project the SDK types that product contracts compose with Zod. The SDK decodes its own envelopes.
 const input = fileURLToPath(
-  new URL("../src/vendor/generated/pe-revit-contract.ts", import.meta.url),
+  import.meta.resolve("@pe/revit-client/generated/pe-revit-contract"),
 ).replace(/\\/g, "/");
 const output = fileURLToPath(new URL("../src/vendor/generated/pe-revit-wire.ts", import.meta.url));
 const options: ts.CompilerOptions = {
@@ -101,7 +101,7 @@ for (const name of selected) {
   const projected = shape(checker.getDeclaredTypeOfSymbol(symbol));
   definitions[name] ??= projected;
 }
-const text = `// DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.\n// Product Zod composition only. The SDK client decodes CLI envelopes and results.\nimport type * as SDK from "./pe-revit-contract.ts";\nexport interface SelectedSdkTypes {\n${selected.map((name) => `  readonly ${name}: SDK.${name};`).join("\n")}\n}\nexport const contractSha256 = ${JSON.stringify(createHash("sha256").update(readFileSync(input, "utf8").replace(/\r\n/g, "\n")).digest("hex"))};\nexport const wire = ${
+const text = `// DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.\n// Product Zod composition only. The SDK client decodes CLI envelopes and results.\nimport type * as SDK from "../../pe-revit-contract.ts";\nexport interface SelectedSdkTypes {\n${selected.map((name) => `  readonly ${name}: SDK.${name};`).join("\n")}\n}\nexport const contractSha256 = ${JSON.stringify(createHash("sha256").update(readFileSync(input, "utf8").replace(/\r\n/g, "\n")).digest("hex"))};\nexport const wire = ${
   "{\n" +
   Object.entries(definitions)
     .map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`)

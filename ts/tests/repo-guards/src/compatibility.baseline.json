@@ -57,6 +57,10 @@
   ],
   "Read filters, observations and evidence": [
     {
+      "hit": "ts/packages/mcps/src/shared/capture-view.ts | documentKey: captureViewInputSchema.shape.documentKey.optional(),",
+      "reason": "The model-view branch requires a document key. The separate window read requires a controlled SDK session; the schema rejects mixed targets."
+    },
+    {
       "hit": "ts/apps/host/src/acquisition.ts | row: { key?: string | null; fence?: DocumentActTarget[\"fence\"] | null },",
       "reason": "An inventory sample may lack a key or fence. The executor join rejects either missing value."
     },

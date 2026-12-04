@@ -71,14 +71,14 @@
       "default": "./src/vendor/pe-service-host.ts"
     },
     "./pe-revit-contract": {
-      "types": "./src/vendor/generated/pe-revit-contract.ts",
-      "import": "./src/vendor/generated/pe-revit-contract.ts",
-      "default": "./src/vendor/generated/pe-revit-contract.ts"
+      "types": "./src/pe-revit-contract.ts",
+      "import": "./src/pe-revit-contract.ts",
+      "default": "./src/pe-revit-contract.ts"
     },
     "./pe-revit-cli": {
-      "types": "./src/vendor/pe-revit-cli.ts",
-      "import": "./src/vendor/pe-revit-cli.ts",
-      "default": "./src/vendor/pe-revit-cli.ts"
+      "types": "./src/pe-revit-cli.ts",
+      "import": "./src/pe-revit-cli.ts",
+      "default": "./src/pe-revit-cli.ts"
     },
     "./pe-api": {
       "types": "./src/pe-api.ts",

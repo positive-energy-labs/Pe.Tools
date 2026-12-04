@@ -75,12 +75,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Expands a user-supplied image address, not product storage.",
     },
   ],
-  "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": [
-    {
-      line: "localAppData: string | undefined = process.env.LOCALAPPDATA,",
-      reason: "SDK-owned installed executable discovery; not a mutable product-data root.",
-    },
-  ],
   "dotnet/Pe.Host.Tray/PwaLauncher.cs": [
     {
       line: 'internal static string StandardProfileRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Edge", "User Data");',

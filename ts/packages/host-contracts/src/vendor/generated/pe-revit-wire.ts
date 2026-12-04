@@ -1,6 +1,6 @@
 // DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.
 // Product Zod composition only. The SDK client decodes CLI envelopes and results.
-import type * as SDK from "./pe-revit-contract.ts";
+import type * as SDK from "../../pe-revit-contract.ts";
 export interface SelectedSdkTypes {
   readonly SessionObservation: SDK.SessionObservation;
   readonly ProcessIdentity: SDK.ProcessIdentity;
@@ -12,7 +12,7 @@ export interface SelectedSdkTypes {
   readonly UpdateRevit: SDK.UpdateRevit;
   readonly UpdateReceipt: SDK.UpdateReceipt;
 }
-export const contractSha256 = "7aa916068eaad0a1ef53b1c5a54dc4657e2fc4456ec7bc518beecbfe109d6668";
+export const contractSha256 = "44735c1afbeaae5729643c6abe1026a882717f2130aa0ced2bb78ba2e74d05b7";
 export const wire = {
   "ControlledPending": {"fields":{"case":{"literal":"controlled-pending"},"attempt":{"union":["AwaitingLaunch","LaunchedPending",{"fields":{"attempt":{"literal":"unrecognised"},"raw":"unknown"}}]},"desktop":{"optional":"string"},"detail":"string","devtoolsPort":{"optional":"number"},"execution":{"union":["null","SessionExecution"]},"facts":{"optional":"ProcessFactsView"},"id":"string","observedAtUtc":"string","origin":"string","project":{"union":["null","string"]},"receipt":{"union":["CheckoutReceipt","InstalledReceipt",{"fields":{"payload":{"literal":"unrecognised"},"raw":"unknown"}}]},"shape":"SessionShape","worktree":"string","year":"number"}},
   "AwaitingLaunch": {"fields":{"attempt":{"literal":"awaiting-launch"}}},

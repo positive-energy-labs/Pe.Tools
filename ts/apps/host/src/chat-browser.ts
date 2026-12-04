@@ -16,10 +16,11 @@ import {
   type browserHandoffRequest,
 } from "@pe/agent-contracts/browser";
 import type { Origin } from "@pe/agent-contracts";
-import { z } from "zod";
+import type { z } from "zod";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { openBrowserProxy, type BrowserProxy } from "./chat-browser-proxy.ts";
+import { publicWebsiteUrl, websiteSnapshot } from "./chat-browser-snapshot.ts";
 import { launchContentBrowser } from "./chat-browser-launch.ts";
 import { readGatewaySettings } from "./engine/gateway-settings.ts";
 import { openRevitPane, RevitPaneRefused } from "./chat-revit-pane.ts";
@@ -32,12 +33,6 @@ const handoffLifetimeMs = 60 * 60 * 1000;
 const refuse = (text: string, state?: string) => ({ isError: true, text, state });
 const sameRun = (a: Origin, b: Origin) =>
   a.run?.thread === b.run?.thread && a.run?.turn === b.run?.turn;
-const publicUrl = (raw: string) => {
-  const url = URL.parse(raw);
-  return url?.protocol === "http:" || url?.protocol === "https:"
-    ? url.origin + url.pathname
-    : undefined;
-};
 
 type Control =
   | { state: typeof agentHasControl; page: BrowserPage }
@@ -354,7 +349,7 @@ function makeChatBrowser(
             actor: attached.actor,
             targetId: attached.page.targetId,
             document: attached.opening,
-            url: publicUrl(attached.url),
+            url: publicWebsiteUrl(attached.url),
           };
         } catch (error) {
           await closePane(owned).catch(() => undefined);
@@ -439,7 +434,7 @@ function makeChatBrowser(
           owned.control = { state: agentHasControl, page };
           const record = handoffs.get(control.request.handoff);
           if (record) record.outcome = "resumed";
-          return { state: agentHasControl, targetId: page.targetId, url: publicUrl(tab.url) };
+          return { state: agentHasControl, targetId: page.targetId, url: publicWebsiteUrl(tab.url) };
         } catch {
           await close(owned);
           return refuse("The original tab is gone. Open the website again to continue.");
@@ -466,7 +461,7 @@ function makeChatBrowser(
             return {
               state: control.state,
               targetId: page.targetId,
-              ...(await snapshot(page)),
+              ...(await websiteSnapshot(page)),
               blockedRequest: (await owned.proxy).refusal(),
             };
           case "act":
@@ -535,7 +530,7 @@ async function navigate(page: BrowserPage, url: string, proxy: BrowserProxy) {
   const blocked = proxy.refusal();
   return result.errorText || blocked
     ? { isError: true, text: blocked ?? "The browser could not load that address." }
-    : { url: publicUrl(url) };
+    : { url: publicWebsiteUrl(url) };
 }
 
 async function act(
@@ -556,53 +551,9 @@ async function act(
 function gestureReading(result: Awaited<ReturnType<ReturnType<typeof gestures>["click"]>>) {
   return {
     outcome: result.outcome,
-    url: publicUrl(result.url),
+    url: publicWebsiteUrl(result.url),
     ...(result.outcome === "blocked" && { reason: result.reason }),
   };
-}
-
-async function snapshot(page: BrowserPage) {
-  const { frameTree } = await page.send("Page.getFrameTree");
-  const { executionContextId } = await page.send("Page.createIsolatedWorld", {
-    frameId: frameTree.frame.id,
-    worldName: "Pea tab snapshot",
-  });
-  return snapshotWorld(page, executionContextId, frameTree.frame.url);
-}
-
-async function snapshotWorld(page: BrowserPage, contextId: number, url: string) {
-  const report = await page.send("Runtime.evaluate", {
-    contextId,
-    expression: `(${boundedVisibleText.toString()})()`,
-    timeout: 500,
-    returnByValue: true,
-  });
-  const nodes = z.array(z.object({ role: z.string().max(32), name: z.string().max(240) })).max(200);
-  return { url: publicUrl(url), nodes: nodes.parse(report.result.value) };
-}
-
-function boundedVisibleText() {
-  if (!document.body) return [];
-  const roles: Record<string, string> = { A: "link", BUTTON: "button", LABEL: "label" };
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ALL);
-  const nodes: { role: string; name: string }[] = [];
-  for (let scanned = 0; scanned < 1000 && nodes.length < 200; scanned++) {
-    const node = walker.nextNode();
-    if (!node) break;
-    if (!(node instanceof Text)) continue;
-    const parent = node.parentElement;
-    const name = node.substringData(0, 240).trim();
-    if (!parent || !name || parent.closest("script, style, template, [aria-hidden=true]")) continue;
-    if (!parent.getClientRects().length || getComputedStyle(parent).visibility !== "visible")
-      continue;
-    const semantic = parent.closest("[role],a,button,label,h1,h2,h3,h4,h5,h6") ?? parent;
-    const role =
-      semantic.getAttribute("role")?.slice(0, 32) ??
-      roles[semantic.tagName] ??
-      (/^H[1-6]$/.test(semantic.tagName) ? "heading" : "text");
-    nodes.push({ role, name });
-  }
-  return nodes;
 }
 
 export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof makeChatBrowser>>()(

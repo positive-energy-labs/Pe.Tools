@@ -9,12 +9,12 @@ import {
   discoveryMachineSchema,
   type ActionReceipt,
   type Machine,
+  type MachineSession,
 } from "@pe/agent-contracts";
 import type {
   ControlledPending,
   DocListResult,
   ObservedActive,
-  SessionObservation,
 } from "@pe/host-contracts/pe-revit-contract";
 import {
   machineSources,
@@ -33,6 +33,8 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
+
+type SessionObservation = MachineSession["row"];
 
 /** Effect yields on setImmediate: only the clock and its timers are faked, or no fiber ever resumes. */
 const FAKE_CLOCK: { toFake: ("setTimeout" | "clearTimeout" | "Date")[] } = {

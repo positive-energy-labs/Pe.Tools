@@ -15,7 +15,7 @@ import {
   decodeVerbEnvelope,
   sessionSeeArgv,
   type Diagnostic,
-  type SeatCustody,
+  type ControlledActive,
 } from "@pe/host-contracts/pe-revit-contract";
 import { capturesRoute, PictureCaptureStore } from "../src/captures-route.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -104,13 +104,22 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     resolved,
     result: null,
   };
-  const row: { id: string; process: typeof process; custody: SeatCustody } = {
+  const receiptPath = join(dir, "descriptor.json");
+  const row: Pick<ControlledActive, "id" | "process" | "custody" | "execution" | "receipt"> = {
     id: selector.session,
     process,
     custody: "controlled",
+    execution: { allowed: true, code: null, detail: null },
+    receipt: {
+      payload: "checkout",
+      buildStamp: null,
+      generationId: "test-generation",
+      generationRoot: dir,
+      overridePath: null,
+      receiptPath,
+    },
   };
   const list = vi.fn(() => Effect.succeed([row]));
-  const plan = vi.fn(() => Effect.succeed({ exitCode: 0, diagnostics: [], resolved }));
   const see = vi.fn(() =>
     Effect.succeed<{
       exitCode: number;
@@ -121,7 +130,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
   );
   const context = Context.make(RequestIdentity, identity).pipe(
     Context.add(PictureCaptureStore, store),
-    Context.add(RevitWindowSdk, { list, plan, see }),
+    Context.add(RevitWindowSdk, { list, see }),
   );
   const capture = async (body: unknown) => {
     const response = await web.handler(post(body), context);
@@ -143,8 +152,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     });
     expect(first.origin).toBe("human");
     expect(first.sha).toBe(createHash("sha256").update(png).digest("hex"));
-    expect(plan).toHaveBeenLastCalledWith({ id: selector.session });
-    expect(see).toHaveBeenLastCalledWith({ id: selector.session });
+    expect(see).toHaveBeenLastCalledWith({ id: selector.session, expectSession: receiptPath });
 
     see.mockReturnValueOnce(
       Effect.succeed({
@@ -153,7 +161,11 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
       }),
     );
     const second = await capture({ ...selector, previous: first.window });
-    expect(see).toHaveBeenLastCalledWith({ id: selector.session, hwnd: frame.hwnd });
+    expect(see).toHaveBeenLastCalledWith({
+      id: selector.session,
+      hwnd: frame.hwnd,
+      expectSession: receiptPath,
+    });
     expect(second.id).not.toBe(first.id);
     expect(second.sha).toBe(first.sha);
     expect(second.window?.observationId).toBe("window-observation-2");
@@ -194,21 +206,14 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     const unknown = await web.handler(post(selector), context);
     expect(await unknown.json()).toMatchObject({ problem: "capture.session-unavailable" });
     expect(see).toHaveBeenCalledTimes(sent);
-    plan.mockReturnValueOnce(
-      Effect.succeed({
-        exitCode: 0,
-        diagnostics: [],
-        resolved: { ...resolved, sourceRoot: join(dir, "foreign") },
-      }),
+    list.mockReturnValueOnce(
+      Effect.succeed([
+        { ...row, execution: { allowed: false, code: "session.no-match", detail: "foreign" } },
+      ]),
     );
     const foreign = await web.handler(post(selector), context);
-    expect(await foreign.json()).toMatchObject({ problem: "capture.session-owner-mismatch" });
+    expect(await foreign.json()).toMatchObject({ problem: "capture.session-unavailable" });
     expect(see).toHaveBeenCalledTimes(sent);
-    list
-      .mockReturnValueOnce(Effect.succeed([row]))
-      .mockReturnValueOnce(Effect.succeed([{ ...row, custody: "unknown" }]));
-    const lostCustody = await web.handler(post(selector), context);
-    expect(await lostCustody.json()).toMatchObject({ problem: "capture.stale" });
     see.mockReturnValueOnce(
       Effect.succeed({
         ...success,

@@ -1,15 +1,24 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { productIdentity } from "@pe/host-contracts/contracts";
 import { peRevitLaunch, run } from "@pe/host-contracts/pe-revit-cli";
 import { decodeVerbEnvelope, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { BrowserError } from "./errors.ts";
 
-interface ListenerSnapshot {
-  listeners: number[];
-  processes: { ProcessId: number; ParentProcessId: number; Name: string; StartUtc?: string }[];
-}
+const listenerSnapshotSchema = z.object({
+  listeners: z.array(z.number()),
+  processes: z.array(
+    z.object({
+      ProcessId: z.number(),
+      ParentProcessId: z.number(),
+      Name: z.string(),
+      StartUtc: z.string().nullish(),
+    }),
+  ),
+});
+type ListenerSnapshot = z.infer<typeof listenerSnapshotSchema>;
 
 export interface RevitSessionAdmission {
   process: { pid: number; startedAt: number };
@@ -57,7 +66,7 @@ async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
     ["-NoProfile", "-NonInteractive", "-Command", script],
     { timeout: 10_000, windowsHide: true },
   );
-  return JSON.parse(stdout) as ListenerSnapshot;
+  return listenerSnapshotSchema.parse(JSON.parse(stdout));
 }
 
 const positiveInteger = (value: unknown): value is number =>
@@ -76,9 +85,10 @@ export async function revitSessionEndpoint(
       (row): row is Record<string, unknown> =>
         isRecord(row) && row.case === "controlled-active" && row.id === id,
     );
-    if (rows.length !== 1)
+    const [row] = rows;
+    if (rows.length !== 1 || !row)
       throw new Error(`Expected one controlled-active Revit session matching ${id}`);
-    const { process, devtoolsPort: port, bridge, custody } = rows[0]!;
+    const { process, devtoolsPort: port, bridge, custody } = row;
     const pid = isRecord(process) ? process.pid : undefined;
     if (!positiveInteger(port) || port > 65535 || !positiveInteger(pid))
       throw new Error(`Revit session ${id} needs a Revit PID and a debugging port from --devtools`);
@@ -130,9 +140,13 @@ export async function revitSessionEndpoint(
       `CDP listener on port ${port} is not a WebView2 process under Revit PID ${pid}`,
     );
   } catch (cause) {
-    throw new BrowserError("RevitSessionUnavailable", (cause as Error).message, {
-      cause,
-      outcome: "not-sent",
-    });
+    throw new BrowserError(
+      "RevitSessionUnavailable",
+      cause instanceof Error ? cause.message : String(cause),
+      {
+        cause,
+        outcome: "not-sent",
+      },
+    );
   }
 }

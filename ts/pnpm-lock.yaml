@@ -2801,7 +2801,7 @@ packages:
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.233.tgz':
-    resolution: {integrity: sha512-VybHLK2UTATU0zrzlgsLem99NdHcBUWtsJTo21ra6ciH+YX3B4RlecebAHfyVJfY8YmOjVYUnBbrHipIx5X80g==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.233.tgz}
+    resolution: {integrity: sha512-sw5ukSSfrcG4l2W+PE3bGCAEXLlNboqzQAgfzaCPrvwHAOzOu8J2119+SstoyAjpTtokM4wy5zdGiysW7eLoEw==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.233.tgz}
     version: 0.1.0-beta.233
 
   '@polka/url@1.0.0-next.29':
