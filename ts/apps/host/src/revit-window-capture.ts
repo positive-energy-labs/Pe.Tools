@@ -44,7 +44,9 @@ class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
 ) {}
 
 type WindowSdk = {
-  list: (id: string) => Effect.Effect<readonly Pick<ControlledActive, "id" | "process">[], unknown>;
+  list: (
+    id: string,
+  ) => Effect.Effect<readonly Pick<ControlledActive, "id" | "process" | "custody">[], unknown>;
   see: (request: { id: string; hwnd?: number }) => Effect.Effect<
     Pick<Envelope<unknown>, "exitCode" | "diagnostics" | "resolved"> & {
       result: SessionSeeResult | null;
@@ -124,24 +126,28 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   const { session, previous } = request;
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
-  const rows = (yield* list(session).pipe(Effect.mapError(sdkUnavailable))).filter(
-    (row) => row.id === session,
-  );
+  const readSessions = () =>
+    list(session).pipe(
+      Effect.mapError(sdkUnavailable),
+      Effect.map((rows) => rows.filter((row) => row.id === session)),
+    );
+  const rows = yield* readSessions();
   if (rows.length > 1)
     return yield* new WindowCaptureProblem({
       status: 409,
       problem: "capture.ambiguous",
       message: "More than one active SDK session matches this ID.",
     });
-  const process = rows[0]?.process;
-  if (!process) {
+  const row = rows[0];
+  if (row?.custody !== "controlled") {
     if (previous) return yield* stale();
     return yield* new WindowCaptureProblem({
       status: 409,
       problem: "capture.session-unavailable",
-      message: "No active SDK session matches this ID.",
+      message: "No active SDK session with verified custody matches this ID.",
     });
   }
+  const { process } = row;
   const startedAt = Date.parse(process.processStartUtc);
   if (
     !Number.isSafeInteger(process.pid) ||
@@ -217,6 +223,15 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   if (
     previous &&
     (previous.hwnd !== frame.hwnd || previous.pid !== frame.pid || previous.dpi !== frame.dpi)
+  )
+    return yield* stale();
+  const current = yield* readSessions();
+  const [currentRow] = current;
+  if (
+    current.length !== 1 ||
+    currentRow?.custody !== "controlled" ||
+    currentRow.process.pid !== process.pid ||
+    currentRow.process.processStartUtc !== process.processStartUtc
   )
     return yield* stale();
 

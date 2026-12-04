@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { attachBrowser, gestures, openBrowser } from "@pe/browser";
 import { browserCommand } from "@pe/agent-contracts/browser";
 import { documentKeySchema } from "@pe/agent-contracts";
+import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/service-identity";
 import { expect, test } from "vite-plus/test";
 import { openRevitPane } from "../src/chat-revit-pane.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -25,12 +26,22 @@ test("the registered pane alone receives a trusted click on the bound sandboxed 
   let clicked = 0;
   let openId = "original";
   let surface = "revit-pane";
+  const originalRegistration = "c42c4e1d-1655-4425-b816-0ead6b133154";
+  let registrationId: string | undefined = originalRegistration;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://fixture");
     if (url.pathname === "/pe/native-view") {
+      if (request.headers[HOST_RUNTIME_SERVICE_HEADER] !== hostOwnership.serviceName) {
+        response.writeHead(403).end();
+        return;
+      }
+      if (!registrationId) {
+        response.writeHead(404).end();
+        return;
+      }
       response
         .writeHead(200, { "content-type": "application/json" })
-        .end(JSON.stringify({ surface, session: "pe-app" }));
+        .end(JSON.stringify({ registrationId, surface, session: "pe-app" }));
     } else if (url.pathname === "/clicked") {
       clicked++;
       response.writeHead(204).end();
@@ -100,6 +111,25 @@ test("the registered pane alone receives a trusted click on the bound sandboxed 
         outcome: "done",
       });
       await expect.poll(() => clicked).toBe(1);
+      let pointerReads = 0;
+      const retiredClick = gestures(
+        { send: pane.page.send, evaluate },
+        {
+          pointer: (point) => {
+            if (++pointerReads === 2) registrationId = undefined;
+            return pane.pointer(point);
+          },
+        },
+      ).click;
+      await expect(retiredClick({ role: "button", name: "Write witness" })).rejects.toThrow(
+        "opening changed",
+      );
+      expect(clicked).toBe(1);
+      registrationId = "546f08ce-a37f-412b-809c-a6bcdab8454d";
+      await expect(click({ role: "button", name: "Write witness" })).rejects.toThrow(
+        "opening changed",
+      );
+      registrationId = originalRegistration;
       openId = "reopened";
       await expect(click({ role: "button", name: "Write witness" })).rejects.toThrow(
         "opening changed",

@@ -15,6 +15,7 @@ import {
   decodeVerbEnvelope,
   sessionSeeArgv,
   type Diagnostic,
+  type SeatCustody,
 } from "@pe/host-contracts/pe-revit-contract";
 import { capturesRoute, PictureCaptureStore } from "../src/captures-route.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -103,7 +104,12 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     resolved,
     result: null,
   };
-  const list = vi.fn(() => Effect.succeed([{ id: selector.session, process }]));
+  const row: { id: string; process: typeof process; custody: SeatCustody } = {
+    id: selector.session,
+    process,
+    custody: "controlled",
+  };
+  const list = vi.fn(() => Effect.succeed([row]));
   const see = vi.fn(() =>
     Effect.succeed<{
       exitCode: number;
@@ -178,12 +184,19 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ problem: "capture.stale" });
     const sent = see.mock.calls.length;
-    list.mockReturnValueOnce(
-      Effect.succeed([{ id: selector.session, process: { ...process, pid: 502 } }]),
-    );
+    list.mockReturnValueOnce(Effect.succeed([{ ...row, process: { ...process, pid: 502 } }]));
     const replaced = await web.handler(post({ ...selector, previous: first.window }), context);
     expect(await replaced.json()).toMatchObject({ problem: "capture.stale" });
     expect(see).toHaveBeenCalledTimes(sent);
+    list.mockReturnValueOnce(Effect.succeed([{ ...row, custody: "unknown" }]));
+    const unknown = await web.handler(post(selector), context);
+    expect(await unknown.json()).toMatchObject({ problem: "capture.session-unavailable" });
+    expect(see).toHaveBeenCalledTimes(sent);
+    list
+      .mockReturnValueOnce(Effect.succeed([row]))
+      .mockReturnValueOnce(Effect.succeed([{ ...row, custody: "unknown" }]));
+    const lostCustody = await web.handler(post(selector), context);
+    expect(await lostCustody.json()).toMatchObject({ problem: "capture.stale" });
     see.mockReturnValueOnce(
       Effect.succeed({
         ...success,
