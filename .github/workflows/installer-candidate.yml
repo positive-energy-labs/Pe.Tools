@@ -9,12 +9,14 @@ permissions:
   contents: read
   packages: read
 
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+
 jobs:
   pack:
     runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 40
     env:
-      MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
       PeDistributionBuild: "true" # Rehearsal artifacts use the SDK's unsigned distribution path.
     steps:
       - uses: actions/checkout@v6
@@ -87,20 +89,32 @@ jobs:
           $product = $manifest.product
           $version = $manifest.version
           $output = New-Item -ItemType Directory '.artifacts/installer-candidate'
-          $packages = @(
-            @{ kind = 'Msi'; file = "$product-$version.msi"; receipt = "$product.$version.installer.json" }
-            @{ kind = 'InstallZip'; file = "$product.$version.install.zip"; receipt = "$product.$version.install.json" }
-          )
-          foreach ($package in $packages) {
-            $file = Join-Path '.artifacts/packages/installers' $package.file
-            $receiptPath = Join-Path '.artifacts/receipts' $package.receipt
-            $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
-            if ($receipt.productKind -ne $package.kind -or $receipt.releaseVersion -ne $version -or
-                $receipt.sourceRevision -ne $env:GITHUB_SHA -or $receipt.sha256 -ne $hash) {
-              throw "Receipt does not match this run and its package: $receiptPath"
+          $packages = @{
+            Msi = "$product-$version.msi"
+            InstallZip = "$product.$version.install.zip"
+          }
+          $receipts = Get-ChildItem -LiteralPath '.artifacts/receipts' -File -Filter '*.json' | ForEach-Object {
+            @{
+              file = $_.FullName
+              data = (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json)
             }
-            Copy-Item -LiteralPath $file, $receiptPath -Destination $output.FullName
+          }
+          foreach ($kind in $packages.Keys) {
+            $name = $packages[$kind]
+            $file = Join-Path '.artifacts/packages/installers' $name
+            $matching = @($receipts | Where-Object {
+              $_.data.productKind -eq $kind -and $_.data.releaseVersion -eq $version -and
+                $_.data.sourceRevision -eq $env:GITHUB_SHA
+            })
+            if ($matching.Count -ne 1) {
+              throw "Expected one $kind receipt for $product $version at $env:GITHUB_SHA. Found $($matching.Count)."
+            }
+            $receipt = $matching[0]
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            if ($receipt.data.sha256 -ne $hash) {
+              throw "Package $name does not match receipt $($receipt.file)"
+            }
+            Copy-Item -LiteralPath $file, $receipt.file -Destination $output.FullName
           }
           Get-ChildItem -File -LiteralPath $output.FullName | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
