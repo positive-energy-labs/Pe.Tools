@@ -1,0 +1,116 @@
+name: Windows installer candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["candidate/installer/**"]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  pack:
+    runs-on: blacksmith-16vcpu-windows-2025
+    timeout-minutes: 40
+    env:
+      MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+      PeDistributionBuild: "true" # Rehearsal artifacts use the SDK's unsigned distribution path.
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.404"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: ts/package.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26.1.0" # The pack verb needs Node's direct --build-sea support.
+
+      - name: Install WiX and its Util extension
+        working-directory: ${{ runner.temp }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $wix = Join-Path $env:RUNNER_TEMP 'wix'
+          dotnet tool install wix --tool-path $wix --version 5.0.2 --source https://api.nuget.org/v3/index.json --allow-roll-forward
+          $env:Path = "$wix;$env:Path"
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+          wix --version
+          $wix >> $env:GITHUB_PATH
+
+      - name: Restore SDK and release matrix from the private feed
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python .agents/skills/execute/place.py sdk-feed
+          dotnet tool restore
+          dotnet restore build/Build.csproj
+          dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64
+          $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
+          foreach ($year in $years.Split(';')) {
+            dotnet restore Pe.Tools.slnx "-p:Configuration=Release.R$($year.Substring(2))" -p:PeIsolatedBuild=true
+          }
+
+      - name: Compile the release matrix
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
+          foreach ($year in $years.Split(';')) {
+            dotnet build Pe.Tools.slnx -c "Release.R$($year.Substring(2))" --no-restore -v:q -nologo
+          }
+
+      - name: Install the TypeScript workspace
+        run: pnpm --dir ts install --frozen-lockfile
+
+      - name: Pack the full installer
+        run: |
+          $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
+          dotnet run --project build --no-restore -- pack installer
+
+      - name: Check package identities and collect original receipts
+        run: |
+          $manifest = Get-Content -Raw product.payloads.json | ConvertFrom-Json
+          $product = $manifest.product
+          $version = $manifest.version
+          $output = New-Item -ItemType Directory '.artifacts/installer-candidate'
+          $packages = @(
+            @{ kind = 'Msi'; file = "$product-$version.msi"; receipt = "$product.$version.installer.json" }
+            @{ kind = 'InstallZip'; file = "$product.$version.install.zip"; receipt = "$product.$version.install.json" }
+          )
+          foreach ($package in $packages) {
+            $file = Join-Path '.artifacts/packages/installers' $package.file
+            $receiptPath = Join-Path '.artifacts/receipts' $package.receipt
+            $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            if ($receipt.productKind -ne $package.kind -or $receipt.releaseVersion -ne $version -or
+                $receipt.sourceRevision -ne $env:GITHUB_SHA -or $receipt.sha256 -ne $hash) {
+              throw "Receipt does not match this run and its package: $receiptPath"
+            }
+            Copy-Item -LiteralPath $file, $receiptPath -Destination $output.FullName
+          }
+          Get-ChildItem -File -LiteralPath $output.FullName | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Tee-Object -FilePath (Join-Path $output.FullName 'SHA256SUMS')
+          "Unsigned $product $version from $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload unsigned candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-installer-${{ github.sha }}
+          path: .artifacts/installer-candidate/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
