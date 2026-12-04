@@ -147,7 +147,6 @@ def safe_admit(kind, as_json):
         return 3
 
 
-# TODO: Include the per-year SDK quarantine lease in revit-drive admission.
 def admit(kind, as_json):
     if kind not in FLOORS_GIB:
         print(f"unknown kind {kind}; kinds: {', '.join(FLOORS_GIB)}")

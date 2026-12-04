@@ -745,6 +745,7 @@ test("a partial Revit closure identifies the sessions in the admitted plan", asy
   const first = { pid: 11, year: 2025 };
   const second = { pid: 12, year: 2026 };
   const sessions = [first, second].map((session) => ({
+    kind: "identified",
     ...session,
     processStartUtc: null,
     answering: true,
@@ -845,7 +846,6 @@ test("GET carries the full validated plan, POST returns persisted request and re
       accepted: true,
       planId: plan.planId,
       requestId: saved.requestId,
-      readerPath: null,
       receiptPath: "exact.receipt.json",
       receipt: saved.receipt,
     });

@@ -43,8 +43,8 @@ export function ShapeCells({
       shape.quarantine === undefined
         ? null
         : [
-            shape.quarantine ? "quarantine" : "add-ins on",
-            "add-ins: quarantine keeps third-party add-ins off for this Revit",
+            shape.quarantine ? "private add-ins" : "all add-ins",
+            "Private startup loads the SDK, payload and Revit's built-in add-ins",
           ],
   };
   return (

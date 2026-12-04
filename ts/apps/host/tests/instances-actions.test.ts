@@ -246,6 +246,7 @@ async function setup(
             diagnostics: [
               {
                 code: "session.no-match",
+                data: null,
                 detail: `no session '${flag(args, "--id")}'`,
                 fix: "pe-revit session list",
               },

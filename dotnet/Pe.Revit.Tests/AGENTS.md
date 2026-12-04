@@ -23,7 +23,7 @@ Owns the VSTest-based Revit-backed test harness for this repo. The harness uses 
 
 `pe-revit test --project <P>` is the whole test surface. It reads the project and picks the rung; there are no test sub-verbs. This package is `PeProjectKind=RevitTests`, so it never takes the deterministic rung — a year-neutral project (no referenced add-in project, not `RevitTests`) does, and that is where a non-Revit contract test belongs instead of here.
 
-Default: the **fresh** rung. One ephemeral controlled Revit on the installed payload, the year's add-in quarantine leased, the process stopped at the end.
+Default: the **fresh** rung. One ephemeral controlled Revit runs the installed payload and stops at the end. Revit 2026 uses private add-in startup by default.
 
 ```powershell
 dotnet tool run pe-revit -- test --project .\dotnet\Pe.Revit.Tests\Pe.Revit.Tests.csproj --filter "Name~Reports_runtime_assembly_load_paths" --timeout-seconds 900 --json
@@ -63,7 +63,7 @@ For freshness outside a test run, `pe-revit session hr --id <session>` hot-appli
 - Explicit-year raw `.Tests` runs are intentionally modeled as attached verification, not ordinary `Build`.
 - The pre-`VSTest` hook is an attached session check only. It is not proof of runtime freshness and not a substitute for converging or restarting the session.
 - Raw `dotnet test` still inherits the adapter defaults unless you override them. If you need a dedicated Revit the run owns and stops, use `pe-revit test --project <P>` instead of assuming the adapter will do the right thing.
-- The fresh rung intentionally avoids every existing session: it quarantines the deployed desktop add-in for the target year, launches one exact descendant Revit under an ephemeral session receipt, and stops only that incarnation. `session list --all` shows the row while it runs and after a bad end; `session reset --id <session> --unsaved discard` is the one recovery verb.
+- The fresh rung launches one distinct Revit process under an ephemeral session receipt and stops only that incarnation. `session list --all` shows the row while it runs and after a bad end. Use `session reset --id <session> --unsaved discard` for recovery.
 - Do not assume an already-open test-owned Revit is safe to reuse for runtime freshness. If a stale one survives a failure or timeout, `pe-revit session reset --id <session> --unsaved discard` ends it; `--unstick` reclaims a verifiably orphaned year lease.
 - Apply the correct code fix first; do not narrow the implementation just to stay hot-reload-safe.
 - Hot reload is not trustworthy after runtime member-shape changes such as added or removed members, method signature changes, constructor changes, enum shape changes, record shape changes, or new nested/private runtime types.

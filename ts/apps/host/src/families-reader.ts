@@ -292,7 +292,6 @@ async function readFamiliesProgressively(
             id,
             year: Number(source.revitVersion),
             background: true,
-            // Quarantine owns one native settings lease; a pool uses the SDK's normal background launches.
             snapshot: hostOwnership.lane === "dev",
             project: resolveStartProject(hostOwnership.lane, hostOwnership.sourceRoot),
           };

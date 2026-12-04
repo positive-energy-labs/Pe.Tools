@@ -2,7 +2,7 @@
   "result": {
     "lifecycle": null,
     "phase": "ok",
-    "registryRoot": "C:\\Users\\person\\AppData\\Local\\Pe.Revit.Sdk\\sessions",
+    "registryRoot": "C:\\Users\\person\\AppData\\Local\\Pe.Revit.Sdk\\registry",
     "sessions": [
       {
         "case": "controlled-active",
