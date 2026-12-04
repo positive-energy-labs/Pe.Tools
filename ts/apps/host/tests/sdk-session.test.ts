@@ -91,6 +91,8 @@ effectTest(
       let changed: (() => void) | undefined;
       let duplicate = false;
       let namedConnected = true;
+      let sdkSessionId: string | null = "sdk-session";
+      const requests: (readonly string[])[] = [];
       let lifetime = "open";
       const documentKey = "project:file:c:/models/a.rvt";
       const bridge = detachedBridge({
@@ -99,7 +101,7 @@ effectTest(
             ...hostOwnership,
             connected: namedConnected,
             sessionId: "attachment",
-            sdkSessionId: "sdk-session",
+            sdkSessionId,
             processId: process.pid,
             processStartUtcUnixMs: startedAt,
             state: { openDocuments: [{ openId: lifetime, key: documentKey }] },
@@ -125,8 +127,9 @@ effectTest(
           };
         },
       });
-      const driver = () =>
+      const driver = (argv: readonly string[]) =>
         Effect.sync(() => {
+          requests.push(argv);
           calls++;
           if (changesDuringResolution > 0) {
             changesDuringResolution--;
@@ -166,6 +169,9 @@ effectTest(
           ),
         );
       expect((yield* resolve).processIncarnation).toEqual({ pid: process.pid, startedAt: 1000 });
+      expect(requests.at(-1)).toContain("--id");
+      expect(requests.at(-1)).toContain("sdk-session");
+      expect(requests.at(-1)).not.toContain("--pid");
       yield* resolve;
       expect(calls).toBe(1);
       changed!();
@@ -265,6 +271,13 @@ effectTest(
       const ambiguous = yield* readByKey.pipe(Effect.result);
       expect(ambiguous).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });
       expect((yield* resolve).sessionId).toBe("attachment");
+      duplicate = false;
+      sdkSessionId = null;
+      changed?.();
+      expect((yield* resolve).sessionId).toBe("attachment");
+      expect(requests.at(-1)).toContain("--pid");
+      expect(requests.at(-1)).toContain(String(process.pid));
+      expect(requests.at(-1)).not.toContain("--id");
       namedConnected = false;
       changed?.();
       expect(yield* resolve.pipe(Effect.result)).toMatchObject({

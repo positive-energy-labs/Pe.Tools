@@ -134,14 +134,20 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
       held.processStartUtcUnixMs !== exact.processIncarnation.startedAt)
   )
     return yield* refuse("The exact SDK session process incarnation is no longer available");
-  // ponytail: one owned attachment → its pid; the SDK's unscoped ladder (cwd-project) costs ~40 s against a 30 s budget. Owed: SDK ladder speed.
+  // Constrain the SDK lookup to the authenticated bridge attachment when there is one.
   const owned = held
     ? []
     : (yield* bridge.list).filter(
         (s) => s.connected && s.processId && !runtimeOwnerRejection(hostOwnership, s),
       );
   const only = held ?? (owned.length === 1 ? owned[0] : undefined);
-  const argv = docListArgv(selection ?? (only ? { pid: only.processId } : {}));
+  const attachment = held ?? (selection ? undefined : only);
+  const automatic = only?.sdkSessionId
+    ? { id: only.sdkSessionId }
+    : only
+      ? { pid: only.processId }
+      : {};
+  const argv = docListArgv(selection ?? automatic);
   const key = JSON.stringify(argv);
   const cached = cache.get(key);
   const sockets = yield* bridge.list;
@@ -236,12 +242,15 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     return yield* refuse(socketRejection, envelope);
   }
   if (
-    held &&
-    (socket.sessionId !== held.sessionId ||
-      socket.processId !== held.processId ||
-      socket.processStartUtcUnixMs !== held.processStartUtcUnixMs)
-  )
+    attachment &&
+    (socket.sessionId !== attachment.sessionId ||
+      socket.sdkSessionId !== attachment.sdkSessionId ||
+      socket.processId !== attachment.processId ||
+      socket.processStartUtcUnixMs !== attachment.processStartUtcUnixMs)
+  ) {
+    cache.delete(key);
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
+  }
   // The lifetime admitted above is still the one the key names in the resolved process.
   const open = match ? socket.state?.openDocuments.filter(matchesDocument) : undefined;
   const opening = open?.[0];
@@ -268,7 +277,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
 });
 
 // One cache for standalone resolution. A fresh Map per call made each admission step
-// spawn `pe-revit doc list --pid`, twice per action. A hit is still checked against the live bridge
+// spawn `pe-revit doc list` twice per action. A hit is still checked against the live bridge
 // socket (same session, pid and start) and the process, so a restarted or gone Revit never answers from it.
 const sharedResolutions: ResolutionCache = new Map();
 const resolveSdk = (
