@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   packages: read
 
 defaults:
@@ -63,17 +64,21 @@ jobs:
         run: mise trust && mise install
 
       - name: Restore SDK
+        if: ${{ false }}
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: mise run setup
 
       - name: Install Node dependencies and stage pinned T3
+        if: ${{ false }}
         run: |
           git update-index --assume-unchanged nuget.config
           mise exec -- pnpm --dir ts install --frozen-lockfile
 
       - name: Run offloaded command
         id: command
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: mise exec -- python .agents/skills/execute/place.py exec
 
       - name: Upload reports
