@@ -43,16 +43,16 @@ class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
   },
 ) {}
 
+type WindowRequest = { id: string; hwnd?: number };
+type WindowAnswer = Pick<Envelope<unknown>, "exitCode" | "diagnostics" | "resolved">;
 type WindowSdk = {
   list: (
     id: string,
   ) => Effect.Effect<readonly Pick<ControlledActive, "id" | "process" | "custody">[], unknown>;
-  see: (request: { id: string; hwnd?: number }) => Effect.Effect<
-    Pick<Envelope<unknown>, "exitCode" | "diagnostics" | "resolved"> & {
-      result: SessionSeeResult | null;
-    },
-    unknown
-  >;
+  plan: (request: WindowRequest) => Effect.Effect<WindowAnswer, unknown>;
+  see: (
+    request: WindowRequest,
+  ) => Effect.Effect<WindowAnswer & { result: SessionSeeResult | null }, unknown>;
 };
 
 export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function* (id: string) {
@@ -73,10 +73,9 @@ export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function*
   });
 });
 
-const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (request: {
-  id: string;
-  hwnd?: number;
-}) {
+const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (
+  request: WindowRequest & { plan?: boolean },
+) {
   const argv = sessionSeeArgv(request);
   const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
   return yield* Effect.try(() => {
@@ -91,7 +90,11 @@ function isWindowFrame(result: VerbResults["session see"] | null): result is Ses
 }
 
 export const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
-  defaultValue: () => ({ list: listControlledSessions, see: seeWindow }),
+  defaultValue: () => ({
+    list: listControlledSessions,
+    plan: (request) => seeWindow({ ...request, plan: true }),
+    see: seeWindow,
+  }),
 });
 
 const stale = () =>
@@ -115,6 +118,39 @@ const pngUnavailable = () =>
     message: "The SDK did not deliver a readable PNG matching its capture dimensions.",
   });
 
+function captureOwner(
+  resolved: WindowAnswer["resolved"],
+  session: string,
+  pid: number,
+  startedAt: number,
+) {
+  if (
+    !resolved ||
+    resolved.id !== session ||
+    resolved.pid !== pid ||
+    Date.parse(resolved.processStartUtc ?? "") !== startedAt
+  )
+    return stale();
+  const lane =
+    resolved.payload === "checkout" ? "dev" : resolved.payload === "installed" ? "installed" : null;
+  if (
+    runtimeOwnerRejection(hostOwnership, {
+      lane,
+      sourceRoot: resolved.sourceRoot,
+      installedRoot: resolved.installedRoot,
+      serviceName:
+        lane && (lane === "installed" || resolved.sourceRoot)
+          ? hostServiceName(lane, resolved.sourceRoot)
+          : null,
+    })
+  )
+    return new WindowCaptureProblem({
+      status: 409,
+      problem: "capture.session-owner-mismatch",
+      message: "This Revit session belongs to a different Pe.Tools runtime.",
+    });
+}
+
 // PNG signature, then IHDR length, name and dimensions. The exact bytes become the kept blob.
 const pngHeader = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -122,7 +158,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   request: RevitWindowCaptureRequest,
   origin: "agent" | "human",
 ) {
-  const { see, list } = yield* RevitWindowSdk;
+  const { see, list, plan } = yield* RevitWindowSdk;
   const { session, previous } = request;
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
@@ -163,10 +199,16 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   )
     return yield* stale();
 
-  const answer = yield* see({
+  const target = {
     id: session,
     ...(previous ? { hwnd: previous.hwnd } : {}),
-  }).pipe(Effect.mapError(sdkUnavailable));
+  };
+  const planned = yield* plan(target).pipe(Effect.mapError(sdkUnavailable));
+  if (planned.exitCode !== 0) return yield* sdkUnavailable();
+  const preflight = captureOwner(planned.resolved, session, process.pid, startedAt);
+  if (preflight) return yield* preflight;
+
+  const answer = yield* see(target).pipe(Effect.mapError(sdkUnavailable));
   if (answer.exitCode !== 0)
     return yield* new WindowCaptureProblem({
       status: 409,
@@ -190,36 +232,15 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     pid: evidence.processId,
   }).data;
   if (!frame) return yield* pngUnavailable();
-  const resolved = answer.resolved;
+  const finalOwner = captureOwner(answer.resolved, session, process.pid, startedAt);
+  if (finalOwner) return yield* finalOwner;
   if (
-    !resolved ||
-    resolved.id !== session ||
-    resolved.pid !== process.pid ||
-    Date.parse(resolved.processStartUtc ?? "") !== startedAt ||
     evidence.id !== session ||
     frame.pid !== process.pid ||
     Date.parse(evidence.processStartUtc) !== startedAt ||
     Date.parse(frame.capturedAt) < startedAt
   )
     return yield* stale();
-  const lane =
-    resolved.payload === "checkout" ? "dev" : resolved.payload === "installed" ? "installed" : null;
-  if (
-    runtimeOwnerRejection(hostOwnership, {
-      lane,
-      sourceRoot: resolved.sourceRoot,
-      installedRoot: resolved.installedRoot,
-      serviceName:
-        lane && (lane === "installed" || resolved.sourceRoot)
-          ? hostServiceName(lane, resolved.sourceRoot)
-          : null,
-    })
-  )
-    return yield* new WindowCaptureProblem({
-      status: 409,
-      problem: "capture.session-owner-mismatch",
-      message: "This Revit session belongs to a different Pe.Tools runtime.",
-    });
   if (
     previous &&
     (previous.hwnd !== frame.hwnd || previous.pid !== frame.pid || previous.dpi !== frame.dpi)

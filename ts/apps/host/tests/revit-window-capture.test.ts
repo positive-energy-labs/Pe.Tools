@@ -110,6 +110,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     custody: "controlled",
   };
   const list = vi.fn(() => Effect.succeed([row]));
+  const plan = vi.fn(() => Effect.succeed({ exitCode: 0, diagnostics: [], resolved }));
   const see = vi.fn(() =>
     Effect.succeed<{
       exitCode: number;
@@ -120,7 +121,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
   );
   const context = Context.make(RequestIdentity, identity).pipe(
     Context.add(PictureCaptureStore, store),
-    Context.add(RevitWindowSdk, { list, see }),
+    Context.add(RevitWindowSdk, { list, plan, see }),
   );
   const capture = async (body: unknown) => {
     const response = await web.handler(post(body), context);
@@ -142,6 +143,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     });
     expect(first.origin).toBe("human");
     expect(first.sha).toBe(createHash("sha256").update(png).digest("hex"));
+    expect(plan).toHaveBeenLastCalledWith({ id: selector.session });
     expect(see).toHaveBeenLastCalledWith({ id: selector.session });
 
     see.mockReturnValueOnce(
@@ -191,6 +193,16 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     list.mockReturnValueOnce(Effect.succeed([{ ...row, custody: "unknown" }]));
     const unknown = await web.handler(post(selector), context);
     expect(await unknown.json()).toMatchObject({ problem: "capture.session-unavailable" });
+    expect(see).toHaveBeenCalledTimes(sent);
+    plan.mockReturnValueOnce(
+      Effect.succeed({
+        exitCode: 0,
+        diagnostics: [],
+        resolved: { ...resolved, sourceRoot: join(dir, "foreign") },
+      }),
+    );
+    const foreign = await web.handler(post(selector), context);
+    expect(await foreign.json()).toMatchObject({ problem: "capture.session-owner-mismatch" });
     expect(see).toHaveBeenCalledTimes(sent);
     list
       .mockReturnValueOnce(Effect.succeed([row]))
