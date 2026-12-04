@@ -104,6 +104,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: ts/pnpm-lock.yaml
 
+      - name: Prepare Chrome's Windows uninstall registry
+        # Chrome needs this parent on a fresh user profile before it can register an installed web app.
+        run: |
+          $uninstallKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
+          if (-not (Test-Path -LiteralPath $uninstallKey)) {
+            New-Item -Path $uninstallKey -Force | Out-Null
+          }
+
       - name: verify
         env:
           VITEST_MAX_WORKERS: "4"
