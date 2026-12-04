@@ -200,7 +200,7 @@ internal sealed class TrayContext : ApplicationContext {
         if (_retired) return false;
         try {
             if (!_parent.HasExited) {
-                var current = _launch.ReadService();
+                var current = _launch.ReadService(ProductRuntimeLayout.Current);
                 if (_launch.IsDev) {
                     if (current != _service) {
                         if (_ready && _web.Source is { } source && IsViewUrl(source.AbsoluteUri))
@@ -375,7 +375,7 @@ internal sealed class TrayContext : ApplicationContext {
 
     private void RecordFirstRenderer(string status, string? detail = null) {
         if (_launch.IsDev || _rendererObservationWritten) return;
-        var path = _launch.ServiceFile + "." + _service.InstanceId + ".renderer.json";
+        var path = Pe.Revit.Loader.ServiceFile.PathFor(ProductRuntimeLayout.Current.RootPath, "host") + "." + _service.InstanceId + ".renderer.json";
         var observation = new { instanceId = _service.InstanceId, status, detail,
             timestamp = Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture) };
         _rendererObservationWritten = true;

@@ -91,7 +91,6 @@ public sealed record BridgeRegistrationRequest(
     int ProcessId,
     BridgeStateSnapshot State,
     long? ProcessStartUtcUnixMs = null,
-    string? SessionDescriptorPath = null,
     string? Lane = null,
     string? SdkSessionId = null,
     string? BuildStamp = null,

@@ -18,7 +18,6 @@
         <ProjectReference Include="..\Pe.Shared.RevitAutomation\Pe.Shared.RevitAutomation.csproj" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="Autodesk.PackageBuilder" Version="2.0.2" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
     </ItemGroup>
 </Project>

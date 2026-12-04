@@ -16,16 +16,13 @@ public static class HostEndpoint {
     public static HostStartupReadiness? DevHostStartup { get; set; }
 
     // The installed service is "host"; source hosts derive a stable key from their checkout root.
-    // HealthPath/ShutdownPath are the loopback routes the SDK primitive probes and authorizes.
     public const string ServiceName = "host";
     public const string ServiceNameVariable = "PE_TOOLS_HOST_SERVICE_NAME";
-    public const string HealthPath = "/host/status";
-    public const string ShutdownPath = "/admin/shutdown";
+    private const string HealthPath = "/host/status";
     public const string RuntimeServiceHeader = "x-pe-runtime-service";
 
     public const string FrontendBaseUrlVariable = "PE_TOOLS_FRONTEND_BASE_URL";
     public const string HostBaseUrlVariable = "PE_TOOLS_HOST_BASE_URL";
-    public const string HostExecutablePathVariable = "PE_TOOLS_HOST_EXECUTABLE_PATH";
 
     public const string DefaultFrontendBaseUrl = "http://localhost:5150";
 

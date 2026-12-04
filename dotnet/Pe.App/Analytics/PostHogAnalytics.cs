@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Global.Services.Host;
+using Pe.Revit.Loader;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
@@ -19,16 +20,20 @@ internal static class RevitReceipts {
     private static readonly Assembly Payload = typeof(RevitReceipts).Assembly;
     internal static readonly string AppVersion = Payload
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+    internal static string? BuildStamp { get; private set; } = Metadata("Pe.Build");
+    private static string? _sourceRevision = Metadata("Pe.Commit");
     private static string? _reportedHostVersion;
 
-    internal static void Start() {
+    internal static void Start(PePayloadContext context) {
+        BuildStamp = context.BuildStamp ?? Metadata("Pe.Build");
+        _sourceRevision = context.SourceRevision ?? Metadata("Pe.Commit");
         if (Shutdown.IsCancellationRequested) Shutdown = new CancellationTokenSource();
     }
 
     private static JObject Emitter() => new() {
         ["version"] = AppVersion,
-        ["build"] = Metadata("Pe.Build"),
-        ["commit"] = Metadata("Pe.Commit"),
+        ["build"] = BuildStamp,
+        ["commit"] = _sourceRevision,
     };
 
     private static string? Metadata(string key) => Payload.GetCustomAttributes<AssemblyMetadataAttribute>()

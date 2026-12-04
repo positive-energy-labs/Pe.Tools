@@ -60,13 +60,13 @@ def document(rows, name):
     return row
 
 
-service = accept.service(state)
-assert service and service["pid"] == state["host"]["pid"]
-accept.refuse_owner(state, service["pid"], service["port"])
-url = f"http://127.0.0.1:{service['port']}/pe/resources?" + urllib.parse.urlencode(
+row = accept.service(state)
+assert row and row["pid"] == state["host"]["pid"]
+accept.refuse_owner(state, row["pid"], row["port"])
+url = f"http://127.0.0.1:{row['port']}/pe/resources?" + urllib.parse.urlencode(
     {"keys": json.dumps([{"kind": "shell"}])}
 )
-request = urllib.request.Request(url, headers={"x-pe-service-token": service["token"]})
+request = urllib.request.Request(url, headers={"x-pe-service-token": accept.service_token(state, row)})
 frames = []
 errors = []
 

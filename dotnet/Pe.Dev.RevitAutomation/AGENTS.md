@@ -14,8 +14,7 @@ Owns reusable local/operator services used by the interim `pe-dev automation` ad
 - `AutomationManifestService.cs` - readable schedule manifest create/update/validate flow.
 - `AutomationScheduleRunServices.cs` - schedule submit-now / inspect-later orchestration and receipt handling.
 - `RevitAutomationModelDiscoveryService.cs` - thin adapter from operator discovery options to `Pe.Aps.DataManagement.ApsCloudModelCatalog`.
-- `AutomationShellDeploymentService.cs` - local worker bundle build plus shell-specific appbundle/activity definitions; delegates DA deployment mechanics to `Pe.Aps.DesignAutomation`.
-- `RevitAutomationWorkerBundleBuilder.cs` - local worker build plus Autodesk appbundle assembly. This decides the `.bundle` root, `PackageContents.xml`, `.addin`, and zip shape.
+- `AutomationShellDeploymentService.cs` builds the selected year's worker with the SDK's `PeCreateAppBundle` target and deploys through `Pe.Aps.DesignAutomation`.
 - `RevitAutomationShellDefinitions.cs` - Revit automation shell appbundle/activity identity and parameter definitions.
 - `AutomationArtifactFinalizer.cs` - dev/domain adapter that maps generic `Pe.Aps.DesignAutomation` artifact finalization plus raw DA reports into Revit automation result classifications.
 - `../Pe.Aps/DesignAutomation/` - generic DA appbundle/activity/workitem/status/artifact mechanics.
@@ -65,7 +64,6 @@ When validating the current DA lane, prefer a tiny schedule manifest first so su
 
 - APS binds an appbundle and activity to one Revit engine year. Keep one appbundle/activity per engine year; there is no
   single multi-year deployment.
-- `Autodesk.PackageBuilder` cleans up bundle manifest authoring but does not remove that engine-bound constraint.
 - Root build/config knows `R23` through `R26`, but DA packaging starts at `R24` — R23 DA targeting is no longer supported.
 - Never derive the year by parsing the engine string (`engine.Contains("2025")`). Use one shared engine/year registry
   across worker build/package, appbundle/activity naming, artifact paths, and CLI validation/defaulting.

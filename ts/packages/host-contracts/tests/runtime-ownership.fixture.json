@@ -629,8 +629,8 @@
         "4242",
         "--parent-start",
         "2026-11-03T12:00:00.000Z",
-        "--service-file",
-        "C:\\Users\\Alice\\AppData\\Local\\Positive Energy\\Pe.Tools\\state\\service\\host.json"
+        "--host-instance",
+        "fixture-host"
       ],
       "argv": [
         "--lane",
@@ -641,8 +641,8 @@
         "4242",
         "--parent-start",
         "2026-11-03T12:00:00.000Z",
-        "--service-file",
-        "C:\\Users\\Alice\\AppData\\Local\\Positive Energy\\Pe.Tools\\state\\service\\host.json"
+        "--host-instance",
+        "fixture-host"
       ]
     },
     {

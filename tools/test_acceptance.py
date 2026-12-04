@@ -653,6 +653,36 @@ class J3DisplayAndStoreTests(unittest.TestCase):
                 self.j3.require_store(store, "fix")
 
 
+class InstalledHostTests(unittest.TestCase):
+    def test_sdk_owns_identity_and_issues_the_token_only_for_that_host(self):
+        root = str(Path(tempfile.gettempdir()) / "pe-installed-fixture")
+        app = str(Path(root) / "bin" / "host" / "Pe.Host.exe")
+        installed = {"lane": "installed", "installation": {"root": root, "host": app, "sdk": "fixture-sdk"}}
+        row = {"name": "host", "status": "running", "runsFrom": "installed", "sameIncarnation": True,
+               "sourceRoot": None, "executablePath": app, "port": 42671, "pid": 123, "instanceId": "original",
+               "processStartUtc": "2026-12-04T15:00:00.000Z"}
+        listed = {"appBase": root, "services": [row]}
+        waited = {"service": row, "state": "ok", "loopbackToken": "synthetic"}
+        with patch.object(a, "sdk_result", side_effect=[listed, waited]) as invoke:
+            self.assertEqual(a.service(installed), row)
+            self.assertEqual(a.service_token(installed, row), "synthetic")
+            args = invoke.call_args.args[1]
+            self.assertEqual(args[0:3], ["service", "wait", "host"])
+            self.assertEqual(args[args.index("--instance-id") + 1], row["instanceId"])
+            self.assertEqual(args[args.index("--process-start-utc") + 1], row["processStartUtc"])
+            self.assertEqual(invoke.call_args.kwargs["command"], ["fixture-sdk", "--installed"])
+        changed = dict(waited, service=dict(row, instanceId="successor"))
+        with patch.object(a, "sdk_result", return_value=changed), self.assertRaisesRegex(RuntimeError, "original"):
+            a.service_token(installed, row)
+        for status, lane in [("running", "dev"), ("unverified", "installed")]:
+            foreign = dict(listed, services=[dict(row, status=status, runsFrom=lane)])
+            with patch.object(a, "sdk_result", return_value=foreign), self.assertRaises(RuntimeError):
+                a.service(installed)
+        stale = dict(listed, services=[dict(row, status="stale", sameIncarnation=False)])
+        with patch.object(a, "sdk_result", return_value=stale):
+            self.assertIsNone(a.service(installed))
+
+
 class Acquired(Exception):
     pass
 

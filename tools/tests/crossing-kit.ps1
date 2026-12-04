@@ -31,6 +31,33 @@ try {
     Assert-Test 'a missing installer is refused' (& $refused { Invoke-Crossing (Join-Path $work 'absent.msi') $null (Join-Path $work 'out') $false })
     Set-Content -LiteralPath (Join-Path $work 'x.exe') -Value 'fixture'
     Assert-Test 'a non-MSI is refused' (& $refused { Invoke-Crossing (Join-Path $work 'x.exe') $null (Join-Path $work 'out') $false })
+    $script:seenSdk = 0
+    $script:changeHost = $false
+    function Invoke-InstalledSdk([string[]]$Arguments) {
+        $script:seenSdk++
+        if ($Arguments[0] -eq 'install') {
+            return @{ installs = @(@{ product = 'Pe.Tools'; installRoot = $installRoot }) }
+        }
+        $row = @{ name = 'host'; runsFrom = 'installed'; sameIncarnation = $true; port = 42671;
+            instanceId = 'original'; processStartUtc = '2026-12-04T15:00:00.000Z' }
+        if ('--credential' -notin $Arguments) { return @{
+            state = 'ok'
+            service = $row
+        } }
+        if ($Arguments -notcontains 'original' -or $Arguments -notcontains $row.processStartUtc) {
+            throw 'The request did not pin the original host.'
+        }
+        if ($script:changeHost) { $row.instanceId = 'replacement' }
+        return @{
+            state = 'ok'
+            service = $row
+            loopbackToken = 'synthetic'
+        }
+    }
+    $access = Get-InstalledHost
+    Assert-Test 'host access is issued for the verified service instance' ($access.service.port -eq 42671 -and $script:seenSdk -eq 3)
+    $script:changeHost = $true
+    Assert-Test 'host replacement is refused before requests can use its credential' (& $refused { Get-InstalledHost })
     function global:Test-ProductInstalled { $true }
     Assert-Test 'Execute refuses a machine that already has the product, before anything runs' (& $refused { Invoke-Crossing $msi $null (Join-Path $work 'out') $true })
 } finally {
