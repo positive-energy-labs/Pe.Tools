@@ -55,9 +55,11 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python .agents/skills/execute/place.py sdk-feed
+          # Stage the committed source in the host payload, as the offload workflow does.
+          git update-index --assume-unchanged nuget.config
           dotnet tool restore
           dotnet restore build/Build.csproj
-          dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64
+          dotnet restore dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj -p:Configuration=Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true
           $years = (Select-Xml -Path Directory.Build.props -XPath '/Project/PropertyGroup/PeRevitYears').Node.InnerText
           foreach ($year in $years.Split(';')) {
             dotnet restore Pe.Tools.slnx "-p:Configuration=Release.R$($year.Substring(2))" -p:PeIsolatedBuild=true
