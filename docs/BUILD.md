@@ -634,3 +634,29 @@ adapter; a future Pea/host workflow can replace it when product use proves the r
 | Run source web dev explicitly     | `pnpm --dir ts dev`                                                                                                                                                                                          |
 | Validate installed `pea` lane     | `pea --installed ...`                                                                                                                                                                                        |
 | Regenerate host op types          | `pnpm --filter @pe/host-contracts codegen` (offline); `codegen:verify-live -- --session <id>` for live parity                                                                                                |
+
+## Running under WSL
+
+The WSL desk trial uses `~/src/Pe.Tools` and sibling Linux worktrees. Run `mise trust`, `mise install --jobs 1`, then `pnpm install` in `ts`. The install also stages the checkout's Linux T3 binary. From the root, run `mise run setup:wsl` once per SDK pin. This mirrors the pinned nupkgs from the desk's `%USERPROFILE%/source/feeds/pe-revit-sdk` into `~/source/feeds/pe-revit-sdk` and restores the pinned CLI. For manual .NET commands in WSL, set `USERPROFILE` to your Linux home (for example, `env USERPROFILE="$HOME" dotnet ...`). CI uses the organization's private GitHub Packages feed. Direct NuGet access requires a classic GitHub PAT with `read:packages` and read access to the organization's packages, with SSO authorization if enforced.
+
+| Class | Commands and where to use them |
+| --- | --- |
+| (a) Linux | `mise trust`, `mise install --jobs 1`, `pnpm install` from `ts`, Git, `gh`, and sibling worktrees. Use `python tools/clean.py <worktree>` for repo-managed removal. |
+| (a) Linux | `pnpm run gate --fast`, `pnpm --filter @pe/host test --run --maxWorkers=2`, `pnpm tla`, focused `vp test`, `vp check`, `vp pack`, and `vp build` via `pnpm exec vp`. The offline document-profiler `journal_profile.py` reads an exported journal on the Linux filesystem. |
+| (a/b) Linux | `machine.py run … --plan` and `place.py selftest` are local. Remote `machine.py run`, Testbox sync and Blacksmith commands require the existing remote setup. Run local portable checks directly during this trial. `vp` is installed per workspace. For browser journeys use an isolated Linux-owned Host and a Linux Chromium binary. |
+| (b) Linux with setup | `mise run verify:linux` builds and runs `Pe.Shared.Portable.Tests`. `dotnet tool restore` and ordinary SDK project builds can use the mirrored feed. For Windows-targeted restore or compile attempts, pass `-p:EnableWindowsTargeting=true`; WPF and Windows-specific build steps can still require the bridge. |
+| (c) Windows | Use the bridge's `build` for `Pe.App`, `Pe.Revit`, `Pe.Host.Tray` or solution compiles that require Windows, and `test` for the Windows deterministic `Pe.Shared.Tests` and tray tests. The full CI-style `pnpm verify` includes native catalog generation and browser journeys. Native dev/tray, packaging, installed shims and SDK adoption belong to their Windows runbooks. |
+| (d) Revit | Use the bridge's `test-plan` then `test` with the Revit test project and a focused filter. Use `pe-revit session`, attached tests, live `pea` ops/scripts, live catalog parity, and live journal reads where the target Revit and its Host are running. APS submit/inspect uses Autodesk's remote Revit engine and APS credentials. |
+
+The bridge uses PowerShell interop and one checkout at `%USERPROFILE%/source/verify/Pe.Tools`. It fetches the pushed GitHub branch with Windows Git credentials and verifies its tip against the caller's WSL HEAD. GitHub gives the check an exact, reproducible commit without Git for Windows scanning a WSL worktree over UNC. A Windows file lock covers checkout and verification. The build uses isolated outputs. Keep normal development and dependency installs in WSL.
+
+```bash
+git push origin HEAD:refs/heads/<branch>
+scripts/verify-windows.sh <branch>
+scripts/verify-windows.sh <branch> build Pe.Tools.slnx Debug.R25
+scripts/verify-windows.sh <branch> test dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj
+scripts/verify-windows.sh <branch> test-plan dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj
+scripts/verify-windows.sh <branch> test dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj 'Name~Reports_runtime_assembly_load_paths'
+```
+
+Read the plan before running a Revit test and follow the desk, model-copy and product-home rules in `execute`. The focused fresh test uses the installed payload. For validation that requires branch-built bytes in Revit, follow the checkout-owned session and acceptance runbook.

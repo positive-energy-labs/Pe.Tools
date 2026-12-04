@@ -106,6 +106,15 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 - **Never `git worktree remove` a worktree:** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Delete worktrees with `python tools/clean.py`, which unlinks junctions without following them.
 - **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
 
+## Running under WSL
+
+Keep this checkout and sibling worktrees under `~/src`. Keep agent commands off `/mnt/c`; use the Windows bridge for Windows files and checks.
+
+- From `ts`, run `pnpm install` once, then `pnpm exec vp install --frozen-lockfile --prefer-offline` in fresh worktrees. Run focused TS/Host checks in WSL with `pnpm exec vp` or package scripts.
+- From the root, run `mise run setup:wsl` once per SDK pin and `mise run verify:linux` for the portable .NET suite.
+- For Windows compilation or a native test, push your branch and run `scripts/verify-windows.sh <branch>` or select a mode from [the Windows bridge runbook](docs/BUILD.md#running-under-wsl). Use `test-plan` before the first Revit contact and keep the SDK's session custody rules.
+- Use this WSL workflow for the desk trial. Existing Windows workflows still follow `execute`.
+
 ## Shared Language
 
 ### Runtime / iteration

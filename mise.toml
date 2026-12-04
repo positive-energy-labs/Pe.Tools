@@ -10,3 +10,11 @@ dotnet = ["10.0", "8.0"]   # global.json pins the 10 SDK; 8 is the runtime the n
 [tasks.setup]
 description = "Restore the pinned pe-revit tool and solution packages from the SDK feed"
 run = "python .agents/skills/execute/place.py setup"
+
+[tasks."setup:wsl"]
+description = "Mirror the pinned Windows SDK packages into WSL and restore the checkout tool"
+run = ['bash scripts/verify-windows.sh --sdk-feed', 'env USERPROFILE="$HOME" dotnet tool restore']
+
+[tasks."verify:linux"]
+description = "Build and test the portable .NET graph in WSL"
+run = 'env USERPROFILE="$HOME" dotnet test dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj -m:2 -v:q --nologo'
