@@ -93,7 +93,7 @@ export function PageFrame({
       if (intent && intent.load === load)
         source?.postMessage({ kind: "pe.pane-press", intent }, "*");
     };
-    const pulse = native && window.setInterval(probe, 1000);
+    const pulse = native && setInterval(probe, 1000);
     native?.addEventListener("message", receive);
     // Only this frame's own window speaks for this Page; the sandboxed Page has an opaque origin.
     const hear = (event: MessageEvent) => {
@@ -140,7 +140,7 @@ export function PageFrame({
     return () => {
       active = false;
       window.removeEventListener("message", hear);
-      if (pulse !== undefined) window.clearInterval(pulse);
+      if (pulse !== undefined) clearInterval(pulse);
       native?.removeEventListener("message", receive);
       for (const port of openings) port.close();
     };

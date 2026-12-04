@@ -71,7 +71,8 @@ async function showSystems(page: TypedPage, row = SYSTEMS) {
             const visible = (selector: string) =>
               [...document.querySelectorAll<HTMLElement>(selector)].some(
                 (node) =>
-                  node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible",
+                  node.getClientRects().length > 0 &&
+                  getComputedStyle(node).visibility === "visible",
               );
             return visible(row) ? "open" : visible(expander) ? "folded" : null;
           },
