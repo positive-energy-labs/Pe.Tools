@@ -1555,7 +1555,7 @@ export const pagesRoute = (
           const view = views.read(request);
           return view
             ? Response.json(
-                { surface: view.surface, session: view.session },
+                { registrationId: view.id, surface: view.surface, session: view.session },
                 { headers: { "cache-control": "no-store" } },
               )
             : problem(404, "This request does not name a Revit view.");

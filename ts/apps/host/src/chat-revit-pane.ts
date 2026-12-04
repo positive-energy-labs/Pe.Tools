@@ -2,7 +2,10 @@ import { attachBrowser, evaluator, type BrowserPage, type BrowserSession } from 
 import { documentActTargetSchema, sameOpenFence } from "@pe/agent-contracts";
 import type { RevitPaneSelector } from "@pe/agent-contracts/browser";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
+import {
+  HOST_RUNTIME_SERVICE_HEADER,
+  runtimeOwnerRejection,
+} from "@pe/host-contracts/service-identity";
 import type { BridgeSessionView } from "@pe/host-internal/bridge";
 import { hostOwnership } from "./host-ownership.ts";
 
@@ -74,6 +77,7 @@ async function registeredPane(page: BrowserPage, top: Frame, session: string) {
     expression: `(async () => {
       if (location.href.split("#")[0] !== ${JSON.stringify(top.url)}) return null;
       const res = await fetch(${JSON.stringify(nativeView.path)}, {
+        headers: ${JSON.stringify({ [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName })},
         cache: "no-store", redirect: "error", signal: AbortSignal.timeout(3000),
       });
       return res.ok ? await res.json() : null;
@@ -81,9 +85,11 @@ async function registeredPane(page: BrowserPage, top: Frame, session: string) {
     awaitPromise: true,
     returnByValue: true,
   });
-  if (exceptionDetails) return false;
+  if (exceptionDetails) return undefined;
   const view = nativeView.output.safeParse(result.value).data;
-  return view?.surface === "revit-pane" && view.session === session;
+  return view?.surface === "revit-pane" && view.session === session
+    ? view.registrationId
+    : undefined;
 }
 
 /** Read the actual frame element in the outer document to map trusted clicks into the pane. */
@@ -137,7 +143,9 @@ export async function openRevitPane(
     { revitSession: selector.sdkSession.session, home, privateControl: true },
     { process: selector.sdkSession.processIncarnation, list: listSdk },
   );
-  let selected: { page: BrowserPage; content: BrowserPage; top: Frame; frame: Frame } | undefined;
+  let selected:
+    | { page: BrowserPage; content: BrowserPage; top: Frame; frame: Frame; registrationId: string }
+    | undefined;
   try {
     const targets = await browser.targets();
     for (const target of targets) {
@@ -149,7 +157,9 @@ export async function openRevitPane(
         const { frameTree } = await page.send("Page.getFrameTree");
         const top = frameTree.frame;
         const origin = trustedOrigin(top.url, origins);
-        if (!origin || !(await registeredPane(page, top, basis.session))) continue;
+        if (!origin) continue;
+        const registrationId = await registeredPane(page, top, basis.session);
+        if (!registrationId) continue;
         // Chromium can move a sandboxed Page into a separate renderer. Its frame token is then
         // advertised as an iframe target, and DOM.getFrameOwner still proves which pane holds it.
         const candidates = new Map(
@@ -179,7 +189,7 @@ export async function openRevitPane(
           const frame = match.frame ?? (await content.send("Page.getFrameTree")).frameTree.frame;
           if (frame.id !== match.id || !pageFrame(frame.url, origin, selector.documentKey))
             throw lost();
-          selected = { page, content, top, frame };
+          selected = { page, content, top, frame, registrationId };
           keep = true;
         } finally {
           if (!keep && content !== page) await content.release();
@@ -192,7 +202,7 @@ export async function openRevitPane(
       throw new RevitPaneRefused(
         "Show the model's bound Page in the registered PE Tools pane first.",
       );
-    const { page, content, top, frame } = selected;
+    const { page, content, top, frame, registrationId } = selected;
     async function check() {
       checkpoint();
       const current = currentOpening(await sessions(), selector);
@@ -207,6 +217,8 @@ export async function openRevitPane(
           ? frameTree.childFrames?.some((child) => sameFrame(frame, child.frame))
           : sameFrame(frame, (await content.send("Page.getFrameTree")).frameTree.frame);
       if (!sameFrame(top, frameTree.frame) || !sameContent) throw lost();
+      if ((await registeredPane(page, top, basis.session)) !== registrationId) throw lost();
+      checkpoint();
     }
     await check();
     checkpoint();
@@ -218,11 +230,7 @@ export async function openRevitPane(
       url: frame.url,
       async read() {
         await check();
-        if (
-          !(await registeredPane(page, top, basis.session)) ||
-          !(await framePoint(page, top, frame.id))
-        )
-          throw lost();
+        if (!(await framePoint(page, top, frame.id))) throw lost();
         const context = await world(content, frame);
         await check();
         return context;
@@ -230,7 +238,6 @@ export async function openRevitPane(
       async pointer(local: Point) {
         const pointer = await framePoint(page, top, frame.id, local);
         await check();
-        checkpoint();
         if (!pointer) throw lost();
         return pointer;
       },
