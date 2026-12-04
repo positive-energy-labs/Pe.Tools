@@ -29,21 +29,38 @@ function Test-ProductInstalled {
     return $false
 }
 
-function Get-ServiceRecord {
-    $directory = Join-Path $runtimeRoot 'state/service'
-    if (-not (Test-Path -LiteralPath $directory)) { return $null }
-    foreach ($file in Get-ChildItem -LiteralPath $directory -Filter '*.json') {
-        $record = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
-        if ($record.lane -ne 'installed') { continue }
-        if (Get-Process -Id $record.pid -ErrorAction SilentlyContinue) { return $record }
+function Invoke-InstalledSdk([string[]]$Arguments) {
+    $cli = Join-Path $installRoot 'shims/pe-revit.exe'
+    $response = (& $cli --installed @Arguments --json | Out-String) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $response.exitCode -ne 0) {
+        throw "The installed SDK could not complete $($Arguments[0]) $($Arguments[1])."
     }
-    return $null
+    return $response.result
+}
+
+function Get-InstalledHost {
+    $status = Invoke-InstalledSdk @('install', 'status', '--manifest', (Join-Path $installRoot 'product.payloads.json'))
+    if (!($status.installs | Where-Object { $_.product -eq 'Pe.Tools' -and $_.installRoot -eq $installRoot })) {
+        throw 'The SDK did not confirm the installed Pe.Tools root.'
+    }
+    $wait = @('service', 'wait', 'host', '--runs-from', 'installed')
+    $listed = Invoke-InstalledSdk ($wait + @('--deadline', '120s'))
+    $row = $listed.service
+    if ($listed.state -ne 'ok' -or $row.name -ne 'host' -or $row.runsFrom -ne 'installed' -or
+        !$row.sameIncarnation -or $row.sourceRoot -or $row.port -lt 1 -or $row.port -gt 65535 -or
+        !$row.instanceId -or !$row.processStartUtc) { throw 'The SDK could not verify the installed host.' }
+    $access = Invoke-InstalledSdk ($wait + @('--deadline', '1s', '--instance-id', $row.instanceId,
+        '--process-start-utc', $row.processStartUtc, '--credential'))
+    if ($access.state -ne 'ok' -or $access.service.instanceId -ne $row.instanceId -or
+        $access.service.processStartUtc -ne $row.processStartUtc -or $access.service.port -ne $row.port -or
+        !$access.loopbackToken) { throw 'The installed host changed before the credential was issued.' }
+    return $access
 }
 
 # The step bodies run in the caller's scope, so the host they talk to is script state.
 function Invoke-HostRequest([string]$Method, [string]$Path, $Body) {
-    $arguments = @{ Uri = ('http://127.0.0.1:' + $script:hostRecord.port + $Path); Method = $Method; TimeoutSec = 15
-        Headers = @{ 'x-pe-service-token' = $script:hostRecord.token } }
+    $arguments = @{ Uri = ('http://127.0.0.1:' + $script:hostAccess.service.port + $Path); Method = $Method; TimeoutSec = 15; MaximumRedirection = 0
+        Headers = @{ 'x-pe-service-token' = $script:hostAccess.loopbackToken } }
     if ($Body) { $arguments.Body = ($Body | ConvertTo-Json -Compress); $arguments.ContentType = 'application/json' }
     Invoke-RestMethod @arguments
 }
@@ -62,14 +79,10 @@ function Get-CrossingPlan([string]$Installer, [string]$NextInstaller, [string]$O
             if ($process.ExitCode -notin 0, 3010) { throw "msiexec exited $($process.ExitCode); see $log" }
             "installed (exit $($process.ExitCode))"
         }),
-        (New-Step 'host-up' 'auto' 'The installed host starts and answers' @('Waits up to 120 s for an installed service record with a live process, then reads /pe/providers.') {
-            $deadline = [DateTime]::UtcNow.AddSeconds(120)
-            while (-not ($script:hostRecord = Get-ServiceRecord)) {
-                if ([DateTime]::UtcNow -gt $deadline) { throw 'No installed host appeared. Start Pe.Tools from the Start menu and re-run -Execute is not supported: read install.log.' }
-                Start-Sleep -Seconds 2
-            }
+        (New-Step 'host-up' 'auto' 'The installed host starts and answers' @('Waits up to 120 s for the SDK to verify the installed host, then reads /pe/providers.') {
+            $script:hostAccess = Get-InstalledHost
             $providers = Invoke-HostRequest 'GET' '/pe/providers'
-            "host $($script:hostRecord.version) on port $($script:hostRecord.port); $(@($providers).Count) providers"
+            "host $($script:hostAccess.service.version) on port $($script:hostAccess.service.port); $(@($providers).Count) providers"
         }),
         (New-Step 'sign-in-console' 'auto' 'Sign in opens a visible console' @('POST /pe/providers/<id>/open-login must answer opened:true, and a new console window must exist.') {
             $providers = @(Invoke-HostRequest 'GET' '/pe/providers')
@@ -116,7 +129,7 @@ function Invoke-Crossing([string]$Installer, [string]$NextInstaller, [string]$Ou
     $plan = Get-CrossingPlan $Installer $NextInstaller $Out
     $report = [ordered]@{ installer = $Installer; sha256 = $hash; execute = $Execute; startedUtc = [DateTime]::UtcNow.ToString('o'); steps = @() }
     if ($Execute) {
-        $script:hostRecord = $null
+        $script:hostAccess = $null
         if (Test-ProductInstalled) { throw 'Pe.Tools is already installed here. Run the crossing on a clean machine or a Windows Sandbox guest, never over an owner install.' }
         if (@(Get-Process Revit -ErrorAction SilentlyContinue).Count) { throw 'Revit is running. The crossing installs and restarts products; close it first.' }
         New-Item -ItemType Directory -Force -Path $Out | Out-Null

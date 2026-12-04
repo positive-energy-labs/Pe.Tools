@@ -17,7 +17,6 @@
         <!-- Dev-lane default only: the SDK's lane guard makes DeployAddin=true a hard error in
              isolated (terminal/agent) builds, so the default must be lane-conditioned. -->
         <DeployAddin Condition="'$(DeployAddin)' == '' AND '$(PeIsolatedBuild)' != 'true'">true</DeployAddin>
-        <LaunchRevit Condition="'$(LaunchRevit)' == '' AND '$(PeIsolatedBuild)' != 'true'">true</LaunchRevit>
         <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
         <EnableRevitTestConfigurations>true</EnableRevitTestConfigurations>
         <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
@@ -26,11 +25,6 @@
         >
             false
         </DeployAddin>
-        <LaunchRevit
-            Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) == 'True'"
-        >
-            false
-        </LaunchRevit>
         <EnableDynamicLoading>true</EnableDynamicLoading>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Configuration)' != '' and $(Configuration.Contains('Release'))">
@@ -48,6 +42,7 @@
         <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'"/>
         <PackageReference Include="RevitExplorer.API" Version="2.6.0" />
         <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)" />
+        <PackageReference Include="Pe.Revit.Client" Version="$(PeSdkCompanionVersion)" Aliases="PeRevitClient" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
         <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
@@ -93,7 +88,9 @@
          and receipt carry), Pe.Commit = the 40-hex source revision. Release builds always bake;
          dev builds only on -p:PeBakeEmitterIdentity=true, because a per-build compiled attribute is
          a rude EnC edit (SDK Pe.Revit.Stamp.targets guard). Unbaked stays stamp:null, and
-         AssemblyInformationalVersion is never touched. -->
+         AssemblyInformationalVersion is never touched. The SDK owns PeComputeBuildStamp.
+         Keep the release attributes until PePayloadContext exposes installed provenance for
+         ordinary Revit starts, which have no session receipt. -->
     <PropertyGroup>
         <PeBakeEmitterIdentity Condition="'$(PeBakeEmitterIdentity)' == '' AND $(Configuration.Contains('Release'))">true</PeBakeEmitterIdentity>
     </PropertyGroup>

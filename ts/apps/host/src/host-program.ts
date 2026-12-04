@@ -42,7 +42,7 @@ import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join, resolve } from "node:path";
 import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
-import { serviceFilePath, type ServiceFile } from "@pe/host-contracts/pe-service";
+import type { ServiceFile } from "@pe/host-contracts/pe-service";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
@@ -383,8 +383,8 @@ function installedTrayArguments(
     String(file.pid),
     "--parent-start",
     file.processStartUtc,
-    "--service-file",
-    serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+    "--host-instance",
+    file.instanceId,
     ...(recoveryRequestId ? ["--recover-update", recoveryRequestId] : []),
     ...(show ? ["--show"] : []),
   ];

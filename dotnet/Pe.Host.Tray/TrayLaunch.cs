@@ -1,3 +1,6 @@
+using Pe.Revit.Loader;
+using Pe.Revit.ServiceClient;
+using Pe.Shared.Product;
 using System.Globalization;
 using System.Text.Json;
 using System.Diagnostics;
@@ -6,7 +9,7 @@ using System.Text;
 
 namespace Pe.Host.Tray;
 
-internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, string ServiceFile) {
+internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, string HostInstanceId) {
     public string? SupervisorFile { get; init; }
     public string? SourceRoot { get; init; }
     public string? SupervisorInstance { get; init; }
@@ -57,9 +60,9 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
             recovery = request;
             args = args[..6];
         }
-        if (args.Length != 6 || args[0] != "--parent-pid" || args[2] != "--parent-start" || args[4] != "--service-file"
-            || !int.TryParse(args[1], out var pid) || pid <= 0 || !Path.IsPathFullyQualified(args[5]))
-            throw new ArgumentException("Expected --parent-pid <pid> --parent-start <iso> --service-file <absolute path>.");
+        if (args.Length != 6 || args[0] != "--parent-pid" || args[2] != "--parent-start" || args[4] != "--host-instance"
+            || !int.TryParse(args[1], out var pid) || pid <= 0 || string.IsNullOrWhiteSpace(args[5]) || args[5].Any(char.IsControl))
+            throw new ArgumentException("Expected --parent-pid <pid> --parent-start <iso> --host-instance <id>.");
         return new TrayLaunch(pid, ParseStart(args[3]), args[5]) { RecoveryRequestId = recovery };
     }
 
@@ -71,27 +74,25 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
     public bool MatchesParent(int pid, DateTimeOffset start) =>
         pid == ParentPid && Math.Abs((start - ParentStart).TotalMilliseconds) <= 2_000;
 
-    public ServiceRecord ReadService() {
-        if (IsDev) return ReadDevService();
-        using var json = JsonDocument.Parse(File.ReadAllText(ServiceFile));
-        var root = json.RootElement;
-        string Required(string name) {
-            var text = root.GetProperty(name).GetString();
-            if (string.IsNullOrWhiteSpace(text) || text.Any(char.IsControl))
-                throw new InvalidDataException($"Invalid service {name}.");
-            return text;
-        }
-        var start = ParseStart(Required("processStartUtc"));
-        var port = root.GetProperty("port").GetInt32();
-        var health = Required("health");
-        if (root.GetProperty("schemaVersion").GetInt32() != 3 || root.GetProperty("pid").GetInt32() != ParentPid
-            || start != ParentStart || port is < 1 or > 65535 || Required("lane") != "installed"
-            || !health.StartsWith('/') || health.StartsWith("//") || health.Contains('\\'))
-            throw new InvalidDataException("The service file does not name this installed parent incarnation.");
-        return new ServiceRecord(Required("instanceId"), port, Required("version"), Required("token"), health);
+    public ServiceRecord ReadService(ProductRuntimeLayout runtime) {
+        const string installedName = "host";
+        var name = IsDev ? PeServiceDiscovery.SourceServiceName(installedName, SourceRoot!) : installedName;
+        var host = ServiceFile.Read(runtime.RootPath, name);
+        if (host is null || !host.MatchesLiveProcess() || host.Lane != runtime.LaneName ||
+            host.Port is < 1 or > 65535 || string.IsNullOrWhiteSpace(host.Token) || host.Token.Any(char.IsControl) ||
+            string.IsNullOrWhiteSpace(host.Version) || host.Version.Any(char.IsControl) || host.InstanceId.Any(char.IsControl) ||
+            host.Health is not { } health || !health.StartsWith('/') || health.StartsWith("//") ||
+            health.Contains('\\') || health.Any(char.IsControl))
+            throw new InvalidDataException("The SDK could not verify the host service.");
+        var service = new ServiceRecord(host.InstanceId, host.Port, host.Version, host.Token, health);
+        if (IsDev) return service with { FrontendOrigin = ReadDevFrontend(host) };
+        if (host.Pid != ParentPid || ParseStart(host.ProcessStartUtc) != ParentStart ||
+            host.InstanceId != HostInstanceId || !string.IsNullOrWhiteSpace(host.SourceRoot))
+            throw new InvalidDataException("The SDK service does not name this installed parent incarnation.");
+        return service;
     }
 
-    private ServiceRecord ReadDevService() {
+    private string ReadDevFrontend(ServiceFile host) {
         using var supervisor = JsonDocument.Parse(File.ReadAllText(SupervisorFile!));
         var owner = supervisor.RootElement;
         if (owner.GetProperty("schemaVersion").GetInt32() != 1
@@ -104,25 +105,14 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
         var pair = session.RootElement;
         if (pair.GetProperty("schemaVersion").GetInt32() != 1 || !SameCheckout(pair.GetProperty("sourceRoot").GetString()!))
             throw new InvalidDataException("Dev frontend belongs to another checkout.");
-        using var service = JsonDocument.Parse(File.ReadAllText(pair.GetProperty("serviceFile").GetString()!));
-        var host = service.RootElement;
         var frontend = pair.GetProperty("frontendOrigin").GetString()!;
-        if (host.GetProperty("schemaVersion").GetInt32() != 3 || host.GetProperty("lane").GetString() != "dev"
-            || !SameCheckout(host.GetProperty("sourceRoot").GetString()!)
-            || host.GetProperty("instanceId").GetString() != pair.GetProperty("hostInstanceId").GetString()
-            || !Alive(host.GetProperty("pid").GetInt32(), ParseStart(host.GetProperty("processStartUtc").GetString()!))
+        if (host.SourceRoot is null || !SameCheckout(host.SourceRoot)
+            || host.InstanceId != pair.GetProperty("hostInstanceId").GetString()
             || !Alive(pair.GetProperty("frontendPid").GetInt32(), ParseStart(pair.GetProperty("frontendStartUtc").GetString()!))
             || !Uri.TryCreate(frontend, UriKind.Absolute, out var uri) || uri.Scheme != "http"
             || uri.Host != "127.0.0.1" || uri.GetLeftPart(UriPartial.Authority) != frontend)
             throw new InvalidDataException("Dev frontend/backend pair is stale or foreign.");
-        var port = host.GetProperty("port").GetInt32();
-        var token = host.GetProperty("token").GetString()!;
-        var health = host.GetProperty("health").GetString()!;
-        if (port is < 1 or > 65535 || string.IsNullOrWhiteSpace(token) || token.Any(char.IsControl)
-            || !health.StartsWith('/') || health.StartsWith("//") || health.Contains('\\'))
-            throw new InvalidDataException("Invalid dev service transport.");
-        return new ServiceRecord(host.GetProperty("instanceId").GetString()!, port,
-            host.GetProperty("version").GetString()!, token, health) { FrontendOrigin = frontend };
+        return frontend;
     }
 
     private bool SameCheckout(string value) => Path.GetFullPath(value).Equals(SourceRoot, StringComparison.OrdinalIgnoreCase);

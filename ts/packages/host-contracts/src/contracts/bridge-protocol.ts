@@ -155,7 +155,7 @@ export type BridgeStateSnapshot = Schema.Schema.Type<typeof bridgeStateSnapshotS
 
 // Session = one Revit process incarnation; connection = one WS attachment to it. The identity
 // tuple is pid + processStartUtcUnixMs (the broker hashes it into the session id); lane/
-// sdkSessionId/buildStamp/sessionDescriptorPath are selectors and observed metadata, never identity.
+// sdkSessionId/buildStamp are selectors and observed metadata, never identity.
 //
 // `sdkSessionId` is the id `pe-revit session status` prints for this session (SessionRow.id). The
 // name is QUALIFIED because `sessionId` on this wire already means the BROKER's hash. It replaced
@@ -216,7 +216,6 @@ export const bridgeRegistrationRequestSchema = Schema.Struct({
   processId: Schema.Number,
   processStartUtcUnixMs: Schema.optional(Schema.NullOr(Schema.Number)),
   sdkSessionId: nullableString,
-  sessionDescriptorPath: nullableString,
   state: bridgeStateSnapshotSchema,
 });
 export type BridgeRegistrationRequest = Schema.Schema.Type<typeof bridgeRegistrationRequestSchema>;

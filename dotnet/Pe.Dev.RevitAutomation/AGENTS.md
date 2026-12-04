@@ -15,7 +15,7 @@ Owns reusable local/operator services used by the interim `pe-dev automation` ad
 - `AutomationScheduleRunServices.cs` - schedule submit-now / inspect-later orchestration and receipt handling.
 - `RevitAutomationModelDiscoveryService.cs` - thin adapter from operator discovery options to `Pe.Aps.DataManagement.ApsCloudModelCatalog`.
 - `AutomationShellDeploymentService.cs` - local worker bundle build plus shell-specific appbundle/activity definitions; delegates DA deployment mechanics to `Pe.Aps.DesignAutomation`.
-- `RevitAutomationWorkerBundleBuilder.cs` - local worker build plus Autodesk appbundle assembly. This decides the `.bundle` root, `PackageContents.xml`, `.addin`, and zip shape.
+- `AutomationShellDeploymentService.cs` calls the SDK’s `PeCreateAppBundle` target for the selected engine year before uploading to APS.
 - `RevitAutomationShellDefinitions.cs` - Revit automation shell appbundle/activity identity and parameter definitions.
 - `AutomationArtifactFinalizer.cs` - dev/domain adapter that maps generic `Pe.Aps.DesignAutomation` artifact finalization plus raw DA reports into Revit automation result classifications.
 - `../Pe.Aps/DesignAutomation/` - generic DA appbundle/activity/workitem/status/artifact mechanics.

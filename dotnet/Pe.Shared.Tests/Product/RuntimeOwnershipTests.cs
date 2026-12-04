@@ -1,3 +1,5 @@
+extern alias PeRevitClient;
+
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Net;
@@ -7,7 +9,7 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using Pe.App.Host;
 using Pe.Revit.Loader;
-using Pe.Revit.ServiceClient;
+using PeRevitClient::Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 
@@ -384,7 +386,8 @@ namespace Pe.Revit.Tests {
                     pid = process.Id, processStartUtc = process.StartTime.ToUniversalTime()
                 }));
                 File.WriteAllText(service, JsonSerializer.Serialize(new {
-                    schemaVersion = 3, sourceRoot = runtime.OwnerRoot, lane = "dev", port, pid = process.Id
+                    schemaVersion = 3, sourceRoot = runtime.OwnerRoot, lane = "dev", port, pid = process.Id,
+                    instanceId = Guid.NewGuid(), processStartUtc = process.StartTime.ToUniversalTime()
                 }));
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, "http://127.0.0.1:1");
 

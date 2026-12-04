@@ -1,6 +1,8 @@
+extern alias PeRevitClient;
+
 using Newtonsoft.Json;
 using Pe.Revit.Loader;
-using Pe.Revit.ServiceClient;
+using PeRevitClient::Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using System.Diagnostics;

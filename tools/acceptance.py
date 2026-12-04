@@ -364,19 +364,44 @@ def record_revit(run: str, state: dict, envelope: dict) -> None:
         save(run, current)
 
 
+def sdk_result(checkout, args, *, command=("dotnet", "tool", "run", "pe-revit", "--"), env=None):
+    result = subprocess.run([*command, *args, "--json"], cwd=checkout, env=env,
+                            capture_output=True, timeout=40)
+    try:
+        envelope = json.loads(result.stdout)
+    except ValueError:
+        raise RuntimeError(f"SDK {' '.join(args[:2])} returned no JSON (exit {result.returncode}).") from None
+    if result.returncode or envelope.get("exitCode") != 0 or not isinstance(envelope.get("result"), dict):
+        raise RuntimeError(f"SDK {' '.join(args[:2])} failed (exit {result.returncode}).")
+    return envelope["result"]
+
+
+def same_path(left: str | None, right: str | Path) -> bool:
+    return bool(left) and os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+
+
+def installed_service_command(state: dict, args: list[str]) -> dict:
+    installation = state["installation"]
+    return sdk_result(Path(installation["root"]), args,
+                      command=[installation["sdk"], "--installed"], env=env(state))
+
+
 def service(state: dict) -> dict | None:
-    installed = state.get("lane") == "installed"
-    folder = (Path(state["installation"]["root"]) if installed
-              else Path(state["home"]) / ".local-state") / "state" / "service"
-    if installed:
-        file = folder / "host.json"
-        if not file.exists():
-            return None
-        data = json.loads(file.read_text(encoding="utf8"))
-        if (data.get("lane") != "installed" or data.get("sourceRoot")
-                or not same_path(data.get("executablePath"), state["installation"]["host"])):
-            raise RuntimeError(f"Installed service ownership mismatch: {file}")
-        return dict(data, file=str(file))
+    if state.get("lane") == "installed":
+        root = state["installation"]["root"]
+        result = installed_service_command(state, ["service", "list", "--runs-from", "installed"])
+        if not same_path(result["appBase"], root):
+            raise RuntimeError("The installed SDK listed services for another product root.")
+        for row in result["services"]:
+            if row["name"] != "host" or row["status"] != "running" or not row["sameIncarnation"]:
+                continue
+            if (row["runsFrom"] != "installed" or row["sourceRoot"]
+                    or not same_path(row.get("executablePath"), state["installation"]["host"])):
+                raise RuntimeError("The SDK reported a host outside the canonical installed payload.")
+            return row
+        return None
+    # beta.232 --root resolves ROOT/app, not an existing checkout runtime root.
+    folder = Path(state["home"]) / ".local-state" / "state" / "service"
     for file in folder.glob("host-source-*.json"):
         data = json.loads(file.read_text(encoding="utf8"))
         if "port" in data and Path(data.get("sourceRoot") or "/").resolve() == CHECKOUT:
@@ -384,12 +409,30 @@ def service(state: dict) -> dict | None:
     return None
 
 
-def same_path(left: str | None, right: str) -> bool:
-    return bool(left) and os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+def service_token(state: dict, row: dict) -> str:
+    if state.get("lane") != "installed":
+        return row["token"]
+    result = installed_service_command(state, [
+        "service", "wait", row["name"], "--runs-from", "installed", "--instance-id", row["instanceId"],
+        "--process-start-utc", row["processStartUtc"], "--deadline", "1s", "--credential",
+    ])
+    matched = result.get("service") or {}
+    identity = ("name", "pid", "port", "runsFrom", "instanceId", "processStartUtc")
+    if (result["state"] != "ok" or not result.get("loopbackToken")
+            or any(matched.get(key) != row[key] for key in identity)):
+        raise RuntimeError("The SDK could not verify the original installed host for loopback access.")
+    return result["loopbackToken"]
 
 
 def installed_identity() -> dict:
     manifest = LOCAL / "product.payloads.json"
+    status = sdk_result(CHECKOUT, ["install", "status", "--manifest", str(manifest)])
+    versions = {row["version"] for row in status["installs"]
+                if row["product"] == "Pe.Tools" and same_path(row["installRoot"], LOCAL)}
+    if len(versions) != 1:
+        raise RuntimeError("The SDK did not identify one installed Pe.Tools version at the product root.")
+    version, = versions
+    # The published product manifest names payload entry points. Install status owns install identity.
     data = json.loads(manifest.read_text(encoding="utf8"))
     if data.get("product") != "Pe.Tools" or data.get("vendor") != "Positive Energy":
         raise RuntimeError(f"Unexpected installed manifest: {manifest}")
@@ -403,7 +446,7 @@ def installed_identity() -> dict:
     for path in paths.values():
         if not path.is_file() or not path.resolve().is_relative_to(LOCAL.resolve()):
             raise RuntimeError(f"Missing or noncanonical installed payload: {path}")
-    return {"root": str(LOCAL), "version": data.get("version"),
+    return {"root": str(LOCAL), "version": version,
             **{name: str(path) for name, path in paths.items()},
             "sha256": {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}}
 
@@ -452,8 +495,7 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
     if not svc:
         sys.exit("Installed payload did not bootstrap canonical host; inspect session and dialogs")
     refuse_owner(state, svc["pid"], svc["port"])
-    state["host"] = {"pid": svc["pid"], "port": svc["port"], "service": svc["file"],
-                     "instanceId": svc.get("instanceId"), "owned": True}
+    state["host"] = {"pid": svc["pid"], "port": svc["port"], "instanceId": svc.get("instanceId"), "owned": True}
     state["web"] = f"http://127.0.0.1:{svc['port']}"
     save(run, state)
     status = http(state, "anon", "GET", "/host/status")
@@ -484,15 +526,21 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
         sys.exit("Host call path must begin with /")
     svc = svc or service(state)
     if not svc:
-        return {"status": None, "body": "no service file for this run lane"}
+        return {"status": None, "body": "no running host for this run"}
     refuse_owner(state, svc["pid"], svc["port"])
     headers = {"content-type": "application/json", "accept": "application/json"}
     if who == "cli":
-        headers["x-pe-context"] = Path(svc["file"]).with_suffix(".context").read_text().strip()
+        if state.get("lane") == "installed":
+            root = Path(state["installation"]["root"])
+            # This is Pe.Tools' CLI context credential, separate from the SDK loopback token.
+            context_path = root / "state" / "service" / "host.context"
+        else:
+            context_path = Path(svc["file"]).with_suffix(".context")
+        headers["x-pe-context"] = context_path.read_text().strip()
     elif who.startswith("ctx:"):
         headers["x-pe-context"] = who[4:]
     elif who == "service":
-        headers["x-pe-service-token"] = svc["token"]
+        headers["x-pe-service-token"] = service_token(state, svc)
     request = urllib.request.Request(f"http://127.0.0.1:{svc['port']}{path}", data=body, method=method, headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=300) as response:
@@ -615,7 +663,6 @@ def setup(run: str, args: list[str]) -> None:
     }
     if installed:
         state["serviceBefore"] = service(state)
-        state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -716,13 +763,10 @@ def census(run: str, label: str = "census") -> None:
     (run_dir(run) / "ev" / f"{label}-owner-diff.json").write_text(json.dumps(diff, indent=2), encoding="utf8")
     svc = service(state)
     if state.get("lane") == "installed":
-        before = state["unrelatedServicesBefore"]
-        after = owner_files([str(LOCAL / "state" / "service")])
-        own_service = str(LOCAL / "state" / "service" / "host")
-        foreign = {p: {"before": before.get(p), "after": after.get(p)}
-                   for p in set(before) | set(after)
-                   if not (p == own_service or p.startswith(own_service + "."))
-                   and before.get(p) != after.get(p)}
+        directory = Path(state["installation"]["root"]) / "state" / "service"
+        foreign = {change: [path for path in paths if Path(path).is_relative_to(directory)
+                            and not Path(path).name.lower().startswith("host.")]
+                   for change, paths in diff.items()}
         observation = {"missingPriorRevit": sorted(set(state["revitBefore"]) - set(revit_pids())),
                        "unrelatedServiceChanges": foreign, "productHomeIsolated": False}
         (run_dir(run) / "ev" / f"{label}-custody.json").write_text(json.dumps(observation, indent=2), encoding="utf8")

@@ -20,7 +20,7 @@ internal static class Program {
             using var parent = Process.GetProcessById(launch.ParentPid);
             if (parent.HasExited || !launch.MatchesParent(parent.Id, parent.StartTime.ToUniversalTime()))
                 return 1;
-            var service = launch.ReadService();
+            var service = launch.ReadService(ProductRuntimeLayout.Current);
             using var singleton = new TraySingleton(launch);
             if (!singleton.IsOwner) return !launch.ShowOnStart || singleton.ShowAsync(launch.Route).GetAwaiter().GetResult() ? 0 : 1;
             TrayIdentity.Apply(launch);

@@ -58,6 +58,8 @@ internal sealed class BridgeAgent : IDisposable {
         SettingsRuntimeRegistry moduleRegistry,
         BridgeConnectionOptions bridgeOptions,
         RevitTaskQueue revitTaskQueue,
+        string? sdkSessionId,
+        string? buildStamp,
         Action<string?>? onDisconnected = null
     ) {
         var startupStopwatch = Stopwatch.StartNew();
@@ -130,7 +132,7 @@ internal sealed class BridgeAgent : IDisposable {
         Log.Information("Host bridge agent created document notifier.");
 
         var registrationStopwatch = Stopwatch.StartNew();
-        this.SendRegistrationAndAwaitAck();
+        this.SendRegistrationAndAwaitAck(sdkSessionId, buildStamp);
         Log.Information(
             "Host bridge agent registration accepted in {ElapsedMs} ms.",
             registrationStopwatch.ElapsedMilliseconds
@@ -843,18 +845,16 @@ internal sealed class BridgeAgent : IDisposable {
         await this.WriteFrameAsync(frame, this._shutdown.Token).ConfigureAwait(false);
     }
 
-    private void SendRegistrationAndAwaitAck() {
+    private void SendRegistrationAndAwaitAck(string? sdkSessionId, string? buildStamp) {
         // Session = this Revit process incarnation; this WS connection is just one attachment to it.
         // We send the raw identity tuple (pid + processStartUtc) plus selector metadata; the broker
         // derives the session id and returns it in the ack — no client-side id derivation.
-        var identity = BridgeSessionIdentity.Resolve();
         Log.Information(
-            "Host bridge session identity: ProcessStartUtcUnixMs={ProcessStartUtcUnixMs}, Lane={Lane}, SdkSessionId={SdkSessionId}, BuildStamp={BuildStamp}, SessionDescriptorPath={SessionDescriptorPath}",
-            identity.ProcessStartUtcUnixMs,
+            "Host bridge session identity: ProcessStartUtcUnixMs={ProcessStartUtcUnixMs}, Lane={Lane}, SdkSessionId={SdkSessionId}, BuildStamp={BuildStamp}",
+            RequestEvidence.ProcessStartUtcUnixMs,
             ProductRuntimeLayout.Current.LaneName,
-            identity.SdkSessionId,
-            identity.BuildStamp,
-            identity.SessionDescriptorPath
+            sdkSessionId,
+            buildStamp
         );
         var registration = new BridgeRegistrationRequest(
             BridgeProtocol.ContractVersion,
@@ -862,10 +862,9 @@ internal sealed class BridgeAgent : IDisposable {
             RequestEvidence.ProcessId,
             this.BuildStateSnapshot(),
             RequestEvidence.ProcessStartUtcUnixMs,
-            identity.SessionDescriptorPath,
             ProductRuntimeLayout.Current.LaneName,
-            identity.SdkSessionId,
-            identity.BuildStamp,
+            sdkSessionId,
+            buildStamp,
             ProductRuntimeLayout.Current.SourceRoot,
             HostEndpoint.RuntimeServiceName,
             ProductRuntimeLayout.Current.InstallRoot,

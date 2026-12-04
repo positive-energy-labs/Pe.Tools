@@ -49,7 +49,7 @@ public sealed class AppCore : IPePayload {
             throw;
         }
         CreateLogger();
-        RevitReceipts.Start();
+        RevitReceipts.Start(context);
 
         var app = context.Application;
 
@@ -88,6 +88,8 @@ public sealed class AppCore : IPePayload {
 
         HostRuntime.Initialize(
             revitTaskQueue,
+            context.SessionId,
+            RevitReceipts.BuildStamp,
             registry => {
                 registry.RegisterModules(RevitSettingsRuntimeRegistration.StructuralModules);
                 registry.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);

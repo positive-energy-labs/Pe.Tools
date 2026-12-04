@@ -3,6 +3,9 @@ using System.Text.Json;
 using System.Diagnostics;
 using NUnit.Framework;
 using Pe.Host.Tray;
+using Pe.Revit.Loader;
+using Pe.Revit.ServiceClient;
+using Pe.Shared.Product;
 
 namespace Pe.Host.Tray.Tests;
 
@@ -47,17 +50,15 @@ public class TrayLaunchTests {
 
     [Test]
     public void ShowGrammarPreservesOwnerAndAcceptsOnlyCanonicalTokenFreeRoutes() {
-        var owner = new[] { "--parent-pid", "123", "--parent-start", "2026-10-09T12:00:00.123Z", "--service-file", Path.GetTempFileName() };
-        try {
-            var launch = TrayLaunch.Parse([..owner, "--show", "--route", "/pea?thread=one%2Ftwo#turn3"]);
-            Assert.That(launch.ShowOnStart, Is.True);
-            Assert.That(launch.ParentPid, Is.EqualTo(123));
-            Assert.That(launch.Route, Is.EqualTo("/pea?thread=one%2Ftwo#turn3"));
-            Assert.That(TrayLaunch.Parse([..owner, "--show"]).Route, Is.Null);
-            foreach (var route in new[] { "//foreign/open", "/x\\y", "/open?token=secret", "/open?shell=tray", "/a/../open", "https://foreign/open" })
-                Assert.Throws<ArgumentException>(() => TrayLaunch.Parse([..owner, "--show", "--route", route]), route);
-            Assert.Throws<ArgumentException>(() => TrayLaunch.Parse([..owner, "--route", "/open"]));
-        } finally { File.Delete(owner[5]); }
+        var owner = new[] { "--parent-pid", "123", "--parent-start", "2026-10-09T12:00:00.123Z", "--host-instance", "fixture" };
+        var launch = TrayLaunch.Parse([..owner, "--show", "--route", "/pea?thread=one%2Ftwo#turn3"]);
+        Assert.That(launch.ShowOnStart, Is.True);
+        Assert.That(launch.ParentPid, Is.EqualTo(123));
+        Assert.That(launch.Route, Is.EqualTo("/pea?thread=one%2Ftwo#turn3"));
+        Assert.That(TrayLaunch.Parse([..owner, "--show"]).Route, Is.Null);
+        foreach (var route in new[] { "//foreign/open", "/x\\y", "/open?token=secret", "/open?shell=tray", "/a/../open", "https://foreign/open" })
+            Assert.Throws<ArgumentException>(() => TrayLaunch.Parse([..owner, "--show", "--route", route]), route);
+        Assert.Throws<ArgumentException>(() => TrayLaunch.Parse([..owner, "--route", "/open"]));
     }
 
     [Test]
@@ -104,7 +105,10 @@ public class TrayLaunchTests {
         using var process = Process.GetCurrentProcess();
         var start = process.StartTime.ToUniversalTime().ToString("o");
         var supervisor = Path.Combine(state, "supervisor.json");
-        var service = Path.Combine(state, "service.json");
+        var runtime = ProductRuntimeLayout.For(ProductLane.Dev, directory, null);
+        var name = PeServiceDiscovery.SourceServiceName("host", directory);
+        var service = ServiceFile.PathFor(runtime.RootPath, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(service)!);
         var session = Path.Combine(state, "session.json");
         void Write(string path, object value) => File.WriteAllText(path, JsonSerializer.Serialize(value));
         Write(supervisor, new { schemaVersion = 1, sourceRoot = directory, pid = process.Id,
@@ -113,25 +117,25 @@ public class TrayLaunchTests {
             ["lane"] = "dev", ["pid"] = process.Id, ["processStartUtc"] = start,
             ["instanceId"] = "first", ["port"] = 58282, ["version"] = "dev", ["token"] = "secret", ["health"] = "/host/status" };
         var pair = new Dictionary<string, object> { ["schemaVersion"] = 1, ["sourceRoot"] = directory,
-            ["serviceFile"] = service, ["hostInstanceId"] = "first", ["frontendPid"] = process.Id,
+            ["hostInstanceId"] = "first", ["frontendPid"] = process.Id,
             ["frontendStartUtc"] = start, ["frontendOrigin"] = "http://127.0.0.1:5175" };
         try {
             Write(service, host); Write(session, pair);
             var launch = TrayLaunch.Parse(["--dev", "--supervisor-file", supervisor]);
-            Assert.That(launch.ReadService().ViewOrigin, Is.EqualTo("http://127.0.0.1:5175"));
+            Assert.That(launch.ReadService(runtime).ViewOrigin, Is.EqualTo("http://127.0.0.1:5175"));
             host["instanceId"] = "second"; Write(service, host);
-            Assert.Throws<InvalidDataException>(() => launch.ReadService());
+            Assert.Throws<InvalidDataException>(() => launch.ReadService(runtime));
             pair["hostInstanceId"] = "second"; Write(session, pair);
-            Assert.That(launch.ReadService().InstanceId, Is.EqualTo("second"));
+            Assert.That(launch.ReadService(runtime).InstanceId, Is.EqualTo("second"));
             foreach (var (key, invalid) in new (string, object)[] {
                 ("lane", "installed"), ("sourceRoot", directory + "-foreign"), ("pid", int.MaxValue) }) {
                 var valid = host[key]; host[key] = invalid; Write(service, host);
-                Assert.Throws<InvalidDataException>(() => launch.ReadService(), key);
+                Assert.Throws<InvalidDataException>(() => launch.ReadService(runtime), key);
                 host[key] = valid;
             }
             Write(service, host);
             pair["frontendPid"] = int.MaxValue; Write(session, pair);
-            Assert.Throws<InvalidDataException>(() => launch.ReadService());
+            Assert.Throws<InvalidDataException>(() => launch.ReadService(runtime));
             Write(Path.Combine(state, "show.json"), new { instanceId = "foreign", nonce = "show" });
             Assert.That(launch.ReadShowRequest(), Is.Null);
             Write(Path.Combine(state, "show.json"), new { instanceId = "supervisor", nonce = "show" });
@@ -181,36 +185,28 @@ public class TrayLaunchTests {
 
     [Test]
     public void LaunchPinsParentAndServiceIncarnationWithoutAssumingPort5180() {
-        var path = Path.GetTempFileName();
+        var directory = Path.Combine(Path.GetTempPath(), "PeTools.Tray." + Guid.NewGuid());
+        var runtime = ProductRuntimeLayout.For(ProductLane.Installed, directory, null);
+        var host = ServiceFile.ForCurrentProcess(58282, "0.7.0", "installed", "synthetic", health: "/host/status");
         try {
-            const string start = "2026-10-09T12:00:00.123Z";
-            var launch = TrayLaunch.Parse(["--parent-pid", "123", "--parent-start", start, "--service-file", path]);
-            var fields = new Dictionary<string, object> {
-                ["schemaVersion"] = 3, ["instanceId"] = "original", ["pid"] = 123,
-                ["processStartUtc"] = start, ["port"] = 58282, ["version"] = "0.7.0",
-                ["lane"] = "installed", ["token"] = "secret", ["health"] = "/host/status"
-            };
-            void Write() => File.WriteAllText(path, JsonSerializer.Serialize(fields));
-            Write();
-            var original = launch.ReadService();
-            Assert.That(original.Origin, Is.EqualTo("http://127.0.0.1:58282"));
-            Assert.That(launch.MatchesParent(123, launch.ParentStart.AddMilliseconds(2_000)), Is.True);
-            Assert.That(launch.MatchesParent(123, launch.ParentStart.AddMilliseconds(2_001)), Is.False);
-            Assert.That(launch.MatchesParent(124, launch.ParentStart), Is.False);
-            foreach (var (key, invalid) in new (string, object)[] {
-                         ("schemaVersion", 4), ("pid", 124), ("processStartUtc", "2026-10-09T12:00:01.123Z"),
-                         ("port", 0), ("port", 65536), ("lane", "dev"), ("token", "secret\r\nInjected: true"),
-                         ("health", "//elsewhere/"), ("health", "/\\elsewhere/") }) {
-                var valid = fields[key];
-                fields[key] = invalid;
-                Write();
-                Assert.Throws<InvalidDataException>(() => launch.ReadService(), key);
-                fields[key] = valid;
+            var launch = TrayLaunch.Parse(["--parent-pid", host.Pid.ToString(), "--parent-start",
+                host.ProcessStartUtc, "--host-instance", host.InstanceId]);
+            ServiceFile.Write(runtime.RootPath, "host", host);
+            Assert.That(launch.ReadService(runtime).Origin, Is.EqualTo("http://127.0.0.1:58282"));
+            Assert.That(launch.MatchesParent(host.Pid, launch.ParentStart.AddMilliseconds(2_000)), Is.True);
+            Assert.That(launch.MatchesParent(host.Pid, launch.ParentStart.AddMilliseconds(2_001)), Is.False);
+            Assert.That(launch.MatchesParent(host.Pid + 1, launch.ParentStart), Is.False);
+            foreach (var rejected in new[] {
+                         host with { Pid = int.MaxValue }, host with { InstanceId = "successor" },
+                         host with { ProcessStartUtc = launch.ParentStart.AddSeconds(1).ToString("o") },
+                         host with { Port = 0 }, host with { Port = 65536 }, host with { Lane = "dev" },
+                         host with { Token = "synthetic\r\nInjected: true" },
+                         host with { Health = "//elsewhere/" }, host with { Health = "/\\elsewhere/" }
+                     }) {
+                ServiceFile.Write(runtime.RootPath, "host", rejected);
+                Assert.Throws<InvalidDataException>(() => launch.ReadService(runtime));
             }
-            fields["instanceId"] = "successor";
-            Write();
-            Assert.That(launch.ReadService(), Is.Not.EqualTo(original));
-            Assert.Throws<ArgumentException>(() => TrayLaunch.Parse(["--token", "secret"]));
-        } finally { File.Delete(path); }
+            Assert.Throws<ArgumentException>(() => TrayLaunch.Parse(["--token", "synthetic"]));
+        } finally { Directory.Delete(directory, true); }
     }
 }

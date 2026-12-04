@@ -40,11 +40,14 @@ public static class HostRuntime {
     private static BridgeConnectionOptions? _connectionOptions;
     private static SettingsRuntimeRegistry? _moduleRegistry;
     private static RevitTaskQueue? _revitTaskQueue;
+    private static (string? SessionId, string? BuildStamp) _provenance;
     private static Action<string?>? _onDisconnected;
     private static string? _lastError;
 
     public static void Initialize(
         RevitTaskQueue revitTaskQueue,
+        string? sdkSessionId,
+        string? buildStamp,
         Action<SettingsRuntimeRegistry>? configureModules = null,
         Action<string?>? onDisconnected = null
     ) {
@@ -55,6 +58,7 @@ public static class HostRuntime {
             configureModules?.Invoke(registry);
             _moduleRegistry = registry;
             _revitTaskQueue = revitTaskQueue;
+            _provenance = (sdkSessionId, buildStamp);
             _onDisconnected = onDisconnected;
             _lastError = null;
             Log.Information(
@@ -67,6 +71,7 @@ public static class HostRuntime {
     public static RuntimeActionResult Connect() {
         SettingsRuntimeRegistry? moduleRegistry;
         RevitTaskQueue? revitTaskQueue;
+        (string? SessionId, string? BuildStamp) provenance;
         BridgeConnectionOptions connectionOptions;
         BridgeAgent? previousAgent;
 
@@ -82,6 +87,7 @@ public static class HostRuntime {
 
             moduleRegistry = _moduleRegistry;
             revitTaskQueue = _revitTaskQueue;
+            provenance = _provenance;
             // The host may start after payload initialization. Discover its verified owner on
             // every attempt so refusals stay retryable and replacement ports are never guessed.
             _connectionOptions = null;
@@ -116,7 +122,8 @@ public static class HostRuntime {
 
         try {
             var createStopwatch = Stopwatch.StartNew();
-            newAgent = new BridgeAgent(moduleRegistry, connectionOptions, revitTaskQueue, OnAgentDisconnected);
+            newAgent = new BridgeAgent(moduleRegistry, connectionOptions, revitTaskQueue,
+                provenance.SessionId, provenance.BuildStamp, OnAgentDisconnected);
 
             lock (Sync) {
                 _agent = newAgent;

@@ -277,6 +277,8 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
     @($state, 'agent-inference.json', 'gateway settings'),
     @($state, 'inference-endpoint.json', 'inference endpoint'),
     @($t3, 'userdata\settings.json', 'T3 settings'),
+    # K6 diagnostics exception: these loopback credentials can still occur in old host logs.
+    # The SDK collector withholds them and service wait can only return tokens for live hosts.
     @($state, 'service\host.json', 'host service'),
     @($state, 'aps-auth\credentials.json', 'APS credentials')
   )

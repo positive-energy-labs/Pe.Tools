@@ -112,6 +112,42 @@ function Assert-ExportRange([string]$parameter, $value, [long]$min, [long]$max) 
   $number
 }
 
+function Get-SdkDiagnostics([string]$ProductRoot, [string]$Into, [string]$Fixture) {
+  $manifest = Join-Path $ProductRoot 'product.payloads.json'
+  if (![IO.File]::Exists($manifest)) { return }
+  $arguments = @('diagnostics', 'collect', '--manifest', $manifest, '--into', $Into, '--json')
+  if (!$Fixture) {
+    $cli = Join-Path $ProductRoot 'shims/pe-revit.exe'
+    if (![IO.File]::Exists($cli)) { return }
+    $raw = & $cli --installed @arguments 2>$null
+  } else {
+    $previous = @{}
+    $sdkRoot = Join-Path $Fixture 'local/Pe.Revit.Sdk'
+    $redirects = @{
+      PE_SESSION_FILES_ROOT = (Join-Path $sdkRoot 'sessions')
+      PE_SESSION_REGISTRY_ROOT = (Join-Path $sdkRoot 'registry')
+      PE_SERVICE_STATE_ROOT = (Join-Path $ProductRoot 'state/service')
+    }
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot '../..')
+    try {
+      foreach ($key in $redirects.Keys) {
+        $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+        $dir = [IO.Directory]::CreateDirectory($redirects[$key]).FullName
+        if ((Resolve-DiagnosticPath $dir @($Fixture)) -ine $dir) { throw 'The SDK evidence redirect escaped the fixture.' }
+        [Environment]::SetEnvironmentVariable($key, $dir)
+        if ([Environment]::GetEnvironmentVariable($key) -cne $dir) { throw 'The SDK evidence redirect did not take effect.' }
+      }
+      $raw = & dotnet tool run pe-revit -- @arguments 2>$null
+    } finally {
+      foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+      Pop-Location
+    }
+  }
+  $response = ($raw | Out-String) | ConvertFrom-Json
+  if ($response.result.destination -ne $Into) { return }
+  $response.result
+}
+
 function Invoke-DiagnosticsExport {
 $Days = Assert-ExportRange 'Days' $Days 0 3652058
 $MaxFileBytes = Assert-ExportRange 'MaxFileBytes' $MaxFileBytes 1024 67108864
@@ -184,12 +220,12 @@ function Export-TextFile([string]$source, [string]$relative, [long]$limit, [swit
 }
 
 function Export-NamedText([string]$source, [string]$relative, [string]$names, [long]$limit = $MaxFileBytes,
-    [string]$LogKind, [int]$MaxFiles = [int]::MaxValue, [long]$MaxSourceBytes = [long]::MaxValue) {
+    [string]$LogKind) {
   $directory = Resolve-DiagnosticPath $source $collectionRoots
   if (!$directory -or $directory -ine [IO.Path]::GetFullPath($source)) { return }
   $index = 0
   foreach ($item in Get-ChildItem -LiteralPath $directory -File -Force) {
-    if ($item.Name -match $names -and $item.LastWriteTime -ge $since -and $item.Length -le $MaxSourceBytes -and
+    if ($item.Name -match $names -and $item.LastWriteTime -ge $since -and
         !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
       $index++
       if ($LogKind -and !$credentialInventory.verified) {
@@ -198,10 +234,6 @@ function Export-NamedText([string]$source, [string]$relative, [string]$names, [l
         [IO.File]::WriteAllText($target, "withheld: credential inventory could not be verified for $LogKind`r`n")
       } else {
         Export-TextFile $item.FullName (Join-Path $relative $item.Name) $limit
-      }
-      if ($index -ge $MaxFiles) {
-        Note "Reached the file limit for $relative."
-        break
       }
     }
   }
@@ -228,24 +260,32 @@ Export-NamedText (Join-Path $product 'logs') 'product\logs' '^(?:host|pea)(?:[-.
 # The relay log is excluded because raw Cloudflare connector output can contain URL credentials.
 Export-NamedText (Join-Path $state 't3\userdata\logs') 'state\t3\logs' '^event-loop-stalls\.ndjson(?:\.\d+)?$' -LogKind 'T3 logs'
 Export-NamedText (Join-Path $state 'service') 'state\service' '^host(?:[-.][\w.-]+)?\.log(?:\.txt)?(?:\.\d+)?$' -LogKind 'host service logs'
-Export-NamedText (Join-Path $state 'service') 'state\service' '^host\.json\.(?:[0-9]+\.(?:unpack|revit)|[a-f0-9-]{36}\.renderer)\.json$' -LogKind 'host startup observations'
-Export-NamedText $state 'state' '^(?:host-update\.json|install\.json)$'
+Export-NamedText $state 'state' '^host-update\.json$'
 Export-NamedText $state 'state' '^msi-bootstrap\.log$' -LogKind 'installer logs'
-Export-NamedText (Join-Path $state 'install') 'state\install' '^(?:receipt|install)\.json$'
 Export-NamedText (Join-Path $state 'msi-bootstrap') 'installer\bootstrap' '^[\w.-]+\.log$' $MaxFullTextBytes -LogKind 'installer logs'
 # K6 exception per root's diagnostics-seam ruling (RULES.md, 2026-12-03 ~04:45 CST).
-# Tools exports and redacts its own free-form SDK logs.
-# Update receipts and MSI logs are in the files store. The registry holds per-session rows.
+# Pe.Tools exports and redacts free-form logs. The SDK collector withholds these MSI logs.
 $updates = Join-Path $local 'Pe.Revit.Sdk\sessions\receipts\_update'
-Export-NamedText $updates 'update-receipts\dir' '^[a-f0-9-]+[.\d-]*\.(?:started|done|failed|waiting|handoff)\.json(?:\.(?:timings\.json|legs\.jsonl))?$'
 Export-NamedText $updates 'installer\update' '^[a-f0-9-]+[.\d-]*\.started\.json\.msi\.log$' $MaxFullTextBytes -LogKind 'installer logs'
-$receiptDirectory = Resolve-DiagnosticPath $updates $collectionRoots
-if ($receiptDirectory -and $receiptDirectory -ieq $updates) {
-  foreach ($steps in Get-ChildItem -LiteralPath $receiptDirectory -Directory -Filter '*.started.json.legs' -Force) {
-    if ($steps.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-        $steps.Name -notmatch '^[a-f0-9-]{36}\.[0-9]+-[0-9]+\.started\.json\.legs$') { continue }
-    Export-NamedText $steps.FullName (Join-Path 'update-receipts\dir' $steps.Name) '^[0-9]{10}\.json$' -MaxFiles 1024 -MaxSourceBytes 128KB
+
+$sdkInput = Join-Path $stage 'sdk-input'
+try {
+  $sdkEvidence = try { Get-SdkDiagnostics $product $sdkInput $fixture }
+                 catch { if ($fixture) { throw } }
+  if (!$sdkEvidence -or $sdkEvidence.state -ne 'ok') { Note 'SDK diagnostics collection was unavailable or incomplete.' }
+  if ($sdkEvidence) {
+    foreach ($entry in $sdkEvidence.files) {
+      if ($entry.status -ne 'copied' -or $entry.sensitivity -ne 'public') { continue }
+      $relative = $entry.sourceRelativePath.Replace('/', [IO.Path]::DirectorySeparatorChar)
+      $source = Resolve-DiagnosticPath (Join-Path $sdkInput $relative) @($sdkInput)
+      if ($source) { Export-TextFile $source (Join-Path 'sdk' $relative) $MaxFullTextBytes }
+    }
   }
+} finally {
+  if ([IO.Directory]::Exists($sdkInput) -and [PeDiagnostics.ExactSecrets]::RealPath($sdkInput) -ieq $sdkInput) {
+    Remove-Item -LiteralPath $sdkInput -Recurse -Force -ErrorAction Stop
+  }
+  if ([IO.File]::Exists($sdkInput) -or [IO.Directory]::Exists($sdkInput)) { throw 'Could not clear the SDK input folder before publication.' }
 }
 
 $browser = Resolve-DiagnosticPath (Join-Path $state 'browser') $collectionRoots
