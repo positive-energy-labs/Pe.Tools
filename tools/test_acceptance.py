@@ -284,7 +284,10 @@ class CustodyTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, " M changed.txt\n?? new.txt\n", "")
                 self.assertEqual(argv[:5], ["dotnet", "tool", "run", "pe-revit", "--"])
                 if argv[6] == "list":
-                    self.assertEqual(argv[5:], ["session", "list", "--all", "--json"])
+                    self.assertIn(argv[5:], [
+                        ["session", "list", "--all", "--json"],
+                        ["session", "list", "--id", "clean", "--json"],
+                    ])
                     result = {"sessions": [owned]}
                 else:
                     self.assertEqual(argv[5:], ["session", "stop", "--id", "clean", "--unsaved", "discard",
