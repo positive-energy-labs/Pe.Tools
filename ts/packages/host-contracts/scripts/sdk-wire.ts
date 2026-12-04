@@ -3,28 +3,16 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// Project the SDK's generated types. Do not add local wire fields or verb/result associations here.
+// Project the SDK types that product contracts compose with Zod. The SDK decodes its own envelopes.
 const input = fileURLToPath(
   new URL("../src/vendor/generated/pe-revit-contract.ts", import.meta.url),
 ).replace(/\\/g, "/");
 const output = fileURLToPath(new URL("../src/vendor/generated/pe-revit-wire.ts", import.meta.url));
-// Instantiate the generic frame as unknown; the SDK publishes no verb/result relation.
-const frameInput = input.replace(/pe-revit-contract\.ts$/, "sdk-wire-frame.ts");
 const options: ts.CompilerOptions = {
   strictNullChecks: true,
   target: ts.ScriptTarget.ESNext,
 };
-const host = ts.createCompilerHost(options);
-const getSourceFile = host.getSourceFile.bind(host);
-host.getSourceFile = (file, languageVersion, onError, shouldCreateNewSourceFile) =>
-  file === frameInput
-    ? ts.createSourceFile(
-        file,
-        'import type { Envelope } from "./pe-revit-contract.ts"; type Frame = Envelope<unknown>;',
-        ts.ScriptTarget.ESNext,
-      )
-    : getSourceFile(file, languageVersion, onError, shouldCreateNewSourceFile);
-const program = ts.createProgram([input, frameInput], options, host);
+const program = ts.createProgram([input], options);
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(input)!;
 type Shape =
@@ -66,38 +54,36 @@ function shape(type: ts.Type): Shape {
       throw Error(`Unsupported structured SDK type ${checker.typeToString(type)}`);
     if ((type as ts.ObjectType).objectFlags & (ts.ObjectFlags.Mapped | ts.ObjectFlags.Class))
       throw Error(`Unsupported structured SDK type ${checker.typeToString(type)}`);
-    // Each instantiated diagnostic has its own code and data fields.
-    const name = type.aliasTypeArguments?.length ? checker.typeToString(type) : type.symbol?.name;
-    if (!name || name === "__type")
-      throw Error(`Unsupported SDK type ${checker.typeToString(type)}`);
+    const name = type.symbol?.name;
+    if (!name || name === "__type") return objectShape(type);
     if (!(name in definitions)) {
       definitions[name] = "unknown";
-      definitions[name] = {
-        fields: Object.fromEntries(
-          checker.getPropertiesOfType(type).map((property) => {
-            const declaration = property.valueDeclaration!;
-            if (property.flags & ts.SymbolFlags.Optional) {
-              if (!ts.isPropertySignature(declaration) || !declaration.type)
-                throw Error(`Unsupported optional SDK field ${name}.${property.name}`);
-              return [
-                property.name,
-                { optional: shape(checker.getTypeAtLocation(declaration.type)) },
-              ];
-            }
-            return [property.name, shape(checker.getTypeOfSymbolAtLocation(property, declaration))];
-          }),
-        ),
-      };
+      definitions[name] = objectShape(type);
     }
     return name;
   }
   throw Error(`Unsupported SDK type ${checker.typeToString(type)}`);
 }
-const frame = program.getSourceFile(frameInput)!.statements.find(ts.isTypeAliasDeclaration)!;
-shape(checker.getTypeAtLocation(frame));
-// Caller-selected contracts only. This is not an exhaustive payload union or a verb map.
+
+function objectShape(type: ts.Type): Shape {
+  return {
+    fields: Object.fromEntries(
+      checker.getPropertiesOfType(type).map((property) => {
+        const declaration = property.valueDeclaration!;
+        if (property.flags & ts.SymbolFlags.Optional) {
+          if (!ts.isPropertySignature(declaration) || !declaration.type)
+            throw Error(
+              `Unsupported optional SDK field ${checker.typeToString(type)}.${property.name}`,
+            );
+          return [property.name, { optional: shape(checker.getTypeAtLocation(declaration.type)) }];
+        }
+        return [property.name, shape(checker.getTypeOfSymbolAtLocation(property, declaration))];
+      }),
+    ),
+  };
+}
+
 const selected = [
-  "SessionListResult",
   "SessionObservation",
   "ProcessIdentity",
   "DocumentInfo",
@@ -114,7 +100,7 @@ for (const name of selected) {
   const projected = shape(checker.getDeclaredTypeOfSymbol(symbol));
   definitions[name] ??= projected;
 }
-const text = `// DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.\n// SDK authority has no verb/result association; unknown payload leaves remain unknown.\nimport type * as SDK from "./pe-revit-contract.ts";\nexport interface SelectedSdkTypes {\n${selected.map((name) => `  readonly ${name}: SDK.${name};`).join("\n")}\n}\nexport const contractSha256 = ${JSON.stringify(createHash("sha256").update(readFileSync(input, "utf8").replace(/\r\n/g, "\n")).digest("hex"))};\nexport const wire = ${
+const text = `// DO NOT EDIT. Projected from pe-revit-contract.ts by scripts/sdk-wire.ts.\n// Product Zod composition only. The SDK client decodes CLI envelopes and results.\nimport type * as SDK from "./pe-revit-contract.ts";\nexport interface SelectedSdkTypes {\n${selected.map((name) => `  readonly ${name}: SDK.${name};`).join("\n")}\n}\nexport const contractSha256 = ${JSON.stringify(createHash("sha256").update(readFileSync(input, "utf8").replace(/\r\n/g, "\n")).digest("hex"))};\nexport const wire = ${
   "{\n" +
   Object.entries(definitions)
     .map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`)

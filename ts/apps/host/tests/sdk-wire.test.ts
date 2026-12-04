@@ -3,12 +3,8 @@ import { contractSha256 } from "../../../packages/host-contracts/src/vendor/gene
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import {
-  decodePeRevitPayload,
-  isPeRevitEnvelope,
-  parsePeRevitEnvelope,
-} from "@pe/host-contracts/pe-revit-cli";
-import { sdkSchema } from "@pe/host-contracts/decoders";
+import { decodeVerbEnvelope } from "@pe/host-contracts/pe-revit-contract";
+import { isPeRevitEnvelope, parsePeRevitEnvelope } from "@pe/host-contracts/pe-revit-cli";
 import { replay, sdkFrame } from "./sdk-replay.ts";
 
 test("runtime wire projection belongs to the pinned generated contract", () => {
@@ -102,7 +98,7 @@ function sessionFrame() {
 // Mutate the fixture independently of both the projection and replay's merge helper.
 test("selected session contract decodes the fixture and refuses nested hostile payloads", () => {
   const value = sessionFrame();
-  expect(decodePeRevitPayload("SessionListResult", value.result)).toEqual(value.result);
+  expect(decodeVerbEnvelope("session list", value).result).toEqual(value.result);
   for (const mutate of [
     (v: typeof value) => {
       v.result.sessions[0].case = "invented";
@@ -144,38 +140,30 @@ test("selected session contract decodes the fixture and refuses nested hostile p
     mutate(malformed);
     // A valid frame never pretends to validate its unknown result.
     expect(isPeRevitEnvelope(malformed)).toBe(true);
-    expect(() => decodePeRevitPayload("SessionListResult", malformed.result)).toThrow(
-      /SessionListResult/,
-    );
+    expect(() => decodeVerbEnvelope("session list", malformed)).toThrow(/session list/);
   }
 });
 
 test("an optional SDK field is checked when present and may be omitted", () => {
-  const reading = sessionFrame().result;
-  const session = reading.sessions[0];
-  const schema = sdkSchema("SessionListResult");
+  const frame = sessionFrame();
+  const session = frame.result.sessions[0];
 
-  expect(decodePeRevitPayload("SessionListResult", reading)).toEqual(reading);
-  expect(schema.safeParse(reading).success).toBe(true);
+  expect(decodeVerbEnvelope("session list", frame).result).toEqual(frame.result);
 
   session.devtoolsPort = 9222;
-  expect(decodePeRevitPayload("SessionListResult", reading)).toEqual(reading);
-  expect(schema.parse(reading).sessions[0]).toMatchObject({ devtoolsPort: 9222 });
+  expect(decodeVerbEnvelope("session list", frame).result).toEqual(frame.result);
 
   session.devtoolsPort = "9222";
-  expect(() => decodePeRevitPayload("SessionListResult", reading)).toThrow(/SessionListResult/);
-  expect(schema.safeParse(reading).success).toBe(false);
+  expect(() => decodeVerbEnvelope("session list", frame)).toThrow(/session list/);
 });
 
-// The decoder's return type comes from the generated named map, never a consumer's assertion.
+// The decoder's return type comes from the generated verb map.
 function selectedPayloadType(value: unknown) {
-  const decoded = decodePeRevitPayload("SessionListResult", value);
-  const sessions: import("../../../packages/host-contracts/src/vendor/generated/pe-revit-contract.ts").SessionListResult =
-    decoded;
+  const sessions = decodeVerbEnvelope("session list", value).result;
   // @ts-expect-error A consumer cannot ask this boundary to assert an arbitrary result type.
-  decodePeRevitPayload<{ trusted: true }>("SessionListResult", value);
-  // @ts-expect-error Unprojected DTOs have no runtime decoder.
-  decodePeRevitPayload("OpReceiptResult", value);
+  decodeVerbEnvelope<{ trusted: true }>("session list", value);
+  // @ts-expect-error Only SDK verbs have a generated result decoder.
+  decodeVerbEnvelope("SessionListResult", value);
   return sessions;
 }
 void selectedPayloadType;

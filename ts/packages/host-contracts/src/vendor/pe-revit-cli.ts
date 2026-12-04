@@ -1,11 +1,10 @@
-// SDK client. Runtime decoding projects the generated SDK contract through scripts/sdk-wire.ts.
+// The generated contract defines and decodes the CLI envelope.
 // Process success is not a verdict; validation rejects empty, non-JSON, and non-envelope output.
 
-import { wire, type SelectedSdkTypes } from "./generated/pe-revit-wire.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { INSTALLED_CLI_SHIM, type Diagnostic, type Envelope, type Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
+import { decodeEnvelope, INSTALLED_CLI_SHIM, type Diagnostic, type Envelope, type Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
 
 /** A resolved launch: the executable plus the fixed args that precede the verb tokens. */
 export interface PeRevitLaunch {
@@ -96,66 +95,15 @@ export type PeRevitEnvelope<Result = unknown, Resolution = GeneratedResolved | n
  * Reject missing/stale/foreign CLI output instead of treating a successful process exit as a verdict.
  * Returns the raw stdout unchanged when it is a well-formed envelope (so callers can relay it
  * verbatim); throws with the reconstructed command line otherwise.
+ * The raw stdout still contains any bare string that decoding would replace with "unrecognised".
  */
 export function validatePeRevitEnvelope(
   stdout: string,
   verbArgs: readonly string[],
   launch: Pick<PeRevitLaunch, "cmd" | "args">,
 ): string {
-  const command = `${launch.cmd} ${[...launch.args, ...verbArgs].join(" ")}`.trim();
-  if (!stdout.trim()) throw new Error(`pe-revit produced no output for '${command}'`);
-  let value: unknown;
-  try {
-    value = JSON.parse(stdout);
-  } catch {
-    throw new Error(`pe-revit produced invalid JSON for '${command}'`);
-  }
-  if (!isPeRevitEnvelope(value))
-    throw new Error(`pe-revit produced a non-envelope JSON result for '${command}'`);
+  parsePeRevitEnvelope(stdout, verbArgs, launch);
   return stdout;
-}
-
-type WireShape = string | { literal: unknown } | { union: WireShape[] } | { array: WireShape } | { optional: WireShape } | { fields: Record<string, WireShape> };
-const definitions: Record<string, WireShape> = wire;
-
-function matchesWire(value: unknown, shape: WireShape): boolean {
-  if (typeof shape === "string") {
-    if (shape === "unknown") return true;
-    if (shape === "null") return value === null;
-    if (Object.hasOwn(definitions, shape)) return matchesWire(value, definitions[shape]!);
-    return typeof value === shape;
-  }
-  if ("literal" in shape) return value === shape.literal;
-  if ("union" in shape) return shape.union.some(branch => matchesWire(value, branch));
-  if ("array" in shape) return Array.isArray(value) && value.every(item => matchesWire(item, shape.array));
-  if ("optional" in shape) return matchesWire(value, shape.optional);
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const row = value as Record<string, unknown>;
-  return Object.keys(row).every(key => Object.hasOwn(shape.fields, key)) &&
-    Object.entries(shape.fields).every(([key, field]) =>
-      Object.hasOwn(row, key) ? matchesWire(row[key], field) : typeof field === "object" && "optional" in field);
-}
-
-/** Decode the SDK projection, including nested fields, nullability and union discriminators.
- * The SDK also emits anonymous result objects and publishes no verb/result association.
- * Result payloads remain unknown here; callers own decoding the payload contracts they select.
- */
-export function isPeRevitEnvelope(value: unknown): value is PeRevitEnvelope {
-  if (!matchesWire(value, "Envelope")) return false;
-  const envelope = value as PeRevitEnvelope;
-  return Number.isInteger(envelope.exitCode) && envelope.exitCode >= 0 && envelope.exitCode <= 4;
-}
-
-/** Decode only a caller-selected, generated named contract. The frame deliberately leaves result
- * unknown: anonymous SDK help/service answers are valid, and the SDK supplies no verb/result map.
- * Callers classify SDK diagnostics before selecting a payload, since errors may carry null results.
- */
-export function decodePeRevitPayload<K extends keyof SelectedSdkTypes>(
-  name: K,
-  value: unknown,
-): SelectedSdkTypes[K] {
-  if (!matchesWire(value, name)) throw Error(`pe-revit produced an invalid ${name} payload`);
-  return value as SelectedSdkTypes[K];
 }
 
 /** Parse stdout into a typed envelope (throws on any of the validate failures above). */
@@ -164,10 +112,29 @@ export function parsePeRevitEnvelope<Result = unknown, Resolved = unknown>(
   verbArgs: readonly string[],
   launch: Pick<PeRevitLaunch, "cmd" | "args">,
 ): PeRevitEnvelope<Result, Resolved> {
-  return JSON.parse(validatePeRevitEnvelope(stdout, verbArgs, launch)) as PeRevitEnvelope<
-    Result,
-    Resolved
-  >;
+  const command = `${launch.cmd} ${[...launch.args, ...verbArgs].join(" ")}`.trim();
+  if (!stdout.trim()) throw new Error(`pe-revit produced no output for '${command}'`);
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    throw new Error(`pe-revit produced invalid JSON for '${command}'`);
+  }
+  try {
+    return decodeEnvelope(value) as PeRevitEnvelope<Result, Resolved>;
+  } catch {
+    throw new Error(`pe-revit produced a non-envelope JSON result for '${command}'`);
+  }
+}
+
+/** Whether the input is a valid wire envelope. Parsing can normalise values from a different contract. */
+export function isPeRevitEnvelope(value: unknown): boolean {
+  try {
+    decodeEnvelope(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function run(
@@ -195,7 +162,7 @@ export function run<T>(
     child.on("error", reject);
     child.on("close", () => {
       try {
-        resolve(JSON.parse(validatePeRevitEnvelope(stdout, argv, launch)) as Envelope<T>);
+        resolve(parsePeRevitEnvelope<T, GeneratedResolved | null>(stdout, argv, launch));
       } catch (error) {
         reject(new Error(`${(error as Error).message}${stderr.trim() ? `\n${stderr.trim()}` : ""}`));
       }
