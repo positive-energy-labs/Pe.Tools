@@ -58,16 +58,37 @@ async function click(page: TypedPage, selector: string) {
   });
 }
 
+const EXPAND_SYSTEMS = 'button[aria-label^="Expand systems" i]';
+
+async function showSystems(page: TypedPage, row = SYSTEMS) {
+  let folded = false;
+  // The picture can be ready before the roster. Wait for a row or a real fold control.
+  await expect
+    .poll(
+      async () => {
+        const layout = await page.evaluate(
+          ({ row, expander }) => {
+            const visible = (selector: string) =>
+              [...document.querySelectorAll<HTMLElement>(selector)].some(
+                (node) =>
+                  node.getClientRects().length > 0 && getComputedStyle(node).visibility === "visible",
+              );
+            return visible(row) ? "open" : visible(expander) ? "folded" : null;
+          },
+          { row, expander: EXPAND_SYSTEMS },
+        );
+        folded = layout === "folded";
+        return layout;
+      },
+      { timeout: 20_000, message: "Systems roster or its fold control" },
+    )
+    .not.toBeNull();
+  if (folded) await click(page, EXPAND_SYSTEMS);
+}
+
 async function openSystem(page: TypedPage, name: string) {
   const selector = `${SYSTEMS}[data-key=${JSON.stringify(name)}]`;
-  const shown = await page.evaluate(
-    (selector) =>
-      [...document.querySelectorAll<HTMLElement>(selector)].some(
-        (row) => row.getClientRects().length > 0,
-      ),
-    selector,
-  );
-  if (!shown) await click(page, 'button[aria-label^="Expand systems" i]');
+  await showSystems(page, selector);
   await click(page, selector);
 }
 
@@ -113,8 +134,7 @@ test("duct system selection stays in one Place and host Places survive reload", 
   let failure: unknown;
   await mkdir(dirname(resultPath), { recursive: true });
   const assertScope = async (label: string, systems: string[]) => {
-    if (systems.length && !(await state(page)).rosterVisible)
-      await click(page, 'button[aria-label^="Expand systems" i]');
+    if (systems.length) await showSystems(page);
     await expect
       .poll(
         async () => {
