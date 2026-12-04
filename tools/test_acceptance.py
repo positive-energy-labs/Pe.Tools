@@ -5,9 +5,11 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acceptance as a
+import acceptance_seat as seat
 
 
 def test_help(tmp: Path) -> None:
@@ -339,6 +341,63 @@ class CustodyTests(unittest.TestCase):
             self.assertTrue(a.sdk_ok(a.sdk("drive", "allowed", ["session", "stop", "--pid", "12"])))
         self.assertEqual(state["processesBefore"], owner)
         self.assertEqual(state["listenersBefore"], sockets)
+
+
+@unittest.skipUnless(os.name == "nt", "The SDK seat mutex is a Windows object")
+class SeatLaunchTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="pe-accept-seat-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.record = self.root / "holder.json"
+        self.run_root = self.root / "drive"
+        (self.run_root / "ev").mkdir(parents=True)
+        for patcher in (
+            patch.object(seat, "desktop_target", return_value=(seat.PREFIX + f"Probe.{uuid4()}", self.record)),
+            patch.object(seat, "WAIT_MS", 250),
+            patch.object(a, "run_dir", return_value=self.run_root),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(seat.release, self.run_root)
+        a.save("drive", {"checkout": str(self.root), "home": str(self.root), "sessions": ["mine"]})
+        self.start = ["session", "start", "--id", "mine", "--year", "2026"]
+
+    def test_launch_refuses_while_a_private_holder_owns_the_seat(self):
+        other = self.root / "other"
+        seat.reserve(other, "other")
+        self.addCleanup(seat.release, other)
+        holder = seat.read(self.record)
+        self.assertNotEqual(holder["pid"], os.getpid())
+        with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")) as launch:
+            with self.assertRaisesRegex(SystemExit, f"Holder PID {holder['pid']}"):
+                a.sdk("drive", "start", self.start)
+            launch.assert_not_called()
+        self.assertEqual(seat.read(self.record), holder)
+
+    def test_launch_takes_the_free_seat_and_teardown_releases_it(self):
+        def launch(argv, **kwargs):
+            holder = seat.read(self.record)
+            self.assertEqual(holder["runId"], "drive")
+            self.assertEqual(holder["test"], "Pe.Tools acceptance")
+            return subprocess.CompletedProcess(argv, 0, b'{"exitCode":0}', b"")
+
+        with patch.object(a.subprocess, "run", side_effect=launch) as run:
+            self.assertEqual(a.sdk("drive", "start", self.start)["exitCode"], 0)
+            run.assert_called_once()
+        self.assertTrue(self.record.exists(), "Returning from the SDK must keep the reservation")
+
+        def stop_or_list(_run, label, args):
+            self.assertTrue(self.record.exists(), "Teardown must keep the seat while verifying the stop")
+            if args[1] == "stop":
+                return {"exitCode": 0, "result": {"phase": "stopped", "id": "mine"}}
+            self.assertEqual(args, ["session", "list", "--all"])
+            return {"exitCode": 0, "result": {"sessions": []}}
+
+        with (patch.object(a, "sdk", side_effect=stop_or_list), patch.object(a, "service", return_value=None),
+              patch.object(a, "census"), patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
+            a.teardown("drive")
+        self.assertFalse(self.record.exists())
 
 
 class DevSessionStartupTests(unittest.TestCase):

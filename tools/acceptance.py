@@ -19,6 +19,7 @@ Commands append to ev/commands.jsonl with argv, cwd, local start/end, exitCode a
 Run streams a trusted driver command in the caller's cwd with the run environment
 and returns its exit code.
 Use machine.py run for reservations, and the sdk and call verbs for guarded dispatch.
+SDK launches that may use Revit 2026 reserve the shared desktop until teardown verifies the stop.
 --wait-admission re-reads the machine every 30 s until it admits or the minutes run out, so a
 drive starts when memory frees. Teardown stops only the sessions and host it already owns.
 It prints and writes ev/teardown.json with observed stops, surviving recorded PIDs and
@@ -34,6 +35,7 @@ from datetime import datetime
 from itertools import batched
 from pathlib import Path
 from urllib.parse import urlsplit
+import acceptance_seat as seat
 from clean import writable
 
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -203,6 +205,50 @@ def home_sdk_request(home: str, args: list[str]) -> dict:
     return json.loads(result.stdout)
 
 
+def may_launch_on_seat(args: list[str]) -> bool:
+    if any(flag in args for flag in ("--plan", "--help", "-h")):
+        return False
+    verb = args[1:] if args[:1] == ["--installed"] else args
+    family, action = (verb + ["", ""])[:2]
+    if family == "start" or (family, action) == ("session", "start"):
+        # An explicit older year cannot launch on the seat run's Revit 2026 lane.
+        return value_list(verb, "--year") not in (["2023"], ["2024"], ["2025"])
+    return (family in ("hr", "reset")
+            or (family, action) in (("session", "hr"), ("session", "reset"), ("update", "apply"))
+            or (family == "open" or (family, action) == ("doc", "open")) and "--start" in verb
+            or family == "test" and "--attach" not in verb)
+
+
+@contextmanager
+def seat_launch(run: str, args: list[str]):
+    if os.name != "nt" or not may_launch_on_seat(args):
+        yield False
+        return
+    root = run_dir(run)
+    with seat.transition(root):
+        if (root / "ev" / "teardown.json").exists():
+            sys.exit("This acceptance run has ended. Set up a new run before launching Revit.")
+        first = not seat.reserved(root)
+        seat.reserve(root, run)
+        yield first
+
+
+def seat_is_clear(run: str, state: dict) -> bool:
+    envelope = sdk(run, "seat-stop-census", ["session", "list", "--all"])
+    result = envelope.get("result") or {}
+    rows = result.get("sessions")
+    if (not sdk_ok(envelope) or not isinstance(rows, list)
+            or result.get("processReadErrors") or result.get("unreadableReceipts")):
+        return False
+    before = set(state.get("revitBefore", []))
+    return all(
+        row.get("case") in ("gone-receipt", "stopped-receipt")
+        or row.get("case") == "failed-receipt" and (row.get("failure") or {}).get("source") == "receipt"
+        or session_pid(row) in before
+        for row in rows
+    )
+
+
 def sdk(run: str, name: str, args: list[str]) -> dict:
     state = load(run)
     out = run_dir(run) / "ev"
@@ -223,27 +269,30 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
             argv = [*command, *args, "--json"]
             record["argv"] = argv
         guard_sdk(run, name, state, args)
-        result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
-        record["exitCode"] = result.returncode
-        stdout = out / f"{name}.json"
-        stdout.write_bytes(result.stdout)
-        record["output"] = str(stdout)
-        (out / f"{name}.stderr").write_bytes(result.stderr)
-    try:
-        envelope = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        log(run, f"sdk {name}: exit {result.returncode}, no envelope (see ev/{name}.stderr)")
-        return {}
-    if installed and result.returncode == 0:
-        context = envelope.get("command") or {}
-        if (context.get("commandRule") != "installed-executable"
-                or not same_path(context.get("commandRoot"), state["installation"]["root"])
-                or (envelope.get("binary") or {}).get("origin") != "installed-global"):
-            raise RuntimeError(f"SDK {name} did not answer from the installed resolver; see its saved envelope")
-    codes = [d.get("code") for d in envelope.get("diagnostics") or []]
-    log(run, f"sdk {name}: exit {result.returncode} state={(envelope.get('result') or {}).get('state')} {codes}")
-    record_revit(run, state, envelope)
-    return envelope
+        with seat_launch(run, args) as first_hold:
+            result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
+            record["exitCode"] = result.returncode
+            stdout = out / f"{name}.json"
+            stdout.write_bytes(result.stdout)
+            record["output"] = str(stdout)
+            (out / f"{name}.stderr").write_bytes(result.stderr)
+            try:
+                envelope = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                log(run, f"sdk {name}: exit {result.returncode}, no envelope (see ev/{name}.stderr)")
+                return {}
+            if installed and result.returncode == 0:
+                context = envelope.get("command") or {}
+                if (context.get("commandRule") != "installed-executable"
+                        or not same_path(context.get("commandRoot"), state["installation"]["root"])
+                        or (envelope.get("binary") or {}).get("origin") != "installed-global"):
+                    raise RuntimeError(f"SDK {name} did not answer from the installed resolver; see its saved envelope")
+            codes = [d.get("code") for d in envelope.get("diagnostics") or []]
+            log(run, f"sdk {name}: exit {result.returncode} state={(envelope.get('result') or {}).get('state')} {codes}")
+            record_revit(run, state, envelope)
+            if first_hold and result.returncode != 0 and seat_is_clear(run, state):
+                seat.release(run_dir(run))
+            return envelope
 
 
 def refuse_owner(state: dict, pid: int | None = None, port: int | None = None) -> None:
@@ -682,7 +731,15 @@ def census(run: str, label: str = "census") -> None:
 
 
 def teardown(run: str) -> None:
+    with seat.transition(run_dir(run)):
+        teardown_owned(run)
+
+
+def teardown_owned(run: str) -> None:
     state = load(run)
+    root = run_dir(run)
+    owns_seat = seat.reserved(root)
+    seat_clear = not owns_seat
     sessions_stopped = []
     browser_pids, browser_ports = set(), set()
     try:
@@ -696,6 +753,10 @@ def teardown(run: str) -> None:
             elif state.get("lane") == "installed":
                 census(run, "teardown-refused")
                 sys.exit("Owned installed session did not stop; host preserved; inspect receipt")
+        if owns_seat:
+            seat_clear = seat_is_clear(run, state)
+            if not seat_clear:
+                sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
         svc = service(state)
         if (svc and state["host"] and state["host"].get("owned", True)
                 and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
@@ -707,13 +768,18 @@ def teardown(run: str) -> None:
                 time.sleep(1)
         census(run, "teardown")
     finally:
-        try:
-            browser_pids, browser_ports = browser_targets(state)
-        finally:
+        if seat_clear:
             try:
-                clean_home(state)
+                try:
+                    browser_pids, browser_ports = browser_targets(state)
+                finally:
+                    try:
+                        clean_home(state)
+                    finally:
+                        teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
             finally:
-                teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
+                if owns_seat:
+                    seat.release(root)
 
 
 def browser_targets(state: dict) -> tuple[set[int], set[int]]:
