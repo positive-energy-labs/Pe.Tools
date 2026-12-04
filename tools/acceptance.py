@@ -217,9 +217,12 @@ def may_launch(args: list[str]) -> bool:
     family, action = sdk_verb(args)
     if any(flag in args for flag in ("--plan", "--help", "-h")):
         return False
-    return (family in ("start", "hr", "open")
+    if (family == "open" or (family, action) == ("doc", "open") and "--start" in args) and not (
+            value_list(args, "--id") or value_list(args, "--pid")):
+        sys.exit("Acceptance needs an explicit session start before open can launch Revit. "
+                 "Start the session, then open the model with --id.")
+    return (family in ("start", "hr")
             or (family, action) in (("session", "start"), ("session", "hr"), ("session", "reset"), ("update", "apply"))
-            or (family, action) == ("doc", "open") and "--start" in args
             or family == "test" and "--attach" not in args)
 
 
@@ -280,39 +283,29 @@ def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit
     pending["returned"] = True
     result = envelope.get("result") or {}
     pending["requestId"] = result.get("requestId") or pending["requestId"]
-    resolved = envelope.get("resolved") or {}
     session = result.get("session") or {}
     family, action = sdk_verb(args)
     effect = envelope.get("effect") or {}
-    key = process_key(session_process(session)) or process_key(resolved)
-    name = session.get("id") or resolved.get("id")
+    key = process_key(session_process(session))
+    name = session.get("id")
+    descriptor = (session.get("receipt") or {}).get("receiptPath")
     before = {process_key(row) for row in pending["before"]}
     answered = envelope.get("exitCode") == exit_code
     no_launch = answered and (exit_code == 2 or effect.get("state") == "not-sent")
-    # An existing session's status merely describes the resolved process. Ownership requires
-    # this invocation's start effect, or the SDK's explicit attribution of a document auto-start.
+    # The resolved status can describe a foreign process. Only this invocation's observed
+    # SDK start and returned controlled session authorize custody of a new generation.
     observed_start = result.get("phase") == "ready" and effect.get("state") == "effect-observed" and (
         (family == "start" or (family, action) == ("session", "start")) and effect.get("name") == "session.start"
         or (family == "hr" or (family, action) in (("session", "hr"), ("session", "reset")))
         and effect.get("name") in ("session.hr", "session.reset", "reopen")
     )
-    observed_open = (family == "open" or (family, action) == ("doc", "open")) and resolved.get("how") == "started"
     if no_launch:
         journal.pop("pending")
-    elif answered and key and name and key not in before and (observed_start or observed_open):
-        descriptor = (session.get("receipt") or {}).get("receiptPath")
-        if not descriptor:
-            readback = sdk(run, "seat-launch-session", ["session", "list", "--id", name])
-            if sdk_ok(readback):
-                rows = (readback.get("result") or {}).get("sessions") or []
-                for row in rows:
-                    if row.get("id", "").lower() == name.lower() and process_key(session_process(row)) == key:
-                        descriptor = (row.get("receipt") or {}).get("receiptPath")
-                        break
-        if descriptor:
-            journal["owned"].append({"id": name, "pid": key[0], "processStartUtc": key[1],
-                                     "receiptPath": descriptor})
-            journal.pop("pending")
+    elif (answered and observed_start and session.get("case") == "controlled-active"
+            and name and descriptor and key and key not in before):
+        journal["owned"].append({"id": name, "pid": key[0], "processStartUtc": key[1],
+                                 "receiptPath": descriptor})
+        journal.pop("pending")
     elif answered and exit_code == 0 and (family == "test" or key in before):
         journal.pop("pending")
     seat.publish(launch_record(run), journal)

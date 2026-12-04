@@ -159,7 +159,7 @@ def test_teardown_home(tmp: Path) -> None:
     prior = {name: getattr(a, name) for name in names}
     keep = os.environ.get("PE_ACCEPT_KEEP_HOME")
     try:
-        a.run_dir = lambda _: tmp
+        a.run_dir = lambda run: tmp / run
         a.git = lambda *_, **__: ""
         for retained in (False, True):
             for failed in (False, True):
@@ -176,7 +176,7 @@ def test_teardown_home(tmp: Path) -> None:
                     if retained: os.environ["PE_ACCEPT_KEEP_HOME"] = "1"
                     else: os.environ.pop("PE_ACCEPT_KEEP_HOME", None)
                     try:
-                        a.teardown("cleanup")
+                        a.teardown(f"cleanup-{retained}-{failed}")
                         assert not failed
                     except RuntimeError:
                         assert failed
@@ -379,9 +379,7 @@ class SeatLaunchTests(unittest.TestCase):
         holder = seat.read(self.record)
         self.assertNotEqual(holder["pid"], os.getpid())
         with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")) as launch:
-            for args in (self.start, ["--json", *self.start], ["session", "--json", *self.start[1:]],
-                         ["--json", "open", "copy.rvt", "--year", "2026"],
-                         ["doc", "open", "copy.rvt", "--year", "2026", "--start"]):
+            for args in (self.start, ["--json", *self.start], ["session", "--json", *self.start[1:]]):
                 with self.subTest(args=args), self.assertRaisesRegex(SystemExit, f"Holder PID {holder['pid']}"):
                     a.sdk("drive", "start", args)
             launch.assert_not_called()
@@ -411,21 +409,15 @@ class SeatLaunchTests(unittest.TestCase):
         self.assertEqual(seat.read(a.launch_record("drive"))["owned"][0]["receiptPath"],
                          self.session["receipt"]["receiptPath"])
 
-    def test_root_open_records_only_the_sdk_started_process_and_its_descriptor(self):
-        opened = {"exitCode": 0, "resolved": {"how": "started", "id": "implicit", **self.revit}}
-        listed = {"exitCode": 0, "result": {"sessions": [{**self.session, "id": "implicit"}]}}
-        replies = [subprocess.CompletedProcess([], 0, json.dumps(answer).encode(), b"")
-                   for answer in (opened, listed)]
-        with (patch.object(a.subprocess, "run", side_effect=replies) as command,
-              patch.object(a, "revit_identities", return_value=[])):
-            self.assertEqual(a.sdk("drive", "open", ["open", "copy.rvt", "--year", "2026"]), opened)
-        self.assertEqual(command.call_args_list[1].args[0][-5:],
-                         ["session", "list", "--id", "implicit", "--json"])
-        self.assertEqual(seat.read(a.launch_record("drive")), {"owned": [{
-            "id": "implicit", "pid": self.revit["pid"],
-            "processStartUtc": self.revit["processStartUtc"].removesuffix("Z"),
-            "receiptPath": self.session["receipt"]["receiptPath"],
-        }]})
+    def test_implicit_document_launch_is_refused_before_dispatch(self):
+        with patch.object(a.subprocess, "run") as command:
+            for args in (["--json", "open", "copy.rvt", "--year", "2026"],
+                         ["doc", "open", "copy.rvt", "--year", "2026", "--start"]):
+                with self.subTest(args=args), self.assertRaisesRegex(SystemExit, "explicit session start"):
+                    a.sdk("drive", "open", args)
+            command.assert_not_called()
+        self.assertFalse(self.record.exists())
+        self.assertFalse(a.launch_record("drive").exists())
 
     def test_teardown_stops_only_the_owned_generation_and_ignores_unrelated_revit(self):
         self.record_owned_launch()
