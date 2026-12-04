@@ -27,7 +27,7 @@ export async function seedT3Sessions(
   const provider = await fixtureProvider(home, "codex");
   updateState(programBindingsKind.in(machine), (bindings) => ({
     ...bindings,
-    codex: { source: "chosen", path: provider.binaryPath },
+    codex: { source: "chosen" as const, path: provider.binaryPath },
   }));
   const providerEnv = {
     ...provider.env,
