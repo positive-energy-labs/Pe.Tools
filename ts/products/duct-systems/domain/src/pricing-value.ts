@@ -4,15 +4,16 @@
  * staged Work values; it prices nothing), and the network-health analysis. The host body encodes
  * it to the wire; a fixture that stands in for the read calls this same function.
  */
-import { ductsPricingData } from "@pe/duct-systems-contract/ducts-read";
+import { ductsPricingData, type DuctsPricingData } from "@pe/duct-systems-contract/ducts-read";
 import { serveSetting, type SettingTierRead } from "@pe/agent-contracts";
 import { stagedValues, type DuctsDesign } from "@pe/duct-systems-contract/ducts";
+import type { Calc } from "@pe/fans-contract/fan-calc";
 import { fanSubjectCells } from "@pe/fans-contract/product";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "./equivalent-length.ts";
 import { healPlan } from "@pe/ducts-domain/heal";
 import { inferJoints } from "@pe/ducts-domain/proximity";
 import { withStoredRulings } from "@pe/ducts-domain/rulings";
-import { survey } from "@pe/ducts-domain/survey";
+import { survey, type Survey } from "@pe/ducts-domain/survey";
 import { systemList } from "./system-list.ts";
 import { systemNotes } from "./system-list-search.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
@@ -32,12 +33,28 @@ const REFUSES_OUTSIDE = {
   roles: false,
 } satisfies Record<(typeof fanSubjectCells)[number], boolean>;
 
+interface PricingValue {
+  calcs: readonly Calc[];
+  survey: Pick<Survey, "snapshot" | "flows" | "equipmentFlows" | "roles" | "findings"> & {
+    effective: ReturnType<typeof stagedValues> & {
+      designFriction: number;
+      parameters: DuctsPricingData["survey"]["effective"]["parameters"];
+    };
+  };
+  analysis: {
+    heal: ReturnType<typeof healPlan>;
+    notes: ReturnType<typeof systemNotes>;
+    systems: ReturnType<typeof systemList>;
+    inference: ReturnType<typeof inferJoints>;
+  };
+}
+
 export function pricingValue(
   snapshot: DuctSnapshot,
-  calcs: readonly import("@pe/fans-contract/fan-calc").Calc[],
+  calcs: readonly Calc[],
   design: DuctsDesign,
   settings: readonly SettingTierRead[] = [],
-) {
+): PricingValue {
   const stored = withStoredRulings(design, snapshot.store, snapshot) ?? design;
   const surveyed = survey(snapshot, design);
   const heal = healPlan(snapshot, design);
@@ -96,5 +113,7 @@ function wire(value: unknown): z.infer<ReturnType<typeof z.json>> {
   return jsonLeaf.parse(value);
 }
 /** The computed value as the wire carries it: decoded by the read's own contract, so a shape the contract refuses fails here. */
-export const pricingWire = (value: ReturnType<typeof pricingValue>) =>
+export const pricingWire = (
+  value: PricingValue,
+): Pick<DuctsPricingData, "calcs" | "survey" | "analysis"> =>
   ductsPricingData.pick({ calcs: true, survey: true, analysis: true }).parse(wire(value));
