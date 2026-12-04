@@ -401,8 +401,10 @@ async function pickerJourney() {
       p.read<string>(
         `document.querySelector('button[aria-label^="Choose a model"]')?.getAttribute("aria-label") ?? ""`,
       );
-    const startsOn = await triggerLabel();
-    expect(startsOn).not.toMatch(selected);
+    const startsOn = await p.until(async () => {
+      const label = await triggerLabel();
+      return /^Choose a model, current Fixture Mini(?:,|$)/i.test(label) ? label : undefined;
+    }, "the Settings default loads in the draft");
     await p.click(picker);
     if (shots) {
       await p.until(
@@ -2114,17 +2116,37 @@ async function linkJourney() {
       await back();
       await p.until(async () => (await p.url()) === before, "Back returns from the Page");
       await reveal();
-      // An external site opens in its own tab; this window keeps the app.
+      // Chrome reports the requested destination separately from the new tab's current URL.
+      // The reserved .invalid host has no page to load.
+      const externalUrl = "https://example.invalid/reference";
       const targets = async () =>
-        ((await p.send("Target.getTargets")).targetInfos as { targetId: string; url: string }[])
-          .filter((t) => t.url.startsWith("https://example.invalid/"))
-          .map((t) => t.targetId);
-      await p.click(/^External reference example\.invalid$/, transcript);
-      const opened = await p.until(
-        async () => (await targets()).at(0),
-        "the external link opens a tab of its own",
-      );
-      await p.send("Target.closeTarget", { targetId: opened });
+        (await p.send("Target.getTargets")).targetInfos as {
+          targetId: string;
+          openerId?: string;
+          type: string;
+        }[];
+      const { targetInfo: parentTab } = await p.send("Target.getTargetInfo");
+      const beforeClick = new Set((await targets()).map((target) => target.targetId));
+      let requestedExternal = false;
+      const unsubscribeOpen = p.onEvent(({ method, params }) => {
+        if (method === "Page.windowOpen" && params.url === externalUrl && params.userGesture)
+          requestedExternal = true;
+      });
+      try {
+        await p.click(/^External reference example\.invalid$/, transcript);
+        const opened = await p.until(async () => {
+          if (!requestedExternal) return;
+          return (await targets()).find(
+            (target) =>
+              target.type === "page" &&
+              target.openerId === parentTab.targetId &&
+              !beforeClick.has(target.targetId),
+          );
+        }, "the external link opens a tab of its own");
+        await p.send("Target.closeTarget", { targetId: opened.targetId });
+      } finally {
+        unsubscribeOpen();
+      }
       expect(await p.url()).toBe(before);
       // No click above reloaded the app.
       expect(await p.evaluate(() => performance.timeOrigin)).toBe(origin);
