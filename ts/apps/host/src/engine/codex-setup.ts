@@ -193,9 +193,10 @@ export const withCodexSetup = Effect.fn("ProviderRuntime.withCodexSetup")(functi
     discover: boolean,
   ) {
     const stage = yield* managed.prepareInstall;
+    // This child is Windows PowerShell 5.1 and must resolve its own modules.
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
-        ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_)/i.test(key),
+        ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_|PSModulePath$)/i.test(key),
       ),
     );
     const child = yield* spawner.spawn(
