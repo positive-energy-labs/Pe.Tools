@@ -20,6 +20,54 @@ test("requires a controlled-active match and finds Revit among the listener's an
   expect(probe).toHaveBeenCalledExactlyOnceWith(9227);
 });
 
+test("an exact Revit attachment verifies the SDK and listener ancestry against process start", async () => {
+  const processStartUtc = "2026-12-04T14:00:00.000Z";
+  const expected = { pid: 100, startedAt: Date.parse(processStartUtc) };
+  const active = {
+    ...row,
+    custody: "controlled",
+    bridge: { bridge: "ready", sessionDescriptor: "fixture/Pe.App.session.json" },
+    process: { pid: 100, processStartUtc },
+  };
+  const list = async () => [active];
+  const current = processes.map((process) => ({
+    ...process,
+    StartUtc: process.ProcessId === 100 ? processStartUtc : "2026-12-04T14:00:01.000Z",
+  }));
+  const probe = vi.fn(async () => ({ ...snapshot, processes: current }));
+  await expect(revitSessionEndpoint(id, list, probe, expected)).resolves.toBe(
+    "http://127.0.0.1:9227",
+  );
+  await expect(
+    revitSessionEndpoint(id, list, probe, { ...expected, startedAt: expected.startedAt + 1 }),
+  ).rejects.toMatchObject({ code: "RevitSessionUnavailable", outcome: "not-sent" });
+  expect(probe).toHaveBeenCalledTimes(1);
+  await expect(
+    revitSessionEndpoint(
+      id,
+      async () => [{ ...active, bridge: { bridge: "not-read" } }],
+      probe,
+      expected,
+    ),
+  ).rejects.toThrow("session descriptor");
+  expect(probe).toHaveBeenCalledTimes(1);
+  await expect(
+    revitSessionEndpoint(
+      id,
+      list,
+      async () => ({
+        ...snapshot,
+        processes: current.map((process) =>
+          process.ProcessId === 100
+            ? { ...process, StartUtc: "2026-12-04T14:00:02.000Z" }
+            : process,
+        ),
+      }),
+      expected,
+    ),
+  ).rejects.toMatchObject({ code: "RevitSessionUnavailable", outcome: "not-sent" });
+});
+
 test.each([
   { rows: [], message: /controlled-active/ },
   { rows: [row, row], message: /controlled-active/ },

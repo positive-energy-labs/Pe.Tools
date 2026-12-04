@@ -12,6 +12,7 @@ import { BrowserError } from "./errors.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { browserWorkerCommand } from "./worker.ts";
 import { getBrowserEndpoint } from "./protocol.ts";
+import type { RevitSessionAdmission } from "./revit-session.ts";
 
 export interface Viewport {
   width: number;
@@ -42,6 +43,8 @@ export interface AttachBrowserOptions {
   home?: string;
   timeoutMs?: number;
   clientId?: string;
+  /** Keep a borrowed connection private and tied to the caller's lifetime. */
+  privateControl?: boolean;
 }
 export interface SessionInfo {
   id: string;
@@ -148,6 +151,7 @@ async function start(
   const receiptFile = join(directory, "session.json");
   // A session keeper outlives its launcher; on Windows that means leaving the launcher's job too.
   const outside = config.lifetime === "session" && process.platform === "win32";
+  const privateControl = config.open?.privateControl || config.attach?.privateControl;
   // A hardened Windows machine can refuse process creation through WMI. The plain detached keeper still
   // works there unless the launcher sits in a kill-on-close job, which only a task runner gives it.
   const outsidePid = outside
@@ -165,7 +169,7 @@ async function start(
         windowsHide: true,
         stdio: [
           config.lifetime === "caller" ? "pipe" : "ignore",
-          config.open?.privateControl ? "pipe" : "ignore",
+          privateControl ? "pipe" : "ignore",
           "pipe",
         ],
       });
@@ -209,7 +213,7 @@ async function start(
         );
       if (receipt?.status === "active") {
         let session: SessionClient;
-        if (config.open?.privateControl) {
+        if (privateControl) {
           if (!child?.stdout || !child.stdin)
             throw new BrowserError(
               "LaunchFailed",
@@ -264,7 +268,10 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
   }
   return start({ open: options, home: options.home, lifetime: options.lifetime ?? "caller" });
 }
-export async function attachBrowser(options: AttachBrowserOptions): Promise<BrowserSession> {
+export async function attachBrowser(
+  options: AttachBrowserOptions,
+  admission?: RevitSessionAdmission,
+): Promise<BrowserSession> {
   if (options.revitSession !== undefined) {
     if (
       !options.revitSession.trim() ||
@@ -279,7 +286,12 @@ export async function attachBrowser(options: AttachBrowserOptions): Promise<Brow
     const { revitSession, ...attach } = options;
     // Every WebView2 in the Revit process sees the same port argument. The caller must still
     // select the intended page using its URL and target ID.
-    const origin = await revitSessionEndpoint(revitSession);
+    const origin = await revitSessionEndpoint(
+      revitSession,
+      admission?.list,
+      undefined,
+      admission?.process,
+    );
     const endpoint = await getBrowserEndpoint(origin);
     const websocket = new URL(endpoint);
     if (websocket.protocol !== "ws:" || websocket.host !== new URL(origin).host)
@@ -309,7 +321,11 @@ export async function attachBrowser(options: AttachBrowserOptions): Promise<Brow
       );
     }
   }
-  return start({ attach: options, home: options.home, lifetime: "session" });
+  return start({
+    attach: options,
+    home: options.home,
+    lifetime: options.privateControl ? "caller" : "session",
+  });
 }
 export async function connectBrowser(
   id: string,

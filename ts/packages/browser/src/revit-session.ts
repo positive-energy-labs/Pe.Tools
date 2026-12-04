@@ -2,18 +2,23 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { productIdentity } from "@pe/host-contracts/contracts";
 import { peRevitLaunch, run } from "@pe/host-contracts/pe-revit-cli";
-import { sessionListArgv, type SessionListResult } from "@pe/host-contracts/pe-revit-contract";
+import { decodeVerbEnvelope, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { BrowserError } from "./errors.ts";
 
 interface ListenerSnapshot {
   listeners: number[];
-  processes: { ProcessId: number; ParentProcessId: number; Name: string }[];
+  processes: { ProcessId: number; ParentProcessId: number; Name: string; StartUtc?: string }[];
 }
 
-async function listSessions(id: string): Promise<SessionListResult["sessions"]> {
+export interface RevitSessionAdmission {
+  process: { pid: number; startedAt: number };
+  list: (id: string) => Promise<readonly unknown[]>;
+}
+
+async function listSessions(id: string) {
   const { lane, sourceRoot } = resolveLaneAndRoot();
-  const envelope = await run<SessionListResult>(
+  const envelope = await run(
     sessionListArgv({ id }),
     peRevitLaunch({
       lane,
@@ -22,16 +27,21 @@ async function listSessions(id: string): Promise<SessionListResult["sessions"]> 
       productName: productIdentity.productName,
     }),
   );
-  if (
-    envelope.exitCode !== 0 ||
-    envelope.result?.state !== "ok" ||
-    !Array.isArray(envelope.result.sessions)
-  )
+  if (envelope.exitCode !== 0)
     throw new Error(
       envelope.diagnostics.map((diagnostic) => diagnostic.detail).join("; ") ||
         "pe-revit session list did not return active session data",
     );
-  return envelope.result.sessions;
+  const { result } = decodeVerbEnvelope("session list", envelope);
+  if (
+    !result ||
+    !("sessions" in result) ||
+    result.state !== "ok" ||
+    result.processReadErrors.length ||
+    result.unreadableReceipts.length
+  )
+    throw Error("The SDK could not verify its Revit sessions.");
+  return result.sessions;
 }
 
 async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
@@ -39,7 +49,7 @@ async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
   // The caller has already validated port as an integer in the TCP port range.
   const script = [
     `$listeners = @(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess)`,
-    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name)",
+    "$processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,@{Name='StartUtc';Expression={$_.CreationDate.ToUniversalTime().ToString('o')}})",
     "@{listeners=$listeners;processes=$processes} | ConvertTo-Json -Compress",
   ].join("\n");
   const { stdout } = await promisify(execFile)(
@@ -59,6 +69,7 @@ export async function revitSessionEndpoint(
   id: string,
   list: (id: string) => Promise<readonly unknown[]> = listSessions,
   snapshot: (port: number) => Promise<ListenerSnapshot> = listenerSnapshot,
+  expected?: RevitSessionAdmission["process"],
 ): Promise<string> {
   try {
     const rows = (await list(id)).filter(
@@ -67,10 +78,27 @@ export async function revitSessionEndpoint(
     );
     if (rows.length !== 1)
       throw new Error(`Expected one controlled-active Revit session matching ${id}`);
-    const { process, devtoolsPort: port } = rows[0]!;
+    const { process, devtoolsPort: port, bridge, custody } = rows[0]!;
     const pid = isRecord(process) ? process.pid : undefined;
     if (!positiveInteger(port) || port > 65535 || !positiveInteger(pid))
       throw new Error(`Revit session ${id} needs a Revit PID and a debugging port from --devtools`);
+    if (
+      expected &&
+      (expected.pid !== pid ||
+        !isRecord(process) ||
+        typeof process.processStartUtc !== "string" ||
+        Date.parse(process.processStartUtc) !== expected.startedAt)
+    )
+      throw new Error("The SDK session no longer matches the observed Revit process.");
+    if (
+      expected &&
+      (custody !== "controlled" ||
+        !isRecord(bridge) ||
+        bridge.bridge !== "ready" ||
+        typeof bridge.sessionDescriptor !== "string" ||
+        !bridge.sessionDescriptor)
+    )
+      throw new Error("The SDK cannot verify the Revit bridge session descriptor.");
     const { listeners, processes } = await snapshot(port);
     const owners = new Set(listeners);
     const owner = owners.values().next().value;
@@ -80,13 +108,22 @@ export async function revitSessionEndpoint(
     const browser = byPid.get(owner);
     if (browser?.Name.toLowerCase() === "msedgewebview2.exe") {
       const seen = new Set([owner]);
+      let child = browser;
       for (
-        let parent = byPid.get(browser.ParentProcessId);
+        let parent = byPid.get(child.ParentProcessId);
         parent && !seen.has(parent.ProcessId);
-        parent = byPid.get(parent.ParentProcessId)
+        parent = byPid.get(child.ParentProcessId)
       ) {
-        if (parent.ProcessId === pid) return `http://127.0.0.1:${port}`;
+        const parentStart = Date.parse(parent.StartUtc ?? "");
+        if (expected && !(parentStart <= Date.parse(child.StartUtc ?? ""))) break;
+        if (
+          parent.ProcessId === pid &&
+          parent.Name.toLowerCase() === "revit.exe" &&
+          (!expected || parentStart === expected.startedAt)
+        )
+          return `http://127.0.0.1:${port}`;
         seen.add(parent.ProcessId);
+        child = parent;
       }
     }
     throw new Error(

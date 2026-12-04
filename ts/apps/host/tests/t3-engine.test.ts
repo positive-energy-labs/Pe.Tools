@@ -3747,6 +3747,7 @@ effectTest(
               },
             ]),
             protocol: unusedBrowserOperation,
+            observe: unusedBrowserOperation,
             disconnect: unusedBrowserOperation,
             sendRaw: unusedBrowserOperation,
             close: vi.fn(async () => {}),
