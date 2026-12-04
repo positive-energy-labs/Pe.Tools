@@ -120,6 +120,7 @@ function localMounts() {
     { method: "*", path: "/pages/*", kind: "File" },
     { method: "GET", path: "/captures/*", kind: "File" },
     { method: "GET", path: "/captures/:asset", kind: "File" },
+    { method: "POST", path: "/captures/revit-window", kind: "Reading" },
     { method: "GET", path: "/pe/pod-icons/*", kind: "File" },
     { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File" },
     { method: "GET", path: "/instances/readings", kind: "Reading" },

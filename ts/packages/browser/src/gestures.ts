@@ -26,6 +26,8 @@ export type GestureResult =
 export interface GestureOptions {
   /** Refuse automated typing and value readback on browser-recognizable credential fields. */
   protectCredentials?: boolean;
+  /** Map and revalidate a frame-local pointer immediately before trusted input. */
+  pointer?: (point: { x: number; y: number }) => Promise<{ x: number; y: number }>;
   /** Append one JSON line per gesture to this file. */
   trace?: string;
   /** With `trace`, also write a viewport PNG beside it after each gesture. */
@@ -213,9 +215,8 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
   });
   const mouse = async (
     type: "mouseMoved" | "mousePressed" | "mouseReleased",
-    rect: GestureRect,
+    point: { x: number; y: number },
   ) => {
-    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     await page.send(
       "Input.dispatchMouseEvent",
       type === "mouseMoved"
@@ -262,10 +263,13 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
   ): Promise<GestureResult> => {
     const p = await run(target, gesture === "click" ? "press" : "hover");
     if (p.reason || !p.rect) return blocked(p);
-    await mouse("mouseMoved", p.rect);
+    const local = { x: p.rect.x + p.rect.width / 2, y: p.rect.y + p.rect.height / 2 };
+    const point = opts.pointer ? await opts.pointer(local) : local;
+    await mouse("mouseMoved", point);
     if (gesture === "click") {
-      await mouse("mousePressed", p.rect);
-      await mouse("mouseReleased", p.rect);
+      const press = opts.pointer ? await opts.pointer(local) : point;
+      await mouse("mousePressed", press);
+      await mouse("mouseReleased", press);
     }
     return { outcome: "done", rect: p.rect, url: p.url };
   };

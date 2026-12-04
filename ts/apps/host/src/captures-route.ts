@@ -1,7 +1,8 @@
 /**
  * CAPTURES — the one picture currency (pages ledger, 2026-10-04). Every successful
  * `revit.context.view-image` answer through `/call`, whoever asked (web, pea CLI, the
- * `capture_view` tool), is kept here: the PNG once per sha under `blobs/`, and one receipt per
+ * `capture_view` tool), and each successful Revit window taking are kept here. The PNG is stored
+ * once per sha under `blobs/`, and one receipt per
  * taking appended to `receipts.jsonl`. `GET /captures` lists the receipts newest first and
  * `GET /captures/<sha>.png` serves a blob from this store only.
  *
@@ -107,7 +108,7 @@ export class PictureCaptures {
     bytes: Buffer,
     facts: Pick<
       CaptureReceipt,
-      "origin" | "document" | "view" | "focus" | "registration" | "marks"
+      "origin" | "document" | "view" | "focus" | "registration" | "marks" | "window"
     >,
   ): Promise<CaptureReceipt> {
     const sha = sha256Hex(bytes);

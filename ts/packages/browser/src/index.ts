@@ -17,10 +17,15 @@ export type {
   AttachBrowserOptions,
   BrowserSession,
   BrowserPage,
+  BrowserObservation,
+  ObserveOptions,
+  ObservationRecord,
+  ObservationEnd,
   SessionInfo,
   Viewport,
 } from "./browser.ts";
 export { gestures, describeTarget } from "./gestures.ts";
+export { evaluator } from "./evaluate.ts";
 export type {
   BlockedReason,
   GestureOptions,

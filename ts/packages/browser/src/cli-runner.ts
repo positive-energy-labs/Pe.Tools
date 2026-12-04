@@ -55,13 +55,13 @@ export async function runBrowserCli(
         commands: [
           "guide (plain Markdown; other commands emit JSON)",
           "launch|open [--visible | --app URL] [--viewport WxH (default 1600x900)] [--profile DIR] [--executable PATH]",
-          "attach --endpoint URL|PORT | --auto-connect --profile CHROME_USER_DATA_ROOT",
+          "attach --endpoint URL|PORT | --revit-session ID | --auto-connect --profile CHROME_USER_DATA_ROOT",
           "list|status [SESSION]",
           "targets SESSION",
           "stop|close SESSION",
           "help SESSION [Domain[.method]]",
           "SESSION Domain.method --target TARGET|--browser [--params-file FILE|--params-stdin]",
-          "events SESSION --target TARGET [--method Domain.event] [--duration-ms N]",
+          "events SESSION --target TARGET [--method Domain[.event]]... [--duration-ms N]",
           "SESSION click|type|press|shot --target TARGET [--name TEXT [--role R] [--within CSS] | --selector CSS] [--text T] [--key K] [--out FILE] (JSON outcome; exit 2 when blocked or mismatch)",
         ],
         options: ["--home DIR", "--client-id ID", "--timeout-ms N"],
@@ -100,12 +100,14 @@ export async function runBrowserCli(
     }
     if (verb === "attach") {
       const raw = option("--endpoint");
+      const revitSession = option("--revit-session");
       const profile = option("--profile");
       const autoConnect = flag("--auto-connect") || flag("--auto");
       const endpoint = raw && /^\d+$/.test(raw) ? Number(raw) : raw;
       const session = await attachBrowser({
         home,
         endpoint,
+        revitSession,
         profile,
         autoConnect,
         timeoutMs,
@@ -152,29 +154,25 @@ export async function runBrowserCli(
       }
       if (verb === "events") {
         if (!targetId) throw new Error("events requires --target TARGET");
-        const method = option("--method");
+        const methods: string[] = [];
+        for (let method = option("--method"); method !== undefined; method = option("--method"))
+          methods.push(method);
         const durationMs = Number(option("--duration-ms") ?? 30000);
-        if (!Number.isFinite(durationMs) || durationMs <= 0) throw new Error("Invalid duration");
-        const page = await session.page({ targetId });
+        if (args.length) throw new Error(`Unexpected events argument: ${args[0]}`);
+        let interrupt!: () => void;
+        const stopped = new Promise<void>((resolve) => {
+          interrupt = resolve;
+        });
+        process.once("SIGINT", interrupt);
         try {
-          const unsubscribe = page.subscribe((event) => {
-            if (!method || event.method === method || event.method.startsWith(method + "."))
-              output({ targetId, ...event });
-          });
-          if (method)
-            await page.sendRaw(`${method.split(".")[0]}.enable`).catch((error) => {
-              console.error("cli-runner: asynchronous operation failed", error);
-            });
-          await new Promise<void>((done) => {
-            const timer = setTimeout(done, durationMs);
-            process.once("SIGINT", () => {
-              clearTimeout(timer);
-              done();
-            });
-          });
-          unsubscribe();
+          const observation = await session.observe(
+            { targetId, methods, durationMs, timeoutMs },
+            output,
+          );
+          await Promise.race([observation.ended, stopped]);
+          await observation.close();
         } finally {
-          await page.release();
+          process.removeListener("SIGINT", interrupt);
         }
         return;
       }

@@ -42,6 +42,10 @@ To resize the app for a breakpoint, use the following raw calls with JSON parame
 
 An explicit --profile DIR retains a dedicated automation profile and its sign-in state. Retain it only when the task calls for persistence. Attaching to daily Chrome requires the person's consent through Chrome's remote-debugging UI; the agent cannot approve that prompt. Google sign-in remains a manual human step. Do not clone a daily profile or extract credentials to work around consent or sign-in.
 
+    ${command} attach --revit-session REVIT_SESSION_ID
+
+Use the SDK session ID from a controlled Revit dev session started with --devtools. Attach checks that one listener owns the recorded port and that the listener is an msedgewebview2.exe descendant of that Revit process. Every WebView2 in that process receives the same debugging-port argument. Run targets with the returned browser session ID, inspect the URLs, and select the target ID for the intended surface.
+
 ## Typed evaluation and trusted gestures
 
 For repeated inspection, write a short typed program with @pe/browser. Both BrowserPage and CdpClient support evaluate(fn, ...args). The callback executes in Chrome, so it must be self-contained. Pass Node values as explicit arguments; closures are not transferred. The awaited result and arguments must be plain JSON, including named DTOs and arrays. Return null for absent values, not undefined.
@@ -71,13 +75,19 @@ Raw Input remains for what gestures do not cover. Input coordinates are CSS pixe
 
 ## Observe failures and keep the observer alive
 
-Use a persistent page connection for events and response-body retrieval. Subscribe through page.subscribe, enable the relevant domains, perform the action, and retain that connection until the needed events and bodies have been read. Request ids and buffered response bodies belong to that observation lifetime; separate one-shot calls do not recreate it. CLI events provides a bounded event stream; use a typed program when actions and body retrieval must share one observer.
+    ${command} events SESSION --target TARGET --method Runtime.exceptionThrown --method Network --duration-ms 30000
+
+Start observing before acting. Wait for the JSON record with kind "ready", then perform the action in another client. The target has one actor lease and can have multiple independent observers. Each --method matches an exact event name or a dot-delimited prefix such as Network. Every requested domain must enable successfully. A bad target or failed enable produces a JSON error on stderr and exit code 1. With no filters the observer forwards events available on its CDP session without enabling extra domains.
+
+The stream starts with { "kind": "ready", "targetId": "TARGET" }. Event records have kind "event", targetId, method, and params. The final record has kind "end", targetId, and reason "timeout", "target-closed", "connection-lost", or "stopped". Ctrl+C requests "stopped". A connection-lost record also has outcome "unknown". Inspect the destination before deciding whether to retry an action.
+
+In TypeScript, await session.observe({ targetId, methods, durationMs }, onRecord), act after readiness, then await observer.ended or call observer.close(). For response bodies, use page.subscribe on the actor connection and enable Network there. Buffered bodies and request IDs belong to the CDP session that received them.
 
 Watch Runtime.exceptionThrown and Network.loadingFailed alongside the success events that answer the task. Otherwise silence can hide an exception or failed request. Add Runtime.consoleAPICalled when console output matters. Filter subscriptions to events you will act on, correlate requests by id, and give waits a deadline. No harness-specific Monitor tool is required.
 
 ## Release what this task acquired
 
-A page lease is exclusive across clients of the same session. Use another target for independent work. Release pages before session.disconnect() to leave their tabs available for the next client. Disconnect ends this client's connection; it does not mean the browser was stopped.
+A page actor lease is exclusive across clients of the same session. Use another target for concurrent commands. Release pages before session.disconnect() to leave their tabs available for the next client. Disconnect ends this client's connection.
 
 Use browser.close() to end an owned session. Attached cleanup closes only tabs this library created and disconnects; release borrowed tabs instead of closing them. Raw CDP is privileged, so custody is not a security sandbox. After CLI stop, list excludes the closed session and status SESSION reports SessionClosed. Preserve user tabs and any explicitly retained session; report its id and why it remains.
 

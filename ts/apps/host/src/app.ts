@@ -30,6 +30,7 @@ import { RevitBridgeLive } from "./bridge.ts";
 import { contentHomesFound } from "./content-roots.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
+import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { Refused } from "@pe/host-internal/refused";
 
 import { demoRoutes } from "./demo-owner.ts";
@@ -49,6 +50,7 @@ import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
 import { ChatBrowser } from "./chat-browser.ts";
+import { runSdkBoundary } from "./sdk-session.ts";
 import { chatBrowserRoutes } from "./chat-browser-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { pagesRoute } from "./pages-route.ts";
@@ -428,6 +430,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         mcpRoute(() => `http://127.0.0.1:${port()}`),
         chatBrowserRoutes,
         capturesRoute,
+        ...(revit && options.inputs.lane.kind === "live" ? [revitWindowCaptureRoute] : []),
         pagesRoute(undefined, undefined, frontendOrigin),
         historyRoutes(reads.history),
         adminShutdownRoute,
@@ -470,12 +473,23 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(NodeHttpClient.layerUndici),
     Layer.provide(FamiliesReader.layer),
     Layer.provide(HostDocumentMarks.layer),
-    Layer.provide(composition.provider),
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
     Layer.provide(
-      ChatBrowser.layer(() => [`http://127.0.0.1:${port()}`, share.current().url ?? ""]),
+      ChatBrowser.layer(
+        () => [`http://127.0.0.1:${port()}`, share.current().url ?? ""],
+        revit && options.inputs.lane.kind === "live" && hostOwnership.lane === "dev"
+          ? async () => {
+              const frontend = await runSdkBoundary(frontendOrigin);
+              return [
+                `http://127.0.0.1:${port()}`,
+                ...(frontend ? [new URL(frontend).origin] : []),
+              ];
+            }
+          : undefined,
+      ),
     ),
+    Layer.provide(composition.provider),
     Layer.provide(RunRegistry.layer),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),

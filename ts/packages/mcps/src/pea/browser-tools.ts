@@ -4,15 +4,15 @@ import { createTool } from "../shared/tool.ts";
 import { peaHostBaseUrl } from "./capability-tools.ts";
 
 const descriptions = {
-  open: "Open a website in Pea's visible browser window. One tab belongs to this turn.",
+  open: "Open a website in Pea's visible browser window, or attach to the existing PE Tools pane in controlled Revit. For the pane, use the SDK session from capture_view's window observation and the exact open model's document key.",
   snapshot:
     "Read the current browser tab's visible text and accessible controls, without form values.",
-  act: "Click, type ordinary text, or navigate in Pea's tab. Use browser_takeover for sign-in, passwords, and codes.",
+  act: "Click, type ordinary text, or navigate in Pea's website tab. In the PE Tools pane, click available controls by accessible name. Use browser_takeover for website sign-in, passwords, and codes.",
   takeover:
     "Give the person control of the visible browser. Tell them to finish there and press Hand back to Pea in chat. End this turn.",
   resume:
     "After the person hands back the browser from chat, reclaim the same tab and read its current address.",
-  close: "Close the browser window owned by this turn and keep its sign-in profile.",
+  close: "Close this turn's website window or release its attachment to the PE Tools pane.",
 } satisfies Record<keyof typeof browserInputs, string>;
 
 /** One browser tool, keyed by its literal id so `peaToolLabels` must name each. */

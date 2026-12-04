@@ -243,6 +243,13 @@ export async function runAttachedGuardian(configFile: string): Promise<void> {
       return;
     }
     cdp.subscribe((event) => send(event));
+    cdp.disconnected.addEventListener(
+      "abort",
+      () => {
+        send({ method: "PeBrowser.connectionLost", params: {} });
+      },
+      { once: true },
+    );
     forward = (request: Forward) => {
       if (request.method === "PeBrowser.cancel") {
         const item = controllers.get(String(request.params?.requestKey));

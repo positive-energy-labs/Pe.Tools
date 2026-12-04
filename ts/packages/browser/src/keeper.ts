@@ -15,6 +15,7 @@ import { acquireAttachment, releaseAttachment, type AttachmentLock } from "./att
 import { guardianClient } from "./attached-guardian.ts";
 import { browserWorkerCommand } from "./worker.ts";
 import { BrowserError } from "./errors.ts";
+import { keeperObservations } from "./observations.ts";
 import { prepareContentProfile, restrictContentTargets } from "./content-settings.ts";
 import { launchApp, overlayFeature, uninstallApp } from "./app-window.ts";
 import {
@@ -497,6 +498,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           if (lease.sessionId === event.sessionId && !lease.socket.destroyed)
             lease.socket.write(JSON.stringify({ targetId, event }) + "\n");
       });
+      const observations = keeperObservations(cdp!);
       const locked = <A>(body: () => Promise<A>) =>
         // effect-edge: island, phase 5
         Effect.runPromise(mutex.withPermit(attempt(body)));
@@ -526,6 +528,18 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           }
           case "protocol":
             return getProtocol(info.endpoint, { allowBundled: true, client: cdp! });
+          case "observe.start":
+            try {
+              return await observations.start(
+                socket,
+                args,
+                pending.get(request.id)!.controller.signal,
+              );
+            } finally {
+              pending.delete(request.id);
+            }
+          case "observe.stop":
+            return observations.stop(socket, args.observationId);
           case "page":
             return locked(async () => {
               if (args.url !== undefined && typeof args.url !== "string")
@@ -629,6 +643,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           socket.on("error", () => {});
           socket.on("close", () => {
             sockets.delete(socket);
+            observations.removeSocket(socket);
             for (const operation of pending.values())
               if (operation.socket === socket) operation.controller.abort();
             if (closing) return;
@@ -662,7 +677,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
                 return;
               }
               const startedAt = new Date().toISOString();
-              if (request.op.endsWith(".send"))
+              if (request.op.endsWith(".send") || request.op === "observe.start")
                 pending.set(request.id, { controller: new AbortController(), socket });
               const operation = {
                 keeperRequestId: request.id,
@@ -728,7 +743,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           });
         };
         let controlPort = 0;
-        if (config.open?.privateControl) {
+        if (config.open?.privateControl || config.attach?.privateControl) {
           serve(
             Duplex.from({
               readable: Readable.toWeb(process.stdin),

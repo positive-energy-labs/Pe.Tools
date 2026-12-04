@@ -38,6 +38,8 @@ export interface ConnectOptions {
 }
 
 export interface CdpClient extends Evaluation {
+  /** Aborts when the CDP transport closes. */
+  readonly disconnected: AbortSignal;
   send<M extends keyof ProtocolMapping.Commands>(
     method: M,
     ...params: ProtocolMapping.Commands[M]["paramsType"]
@@ -100,6 +102,7 @@ async function acquireClient(
   let transport: Transport | undefined;
   let closed: BrowserError | undefined;
   let ready = false;
+  const disconnected = new AbortController();
   let nextId = 0;
   const pending = new Map<number, Pending>();
   const listeners = new Set<(event: CdpEvent) => void>();
@@ -126,6 +129,7 @@ async function acquireClient(
   const shutdown = (error: BrowserError) => {
     if (closed) return;
     closed = error;
+    disconnected.abort(error);
     cleanupAcquisition();
     listeners.clear();
     for (const [id, call] of pending) {
@@ -346,6 +350,7 @@ async function acquireClient(
     });
   };
   const client: CdpClient = {
+    disconnected: disconnected.signal,
     async send<M extends keyof ProtocolMapping.Commands>(
       method: M,
       ...params: ProtocolMapping.Commands[M]["paramsType"]
