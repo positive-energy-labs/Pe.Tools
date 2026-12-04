@@ -213,17 +213,21 @@ def sdk_verb(args: list[str]) -> tuple[str, str]:
     return family, action
 
 
-def may_launch_on_seat(args: list[str]) -> bool:
+def may_launch(args: list[str]) -> bool:
     family, action = sdk_verb(args)
     if any(flag in args for flag in ("--plan", "--help", "-h")):
         return False
-    if family == "start" or (family, action) == ("session", "start"):
-        # An explicit older year cannot launch on the seat run's Revit 2026 lane.
-        return value_list(args, "--year") not in (["2023"], ["2024"], ["2025"])
-    return (family in ("hr", "reset", "open")
-            or (family, action) in (("session", "hr"), ("session", "reset"), ("update", "apply"))
+    return (family in ("start", "hr", "open")
+            or (family, action) in (("session", "start"), ("session", "hr"), ("session", "reset"), ("update", "apply"))
             or (family, action) == ("doc", "open") and "--start" in args
             or family == "test" and "--attach" not in args)
+
+
+def requires_seat(args: list[str]) -> bool:
+    family, action = sdk_verb(args)
+    # An explicit older start still records custody; it does not contend for the Revit 2026 mutex.
+    return not ((family == "start" or (family, action) == ("session", "start"))
+                and value_list(args, "--year") in (["2023"], ["2024"], ["2025"]))
 
 
 def process_key(process: dict) -> tuple[int, str] | None:
@@ -244,8 +248,8 @@ def launch_record(run: str) -> Path:
 
 
 @contextmanager
-def seat_launch(run: str, args: list[str]):
-    if os.name != "nt" or not may_launch_on_seat(args):
+def launch_custody(run: str, name: str, args: list[str]):
+    if os.name != "nt" or not may_launch(args):
         yield None
         return
     root = run_dir(run)
@@ -253,48 +257,49 @@ def seat_launch(run: str, args: list[str]):
     with seat.transition(root):
         if (root / "ev" / "teardown.json").exists():
             sys.exit("This acceptance run has ended. Set up a new run before launching Revit.")
-        first = not seat.reserved(root)
-        seat.reserve(root, run)
-        try:
-            journal = seat.read(path) if path.exists() else {"owned": []}
-            if journal.get("pending"):
-                sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
-            journal["pending"] = {
-                "before": revit_identities(),
-                "detachable": sdk_verb(args) == ("update", "apply") or bool(value_list(args, "--deadline")),
-            }
-            seat.publish(path, journal)
-        except (Exception, SystemExit):
-            if first and not path.exists():
-                seat.release(root)
-            raise
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            seat.publish(path, {"owned": []})
+        journal = seat.read(path)
+        if journal.get("pending"):
+            sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
+        if requires_seat(args):
+            seat.reserve(root, run)
+        journal["pending"] = {
+            "answer": name,
+            "requestId": next(iter(value_list(args, "--request-id")), None),
+            "before": revit_identities(),
+            "detachable": sdk_verb(args) == ("update", "apply") or bool(value_list(args, "--deadline")),
+        }
+        seat.publish(path, journal)
         yield journal
 
 
-def record_seat_launch(run: str, args: list[str], journal: dict, envelope: dict, exit_code: int) -> None:
+def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit_code: int) -> None:
     pending = journal["pending"]
     pending["returned"] = True
     result = envelope.get("result") or {}
+    pending["requestId"] = result.get("requestId") or pending["requestId"]
     resolved = envelope.get("resolved") or {}
     session = result.get("session") or {}
-    process = session_process(session)
     family, action = sdk_verb(args)
-    key = process_key(process) or process_key(resolved)
+    effect = envelope.get("effect") or {}
+    key = process_key(session_process(session)) or process_key(resolved)
     name = session.get("id") or resolved.get("id")
     before = {process_key(row) for row in pending["before"]}
-    proved_no_launch = envelope.get("exitCode") == exit_code and (
-        exit_code == 2 or (envelope.get("effect") or {}).get("state") == "not-sent")
-    settled = not pending["detachable"] or exit_code == 0 or proved_no_launch
-    # An accepted detached update can still reopen sessions after the SDK command returns.
-    if (family, action) == ("update", "apply"):
-        settled = proved_no_launch
-    new_session = bool(session) and result.get("phase") in ("ready", "booting", "unresponsive", "doc-failed")
-    reported_start = new_session and ((family, action) == ("session", "start") or family == "start")
-    reported_restart = new_session and (
-        family == "hr" or (family, action) in (("session", "hr"), ("session", "reset")))
-    reported_open = resolved.get("how") == "started"
-    if (settled and envelope.get("exitCode") == exit_code and key and name and key not in before
-            and (reported_start or reported_restart or reported_open)):
+    answered = envelope.get("exitCode") == exit_code
+    no_launch = answered and (exit_code == 2 or effect.get("state") == "not-sent")
+    # An existing session's status merely describes the resolved process. Ownership requires
+    # this invocation's start effect, or the SDK's explicit attribution of a document auto-start.
+    observed_start = result.get("phase") == "ready" and effect.get("state") == "effect-observed" and (
+        (family == "start" or (family, action) == ("session", "start")) and effect.get("name") == "session.start"
+        or (family == "hr" or (family, action) in (("session", "hr"), ("session", "reset")))
+        and effect.get("name") in ("session.hr", "session.reset", "reopen")
+    )
+    observed_open = (family == "open" or (family, action) == ("doc", "open")) and resolved.get("how") == "started"
+    if no_launch:
+        journal.pop("pending")
+    elif answered and key and name and key not in before and (observed_start or observed_open):
         descriptor = (session.get("receipt") or {}).get("receiptPath")
         if not descriptor:
             readback = sdk(run, "seat-launch-session", ["session", "list", "--id", name])
@@ -308,34 +313,35 @@ def record_seat_launch(run: str, args: list[str], journal: dict, envelope: dict,
             journal["owned"].append({"id": name, "pid": key[0], "processStartUtc": key[1],
                                      "receiptPath": descriptor})
             journal.pop("pending")
-    elif proved_no_launch or settled and envelope.get("exitCode") == exit_code and exit_code == 0 and (
-            family == "test" or key in before):
+    elif answered and exit_code == 0 and (family == "test" or key in before):
         journal.pop("pending")
     seat.publish(launch_record(run), journal)
 
 
-def seat_census(run: str, state: dict, journal: dict, name: str) -> tuple[list[dict], set[tuple[int, str]]] | None:
+def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[tuple[int, str]]] | None:
     envelope = sdk(run, name, ["session", "list", "--all"])
     result = envelope.get("result") or {}
     rows = result.get("sessions")
     if not sdk_ok(envelope) or not isinstance(rows, list):
         return None
-    owned_ids = {row["id"].lower() for row in journal["owned"]} | {name.lower() for name in state["sessions"]}
     owned_pids = {row["pid"] for row in journal["owned"]}
     pending = journal.get("pending")
-    if any(row.get("id", "").lower() in owned_ids or pending for row in result.get("unreadableReceipts") or []):
-        return None
-    if any(row.get("candidatePid") in owned_pids or pending for row in result.get("processReadErrors") or []):
-        return None
     try:
         live = {key for row in revit_identities(None if pending else owned_pids) if (key := process_key(row))}
     except (OSError, subprocess.CalledProcessError):
         return None
+    live_owned = [row for row in journal["owned"] if process_key(row) in live]
+    live_ids = {row["id"].lower() for row in live_owned}
+    live_pids = {row["pid"] for row in live_owned}
+    if any(pending or row.get("id", "").lower() in live_ids for row in result.get("unreadableReceipts") or []):
+        return None
+    if any(pending or row.get("candidatePid") in live_pids for row in result.get("processReadErrors") or []):
+        return None
     return rows, live
 
 
-def seat_is_clear(run: str, state: dict, journal: dict) -> bool:
-    census = seat_census(run, state, journal, "seat-stop-census")
+def launches_are_clear(run: str, journal: dict) -> bool:
+    census = launch_census(run, journal, "seat-stop-census")
     if census is None:
         return False
     rows, live = census
@@ -378,7 +384,7 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
             argv = sdk_argv(command, args)
             record["argv"] = argv
         guard_sdk(run, name, state, args)
-        with seat_launch(run, args) as launch:
+        with launch_custody(run, name, args) as launch:
             result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
             record["exitCode"] = result.returncode
             stdout = out / f"{name}.json"
@@ -390,7 +396,7 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
             except json.JSONDecodeError:
                 log(run, f"sdk {name}: exit {result.returncode}, no envelope (see ev/{name}.stderr)")
                 if launch is not None:
-                    record_seat_launch(run, args, launch, {}, result.returncode)
+                    record_launch(run, args, launch, {}, result.returncode)
                 return {}
             if installed and result.returncode == 0:
                 context = envelope.get("command") or {}
@@ -401,7 +407,7 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
             codes = [d.get("code") for d in envelope.get("diagnostics") or []]
             log(run, f"sdk {name}: exit {result.returncode} state={(envelope.get('result') or {}).get('state')} {codes}")
             if launch is not None:
-                record_seat_launch(run, args, launch, envelope, result.returncode)
+                record_launch(run, args, launch, envelope, result.returncode)
             record_revit(run, state, envelope)
             return envelope
 
@@ -843,7 +849,14 @@ def census(run: str, label: str = "census") -> None:
 
 
 def teardown(run: str) -> None:
-    with seat.transition(run_dir(run)):
+    root = run_dir(run)
+    with seat.transition(root):
+        terminal = root / "ev" / "teardown.json"
+        if terminal.is_file():
+            if seat.reserved(root):
+                seat.release(root)
+            print(json.dumps(seat.read(terminal)))
+            return
         teardown_owned(run)
 
 
@@ -851,16 +864,16 @@ def teardown_owned(run: str) -> None:
     state = load(run)
     root = run_dir(run)
     owns_seat = seat.reserved(root)
-    seat_clear = not owns_seat
+    path = launch_record(run)
+    if not path.is_file() and (owns_seat or state["sessions"]):
+        sys.exit("This run has no launch identity record. Use the original acceptance checkout to finish teardown.")
+    journal = seat.read(path) if path.is_file() else {"owned": []}
+    custody_clear = not (journal["owned"] or journal.get("pending"))
     sessions_stopped = []
     browser_pids, browser_ports = set(), set()
     try:
-        if owns_seat:
-            path = launch_record(run)
-            if not path.is_file():
-                sys.exit("This seat has no launch identity record. Use the original acceptance checkout to finish teardown.")
-            journal = seat.read(path)
-            census_before = seat_census(run, state, journal, "seat-before-stop-census")
+        if not custody_clear:
+            census_before = launch_census(run, journal, "seat-before-stop-census")
             if census_before is None:
                 sys.exit("Could not verify acceptance launch identities. The seat and home are preserved.")
             rows, live = census_before
@@ -873,11 +886,11 @@ def teardown_owned(run: str) -> None:
                 and (row.get("id", "").lower(), key, descriptor) in owned
             ]
         else:
-            targets = [(session, None) for session in state["sessions"]]
+            targets = []
         for session, descriptor in targets:
             stopped = sdk(run, f"teardown-stop-{session}", ["session", "stop", "--id", session, "--unsaved",
                                                           "keep" if state.get("lane") == "installed" else "discard",
-                                                          *(["--expect-session", descriptor] if descriptor else [])])
+                                                          "--expect-session", descriptor])
             result = stopped.get("result") or {}
             if (sdk_ok(stopped) and result.get("phase") == "stopped"
                     and result.get("id", "").lower() == session.lower()):
@@ -885,9 +898,9 @@ def teardown_owned(run: str) -> None:
             elif state.get("lane") == "installed":
                 census(run, "teardown-refused")
                 sys.exit("Owned installed session did not stop; host preserved; inspect receipt")
-        if owns_seat:
-            seat_clear = seat_is_clear(run, state, journal)
-            if not seat_clear:
+        if not custody_clear:
+            custody_clear = launches_are_clear(run, journal)
+            if not custody_clear:
                 sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
         svc = service(state)
         if (svc and state["host"] and state["host"].get("owned", True)
@@ -900,7 +913,7 @@ def teardown_owned(run: str) -> None:
                 time.sleep(1)
         census(run, "teardown")
     finally:
-        if seat_clear:
+        if custody_clear:
             try:
                 try:
                     browser_pids, browser_ports = browser_targets(state)

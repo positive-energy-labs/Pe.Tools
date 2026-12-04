@@ -258,8 +258,15 @@ class CustodyTests(unittest.TestCase):
             home = Path(directory) / "Pe.Tools"
             home.mkdir()
             a.save("drive", {"checkout": str(self.root), "home": str(home), "lane": "dev",
-                            "sessions": ["clean", "blocked"], "revitPids": [20], "revitBefore": [10],
+                            "sessions": ["clean"], "revitPids": [20], "revitBefore": [10],
                             "host": {"pid": 22, "port": 3456}, "web": "http://127.0.0.1:4567"})
+            process = {"pid": 20, "processStartUtc": "2026-12-04T12:00:00.0000000Z"}
+            descriptor = str(self.ev / "owned-descriptor.json")
+            owned = {"id": "clean", "case": "controlled-active", "process": process,
+                     "receipt": {"receiptPath": descriptor}}
+            journal = a.launch_record("drive")
+            journal.parent.mkdir()
+            seat.publish(journal, {"owned": [{"id": "clean", **process, "receiptPath": descriptor}]})
             for custody, pid in (("owned", 23), ("attached", 10)):
                 browser = home / ".local-state" / "state" / "browser" / custody / "session.json"
                 browser.parent.mkdir(parents=True)
@@ -276,19 +283,18 @@ class CustodyTests(unittest.TestCase):
                     self.assertFalse(home.exists())
                     return subprocess.CompletedProcess(argv, 0, " M changed.txt\n?? new.txt\n", "")
                 self.assertEqual(argv[:5], ["dotnet", "tool", "run", "pe-revit", "--"])
-                family, action, selector, session = argv[5:9]
-                self.assertEqual((family, selector), ("session", "--id"))
-                self.assertIn(action, ("list", "stop"))
-                code = int(action == "stop" and session == "blocked")
-                result = ({"sessions": []} if action == "list"
-                          else {"id": session, "phase": "blocked" if code else "stopped"})
-                answer = {"exitCode": code, "result": result}
-                if code:
-                    answer["resolved"] = {"id": session, "pid": 21}
-                return subprocess.CompletedProcess(argv, code, json.dumps(answer).encode(), b"")
+                if argv[6] == "list":
+                    self.assertEqual(argv[5:], ["session", "list", "--all", "--json"])
+                    result = {"sessions": [owned]}
+                else:
+                    self.assertEqual(argv[5:], ["session", "stop", "--id", "clean", "--unsaved", "discard",
+                                                "--expect-session", descriptor, "--json"])
+                    result = {"id": "clean", "phase": "stopped"}
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"exitCode": 0, "result": result}).encode(), b"")
 
             with patch.object(a, "census"), \
                     patch.object(a, "service", return_value=None), patch.object(a, "log"), \
+                    patch.object(a, "revit_identities", side_effect=[[process], []]), \
                     patch.object(a, "processes", return_value=[{"ProcessId": i} for i in (10, 21, 23, 24, 25, 26)]), \
                     patch.object(a, "listeners", return_value=sockets), \
                     patch.dict(os.environ, {"PE_ACCEPT_KEEP_HOME": "0"}), \
@@ -296,8 +302,8 @@ class CustodyTests(unittest.TestCase):
                 a.main(["teardown", "drive"])
         receipt = json.loads((self.ev / "teardown.json").read_text())
         self.assertEqual(receipt["sessionsStopped"], ["clean"])
-        self.assertEqual(receipt["livePids"], [21, 23])
-        self.assertEqual(receipt["listeners"], sockets[:-1])
+        self.assertEqual(receipt["livePids"], [23])
+        self.assertEqual(receipt["listeners"], sockets[1:-1])
         self.assertEqual(receipt["gitStatus"], " M changed.txt\n?? new.txt")
         self.assertFalse(receipt["privateHomeExists"])
 
@@ -381,20 +387,29 @@ class SeatLaunchTests(unittest.TestCase):
             launch.assert_not_called()
         self.assertEqual(seat.read(self.record), holder)
 
-    def record_owned_launch(self):
+    def record_owned_launch(self, year="2026"):
         def launch(argv, **kwargs):
-            holder = seat.read(self.record)
-            self.assertEqual(holder["runId"], "drive")
-            self.assertEqual(holder["test"], "Pe.Tools acceptance")
+            if year == "2026":
+                holder = seat.read(self.record)
+                self.assertEqual(holder["runId"], "drive")
+                self.assertEqual(holder["test"], "Pe.Tools acceptance")
+            else:
+                self.assertFalse(self.record.exists(), "An older start must not take the Revit 2026 seat")
             self.assertEqual(argv.count("--json"), 1)
-            answer = {"exitCode": 0, "result": {"phase": "ready", "session": self.session}}
+            answer = {"exitCode": 0, "effect": {"name": "session.start", "state": "effect-observed"},
+                      "result": {"phase": "ready", "session": self.session}}
             return subprocess.CompletedProcess(argv, 0, json.dumps(answer).encode(), b"")
 
         with (patch.object(a.subprocess, "run", side_effect=launch) as run,
               patch.object(a, "revit_identities", return_value=[])):
-            self.assertEqual(a.sdk("drive", "start", ["--json", *self.start])["exitCode"], 0)
+            self.assertEqual(a.sdk("drive", "start", ["--json", *self.start[:-1], year])["exitCode"], 0)
             run.assert_called_once()
-        self.assertTrue(self.record.exists(), "Returning from the SDK must keep the reservation")
+        self.assertEqual(self.record.exists(), year == "2026")
+
+    def test_older_start_records_a_fenced_generation_without_taking_the_seat(self):
+        self.record_owned_launch("2025")
+        self.assertEqual(seat.read(a.launch_record("drive"))["owned"][0]["receiptPath"],
+                         self.session["receipt"]["receiptPath"])
 
     def test_root_open_records_only_the_sdk_started_process_and_its_descriptor(self):
         opened = {"exitCode": 0, "resolved": {"how": "started", "id": "implicit", **self.revit}}
@@ -451,12 +466,41 @@ class SeatLaunchTests(unittest.TestCase):
         replacement = {**self.revit, "processStartUtc": "2026-12-04T12:19:31.1234567Z"}
         same_name = {**self.session, "process": replacement,
                      "receipt": {"receiptPath": str(self.root / "other-descriptor.json")}}
-        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": [same_name]}}) as sdk,
+        reply = {"exitCode": 0, "result": {"sessions": [same_name],
+                                          "processReadErrors": [{"candidatePid": 101}]}}
+        with (patch.object(a, "sdk", return_value=reply) as sdk,
               patch.object(a, "revit_identities", return_value=[replacement]),
               patch.object(a, "census"), patch.object(a, "service", return_value=None),
               patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
             a.teardown("drive")
             self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
+        self.assertFalse(self.record.exists())
+
+    def test_refused_existing_session_never_becomes_an_owned_stop_target(self):
+        answer = {"exitCode": 3, "effect": {"name": "session.start", "state": "not-sent"},
+                  "result": {"phase": "unresponsive", "session": self.session}}
+        refused = subprocess.CompletedProcess([], 3, json.dumps(answer).encode(), b"")
+        with (patch.object(a.subprocess, "run", return_value=refused),
+              patch.object(a, "revit_identities", return_value=[])):
+            a.sdk("drive", "start", self.start)
+        self.assertEqual(seat.read(a.launch_record("drive")), {"owned": []})
+        with (patch.object(a, "sdk") as sdk, patch.object(a, "service", return_value=None),
+              patch.object(a, "census"), patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
+            a.teardown("drive")
+            sdk.assert_not_called()
+        self.assertFalse(self.record.exists())
+
+    def test_completed_teardown_does_not_dispatch_an_sdk_stop_on_repeat(self):
+        self.record_owned_launch()
+        terminal = self.run_root / "ev" / "teardown.json"
+        seat.publish(terminal, {"run": "drive", "sessionsStopped": ["mine"]})
+        with (patch.object(a, "sdk") as sdk, patch.object(a, "service") as service,
+              patch.object(a, "clean_home") as clean):
+            a.teardown("drive")
+            a.teardown("drive")
+            sdk.assert_not_called()
+            service.assert_not_called()
+            clean.assert_not_called()
         self.assertFalse(self.record.exists())
 
     def test_unresolved_launch_holds_for_a_new_unreceipted_revit(self):
