@@ -518,8 +518,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@pe/revit-client':
-        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.233.tgz
-        version: file:../sdk/pe-revit-client-0.1.0-beta.233.tgz
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.234.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.234.tgz
       effect:
         specifier: 4.0.2
         version: 4.0.2
@@ -2800,9 +2800,9 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.233.tgz':
-    resolution: {integrity: sha512-UAEkN5HFntdJNwP6hifxRDA+jj6VuvEQH14GJBIGwj7MRXhxxhspKIZQ5twfd9CXcSaS+JBNwYWHrcE4toiItQ==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.233.tgz}
-    version: 0.1.0-beta.233
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.234.tgz':
+    resolution: {integrity: sha512-ky+723bIbKkXSMdSH+uh2AmWClrwLxS+kFxB8B6R2uf3QP87biZYPYKzM9RZEO3/74CInHNf1GEFPKDE9a4O+w==, tarball: file:../sdk/pe-revit-client-0.1.0-beta.234.tgz}
+    version: 0.1.0-beta.234
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -6437,7 +6437,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.233.tgz': {}
+  '@pe/revit-client@file:../sdk/pe-revit-client-0.1.0-beta.234.tgz': {}
 
   '@polka/url@1.0.0-next.29': {}
 
