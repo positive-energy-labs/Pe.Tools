@@ -11,8 +11,8 @@ function insideRepo(path: string) {
   return !isAbsolute(fromRoot) && fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`);
 }
 
-function localDependency(manifest: string, specifier: string) {
-  const path = decodeURIComponent(specifier.slice("file:".length)).replaceAll("\\", "/");
+function localDependency(manifest: string, targetPath: string) {
+  const path = decodeURIComponent(targetPath).replaceAll("\\", "/");
   if (!path || (win32.isAbsolute(path) && !isAbsolute(path)) || /^[a-z]:[^/]/i.test(path))
     return false;
   const target = resolve(dirname(manifest), path);
@@ -24,7 +24,7 @@ function localDependency(manifest: string, specifier: string) {
   return true;
 }
 
-test("package.json file dependencies resolve inside the repository", () => {
+test("package.json file and link dependencies resolve inside the repository", () => {
   const manifests = execFileSync(
     "git",
     [
@@ -49,10 +49,11 @@ test("package.json file dependencies resolve inside the repository", () => {
     >;
     for (const section of sections) {
       for (const [name, version] of Object.entries(data[section] ?? {})) {
-        if (version.startsWith("file:") && !localDependency(manifest, version))
+        const protocol = /^(?:file|link):/.exec(version)?.[0];
+        if (protocol && !localDependency(manifest, version.slice(protocol.length)))
           outside.push(`${file} ${section}.${name} = ${version}`);
       }
     }
   }
-  expect(outside, "Keep file dependencies inside the repository").toEqual([]);
+  expect(outside, "Keep file and link dependencies inside the repository").toEqual([]);
 });

@@ -43,6 +43,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+test("a stopped receipt appears gone", () => {
+  const { bridge: _bridge, custody: _custody, dialogs: _dialogs, ...receipt } = CHECKOUT_HOT.row;
+  expect(phaseOf({ ...receipt, case: "stopped-receipt", execution: null })).toBe("gone");
+});
+
 test("only this host's starting Revit asks the person to wait for documents", () => {
   const foreign = {
     ...CHECKOUT_HOT,
