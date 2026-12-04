@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('build', 'test-plan', 'test', 'sdk-feed')]
+    [ValidateSet('build', 'test-plan', 'test', 'catalog-check', 'sdk-feed')]
     [string]$Mode,
     [string]$Branch,
     [Parameter(Mandatory = $true)]
@@ -84,6 +84,13 @@ try {
     }
     Invoke-Checked git @('switch', '--detach', $fetched)
     Write-Host "Verifying $fetched in $checkout"
+
+    if ($Mode -eq 'catalog-check') {
+        if ($Target -notmatch '\A\\\\wsl[.]localhost\\') { throw 'Expected a WSL catalog output path.' }
+        Invoke-Checked dotnet @('run', '--project', 'dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj', '--no-launch-profile',
+            '-p:PeIsolatedBuild=true', '--', 'ops-catalog', '--out', $Target)
+        exit 0
+    }
 
     if ($Mode -eq 'build') {
         if (-not $Target) { $Target = 'dotnet/Pe.App/Pe.App.csproj' }

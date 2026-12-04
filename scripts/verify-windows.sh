@@ -13,19 +13,35 @@ if [[ ${1:-} == --sdk-feed && $# == 1 ]]; then
 fi
 
 if (( $# < 1 || $# > 4 )); then
-    echo "Usage: $0 <pushed-branch> [build|test-plan|test] [project-or-solution] [configuration-or-test-filter]" >&2
+    echo "Usage: $0 <pushed-branch> [build|test-plan|test|catalog-check] [project-or-solution] [configuration-or-test-filter]" >&2
     exit 2
 fi
 
 branch=$1
 mode=${2:-build}
-if [[ ! $branch =~ ^[[:alnum:]][[:alnum:]./_-]*$ || $mode != @(build|test-plan|test) ]]; then
-    echo "Expected a GitHub branch name and build, test-plan or test." >&2
+if [[ ! $branch =~ ^[[:alnum:]][[:alnum:]./_-]*$ || $mode != @(build|test-plan|test|catalog-check) ]]; then
+    echo "Expected a GitHub branch name and build, test-plan, test or catalog-check." >&2
     exit 2
 fi
 git check-ref-format "refs/heads/$branch"
 revision=$(git -C "$root" rev-parse --verify 'HEAD^{commit}')
 args=(-Mode "$mode" -Branch "$branch" -Revision "$revision")
+if [[ $mode == catalog-check ]]; then
+    if (( $# != 2 )); then
+        echo "Usage: $0 <pushed-branch> catalog-check" >&2
+        exit 2
+    fi
+    mkdir -p -- "$root/.artifacts"
+    catalog=$(mktemp "$root/.artifacts/windows-catalog.XXXXXXXX")
+    trap 'rm -f -- "$catalog"' EXIT
+    cd "$root/ts/packages/host-contracts"
+    node scripts/sdk-wire.ts --check
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$runner" \
+        "${args[@]}" -Target "$(wslpath -w "$catalog")"
+    node --import jiti/register scripts/host-typegen.ts --catalog "$catalog" --check
+    node scripts/ops-catalog-hash.ts
+    exit 0
+fi
 if (( $# >= 3 )); then
     args+=(-Target "$3")
 fi
