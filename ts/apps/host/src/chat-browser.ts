@@ -133,10 +133,10 @@ function makeChatBrowser(
         owned.disclosed = controls;
         return { ...state, nodes: controls.map(({ name }) => ({ role: "button", name })) };
       }
-      const matching = owned.disclosed?.filter(({ name }) => name === click.name);
-      if (matching?.length !== 1 || (click.role && click.role !== "button"))
+      const [target, duplicate] = owned.disclosed?.filter(({ name }) => name === click.name) ?? [];
+      if (!target || duplicate || (click.role && click.role !== "button"))
         return refuse("Snapshot the pane and name one disclosed button.");
-      return { ...state, ...(await attached.press(origin, matching[0]!)) };
+      return { ...state, ...(await attached.press(origin, target)) };
     } catch {
       return refuse("Pea could not confirm this press. Check its receipt before pressing again.");
     } finally {
