@@ -118,14 +118,17 @@ const freshWindowsPath = Effect.fn("EnginePath.read")(function* (
       "-EncodedCommand",
       Buffer.from(readEnvironment, "utf16le").toString("base64"),
     ],
-    { windowsHide: true, stderr: "ignore" },
+    { windowsHide: true, stderr: "ignore", forceKillAfter: "500 millis" },
   );
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const child = yield* spawner.spawn(command);
-      const stdout = yield* Stream.mkString(Stream.decodeText(child.stdout));
-      const code = yield* child.exitCode;
-      return code === 0 ? yield* decode(stdout) : yield* Effect.fail(code);
+      const [stdout, exitCode] = yield* Effect.all(
+        [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+        { concurrency: 2 },
+      );
+      if (exitCode !== 0) return yield* new RegistryReadFailed({ exitCode });
+      return yield* decode(stdout);
     }),
   ).pipe(
     Effect.flatMap(({ machine, user }) => registryPath(machine, user, process.env)),
@@ -137,6 +140,10 @@ const freshWindowsPath = Effect.fn("EnginePath.read")(function* (
     ),
   );
 });
+
+class RegistryReadFailed extends Schema.TaggedError<RegistryReadFailed>()("RegistryReadFailed", {
+  exitCode: Schema.Number,
+}) {}
 
 export const engineDiscovery = Effect.fn("EnginePath.roots")(function* (
   scratch: string,

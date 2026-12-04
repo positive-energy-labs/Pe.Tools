@@ -643,6 +643,9 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
     "human",
     "pea-launch",
   );
+  expect(f.calls.find((args) => args[0] === "session" && args[1] === "start")).toContain(
+    "--no-quarantine",
+  );
   const copy = await f.admit("instances.open", { source, into: into() }, undefined, "agent");
   expect(copy).toMatchObject({
     basis: { kind: "acquisition", id: "pea-launch", scope: { kind: "process" } },
@@ -717,6 +720,8 @@ test("each Pea acquisition starts its own named Revit, never the person's dev se
     expect(names[index]).toMatch(/^pea-[0-9a-f]{32}$/);
     // A checkout admits only one hot-reload session per key; Pea's is a snapshot beside it.
     expect(argv.includes("--snapshot")).toBe(argv.includes("--project"));
+    expect(argv).toContain("--quarantine");
+    expect(argv).not.toContain("--no-quarantine");
   }
 });
 test("a Pea launch of a workshared model copies first, then opens the copy detached", async () => {

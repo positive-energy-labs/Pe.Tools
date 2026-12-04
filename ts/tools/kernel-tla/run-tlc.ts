@@ -8,10 +8,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -24,27 +23,17 @@ const artifactsDir = join(repoDir, ".artifacts");
 const budgetSeconds = 180;
 const minimumBaselineStates = 25;
 
-function resolveSdkModelsDir(): string | undefined {
-  const override = process.env.PE_SDK_MODELS_DIR;
-  if (override && statSync(override, { throwIfNoEntry: false })?.isDirectory()) {
-    return resolve(override);
+function resolveSdkModelsDir(): string {
+  const pins = JSON.parse(readFileSync(join(repoDir, "global.json"), "utf8"));
+  const version = pins["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const packageRoot = process.env.NUGET_PACKAGES || join(homedir(), ".nuget", "packages");
+  const sdkModelsDir = resolve(packageRoot, "pe.revit.sdk", version, "models");
+  if (!existsSync(join(sdkModelsDir, "DocFenceContract.tla"))) {
+    throw new Error(
+      `Pe.Revit.Sdk ${version} fence model is missing at ${sdkModelsDir}. Restore the pinned SDK package first.`,
+    );
   }
-
-  const sibling = "../Pe.Revit.Sdk/docs/models";
-  const sdkModelsDir = resolve(repoDir, sibling);
-  if (statSync(sdkModelsDir, { throwIfNoEntry: false })?.isDirectory()) return sdkModelsDir;
-  if (!statSync(join(repoDir, ".git"), { throwIfNoEntry: false })?.isFile()) return undefined;
-
-  const commonDir = execFileSync(
-    "git",
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    {
-      cwd: repoDir,
-      encoding: "utf8",
-    },
-  ).trim();
-  const mainSibling = resolve(dirname(commonDir), sibling);
-  return statSync(mainSibling, { throwIfNoEntry: false })?.isDirectory() ? mainSibling : undefined;
+  return sdkModelsDir;
 }
 
 interface Check {
@@ -78,21 +67,14 @@ const isMutantCfg = (cfg: string) => cfg.includes("__Mutant_") || cfg.includes("
 const isDefaultCfg = (cfg: string) => !cfg.includes("__") && !cfg.includes("-mut-");
 const modelOf = (cfg: string) => cfg.replace(/(?:__|-mut-).*/s, "").replace(/\.cfg$/, "");
 
-function selectChecks(names: string[], withMutants: boolean, sdkModelsDir?: string): Check[] {
-  const configDirs = new Map<string, string>();
-  const dirs = sdkModelsDir && existsSync(sdkModelsDir) ? [modelsDir, sdkModelsDir] : [modelsDir];
-  for (const dir of new Set(dirs)) {
-    for (const cfg of readdirSync(dir).filter((file) => file.endsWith(".cfg"))) {
-      const previousDir = configDirs.get(cfg);
-      if (previousDir) throw new Error(`Duplicate config ${cfg} in ${previousDir} and ${dir}`);
-      configDirs.set(cfg, dir);
-    }
-  }
-  const configs = [...configDirs.keys()].sort();
+function selectChecks(names: string[], withMutants: boolean): Check[] {
+  const configs = readdirSync(modelsDir)
+    .filter((file) => file.endsWith(".cfg"))
+    .sort();
   const defaults = configs.filter(isDefaultCfg);
   const selected = names.length ? [...new Set(names)].map((name) => `${name}.cfg`) : defaults;
   for (const cfg of selected) {
-    if (!configDirs.has(cfg) || isMutantCfg(cfg)) {
+    if (!configs.includes(cfg) || isMutantCfg(cfg)) {
       throw new Error(
         `Unknown model or scope ${cfg.slice(0, -4)}. Models: ${defaults.map((name) => name.slice(0, -4)).join(", ")}`,
       );
@@ -108,13 +90,12 @@ function selectChecks(names: string[], withMutants: boolean, sdkModelsDir?: stri
   const baselines = mutants.map((cfg) => `${modelOf(cfg)}.cfg`);
   return [...new Set([...selected, ...baselines]), ...mutants].map((cfg) => {
     const model = modelOf(cfg);
-    const dir = configDirs.get(cfg);
-    if (!dir) throw new Error(`Missing default config ${cfg} for ${model} mutants`);
+    const dir = modelsDir;
+    if (!configs.includes(cfg)) {
+      throw new Error(`Missing default config ${cfg} for ${model} mutants`);
+    }
     if (!existsSync(join(dir, `${model}.tla`))) throw new Error(`Missing ${model}.tla for ${cfg}`);
     if (!isMutantCfg(cfg)) return { model, cfg, dir, target: null, soleTemporalProperty: false };
-    if (configDirs.get(`${model}.cfg`) !== dir) {
-      throw new Error(`Missing default config ${model}.cfg in ${dir} for ${cfg}`);
-    }
 
     const spec = readFileSync(join(dir, cfg), "utf8");
     const declarations = [...spec.matchAll(/^[ \t]*\\\*[ \t]*target:[ \t]*(\w+)[ \t]*$/gm)];
@@ -285,9 +266,9 @@ async function main() {
   const [command = "check", ...names] = positionals;
   if (command !== "check") throw new Error("Usage: pnpm tla check [Model...] [--mutants] [--json]");
 
-  const sdkModelsDir = resolveSdkModelsDir();
-  const checks = selectChecks(names, values.mutants ?? false, sdkModelsDir);
+  const checks = selectChecks(names, values.mutants ?? false);
   if (!checks.length) throw new Error("No TLC configs found");
+  const sdkModelsDir = resolveSdkModelsDir();
   const hostWorldModelsDir = resolve(suiteDir, "../host-world/models");
   const libDirs = [modelsDir, hostWorldModelsDir, sdkModelsDir].filter(
     (dir) => dir !== undefined && existsSync(dir),

@@ -15,6 +15,7 @@ import {
   placeField,
   placeFieldsOf,
   placeLink,
+  placePolicy,
   routeAddress,
   routeAt,
   routeKeys,
@@ -87,7 +88,7 @@ describe("a Place holds values; a link spells each by its type", () => {
 
 test("a patch's null resets a field: no builtin field holds null as anything but its default", () => {
   for (const route of routeKeys)
-    for (const [name, field] of Object.entries(placeFieldsOf(route)!))
+    for (const [name, field] of Object.entries(placeFieldsOf(route) ?? {}))
       if (field.schema.safeParse(null).success)
         expect(field.initial, `${route}.${name}`).toBeNull();
 });
@@ -95,13 +96,20 @@ test("a patch's null resets a field: no builtin field holds null as anything but
 describe("an opener keeps window keys and shell keys out of a Place", () => {
   const windowSearch = "shell=tray&desk=whole&facing=settings&place=7&thread=t&fixture=f";
 
-  test.each(routeKeys)("%s opens bare when its address carries only window keys", (route) => {
-    const address = routeAddress(route);
-    expect(fieldsOf(`${address.path}?${windowSearch}`)).toEqual({
-      document: null,
-      work: null,
-      fields: {},
-    });
+  test.each(routeKeys.filter((route) => placePolicy(route) !== "none"))(
+    "%s opens bare when its address carries only window keys",
+    (route) => {
+      const address = routeAddress(route);
+      expect(fieldsOf(`${address.path}?${windowSearch}`)).toEqual({
+        document: null,
+        work: null,
+        fields: {},
+      });
+    },
+  );
+
+  test.each(["chat", "home"])("%s does not admit a Place from its address", (route) => {
+    expect(openerOf(route, new URLSearchParams(windowSearch)).ok).toBe(false);
   });
 
   test("a registered Pod reads its own fields by its admitted declaration", () => {

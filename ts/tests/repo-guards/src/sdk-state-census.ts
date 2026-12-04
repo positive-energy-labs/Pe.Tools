@@ -133,6 +133,7 @@ export const violations = (actual: SdkState, baseline: SdkState, files: string[]
     ...(total(actual.sites) > total(baseline.sites)
       ? [`total sites: ${total(baseline.sites)} -> ${total(actual.sites)}`]
       : []),
+    // Vendor lines rise only with an SDK pin bump; K7 packaged-client cutover (W2-packages/W3-pt-adopt) takes them to zero.
     ...rises("vendor lines in", actual.vendor, baseline.vendor),
     ...files
       .filter((file) => !VENDOR.test(file) && vendored.has(basename(file)))

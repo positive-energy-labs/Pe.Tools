@@ -1,4 +1,5 @@
 import { isOfferedUpdate, updateSourceSchema, type MachineLeg } from "@pe/agent-contracts";
+import { sdkSchema } from "@pe/host-contracts/decoders";
 import { fenceKind } from "@pe/host-contracts/kinds";
 import { type UpdatePlan } from "@pe/host-contracts/pe-revit-contract";
 import { z } from "zod";
@@ -9,26 +10,35 @@ const step = z.object({
   observedAtUtc: z.string(),
   detail: z.string().nullable(),
   exitCode: z.number().int().nullable(),
+  argument: z.null(),
 });
-// The pinned SDK writes these steps to the apply response and the worker journal.
+// The pinned SDK projects the journal's stop and reopen arguments into separate fields.
 export const leg = z.union([
   step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
   step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
-  step.extend({ name: z.templateLiteral(["stop:", z.number()]), status: z.enum(["ok", "failed"]) }),
+  step.extend({
+    name: z.literal("stop"),
+    argument: z.string().regex(/^\d+$/),
+    status: z.enum(["ok", "failed"]),
+  }),
   step.extend({ name: z.literal("failure"), status: z.literal("failed") }),
   step.extend({ name: z.literal("handoff"), status: z.literal("ok") }),
   step.extend({
     name: z.literal("install"),
-    status: z.enum(["started", "ok", "failed", "refused"]),
+    status: z.enum(["none", "started", "ok", "failed", "refused", "unobserved"]),
   }),
   step.extend({ name: z.literal("relaunch"), status: z.enum(["waiting", "ok", "failed"]) }),
   step.extend({
-    name: z.templateLiteral(["reopen:", z.string()]),
+    name: z.literal("reopen"),
+    argument: z.string().min(1),
     status: z.enum(["ok", "failed"]),
   }),
   step.extend({ name: z.literal("successor"), status: z.enum(["ok", "failed", "unproven"]) }),
+  step.extend({ name: z.literal("restore"), status: z.enum(["ok", "incomplete"]) }),
+  step.extend({ name: z.literal("timings"), status: z.literal("failed") }),
   step.extend({ name: z.literal("done"), status: z.enum(["ok", "warning"]) }),
 ]);
+const sdkReceipt = sdkSchema("UpdateReceipt").shape;
 const receiptSchema = z.object({
   state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
   requestId: z.string().min(1),
@@ -39,13 +49,9 @@ const receiptSchema = z.object({
   legs: z.array(leg),
   // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.
   stub: processIdentity.nullable(),
-  outcome: z
-    .object({
-      installation: z.enum(["ok", "failed", "unknown"]),
-      restoration: z.enum(["none", "ok", "incomplete", "unknown"]),
-      successor: z.string(),
-    })
-    .optional(),
+  outcome: sdkReceipt.outcome,
+  timings: sdkReceipt.timings,
+  timingsStatus: sdkReceipt.timingsStatus,
 });
 export type Receipt = z.infer<typeof receiptSchema>;
 export type ReceiptLeg = Receipt["legs"][number];

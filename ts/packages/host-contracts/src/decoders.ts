@@ -14,6 +14,7 @@ type SdkWireShape =
   | { literal: unknown }
   | { union: SdkWireShape[] }
   | { array: SdkWireShape }
+  | { optional: SdkWireShape }
   | { fields: Record<string, SdkWireShape> };
 type SdkSchema<K extends keyof SelectedSdkTypes> = K extends keyof typeof wire
   ? (typeof wire)[K] extends { fields: object }
@@ -48,6 +49,7 @@ function sdkShape(shape: SdkWireShape): z.ZodType {
   }
   if ("union" in shape) return z.union(shape.union.map(sdkShape));
   if ("array" in shape) return z.array(sdkShape(shape.array));
+  if ("optional" in shape) return sdkShape(shape.optional).optional();
   return z.object(
     Object.fromEntries(
       Object.entries(shape.fields).map(([name, field]) => [name, sdkShape(field)]),

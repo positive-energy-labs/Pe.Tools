@@ -10,8 +10,8 @@
     "dotnet/Pe.Revit.Global/Services/Host/BridgeSessionIdentity.cs": 5,
     "dotnet/Pe.Shared.HostContracts/Bridge/BridgeSessionDescriptor.cs": 8,
     "dotnet/Pe.Shared.HostContracts/Transport/HostEndpoint.cs": 1,
-    "dotnet/Pe.Shared.Product/ProductPathNames.cs": 1,
     "dotnet/Pe.Shared.Portable.Tests/Operations/BridgeSessionDescriptorTests.cs": 7,
+    "dotnet/Pe.Shared.Product/ProductPathNames.cs": 1,
     "dotnet/Pe.Shared.Tests/Product/DeploymentRuntimeContractTests.cs": 4,
     "dotnet/Pe.Shared.Tests/Product/RuntimeOwnershipTests.cs": 1,
     "tools/acceptance.py": 8,
@@ -78,10 +78,10 @@
   },
   "vendor": {
     "dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs": 148,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 1801,
-    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 74,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts": 2712,
+    "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 86,
     "ts/packages/host-contracts/src/vendor/generated/product.g.ts": 96,
-    "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": 204,
+    "ts/packages/host-contracts/src/vendor/pe-revit-cli.ts": 205,
     "ts/packages/host-contracts/src/vendor/pe-service-host.ts": 240,
     "ts/packages/host-contracts/src/vendor/pe-service.ts": 1001
   }

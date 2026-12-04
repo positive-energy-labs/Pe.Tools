@@ -1,6 +1,6 @@
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { replay } from "./sdk-replay.ts";
 import { tmpdir } from "node:os";
 import { expect, test } from "vite-plus/test";
 import type { ActionStep } from "@pe/agent-contracts";
@@ -264,11 +264,9 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
 });
 
 function recordedCensus() {
-  const census = JSON.parse(
-    readFileSync(join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"), "utf8"),
-  );
+  const census = JSON.parse(replay("session-list"));
   const selected = census.result.sessions[0];
-  // beta.226 capture from shell-view5, setup-session-acc-shell-view5.json, PID 47812.
+  // Process facts from the shell-view5 capture, replayed with the pinned fence casing.
   const row = {
     ...selected,
     process: {
@@ -283,9 +281,9 @@ function recordedCensus() {
           ...selected.bridge.documents[0],
           openId: "c768e2465ca844ecad24545686f56405",
           fence: {
-            IncarnationId: "c683fa3ea81842e8883843cde22ca73c",
-            OpenId: "c768e2465ca844ecad24545686f56405",
-            KeyEpoch: 0,
+            incarnationId: "c683fa3ea81842e8883843cde22ca73c",
+            openId: "c768e2465ca844ecad24545686f56405",
+            keyEpoch: 0,
           },
         },
       ],
@@ -294,7 +292,7 @@ function recordedCensus() {
   return { census, selected, row };
 }
 
-test("the original process reader excludes a foreign row with a PascalCase fence", async () => {
+test("the original process reader excludes a foreign row with a document fence", async () => {
   const { census, selected, row } = recordedCensus();
   const process = selected.process;
   const calls: (readonly string[])[] = [];
@@ -312,7 +310,7 @@ test("the original process reader excludes a foreign row with a PascalCase fence
   expect(calls).toEqual([sessionListArgv({ pid: process.pid })]);
 });
 
-test("the original process reader accepts the target row with a PascalCase fence", async () => {
+test("the original process reader accepts the target row with a document fence", async () => {
   const { census, row } = recordedCensus();
   census.result.sessions = [row];
   await expect(

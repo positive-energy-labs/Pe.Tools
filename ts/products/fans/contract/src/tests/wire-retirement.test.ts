@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { routeAddress } from "@pe/agent-contracts";
+import { openerOf, placeFieldsOf, routeAddress } from "@pe/agent-contracts";
 import { ductsFanCalcSchema } from "../fan-calc-data.ts";
 import { fansReadArgs, fansCalcData } from "../fans-read.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
@@ -27,11 +27,15 @@ test("old calc group snapshots are refused with a notice", () => {
 
 test("old page and request fields are refused, never aliased", () => {
   const address = routeAddress("fans");
-  expect(address.tab("/fans?stage=sheet").ok).toBe(false);
-  expect(address.tab("/fans?sheetPath=old").ok).toBe(false);
-  expect(address.tab(address.link({ stage: "calc", calcPath: "new" })).ok).toBe(true);
+  const open = (link: string) =>
+    openerOf("fans", new URL(link, "http://fixture.invalid").searchParams);
+  expect(placeFieldsOf("fans")?.stage?.schema.safeParse("sheet").success).toBe(false);
+  expect(open("/fans?sheetPath=old").ok).toBe(false);
+  expect(open(address.link({ stage: "calc", calcPath: "new" })).ok).toBe(true);
+  const request = { target: "fixture-document", fan: [] };
+  expect(fansReadArgs.safeParse(request).success).toBe(true);
+  expect(fansReadArgs.safeParse({ ...request, sheetPath: "old" }).success).toBe(false);
   expect(
-    fansReadArgs.safeParse({ target: { session: "s", openId: "d" }, fan: [], sheetPath: "old" })
-      .success,
+    fansReadArgs.safeParse({ ...request, target: { session: "s", openId: "d" } }).success,
   ).toBe(false);
 });

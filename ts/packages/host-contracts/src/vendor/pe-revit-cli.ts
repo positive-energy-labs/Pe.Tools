@@ -5,7 +5,7 @@ import { wire, type SelectedSdkTypes } from "./generated/pe-revit-wire.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import type { Diagnostic, Envelope, Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
+import { INSTALLED_CLI_SHIM, type Diagnostic, type Envelope, type Resolved as GeneratedResolved } from "./generated/pe-revit-contract.ts";
 
 /** A resolved launch: the executable plus the fixed args that precede the verb tokens. */
 export interface PeRevitLaunch {
@@ -63,8 +63,7 @@ export function peRevitLaunch(
   // which no product machine has, so every installed-host SDK reading failed.
   const installedShim = join(
     installRoot(inputs.vendorName, inputs.productName, localAppData),
-    "shims",
-    "pe-revit.exe",
+    ...INSTALLED_CLI_SHIM.split("/"),
   );
   if (!fileExists(installedShim))
     throw new Error(`Installed pe-revit shim is missing: ${installedShim}`);
@@ -116,7 +115,7 @@ export function validatePeRevitEnvelope(
   return stdout;
 }
 
-type WireShape = string | { literal: unknown } | { union: WireShape[] } | { array: WireShape } | { fields: Record<string, WireShape> };
+type WireShape = string | { literal: unknown } | { union: WireShape[] } | { array: WireShape } | { optional: WireShape } | { fields: Record<string, WireShape> };
 const definitions: Record<string, WireShape> = wire;
 
 function matchesWire(value: unknown, shape: WireShape): boolean {
@@ -129,10 +128,12 @@ function matchesWire(value: unknown, shape: WireShape): boolean {
   if ("literal" in shape) return value === shape.literal;
   if ("union" in shape) return shape.union.some(branch => matchesWire(value, branch));
   if ("array" in shape) return Array.isArray(value) && value.every(item => matchesWire(item, shape.array));
+  if ("optional" in shape) return matchesWire(value, shape.optional);
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return Object.keys(row).every(key => Object.hasOwn(shape.fields, key)) &&
-    Object.entries(shape.fields).every(([key, field]) => Object.hasOwn(row, key) && matchesWire(row[key], field));
+    Object.entries(shape.fields).every(([key, field]) =>
+      Object.hasOwn(row, key) ? matchesWire(row[key], field) : typeof field === "object" && "optional" in field);
 }
 
 /** Decode the SDK projection, including nested fields, nullability and union discriminators.

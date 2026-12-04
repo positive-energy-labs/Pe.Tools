@@ -77,7 +77,12 @@ test.each([
             caller: { kind: "human", via: "local" },
             requestHash: "h",
             work: {},
-            documentMark: { session: "s", openId: "o", observedSince: null, changedAt: null },
+            documentMark: {
+              key: "fixture-document",
+              fence: { incarnationId: "fixture-bridge", openId: "o", keyEpoch: 0 },
+              observedSince: null,
+              changedAt: null,
+            },
             incarnation: {},
             dependencies: "d",
           },

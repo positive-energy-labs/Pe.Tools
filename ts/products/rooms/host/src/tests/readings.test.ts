@@ -3,7 +3,10 @@ import { bindWork } from "@pe/agent-contracts";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { bodyOf, evaluate, type InputPort } from "@pe/host-internal/reads/evaluator";
 import { product, regionCode } from "@pe/rooms-contract/product";
-import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import "../product.ts";
 
 const ref = fixtureDocumentKey("s/snowdon");
@@ -36,7 +39,10 @@ const port = (native: Native, work: unknown = null, taken: string[] = []): Input
       kept.push(args);
       return {
         id: "a".repeat(64),
-        provenance: { kind: "live", target: ref },
+        provenance: {
+          kind: "live",
+          target: { key: ref, fence: fixtureFence({ openId: "snowdon" }) },
+        },
         capturedAt: "2026-11-20T00:00:00.000Z",
         snapshot: {
           reading: {

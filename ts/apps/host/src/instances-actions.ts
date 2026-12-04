@@ -784,12 +784,13 @@ function startSession(
       expectSession,
       argv: sessionStartArgv({
         project: project ?? undefined,
-        year: start.year,
+        year: Number(start.year),
         ...target?.selection,
         ...(created
           ? { id: acquisitionSessionId(acquisition!.id), snapshot: project !== null }
           : {}),
         quarantine: start.addins === "off",
+        noQuarantine: start.addins === "on",
         background: start.owner === "pea",
         requestId: REQUEST_ID,
         expectSession,

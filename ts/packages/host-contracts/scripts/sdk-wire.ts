@@ -32,6 +32,7 @@ type Shape =
   | { literal: unknown }
   | { union: Shape[] }
   | { array: Shape }
+  | { optional: Shape }
   | { fields: Record<string, Shape> };
 const definitions: Record<string, Shape> = {};
 function shape(type: ts.Type): Shape {
@@ -73,12 +74,16 @@ function shape(type: ts.Type): Shape {
       definitions[name] = {
         fields: Object.fromEntries(
           checker.getPropertiesOfType(type).map((property) => {
-            if (property.flags & ts.SymbolFlags.Optional)
-              throw Error(`Unsupported optional SDK field ${name}.${property.name}`);
-            return [
-              property.name,
-              shape(checker.getTypeOfSymbolAtLocation(property, property.valueDeclaration!)),
-            ];
+            const declaration = property.valueDeclaration!;
+            if (property.flags & ts.SymbolFlags.Optional) {
+              if (!ts.isPropertySignature(declaration) || !declaration.type)
+                throw Error(`Unsupported optional SDK field ${name}.${property.name}`);
+              return [
+                property.name,
+                { optional: shape(checker.getTypeAtLocation(declaration.type)) },
+              ];
+            }
+            return [property.name, shape(checker.getTypeOfSymbolAtLocation(property, declaration))];
           }),
         ),
       };

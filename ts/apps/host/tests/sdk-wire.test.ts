@@ -8,7 +8,8 @@ import {
   isPeRevitEnvelope,
   parsePeRevitEnvelope,
 } from "@pe/host-contracts/pe-revit-cli";
-import { replay } from "./sdk-replay.ts";
+import { sdkSchema } from "@pe/host-contracts/decoders";
+import { replay, sdkFrame } from "./sdk-replay.ts";
 
 test("runtime wire projection belongs to the pinned generated contract", () => {
   const contract = readFileSync(
@@ -52,6 +53,12 @@ test("production refuses malformed nested wire fields and unknown discriminator 
     (v: ReturnType<typeof valid>) => {
       v.exitCode = 0.5;
     },
+    (v: ReturnType<typeof valid>) => {
+      delete v.contract;
+    },
+    (v: ReturnType<typeof valid>) => {
+      v.effect = { name: "doc-open", state: "invented" };
+    },
   ]) {
     const value = valid();
     change(value);
@@ -62,10 +69,11 @@ test("production refuses malformed nested wire fields and unknown discriminator 
 });
 
 // Preserve the captured frames; replay is deterministic transport evidence, never a native run.
-test("recorded transport corpus remains independently inspectable", () => {
+test("recorded transport corpus can be replayed through the stamped frame", () => {
   const folder = join(import.meta.dirname, "sdk-envelopes");
   const rejected = readdirSync(folder).filter(
-    (file) => !isPeRevitEnvelope(JSON.parse(readFileSync(join(folder, file), "utf8"))),
+    (file) =>
+      !isPeRevitEnvelope({ ...sdkFrame, ...JSON.parse(readFileSync(join(folder, file), "utf8")) }),
   );
   expect(rejected).toEqual([]);
 });
@@ -84,13 +92,18 @@ test("anonymous SDK help and service payloads survive generated frame decoding",
   }
 });
 
-// Mutate captured bytes independently of both the projection and replay's merge helper.
-test("selected session contract decodes the recording and refuses nested hostile payloads", () => {
-  const recording = readFileSync(
-    join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"),
-    "utf8",
+function sessionFrame() {
+  const frame = JSON.parse(
+    readFileSync(join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"), "utf8"),
   );
-  const value = JSON.parse(recording);
+  // Keep the recorded bytes intact. Beta.229 requires a phase on the ready bridge row.
+  frame.result.sessions[0].bridge.phase = "ready";
+  return { ...sdkFrame, ...frame };
+}
+
+// Mutate the fixture independently of both the projection and replay's merge helper.
+test("selected session contract decodes the fixture and refuses nested hostile payloads", () => {
+  const value = sessionFrame();
   expect(decodePeRevitPayload("SessionListResult", value.result)).toEqual(value.result);
   for (const mutate of [
     (v: typeof value) => {
@@ -129,7 +142,7 @@ test("selected session contract decodes the recording and refuses nested hostile
       v.result.phase = "ready";
     },
   ]) {
-    const malformed = JSON.parse(recording);
+    const malformed = sessionFrame();
     mutate(malformed);
     // A valid frame never pretends to validate its unknown result.
     expect(isPeRevitEnvelope(malformed)).toBe(true);
@@ -137,6 +150,23 @@ test("selected session contract decodes the recording and refuses nested hostile
       /SessionListResult/,
     );
   }
+});
+
+test("an optional SDK field is checked when present and may be omitted", () => {
+  const reading = sessionFrame().result;
+  const session = reading.sessions[0];
+  const schema = sdkSchema("SessionListResult");
+
+  expect(decodePeRevitPayload("SessionListResult", reading)).toEqual(reading);
+  expect(schema.safeParse(reading).success).toBe(true);
+
+  session.devtoolsPort = 9222;
+  expect(decodePeRevitPayload("SessionListResult", reading)).toEqual(reading);
+  expect(schema.parse(reading).sessions[0]).toMatchObject({ devtoolsPort: 9222 });
+
+  session.devtoolsPort = "9222";
+  expect(() => decodePeRevitPayload("SessionListResult", reading)).toThrow(/SessionListResult/);
+  expect(schema.safeParse(reading).success).toBe(false);
 });
 
 // The decoder's return type comes from the generated named map, never a consumer's assertion.

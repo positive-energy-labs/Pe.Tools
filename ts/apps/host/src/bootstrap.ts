@@ -33,9 +33,9 @@ export async function readBootstrapInstallation(year: string, read = readBootstr
     observed.diagnostics.length ||
     result?.verb !== "verify" ||
     result.years.length !== 1 ||
-    result.years[0] !== year ||
+    result.years[0] !== Number(year) ||
     result.actions.length !== 1 ||
-    action?.year !== year ||
+    action?.year !== Number(year) ||
     action.op !== "check" ||
     !["ok", "missing", "differs"].includes(action.status) ||
     !win32.isAbsolute(action.dest) ||
@@ -132,9 +132,11 @@ export const bootstrapExecutor = (read = readBootstrapSdk) =>
                 const result = (envelope as { result: BootstrapResult }).result;
                 if (
                   result.years.length !== 1 ||
-                  result.years[0] !== year ||
+                  result.years[0] !== Number(year) ||
                   !result.actions.length ||
-                  result.actions.some((action) => action.year !== year || action.status !== "ok")
+                  result.actions.some(
+                    (action) => action.year !== Number(year) || action.status !== "ok",
+                  )
                 )
                   throw refused("Bootstrap verification failed; inspect the SDK envelope.");
               },
