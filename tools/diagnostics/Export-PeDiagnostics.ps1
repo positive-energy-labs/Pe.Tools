@@ -8,7 +8,8 @@
 
   Windows PowerShell 5.1 compatible. Run:
     powershell -NoProfile -ExecutionPolicy Bypass -File "<this file>"
-  Optional: -Destination <folder> (default: the firm home's Diagnostics folder), -Days <n> (default 7).
+  Use -Destination <folder> to override the firm's Diagnostics folder.
+  -Days <n> filters Pe.Tools logs and captures (default 7). SDK evidence uses the collector's limits.
 #>
 param(
   [string]$Destination,
@@ -315,7 +316,8 @@ foreach ($message in @($inventoryNotes) + @($privacyRepairs)) { Note $message }
 Note ("collected in {0:N0}s" -f ((Get-Date) - $started).TotalSeconds)
 $summary = @(
   '# Pe.Tools diagnostics',
-  "- Exported: $($started.ToString('s')) local, last $Days days",
+  "- Exported $($started.ToString('s')) local.",
+  "- Pe.Tools logs and captures cover the last $Days days. The SDK collects its own bounded evidence.",
   '- Evidence includes Pea and host logs, installer and browser records, configuration shapes, and screenshots.',
   '- Unknown secrets in log text are detected best-effort. Screenshots may show information visible on screen.',
   '', '## Export log', '', (Get-Content -LiteralPath $log -Raw)
