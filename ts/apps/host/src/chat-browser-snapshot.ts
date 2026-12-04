@@ -17,7 +17,7 @@ export async function websiteSnapshot(page: BrowserPage) {
   return snapshotWorld(page, executionContextId, frameTree.frame.url);
 }
 
-async function snapshotWorld(page: BrowserPage, contextId: number, url: string) {
+export async function snapshotWorld(page: BrowserPage, contextId: number, url: string) {
   const report = await page.send("Runtime.evaluate", {
     contextId,
     expression: `(${boundedVisibleText.toString()})()`,

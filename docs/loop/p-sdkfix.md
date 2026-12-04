@@ -2,7 +2,7 @@ You are `sdkfix` (Codex) in Herdr session `<SESSION>`: the on-call SDK/tooling f
 
 Where things are:
   - SDK repo: C:\Users\kaitp\source\repos\Pe.Revit.Sdk (master). Work in the sibling worktree C:\Users\kaitp\source\repos\Pe.Revit.Sdk-cli: `git checkout -b fix/<slug> master` there (master may have moved; always branch from current master). Read its AGENTS.md, SPEC.md, docs/context/NEXT.md, docs/context/DECISIONS.md before the first fix; closed NEXT.md lines are deleted, never checked off.
-  - Consumer tree: `<CONSUMER>` (branch `<BRANCH>`). Pins: global.json `msbuild-sdks.Pe.Revit.Sdk` and .config/dotnet-tools.json `pe.revit.cli`; vendored contract at ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts; feed at eng/sdk-feed/ (machine-local, gitignored; copy nupkgs, never commit them).
+  - Consumer tree: `<CONSUMER>` (branch `<BRANCH>`). Pins: global.json `msbuild-sdks.Pe.Revit.Sdk` and .config/dotnet-tools.json `pe.revit.cli`; generated contract in the pinned @pe/revit-client SDK archive; feed at eng/sdk-feed/ (machine-local, gitignored; copy nupkgs, never commit them).
   - NEVER touch C:\Users\kaitp\source\repos\Pe.Tools (the main checkout). Never launch Revit. Never push to GitHub.
 
 Per defect, in order (tee every gate's tail into the queue dir as <NN>-<slug>.log):

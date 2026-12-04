@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 // Project the SDK types that product contracts compose with Zod. The SDK decodes its own envelopes.
 const input = fileURLToPath(
-  import.meta.resolve("@pe/revit-client/generated/pe-revit-contract"),
+  import.meta.resolve("@pe/revit-client/source/generated/pe-revit-contract"),
 ).replace(/\\/g, "/");
 const output = fileURLToPath(new URL("../src/vendor/generated/pe-revit-wire.ts", import.meta.url));
 const options: ts.CompilerOptions = {

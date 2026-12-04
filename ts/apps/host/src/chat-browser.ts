@@ -20,7 +20,7 @@ import type { z } from "zod";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { openBrowserProxy, type BrowserProxy } from "./chat-browser-proxy.ts";
-import { publicWebsiteUrl, websiteSnapshot } from "./chat-browser-snapshot.ts";
+import { publicWebsiteUrl, snapshotWorld, websiteSnapshot } from "./chat-browser-snapshot.ts";
 import { launchContentBrowser } from "./chat-browser-launch.ts";
 import { readGatewaySettings } from "./engine/gateway-settings.ts";
 import { openRevitPane, RevitPaneRefused } from "./chat-revit-pane.ts";

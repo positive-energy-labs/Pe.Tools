@@ -24,7 +24,7 @@ const frame = recorded.get("session-list.ok")!;
 // Resolve the same package bytes the host reads, including in jsdom fixtures.
 const hostContracts = createRequire(import.meta.resolve("@pe/host-contracts/pe-revit-contract"));
 export const sdkContractSource = readFileSync(
-  hostContracts.resolve("@pe/revit-client/generated/pe-revit-contract"),
+  hostContracts.resolve("@pe/revit-client/source/generated/pe-revit-contract"),
   "utf8",
 );
 const contractHash = /const clientContractHash = "([0-9a-f]{64})"/.exec(sdkContractSource)?.[1];

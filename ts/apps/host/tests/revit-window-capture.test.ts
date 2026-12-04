@@ -39,6 +39,9 @@ test("Pea can select a Revit window using an SDK session without a document", ()
   const tool = createCaptureViewTool(() => Promise.reject(Error("unexpected document call")));
   expect(tool.inputSchema.safeParse({ revitWindow: selector }).success).toBe(true);
   expect(tool.inputSchema.safeParse({}).success).toBe(false);
+  expect(
+    tool.inputSchema.safeParse({ revitWindow: selector, documentKey: "fixture-project" }).success,
+  ).toBe(false);
 });
 
 test("Revit window capture keeps untouched bytes and gives Pea MCP image content", async () => {

@@ -140,7 +140,7 @@ Owed before it is done:
 Q13, Q14 and Q15 were ruled on 2026-10-12 and recorded in `docs/adr/0016-proposals-review-the-grant-gates.md`.
 
 
-- Search terrain: cloud browse exists as `doc list --cloud --hub --project --folder` (`ts/packages/host-contracts/src/vendor/generated/pe-revit-contract.ts:1175`). UNPROVEN: whether it lists without a running, signed-in Revit, and whether name search across a hub needs a walk. Local search beyond recents has no backend; it needs a host folder index.
+- Search terrain: cloud browse exists as `doc list --cloud --hub --project --folder` (the pinned SDK client contract). UNPROVEN: whether it lists without a running, signed-in Revit, and whether name search across a hub needs a walk. Local search beyond recents has no backend; it needs a host folder index.
 - Auto target for an older file: the page picks your running Revit (2023 to 2025) over starting the lowest installed year (2024). Both upgrades are permanent; the lower year keeps the file open to more colleagues.
 
 - Q16: option homes. Proposal: each option has exactly one home, where its consequence shows. The jack holds source, search and saved year. The free socket holds a new Revit's year, owner and add-ins. The cable holds detach. Upgrade and missing links are words on the verb. A patched cable holds rw, switch, reload and close. The command line is a keyboard projection with no option of its own. Drop window from human surfaces.
