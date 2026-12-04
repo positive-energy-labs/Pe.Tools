@@ -78,10 +78,10 @@ jobs:
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      - name: Pack the full installer
+      - name: Pack the release artifacts
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
-          dotnet run --project build --no-restore -- pack installer
+          dotnet run --project build --no-restore -- pack
 
       - name: Check package identities and collect original receipts
         run: |
@@ -89,9 +89,8 @@ jobs:
           $product = $manifest.product
           $version = $manifest.version
           $output = New-Item -ItemType Directory '.artifacts/installer-candidate'
-          $packages = @{
-            Msi = "$product-$version.msi"
-            InstallZip = "$product.$version.install.zip"
+          if (!$manifest.release.artifacts) {
+            throw 'product.payloads.json must declare release.artifacts.'
           }
           $receipts = Get-ChildItem -LiteralPath '.artifacts/receipts' -File -Filter '*.json' | ForEach-Object {
             @{
@@ -99,9 +98,7 @@ jobs:
               data = (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json)
             }
           }
-          foreach ($kind in $packages.Keys) {
-            $name = $packages[$kind]
-            $file = Join-Path '.artifacts/packages/installers' $name
+          foreach ($kind in $manifest.release.artifacts) {
             $matching = @($receipts | Where-Object {
               $_.data.productKind -eq $kind -and $_.data.releaseVersion -eq $version -and
                 $_.data.sourceRevision -eq $env:GITHUB_SHA
@@ -110,9 +107,10 @@ jobs:
               throw "Expected one $kind receipt for $product $version at $env:GITHUB_SHA. Found $($matching.Count)."
             }
             $receipt = $matching[0]
+            $file = $receipt.data.path
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
             if ($receipt.data.sha256 -ne $hash) {
-              throw "Package $name does not match receipt $($receipt.file)"
+              throw "Package '$file' does not match receipt $($receipt.file)"
             }
             Copy-Item -LiteralPath $file, $receipt.file -Destination $output.FullName
           }
