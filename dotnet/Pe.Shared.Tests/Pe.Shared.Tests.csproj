@@ -17,7 +17,6 @@
         <PackageReference Include="NUnit" Version="3.13.3" />
         <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
         <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
-        <PackageReference Include="Pe.Revit.Client" Version="$(PeSdkCompanionVersion)" Aliases="PeRevitClient" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
         <!-- IPePayload / PePayloadContext: the payload contract Pe.App's entry point is typed against. -->
         <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)" />

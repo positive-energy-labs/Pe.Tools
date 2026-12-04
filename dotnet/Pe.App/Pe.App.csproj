@@ -42,7 +42,6 @@
         <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'"/>
         <PackageReference Include="RevitExplorer.API" Version="2.6.0" />
         <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)" />
-        <PackageReference Include="Pe.Revit.Client" Version="$(PeSdkCompanionVersion)" Aliases="PeRevitClient" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
         <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />

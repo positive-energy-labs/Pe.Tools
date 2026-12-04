@@ -1,5 +1,3 @@
-extern alias PeRevitClient;
-
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Net;
@@ -9,7 +7,7 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using Pe.App.Host;
 using Pe.Revit.Loader;
-using PeRevitClient::Pe.Revit.ServiceClient;
+using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 
