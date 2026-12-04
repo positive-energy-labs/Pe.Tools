@@ -362,6 +362,9 @@ class SeatLaunchTests(unittest.TestCase):
         self.addCleanup(seat.release, self.run_root)
         a.save("drive", {"checkout": str(self.root), "home": str(self.root), "sessions": ["mine"]})
         self.start = ["session", "start", "--id", "mine", "--year", "2026"]
+        self.revit = {"pid": 101, "processStartUtc": "2026-12-04T12:15:30.1234567Z"}
+        self.session = {"case": "controlled-active", "id": "Mine", "year": 2026, "process": self.revit,
+                        "receipt": {"receiptPath": str(self.root / "descriptor.json")}}
 
     def test_launch_refuses_while_a_private_holder_owns_the_seat(self):
         other = self.root / "other"
@@ -370,34 +373,119 @@ class SeatLaunchTests(unittest.TestCase):
         holder = seat.read(self.record)
         self.assertNotEqual(holder["pid"], os.getpid())
         with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")) as launch:
-            with self.assertRaisesRegex(SystemExit, f"Holder PID {holder['pid']}"):
-                a.sdk("drive", "start", self.start)
+            for args in (self.start, ["--json", *self.start], ["session", "--json", *self.start[1:]],
+                         ["--json", "open", "copy.rvt", "--year", "2026"],
+                         ["doc", "open", "copy.rvt", "--year", "2026", "--start"]):
+                with self.subTest(args=args), self.assertRaisesRegex(SystemExit, f"Holder PID {holder['pid']}"):
+                    a.sdk("drive", "start", args)
             launch.assert_not_called()
         self.assertEqual(seat.read(self.record), holder)
 
-    def test_launch_takes_the_free_seat_and_teardown_releases_it(self):
+    def record_owned_launch(self):
         def launch(argv, **kwargs):
             holder = seat.read(self.record)
             self.assertEqual(holder["runId"], "drive")
             self.assertEqual(holder["test"], "Pe.Tools acceptance")
-            return subprocess.CompletedProcess(argv, 0, b'{"exitCode":0}', b"")
+            self.assertEqual(argv.count("--json"), 1)
+            answer = {"exitCode": 0, "result": {"phase": "ready", "session": self.session}}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(answer).encode(), b"")
 
-        with patch.object(a.subprocess, "run", side_effect=launch) as run:
-            self.assertEqual(a.sdk("drive", "start", self.start)["exitCode"], 0)
+        with (patch.object(a.subprocess, "run", side_effect=launch) as run,
+              patch.object(a, "revit_identities", return_value=[])):
+            self.assertEqual(a.sdk("drive", "start", ["--json", *self.start])["exitCode"], 0)
             run.assert_called_once()
         self.assertTrue(self.record.exists(), "Returning from the SDK must keep the reservation")
+
+    def test_root_open_records_only_the_sdk_started_process_and_its_descriptor(self):
+        opened = {"exitCode": 0, "resolved": {"how": "started", "id": "implicit", **self.revit}}
+        listed = {"exitCode": 0, "result": {"sessions": [{**self.session, "id": "implicit"}]}}
+        replies = [subprocess.CompletedProcess([], 0, json.dumps(answer).encode(), b"")
+                   for answer in (opened, listed)]
+        with (patch.object(a.subprocess, "run", side_effect=replies) as command,
+              patch.object(a, "revit_identities", return_value=[])):
+            self.assertEqual(a.sdk("drive", "open", ["open", "copy.rvt", "--year", "2026"]), opened)
+        self.assertEqual(command.call_args_list[1].args[0][-5:],
+                         ["session", "list", "--id", "implicit", "--json"])
+        self.assertEqual(seat.read(a.launch_record("drive")), {"owned": [{
+            "id": "implicit", "pid": self.revit["pid"],
+            "processStartUtc": self.revit["processStartUtc"].removesuffix("Z"),
+            "receiptPath": self.session["receipt"]["receiptPath"],
+        }]})
+
+    def test_teardown_stops_only_the_owned_generation_and_ignores_unrelated_revit(self):
+        self.record_owned_launch()
+        unrelated = {"case": "observed-active", "year": 2025, "process": {
+            "pid": 202, "processStartUtc": "2026-12-04T12:17:37.0000000Z"}}
 
         def stop_or_list(_run, label, args):
             self.assertTrue(self.record.exists(), "Teardown must keep the seat while verifying the stop")
             if args[1] == "stop":
+                self.assertEqual(args, ["session", "stop", "--id", "Mine", "--unsaved", "discard",
+                                        "--expect-session", self.session["receipt"]["receiptPath"]])
                 return {"exitCode": 0, "result": {"phase": "stopped", "id": "mine"}}
             self.assertEqual(args, ["session", "list", "--all"])
-            return {"exitCode": 0, "result": {"sessions": []}}
+            owned = self.session if label == "seat-before-stop-census" else {**self.session, "case": "stopped-receipt"}
+            return {"exitCode": 0, "result": {"sessions": [owned, unrelated],
+                                             "processReadErrors": [{"candidatePid": 202}]}}
 
         with (patch.object(a, "sdk", side_effect=stop_or_list), patch.object(a, "service", return_value=None),
+              patch.object(a, "revit_identities", side_effect=[[self.revit], []]) as processes,
+              patch.object(a, "census"), patch.object(a, "clean_home") as clean, patch.object(a, "teardown_receipt")):
+            a.teardown("drive")
+            clean.assert_called_once()
+            self.assertTrue(all(call.args == ({101},) for call in processes.call_args_list))
+        self.assertFalse(self.record.exists())
+
+    def test_owned_process_without_a_session_row_keeps_the_seat(self):
+        self.record_owned_launch()
+        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}) as sdk,
+              patch.object(a, "revit_identities", return_value=[self.revit]), patch.object(a, "clean_home") as clean):
+            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+                a.teardown("drive")
+            self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
+            clean.assert_not_called()
+        self.assertTrue(self.record.exists())
+
+    def test_reused_pid_and_session_name_are_not_an_owned_generation(self):
+        self.record_owned_launch()
+        replacement = {**self.revit, "processStartUtc": "2026-12-04T12:19:31.1234567Z"}
+        same_name = {**self.session, "process": replacement,
+                     "receipt": {"receiptPath": str(self.root / "other-descriptor.json")}}
+        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": [same_name]}}) as sdk,
+              patch.object(a, "revit_identities", return_value=[replacement]),
+              patch.object(a, "census"), patch.object(a, "service", return_value=None),
+              patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
+            a.teardown("drive")
+            self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
+        self.assertFalse(self.record.exists())
+
+    def test_unresolved_launch_holds_for_a_new_unreceipted_revit(self):
+        launch = subprocess.CompletedProcess([], 1, b"no SDK envelope", b"")
+        with (patch.object(a.subprocess, "run", return_value=launch),
+              patch.object(a, "revit_identities", return_value=[])):
+            self.assertEqual(a.sdk("drive", "start", self.start), {})
+        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}) as sdk,
+              patch.object(a, "revit_identities", return_value=[self.revit]), patch.object(a, "clean_home") as clean):
+            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+                a.teardown("drive")
+            self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
+            clean.assert_not_called()
+        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}),
+              patch.object(a, "revit_identities", return_value=[]), patch.object(a, "service", return_value=None),
               patch.object(a, "census"), patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
             a.teardown("drive")
         self.assertFalse(self.record.exists())
+
+    def test_detached_launch_without_a_settled_receipt_keeps_the_seat_even_if_empty(self):
+        with (patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 4, b"{}", b"")),
+              patch.object(a, "revit_identities", return_value=[])):
+            a.sdk("drive", "start", [*self.start, "--deadline", "3s"])
+        with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}),
+              patch.object(a, "revit_identities", return_value=[]), patch.object(a, "clean_home") as clean):
+            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+                a.teardown("drive")
+            clean.assert_not_called()
+        self.assertTrue(self.record.exists())
 
 
 class DevSessionStartupTests(unittest.TestCase):
