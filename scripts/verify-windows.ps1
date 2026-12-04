@@ -22,6 +22,9 @@ $verifyRoot = Join-Path $env:USERPROFILE 'source\verify'
 $checkout = Join-Path $verifyRoot 'Pe.Tools'
 $remote = 'https://github.com/positive-energy-labs/Pe.Tools.git'
 [void][IO.Directory]::CreateDirectory($verifyRoot)
+if ((Get-Item -LiteralPath $verifyRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Expected a local verification directory at $verifyRoot"
+}
 try {
     $lock = [IO.File]::Open((Join-Path $verifyRoot 'Pe.Tools.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 } catch [IO.IOException] {
@@ -61,7 +64,7 @@ try {
         Invoke-Checked git @('clone', '--single-branch', '--no-tags', '--branch', $Branch, $remote, $checkout)
     }
 
-    foreach ($path in @($verifyRoot, $checkout, (Join-Path $checkout '.git'))) {
+    foreach ($path in @($checkout, (Join-Path $checkout '.git'))) {
         $directory = Get-Item -LiteralPath $path -Force
         if (-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Expected a standalone verification checkout at $checkout"
@@ -100,8 +103,17 @@ try {
         Invoke-Checked dotnet @('tool', 'restore')
         $test = @('tool', 'run', 'pe-revit', '--', 'test', '--project', $Target, '--timeout-seconds', '900', '--json')
         if ($Option) { $test += @('--filter', $Option) }
-        Invoke-Checked dotnet ($test + '--plan')
-        if ($Mode -eq 'test') { Invoke-Checked dotnet $test }
+        $planJson = (Invoke-Checked dotnet ($test + '--plan')) -join [Environment]::NewLine
+        Write-Output $planJson
+        if ($Mode -eq 'test') {
+            $plan = $planJson | ConvertFrom-Json
+            if ($plan.result.outcome -ne 'planned') { throw 'The SDK did not produce a runnable test plan.' }
+            if ($plan.result.mode -ne 'deterministic' -and
+                (Get-Process -Name LockApp, LogonUI -ErrorAction SilentlyContinue)) {
+                throw 'The Windows desktop is locked. Unlock it before a Revit-backed test.'
+            }
+            Invoke-Checked dotnet $test
+        }
     }
 } finally {
     $lock.Dispose()
