@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { documentKeySchema } from "./document-key.ts";
+import { sdkSessionReferenceSchema } from "./sdk-session.ts";
 
 export const browserAgentPath = "/pe/browser/agent";
 export const browserHandoffPath = "/pe/browser/handoff";
@@ -19,7 +21,19 @@ const target = z.union([
 ]);
 
 export const browserInputs = {
-  open: z.strictObject({ url }),
+  open: z.union([
+    z.strictObject({ url }),
+    z.strictObject({
+      revitPane: z.strictObject({
+        sdkSession: sdkSessionReferenceSchema.describe(
+          "The SDK session from a Revit window observation.",
+        ),
+        documentKey: documentKeySchema.describe(
+          "Exact key of the open model shown in the PE Tools pane.",
+        ),
+      }),
+    }),
+  ]),
   snapshot: z.strictObject({}),
   act: z.discriminatedUnion("action", [
     z.strictObject({ action: z.literal("navigate"), url }),

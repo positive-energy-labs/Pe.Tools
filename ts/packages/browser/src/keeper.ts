@@ -743,7 +743,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           });
         };
         let controlPort = 0;
-        if (config.open?.privateControl) {
+        if (config.open?.privateControl || config.attach?.privateControl) {
           serve(
             Duplex.from({
               readable: Readable.toWeb(process.stdin),

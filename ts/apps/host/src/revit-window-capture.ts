@@ -4,25 +4,28 @@ import {
   revitWindowFrameSchema,
   type RevitWindowCaptureRequest,
 } from "@pe/agent-contracts";
-import { decodePeRevitPayload, type PeRevitEnvelope } from "@pe/host-contracts/pe-revit-cli";
-import { sessionListArgv, type ControlledActive } from "@pe/host-contracts/pe-revit-contract";
+import {
+  decodeEnvelope,
+  decodeVerbEnvelope,
+  sessionListArgv,
+  sessionSeeArgv,
+  type ControlledActive,
+  type Envelope,
+  type SessionSeeResult,
+} from "@pe/host-contracts/pe-revit-contract";
 import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { z } from "zod";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
+import { originOf } from "./control.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
+import { RunRegistry } from "./run-registry.ts";
 import { runPeRevitCli } from "./session-route.ts";
 
-const sdkFrameSchema = revitWindowFrameSchema.extend({
-  state: z.literal("ok"),
-  filePath: z.string().refine(isAbsolute),
-});
 const sdkDiagnostic = Schema.Struct({
   code: Schema.String,
   detail: Schema.String,
@@ -41,33 +44,47 @@ class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
 
 type WindowSdk = {
   list: (id: string) => Effect.Effect<readonly Pick<ControlledActive, "id" | "process">[], unknown>;
-  see:
-    | ((request: {
-        id: string;
-        hwnd?: number;
-      }) => Effect.Effect<
-        Pick<PeRevitEnvelope, "exitCode" | "diagnostics" | "resolved" | "result">,
-        unknown
-      >)
-    | null;
+  see: (request: { id: string; hwnd?: number }) => Effect.Effect<
+    Pick<Envelope<unknown>, "exitCode" | "diagnostics" | "resolved"> & {
+      result: SessionSeeResult | null;
+    },
+    unknown
+  >;
 };
 
-const listSessions = Effect.fn("RevitWindowSdk.list")(function* (id: string) {
+export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function* (id: string) {
   const argv = sessionListArgv({ id });
   const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
   return yield* Effect.try(() => {
-    const answer = parsePeRevitEnvelope(raw, argv, peRevitLauncher());
-    if (answer.exitCode !== 0) throw Error("The SDK could not list Revit sessions.");
-    const result = decodePeRevitPayload("SessionListResult", answer.result);
-    if (result.state !== "ok") throw Error("The SDK could not list Revit sessions.");
+    const { exitCode, result } = decodeVerbEnvelope("session list", JSON.parse(raw));
+    if (
+      exitCode !== 0 ||
+      !result ||
+      !("sessions" in result) ||
+      result.state !== "ok" ||
+      result.processReadErrors.length ||
+      result.unreadableReceipts.length
+    )
+      throw Error("The SDK could not verify its Revit sessions.");
     return result.sessions.filter((row) => row.case === "controlled-active");
   });
 });
 
+const seeWindow = Effect.fn("RevitWindowSdk.see")(function* (request: {
+  id: string;
+  hwnd?: number;
+}) {
+  const argv = sessionSeeArgv(request);
+  const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
+  return yield* Effect.try(() => {
+    const answer = decodeEnvelope(JSON.parse(raw));
+    const result = answer.exitCode === 0 ? decodeVerbEnvelope("session see", answer).result : null;
+    return { ...answer, result: result && "observationId" in result ? result : null };
+  });
+});
+
 export const RevitWindowSdk = Context.Reference<WindowSdk>("pe/RevitWindowSdk", {
-  // SDK adoption: set see to the generated sessionSeeArgv runner and decode its result
-  // into the frame fields below. This pin has no session see builder.
-  defaultValue: () => ({ list: listSessions, see: null }),
+  defaultValue: () => ({ list: listControlledSessions, see: seeWindow }),
 });
 
 const stale = () =>
@@ -99,12 +116,6 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   origin: "agent" | "human",
 ) {
   const { see, list } = yield* RevitWindowSdk;
-  if (!see)
-    return yield* new WindowCaptureProblem({
-      status: 503,
-      problem: "capture.sdk-contract-unavailable",
-      message: "This host's generated Revit SDK client does not include session see.",
-    });
   const { session, previous } = request;
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
@@ -153,14 +164,31 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
       diagnostics: answer.diagnostics,
     });
 
-  const frame = sdkFrameSchema.safeParse(answer.result).data;
+  const evidence = answer.result;
+  if (
+    !evidence ||
+    evidence.state !== "ok" ||
+    evidence.phase !== "captured" ||
+    !isAbsolute(evidence.resultsFile)
+  )
+    return yield* pngUnavailable();
+  const frame = revitWindowFrameSchema.safeParse({
+    ...evidence,
+    evidenceKind: evidence.kind,
+    capturedAt: evidence.capturedAtUtc,
+    pid: evidence.processId,
+  }).data;
   if (!frame) return yield* pngUnavailable();
   const resolved = answer.resolved;
   if (
     !resolved ||
     resolved.id !== session ||
     resolved.pid !== process.pid ||
-    Date.parse(resolved.processStartUtc ?? "") !== startedAt
+    Date.parse(resolved.processStartUtc ?? "") !== startedAt ||
+    evidence.id !== session ||
+    frame.pid !== process.pid ||
+    Date.parse(evidence.processStartUtc) !== startedAt ||
+    Date.parse(frame.capturedAt) < startedAt
   )
     return yield* stale();
   const lane =
@@ -188,7 +216,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     return yield* stale();
 
   const bytes = yield* Effect.tryPromise({
-    try: (signal) => readFile(frame.filePath, { signal }),
+    try: (signal) => readFile(evidence.resultsFile, { signal }),
     catch: pngUnavailable,
   });
   if (
@@ -210,7 +238,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
         registration: null,
         marks: [],
         window: {
-          ...revitWindowFrameSchema.parse(frame),
+          ...frame,
           sdkSession: { session, processIncarnation: { pid: process.pid, startedAt } },
         },
       }),
@@ -231,11 +259,16 @@ export const revitWindowCaptureRoute = Layer.unwrap(
     HttpRouter.add(...requireHostMount("POST", revitWindowCapturePath, "Reading").address, (req) =>
       Effect.gen(function* () {
         const { caller } = yield* RequestIdentity;
-        if (caller.kind !== "human" && caller.kind !== "pea" && caller.kind !== "external-mcp")
+        const runs = yield* RunRegistry;
+        const localPerson =
+          caller.kind === "human" && (caller.via === "local" || caller.via === "cli");
+        const localTurn = caller.kind === "pea" && runs.browserGrant(originOf(caller));
+        if (!localPerson && !localTurn)
           return yield* new WindowCaptureProblem({
             status: 403,
             problem: "capture.caller-refused",
-            message: "Revit window capture requires an authenticated human or agent.",
+            message:
+              "Revit window capture requires a person or an active Pea chat turn at this computer.",
           });
         const body = yield* req.json.pipe(Effect.orElseSucceed(() => null));
         const input = revitWindowCaptureRequestSchema.safeParse(body);

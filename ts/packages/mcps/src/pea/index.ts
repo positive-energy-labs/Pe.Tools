@@ -84,7 +84,7 @@ export const peaProductTools = {
 /** What a person reads for each of Pe's tools in a chat. A tool registered above without a
  *  label here does not compile. */
 export const peaToolLabels: Readonly<Record<keyof typeof peaProductTools, string>> = {
-  browser_open: "Open a web page",
+  browser_open: "Open browser or PE Tools pane",
   browser_snapshot: "Read the browser page",
   browser_act: "Use the browser",
   browser_takeover: "Hand the browser to you",

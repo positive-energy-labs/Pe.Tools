@@ -16,7 +16,7 @@ export async function actionTrace(path: string) {
     writes = writes.then(() => appendFile(path, line));
     return writes;
   };
-  const instrument = <T extends CdpClient>(original: T, targetId: string): T => {
+  const instrument = <T extends CdpClient | BrowserPage>(original: T, targetId: string): T => {
     unsubscribers.push(
       original.subscribe((event) => {
         lastEvent = { at: new Date().toISOString(), event };

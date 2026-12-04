@@ -11,10 +11,13 @@ import { expect, test, vi } from "vite-plus/test";
 import { createCaptureViewTool } from "../../../packages/mcps/src/shared/capture-view.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
+import { decodeVerbEnvelope, sessionSeeArgv } from "@pe/host-contracts/pe-revit-contract";
 import { capturesRoute, PictureCaptureStore } from "../src/captures-route.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { RevitWindowSdk, revitWindowCaptureRoute } from "../src/revit-window-capture.ts";
-import { pictureCaptures } from "./effect-test.ts";
+import { RunRegistry } from "../src/run-registry.ts";
+import { pictureCaptures, testRegistry } from "./effect-test.ts";
+import { replayAnswer } from "./sdk-replay.ts";
 
 const selector = { session: "revit-2025" };
 const captureRoutes = Layer.merge(capturesRoute, revitWindowCaptureRoute);
@@ -27,19 +30,6 @@ const post = (body: unknown) =>
     body: JSON.stringify(body),
   });
 
-test("the host has a typed refusal when the SDK cannot capture a Revit window", async () => {
-  const web = HttpRouter.toWebHandler(
-    revitWindowCaptureRoute.pipe(HttpRouter.provideRequest(PictureCaptureStore.layer())),
-  );
-  try {
-    const response = await web.handler(post(selector), Context.make(RequestIdentity, identity));
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ problem: "capture.sdk-contract-unavailable" });
-  } finally {
-    await web.dispose();
-  }
-});
-
 test("Pea can select a Revit window using an SDK session without a document", () => {
   const tool = createCaptureViewTool(() => Promise.reject(Error("unexpected document call")));
   expect(tool.inputSchema.safeParse({ revitWindow: selector }).success).toBe(true);
@@ -50,7 +40,11 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
   const dir = await mkdtemp(join(tmpdir(), "pe-window-capture-"));
   const root = join(dir, "store");
   const store = pictureCaptures(root);
-  const web = HttpRouter.toWebHandler(captureRoutes, { disableLogger: true });
+  const runs = testRegistry();
+  const web = HttpRouter.toWebHandler(
+    captureRoutes.pipe(Layer.provide(Layer.succeed(RunRegistry, runs))),
+    { disableLogger: true },
+  );
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1uoAAAAASUVORK5CYII=",
     "base64",
@@ -62,16 +56,21 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     processStartUtc: "2026-12-02T12:15:00.000Z",
   };
   const frame = {
-    state: "ok",
-    evidenceKind: "untouched",
+    id: selector.session,
+    phase: "captured",
+    state: "ok" as const,
+    kind: "untouched" as const,
+    requestId: null,
+    lifecycle: null,
     observationId: "window-observation-1",
-    capturedAt: "2026-12-02T12:16:00.000Z",
+    capturedAtUtc: "2026-12-02T12:16:00.0000000+00:00",
     hwnd: 617,
-    pid: 501,
+    processId: 501,
+    processStartUtc: process.processStartUtc,
     dpi: 96,
     width: 1,
     height: 1,
-    filePath,
+    resultsFile: filePath,
   };
   const resolved = {
     id: selector.session,
@@ -86,6 +85,12 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     origin: null,
   };
   const success = { exitCode: 0, diagnostics: [], resolved, result: frame };
+  expect(
+    decodeVerbEnvelope(
+      "session see",
+      JSON.parse(replayAnswer(sessionSeeArgv({ id: selector.session }), success)),
+    ).result,
+  ).toEqual(frame);
   const minimized = {
     exitCode: 3,
     diagnostics: [{ code: "session.see-minimized", detail: "The window is minimized.", fix: null }],
@@ -116,7 +121,7 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     expect(first.window).toMatchObject({
       evidenceKind: "untouched",
       observationId: "window-observation-1",
-      capturedAt: frame.capturedAt,
+      capturedAt: frame.capturedAtUtc,
       hwnd: 617,
       pid: 501,
       dpi: 96,
@@ -163,8 +168,17 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     const replaced = await web.handler(post({ ...selector, previous: first.window }), context);
     expect(await replaced.json()).toMatchObject({ problem: "capture.stale" });
     expect(see).toHaveBeenCalledTimes(sent);
+    see.mockReturnValueOnce(
+      Effect.succeed({
+        ...success,
+        result: { ...frame, processStartUtc: "2026-12-02T12:15:00.001Z" },
+      }),
+    );
+    const otherGeneration = await web.handler(post(selector), context);
+    expect(await otherGeneration.json()).toMatchObject({ problem: "capture.stale" });
     expect(await store.list()).toHaveLength(2);
 
+    const run = { thread: "window-test", turn: "capture-turn" };
     const pea = Context.add(
       context,
       RequestIdentity,
@@ -173,10 +187,17 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
           kind: "pea",
           thread: "window-test",
           context: "window-test",
+          run,
+          root: run,
         },
         {},
       ),
     );
+    const unauthorized = await web.handler(post(selector), pea);
+    expect(unauthorized.status).toBe(403);
+    expect(await unauthorized.json()).toMatchObject({ problem: "capture.caller-refused" });
+    runs.allowBrowserMessage(run.thread, "local-send", {});
+    expect(runs.register(run, [], "local-send")).toBe(true);
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
       web.handler(new Request(input, init), pea),
     );

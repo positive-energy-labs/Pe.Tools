@@ -3,6 +3,8 @@ import { lstat, open, realpath, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import { gestures, type BrowserPage } from "@pe/browser";
+import { RevitBridge } from "@pe/host-internal/bridge";
+import { NodeServices } from "@effect/platform-node";
 import {
   agentHasControl,
   handedBack,
@@ -20,6 +22,9 @@ import { RunRegistry } from "./run-registry.ts";
 import { openBrowserProxy, type BrowserProxy } from "./chat-browser-proxy.ts";
 import { launchContentBrowser } from "./chat-browser-launch.ts";
 import { readGatewaySettings } from "./engine/gateway-settings.ts";
+import { openRevitPane, RevitPaneRefused } from "./chat-revit-pane.ts";
+import { listControlledSessions } from "./revit-window-capture.ts";
+import { runSdkBoundary } from "./sdk-session.ts";
 
 const closed = { state: "closed" } as const;
 const expired = { ...closed, reason: "expired" } as const;
@@ -50,16 +55,27 @@ type Window = {
   handbackPending?: Promise<void>;
   expiresAt?: number;
 };
+type Pane = {
+  origin: Origin;
+  startup: ReturnType<typeof openRevitPane>;
+  busy: boolean;
+  closing?: Promise<void>;
+};
 
 function makeChatBrowser(
   runs: RunRegistry["Service"],
   home: string,
   profile: string,
   hostOrigins: () => readonly string[],
+  attachPane?: (
+    input: Parameters<typeof openRevitPane>[0],
+    checkpoint: () => void,
+  ) => Pane["startup"],
 ) {
   // The retained browser profile belongs to the local Windows coworker. Chromium leases its
   // profile exclusively, so a second chat receives a busy result until the first window closes.
   let window: Window | undefined;
+  let pane: Pane | undefined;
   let ended = false;
   let signingOut = false;
   const handoffs = new Map<
@@ -92,7 +108,67 @@ function makeChatBrowser(
       console.warn("Pea could not confirm that its browser closed.");
     });
   }
+  function closePane(owned: Pane) {
+    return (owned.closing ??= owned.startup
+      .then(
+        (attached) => attached.close(),
+        () => undefined,
+      )
+      .finally(() => {
+        if (pane === owned) pane = undefined;
+      }));
+  }
+  async function actInPane(owned: Pane, origin: Origin, command: BrowserCommand) {
+    if (!sameRun(owned.origin, origin) || owned.origin.run?.attempt !== origin.run?.attempt)
+      return refuse("The PE Tools pane belongs to another turn.");
+    if (command.kind === "close") {
+      await closePane(owned);
+      return closed;
+    }
+    if (owned.closing) return closed;
+    if (owned.busy) return refuse("The PE Tools pane is finishing another action.");
+    if (
+      command.kind !== "snapshot" &&
+      !(command.kind === "act" && command.input.action === "click")
+    )
+      return refuse(
+        "Use browser_snapshot and click in the current PE Tools Page, or close its attachment.",
+      );
+    owned.busy = true;
+    try {
+      const attached = await owned.startup;
+      const { contextId, evaluate } = await attached.read();
+      const state = {
+        state: agentHasControl,
+        actor: attached.actor,
+        targetId: attached.page.targetId,
+      };
+      if (command.kind === "snapshot")
+        return { ...state, ...(await snapshotWorld(attached.content, contextId, attached.url)) };
+      const result = await gestures(
+        { send: attached.page.send, evaluate },
+        {
+          protectCredentials: true,
+          pointer: attached.pointer,
+        },
+      ).click(command.input.target);
+      return { ...state, ...gestureReading(result) };
+    } catch (error) {
+      await closePane(owned).catch(() => undefined);
+      return refuse(
+        error instanceof RevitPaneRefused
+          ? error.message
+          : "Pea lost the PE Tools pane. Check whether the action took effect before trying again.",
+      );
+    } finally {
+      owned.busy = false;
+    }
+  }
   const unsubscribe = runs.subscribe(() => {
+    if (pane && !runs.isOpen(pane.origin))
+      void closePane(pane).catch(() =>
+        console.warn("Pea could not confirm that it left the PE Tools pane."),
+      );
     const owned = window;
     if (!owned || owned.closing) return;
     try {
@@ -144,6 +220,10 @@ function makeChatBrowser(
       }
     },
     async closeThread(thread: string) {
+      if (pane?.origin.run?.thread === thread) {
+        await closePane(pane);
+        return true;
+      }
       if (window?.thread !== thread) return false;
       await close(window);
       return true;
@@ -151,6 +231,7 @@ function makeChatBrowser(
     async shutdown() {
       ended = true;
       unsubscribe();
+      if (pane) await closePane(pane);
       if (window) await close(window);
     },
     async handoffStatus(input: z.infer<typeof browserHandoffLookup>) {
@@ -251,9 +332,45 @@ function makeChatBrowser(
       const run = origin.run;
       if (ended || !run || origin.caller.kind !== "pea" || !grant)
         return refuse("Pea’s browser requires a turn sent by the person at this computer.");
+      if (pane) return actInPane(pane, origin, command);
+      if (command.kind === "open" && "revitPane" in command.input) {
+        if (!attachPane)
+          return refuse("PE Tools pane attachment requires a controlled checkout session.");
+        if (window) return refuse("Close Pea’s website tab before attaching to the PE Tools pane.");
+        const checkpoint = () => {
+          if (ended || pane?.closing || !runs.isOpen(origin))
+            throw new RevitPaneRefused("This turn has ended.");
+        };
+        const owned: Pane = {
+          origin,
+          startup: attachPane(command.input.revitPane, checkpoint),
+          busy: true,
+        };
+        pane = owned;
+        try {
+          const attached = await owned.startup;
+          checkpoint();
+          return {
+            state: agentHasControl,
+            actor: attached.actor,
+            targetId: attached.page.targetId,
+            document: attached.opening,
+            url: publicUrl(attached.url),
+          };
+        } catch (error) {
+          await closePane(owned).catch(() => undefined);
+          return refuse(
+            error instanceof RevitPaneRefused
+              ? error.message
+              : "Pea could not attach to the controlled Revit pane. Check that the session was started with devtools and has the bound Page open.",
+          );
+        } finally {
+          owned.busy = false;
+        }
+      }
       const { thread, turn } = run;
       let owned = window;
-      if (command.kind === "open" && !owned) {
+      if (command.kind === "open" && !owned && "url" in command.input) {
         if (signingOut) return refuse("Pea is signing out of its browser. Try again shortly.");
         const proxy = openBrowserProxy(() => {
           const { firm, override } = readGatewaySettings(hostState());
@@ -433,7 +550,11 @@ async function act(
     input.action === "type"
       ? await inputGestures.type(input.target, input.text)
       : await inputGestures.click(input.target);
-  // Never project a value read from a field, including a typing mismatch.
+  return gestureReading(result);
+}
+
+// Never project a value read from a field, including a typing mismatch.
+function gestureReading(result: Awaited<ReturnType<ReturnType<typeof gestures>["click"]>>) {
   return {
     outcome: result.outcome,
     url: publicUrl(result.url),
@@ -447,14 +568,18 @@ async function snapshot(page: BrowserPage) {
     frameId: frameTree.frame.id,
     worldName: "Pea tab snapshot",
   });
+  return snapshotWorld(page, executionContextId, frameTree.frame.url);
+}
+
+async function snapshotWorld(page: BrowserPage, contextId: number, url: string) {
   const report = await page.send("Runtime.evaluate", {
-    contextId: executionContextId,
+    contextId,
     expression: `(${boundedVisibleText.toString()})()`,
     timeout: 500,
     returnByValue: true,
   });
   const nodes = z.array(z.object({ role: z.string().max(32), name: z.string().max(240) })).max(200);
-  return { url: publicUrl(frameTree.frame.url), nodes: nodes.parse(report.result.value) };
+  return { url: publicUrl(url), nodes: nodes.parse(report.result.value) };
 }
 
 function boundedVisibleText() {
@@ -484,18 +609,36 @@ function boundedVisibleText() {
 export class ChatBrowser extends Context.Service<ChatBrowser, ReturnType<typeof makeChatBrowser>>()(
   "pe/ChatBrowser",
 ) {
-  static layer(hostOrigins: () => readonly string[]) {
+  static layer(
+    hostOrigins: () => readonly string[],
+    paneOrigins?: () => Promise<readonly string[]>,
+  ) {
     return Layer.effect(
       ChatBrowser,
       Effect.gen(function* () {
         const runs = yield* RunRegistry;
+        const bridge = yield* RevitBridge;
+        const home = hostOwnership.rootPath;
         return yield* Effect.acquireRelease(
           Effect.sync(() =>
             makeChatBrowser(
               runs,
-              hostOwnership.rootPath,
+              home,
               hostState().directory("browser", "pea-profile").path,
               hostOrigins,
+              paneOrigins &&
+                (async (input, checkpoint) =>
+                  openRevitPane(
+                    input,
+                    await paneOrigins(),
+                    home,
+                    () => runSdkBoundary(bridge.list),
+                    (id) =>
+                      runSdkBoundary(
+                        listControlledSessions(id).pipe(Effect.provide(NodeServices.layer)),
+                      ),
+                    checkpoint,
+                  )),
             ),
           ),
           (browser) =>
