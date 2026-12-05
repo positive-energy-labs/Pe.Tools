@@ -1,38 +1,74 @@
 """Pea opens a disposable Revit document and closes it with stale and live fences."""
 
+import json
 import os
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
-from sdk_unwind_support import CHECKOUT, OwnedDrive, envelope, journey, matching_docs, pea_reply, pea_result, require
+from sdk_unwind_support import CHECKOUT, OwnedDrive, envelope, journey, matching_docs, require
 
 NAME = "j1-revit-copy.rvt"
 
 
-def require_stale_refusal(reply):
-    receipt = reply["result"]["receipt"]
-    require(reply["kind"] == "executed" and receipt["key"] == "instances.close"
-            and receipt["caller"]["kind"] == "pea" and receipt["state"] == "failed"
-            and receipt.get("notDispatched") is True and (receipt.get("refusal") or {}).get("code") == "stale-fence",
+def pea_receipt(receipt, key, thread):
+    caller = receipt["caller"]
+    require(receipt["key"] == key and caller["kind"] == "pea" and caller["thread"] == thread
+            and (caller.get("run") or {}).get("turn"),
+            "The action receipt must come from the named Workbench thread's normal Pea run")
+    return receipt
+
+
+def require_stale_refusal(receipt, thread):
+    pea_receipt(receipt, "instances.close", thread)
+    require(receipt["state"] == "failed" and receipt.get("notDispatched") is True
+            and (receipt.get("refusal") or {}).get("code") == "stale-fence",
             "Close did not return the public not-dispatched stale-fence refusal")
 
+
+def provider_action(drive, thread, label, key, arguments):
+    drive.health()
+    action_id = str(uuid4())
+    prompt = {"key": f"op:{key}", "actionId": action_id, "input": arguments}
+    drive.save(f"{label}-tool-input", prompt)
+    print(f"In Workbench thread {thread}, have Pea discover {key} with pe_find and make exactly"
+          f" this pe_do call. Wait for its result.\n{json.dumps(prompt, ensure_ascii=False)}", flush=True)
+    input("Press Enter after the actual Pea tool reply is visible. ")
+    query = {"query": {"id": action_id, "wait": "10000"}}
+    drive.save(f"{label}-owner-query", query)
+    argv = ["node", "--import", "jiti/register", "apps/pea/src/main.ts", "host", "call", "--json",
+            "--host", f"http://127.0.0.1:{drive.host['port']}",
+            "--key", "http:actions.read", "--request-file", str(drive.ev / f"{label}-owner-query.json")]
+    env = drive.accept.env(drive.state)
+    env["PE_LANE"] = "dev"
+    for marker in ("PE_CONTEXT", "PE_AGENT_SHELL", "PE_T3_SIDECAR_SECRET", "PE_TOOLS_HOST_BASE_URL"):
+        env.pop(marker, None)
+    reply = subprocess.run(argv, cwd=CHECKOUT / "ts", env=env, capture_output=True, timeout=30)
+    (drive.ev / f"{label}-owner-readback.json").write_bytes(reply.stdout)
+    (drive.ev / f"{label}-owner-readback.stderr").write_bytes(reply.stderr)
+    require(reply.returncode == 0, f"The owner-terminal receipt read failed for {action_id}")
+    receipt, = json.loads(reply.stdout)
+    require(receipt["id"] == action_id and receipt["input"] == arguments,
+            "The retained receipt does not identify the exact requested action")
+    return drive.save(label, pea_receipt(receipt, key, thread))
 
 def check(observe):
     witness = observe("j1-subscription")
     path = observe("j1-model")
-    opened = pea_result(observe("j1-open"), "instances.open", caller="pea")
-    require(opened["state"] == "ok", "Pea open did not succeed")
+    thread = observe("j1-pea-thread")
+    opened = pea_receipt(observe("j1-open"), "instances.open", thread)
+    require(opened["state"] == "succeeded", "Pea open did not succeed")
     before = observe("j1-previous")
     previous, = matching_docs(before, path)
     current, = matching_docs(observe("j1-live"), path)
     require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
             "The fences must come from different lifetimes of the same document")
-    require_stale_refusal(observe("j1-stale-close"))
+    require_stale_refusal(observe("j1-stale-close"), thread)
     still_open, = matching_docs(observe("j1-after-refusal"), path)
     require(still_open["fence"] == current["fence"], "The stale close changed the live document")
-    closed = pea_result(observe("j1-live-close"), "instances.close", caller="pea")
-    require(closed["state"] == "ok", "Live close did not succeed")
+    closed = pea_receipt(observe("j1-live-close"), "instances.close", thread)
+    require(closed["state"] == "succeeded", "Live close did not succeed")
     after = observe("j1-after-close")
     require(not matching_docs(after, path), "Document still open in Revit")
     require(witness["document"] == current["key"], "The browser saw a different document")
@@ -52,8 +88,8 @@ def check(observe):
             "The browser did not show the close on the existing subscription")
     reconnected = observe("j1-reconnect")
     reopened, = matching_docs(observe("j1-after-reconnect-open"), path)
-    reopened_action = pea_result(observe("j1-reconnect-open"), "instances.open", caller="pea")
-    require(reopened_action["state"] == "ok", "Pea could not open the model after reconnect")
+    reopened_action = pea_receipt(observe("j1-reconnect-open"), "instances.open", thread)
+    require(reopened_action["state"] == "succeeded", "Pea could not open the model after reconnect")
     require(reconnected["firstTransfer"] == "full" and reconnected["controlFence"] == control["fence"]
             and reconnected["openedFence"] == reopened["fence"]
             and reopened["fence"]["openId"] not in (previous["fence"]["openId"], current["fence"]["openId"])
@@ -98,14 +134,30 @@ def browser_witness(drive, target, control):
 
 
 def native(args, verify):
-    drive = OwnedDrive(args.run, "j1", pea=True, quarantine=True)
+    require(args.thread, "Name the isolated Workbench thread whose normal Pea will run the actions")
+    drive = OwnedDrive(args.run, "j1", quarantine=True)
+    drive.save("j1-pea-thread", args.thread)
     require(args.control != args.model, "Use two different disposable non-workshared models")
     control_path, = (row["copy"] for row in drive.state["modelCopies"]
                      if Path(row["copy"]).name == args.control)
     drive.save("j1-control-model", control_path)
     path = drive.stage_model(args.model, NAME)
     drive.save("j1-model", path)
-    drive.open("j1-initial-open", path)
+    open_input = {"source": path, "links": "allow", "into": {"session": {"id": drive.session}}}
+    process = {key: drive.process[key] for key in ("pid", "processStartUtc", "executable")}
+
+    def ask_open(label):
+        receipt = provider_action(drive, args.thread, label, "instances.open", open_input)
+        require(receipt["state"] == "succeeded", f"Pea open failed. See {label}.json.")
+        return receipt
+
+    def ask_close(label, row):
+        return provider_action(drive, args.thread, label, "instances.close", {
+            "session": {"selection": {"id": drive.session}, "process": process},
+            "document": {"key": row["key"], "fence": row["fence"]}, "unsaved": "keep",
+        })
+
+    ask_open("j1-initial-open")
     focus = drive.sdk("j1-focus-control", "doc", "open", control_path, "--window", "windowed", "--links", "allow")
     require(focus["exitCode"] == 0, "Could not activate the owned control model")
     before = drive.sdk("j1-previous", "doc", "list")
@@ -115,28 +167,27 @@ def native(args, verify):
     with browser_witness(drive, previous, control) as step:
         step("before")
         step("arm-present")
-        initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
-        require(initial_close["state"] == "ok", "Pea setup close did not succeed")
+        require(ask_close("j1-initial-close", previous)["state"] == "succeeded", "Pea setup close did not succeed")
         step("between")
         require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
         step("arm-absent")
-        drive.open("j1-open", path)
+        ask_open("j1-open")
         step("after-open")
         current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
         require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
                 "No real stale fence was produced")
         step("arm-present")
-        require_stale_refusal(drive.close("j1-stale-close", previous))
+        require_stale_refusal(ask_close("j1-stale-close", previous), args.thread)
         still_open, = matching_docs(drive.sdk("j1-after-refusal", "doc", "list"), path)
         require(still_open["fence"] == current["fence"], "Stale close changed the live target")
         step("after-refusal")
         step("arm-present")
-        drive.close("j1-live-close", current)
+        require(ask_close("j1-live-close", current)["state"] == "succeeded", "Pea live close did not succeed")
         step("after-close")
         drive.sdk("j1-after-close", "doc", "list")
         step("reconnect")
         step("arm-absent")
-        drive.open("j1-reconnect-open", path)
+        ask_open("j1-reconnect-open")
         step("after-reconnect-open")
         drive.sdk("j1-after-reconnect-open", "doc", "list")
     drive.verify(verify)
@@ -144,6 +195,7 @@ def native(args, verify):
 
 def configure(parser):
     parser.add_argument("--run", help="Acceptance run with --web and an owned headless browser")
+    parser.add_argument("--thread", help="Exact thread id of the isolated provider-backed Workbench")
     parser.add_argument("--model", default="A.rvt", help="Seed copy in the background acceptance run")
     parser.add_argument("--control", default="B.rvt", help="Separate acceptance copy kept active throughout")
 
@@ -153,20 +205,24 @@ if __name__ == "__main__":
     after = {**before, "fence": {"openId": "current"}}
     reconnected = {**before, "fence": {"openId": "reconnected"}}
     control = {"path": "B.rvt", "key": "control-document", "fence": {"openId": "control"}, "isActive": True}
-    stale = pea_reply("instances.close", "refused", "not-sent")
-    stale["result"]["receipt"]["notDispatched"] = True
-    stale["result"]["receipt"]["refusal"] = {"kind": "domain", "code": "stale-fence", "message": "The open fence changed"}
+    thread = "fixture-thread"
+    caller = {"kind": "pea", "thread": thread, "run": {"thread": thread, "turn": "fixture-turn"}}
+    opened = {"key": "instances.open", "state": "succeeded", "caller": caller}
+    closed = {"key": "instances.close", "state": "succeeded", "caller": caller}
+    stale = {**closed, "state": "failed", "notDispatched": True,
+             "refusal": {"kind": "domain", "code": "stale-fence"}}
     journey(check, {
         "j1-model": NAME,
+        "j1-pea-thread": thread,
         "j1-control-model": control["path"],
-        "j1-open": pea_reply("instances.open", "ok", "effect-observed"),
+        "j1-open": opened,
         "j1-previous": envelope([before, control]),
         "j1-live": envelope([after]),
         "j1-stale-close": stale,
         "j1-after-refusal": envelope([after]),
-        "j1-live-close": pea_reply("instances.close", "ok", "effect-observed"),
+        "j1-live-close": closed,
         "j1-after-close": envelope([control]),
-        "j1-reconnect-open": pea_reply("instances.open", "ok", "effect-observed"),
+        "j1-reconnect-open": opened,
         "j1-after-reconnect-open": envelope([reconnected, control]),
         "j1-reconnect": {"firstTransfer": "full", "controlFence": control["fence"],
                          "openedFence": reconnected["fence"], "subscriptions": 2,
