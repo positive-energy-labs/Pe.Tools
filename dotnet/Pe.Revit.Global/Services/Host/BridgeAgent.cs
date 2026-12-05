@@ -888,19 +888,6 @@ internal sealed class BridgeAgent : IDisposable {
         Log.Information("Host bridge session registered: SessionId={SessionId}", ack.SessionId ?? "(none assigned)");
     }
 
-    private async Task SendStateSyncAsync(CancellationToken cancellationToken) {
-        if (!this._transportSession.IsConnected)
-            return;
-
-        await this.WriteFrameAsync(
-            new BridgeFrame(
-                BridgeFrameKind.StateSync,
-                StateSync: new BridgeStateSync(this.BuildStateSnapshot())
-            ),
-            cancellationToken
-        ).ConfigureAwait(false);
-    }
-
     private BridgeStateSnapshot BuildStateSnapshot() {
         var activeDocument = RevitUiSession.CurrentUIApplication.GetActiveDocument();
         var activeOpenId = activeDocument != null && PeDocumentIdentity.TryGetOpenId(activeDocument, out var id)

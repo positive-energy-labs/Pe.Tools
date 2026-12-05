@@ -33,6 +33,7 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
     private bool _isReplaying;
     /// <summary>Shared only until its API callback starts; a later change needs a later census.</summary>
     private Task? _queuedRefresh;
+    private DocumentInvalidationReason _queuedReason;
     private DateTime _lastDocumentChangedNotificationUtc = DateTime.MinValue;
     /// <summary>The single armed trailing publish; null when none is pending.</summary>
     private EventHandler<IdlingEventArgs>? _trailing;
@@ -112,10 +113,12 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
         _ = this.QueueRefresh();
     }
 
-    private Task QueueRefresh() {
+    private Task QueueRefresh(DocumentInvalidationReason reason = DocumentInvalidationReason.Changed) {
         lock (this._sync) {
             if (this._disposed)
                 return Task.CompletedTask;
+            if (this._queuedRefresh is null || reason == DocumentInvalidationReason.Closed)
+                this._queuedReason = reason;
             if (this._queuedRefresh is not null)
                 return this._queuedRefresh;
 
@@ -130,12 +133,14 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
         try {
             var publish = await this._queue.Run(
                 _ => {
+                    DocumentInvalidationReason reason;
                     lock (this._sync) {
+                        reason = this._queuedReason;
                         this._queuedRefresh = null;
                         if (this._disposed)
                             return Task.CompletedTask;
                     }
-                    return this.PublishCurrentAsync(DocumentInvalidationReason.Changed);
+                    return this.PublishCurrentAsync(reason);
                 },
                 // A request id forces queueing even inside a native event outside a queue run.
                 new RevitRunOptions { Label = "bridge document census", RequestId = Guid.NewGuid().ToString("N") }
@@ -154,7 +159,8 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
     }
 
     private void OnClosed(DocumentKey key) =>
-        _ = this.PublishCurrentAsync(DocumentInvalidationReason.Closed);
+        // The SDK can raise Closed while assembling its identity snapshot. Read after that cut is published.
+        _ = this.QueueRefresh(DocumentInvalidationReason.Closed);
 
     private void OnActiveChanged(TrackedDocument? active) =>
         // The SDK marks its roster stale in a separate ViewActivated handler. Read after both handlers return.
