@@ -43,12 +43,15 @@ test("pe.picture answers pixel marks and asks for surrounding context", async ()
   };
   const pe = window.pe as {
     do: ReturnType<typeof vi.fn>;
+    read: ReturnType<typeof vi.fn>;
     picture: (
       ids: number[],
       options: { expectedDocument: typeof expectedDocument },
     ) => Promise<{ marks: typeof marks; url: string; notDrawn: typeof notDrawn }>;
   };
-  pe.do = vi.fn().mockResolvedValueOnce({ viewId: 42, viewName: "Lens" }).mockResolvedValueOnce({
+  // The lens is the one write; the picture of it is the read (no temporary crop, no undo).
+  pe.do = vi.fn().mockResolvedValueOnce({ viewId: 42, viewName: "Lens" });
+  pe.read = vi.fn().mockResolvedValueOnce({
     imageUrl: "/captures/picture.png",
     marks,
     notDrawn,
@@ -61,8 +64,9 @@ test("pe.picture answers pixel marks and asks for surrounding context", async ()
   expect(answer.url).toBe("http://localhost/captures/picture.png?pe-runtime=proof");
   expect(answer.notDrawn).toEqual(notDrawn);
   expect(answer).toMatchObject({ width: 1500, height: 1441 });
-  expect(pe.do).toHaveBeenLastCalledWith(
-    "revit.context.view-image.focus",
+  expect(pe.do).toHaveBeenCalledTimes(1);
+  expect(pe.read).toHaveBeenLastCalledWith(
+    "revit.context.view-image",
     {
       target: { id: 42 },
       focus: { elementIds: [7] },
@@ -71,10 +75,8 @@ test("pe.picture answers pixel marks and asks for surrounding context", async ()
     },
     expectedDocument,
   );
-  pe.do = vi
-    .fn()
-    .mockResolvedValueOnce({ viewId: 42, viewName: "Lens" })
-    .mockResolvedValueOnce({ refused: true, notDrawn });
+  pe.do = vi.fn().mockResolvedValueOnce({ viewId: 42, viewName: "Lens" });
+  pe.read = vi.fn().mockResolvedValueOnce({ refused: true, notDrawn });
   await expect(pe.picture([8], { expectedDocument })).rejects.toMatchObject({
     message: "Picture refused: 8: PhaseHidden",
     notDrawn,
@@ -84,10 +86,12 @@ test("pe.picture answers pixel marks and asks for surrounding context", async ()
     { elementId: 13006707, reasons: ["ElementMissing"] },
   ];
   pe.do = vi.fn().mockResolvedValueOnce({ refused: true, notDrawn: unboxed });
+  pe.read = vi.fn();
   await expect(pe.picture([6956140, 13006707], { expectedDocument })).rejects.toMatchObject({
     message: "Picture refused: 6956140: NoBoundingBox; 13006707: ElementMissing",
     refused: true,
     notDrawn: unboxed,
   });
   expect(pe.do).toHaveBeenCalledTimes(1);
+  expect(pe.read).not.toHaveBeenCalled();
 });

@@ -333,10 +333,10 @@ public record RevitViewImageTarget(
 );
 
 /// <summary>
-///     Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported
-///     with a temporary crop around the focus and, for requested elements, the later of their latest creation phase
-///     and the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;
-///     not supported on sheets.
+///     Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported unchanged and the focus is
+///     cut from that image by its registration: nothing is committed, and the view's own phase, filters and hiding decide
+///     what draws (NotDrawn names requested elements they exclude). On a sheet, ElementIds or Selection pick the one placed
+///     view that draws them. Refused on a schedule and on a perspective 3D view.
 /// </summary>
 public record RevitViewImageFocus(
     List<long>? ElementIds = null,
@@ -359,12 +359,6 @@ public record RevitViewImageModelRect(
     double MaxX,
     double MaxY
 );
-
-/// <summary>
-///     Whether a focused capture put the view back. When <see cref="Held" /> is false the image is still good, and
-///     <see cref="Left" /> names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.
-/// </summary>
-public sealed record RevitViewImageRestore(bool Held, IReadOnlyList<string> Left);
 
 /// <summary>The view used, without inferring who configured a referenced view.</summary>
 public sealed record Lens(LensBasis Basis, long ViewId);
@@ -400,8 +394,9 @@ public record RevitViewImageData(
     RevitViewImageRegistration? Registration = null,
     // Why an exported image lacks registration. Refused describes a response with no image.
     RevitViewImageRegistrationRefusal? RegistrationRefusal = null,
-    // Null when the capture changed nothing; a focused capture says whether its temporary change was undone.
-    RevitViewImageRestore? Restore = null
+    // The sheet holding this placed view, when the request targeted a placement (a viewport, a view on target.onSheet, or a
+    // focus on a sheet). This image is the detail; capture the sheet by its id for placement.
+    RevitAgentContextHandle? Sheet = null
 ) {
     /// <summary>
     ///     Host captures route for exactly the registered PNG (the host keeps every taking), keyed by <see cref="RevitViewImageRegistration.ImageSha256" />;
@@ -531,12 +526,60 @@ public record RevitViewImageRegistration(
     }
 
     /// <summary>
-    ///     The export width that gives the crop <paramref name="requested" /> pixels across, up to ExportImage's 8000 px cap. The cap binds when the
-    ///     crop is under 1/(8000/requested) of the extent; focus capture avoids that by turning annotation crop on, which makes the extent the crop.
+    ///     The export width that gives the crop (or focus) <paramref name="requested" /> pixels across, up to ExportImage's 8000 px cap. The cap
+    ///     binds when the crop is under 1/(8000/requested) of the extent; the delivered size then says so through
+    ///     <see cref="RevitViewImageData.SmallImageWarning" />.
     /// </summary>
     public static int ExportWidth(int requested, (double X, double Y) outlineMin, (double X, double Y) outlineMax, double scale,
         (double X, double Y) cropMin, (double X, double Y) cropMax) =>
         (int)Math.Min(8000, Math.Round(requested * Math.Max(1, (outlineMax.X - outlineMin.X) * scale / (cropMax.X - cropMin.X))));
+
+    /// <summary>
+    ///     A focus to cut from a plain export, in the crop frame: the extent of <paramref name="framePoints" /> plus
+    ///     <paramref name="marginPercent" /> of its larger side on each edge, clipped to the export's extent (View.Outline x Scale) and, when the view
+    ///     crops, to its crop (nothing draws outside it). Null when nothing of the focus lies inside.
+    /// </summary>
+    public static ((double X, double Y) Min, (double X, double Y) Max)? FocusFrame(
+        IReadOnlyList<(double X, double Y)> framePoints, double marginPercent,
+        (double X, double Y) outlineMin, (double X, double Y) outlineMax, double scale,
+        (double X, double Y)? cropMin = null, (double X, double Y)? cropMax = null) {
+        if (framePoints.Count == 0) return null;
+        double minX = framePoints.Min(p => p.X), maxX = framePoints.Max(p => p.X);
+        double minY = framePoints.Min(p => p.Y), maxY = framePoints.Max(p => p.Y);
+        var margin = Math.Max(maxX - minX, maxY - minY) * marginPercent / 100.0;
+        minX = Math.Max(minX - margin, outlineMin.X * scale);
+        minY = Math.Max(minY - margin, outlineMin.Y * scale);
+        maxX = Math.Min(maxX + margin, outlineMax.X * scale);
+        maxY = Math.Min(maxY + margin, outlineMax.Y * scale);
+        if (cropMin is { } lo && cropMax is { } hi) {
+            (minX, minY, maxX, maxY) = (Math.Max(minX, lo.X), Math.Max(minY, lo.Y), Math.Min(maxX, hi.X), Math.Min(maxY, hi.Y));
+        }
+        return maxX > minX && maxY > minY ? ((minX, minY), (maxX, maxY)) : null;
+    }
+
+    /// <summary>The crop-frame rectangle a pixel rectangle of a plain export covers exactly: the inverse of <see cref="CropPixels" />.</summary>
+    public static ((double X, double Y) Min, (double X, double Y) Max) PixelFrame(RevitViewImagePixelRect rect, int width, int height,
+        (double X, double Y) outlineMin, (double X, double Y) outlineMax, double scale) {
+        double minX = outlineMin.X * scale, maxY = outlineMax.Y * scale;
+        double perU = (outlineMax.X - outlineMin.X) * scale / width, perV = (outlineMax.Y - outlineMin.Y) * scale / height;
+        return ((minX + rect.Left * perU, maxY - (rect.Top + rect.Height) * perV),
+            (minX + (rect.Left + rect.Width) * perU, maxY - rect.Top * perV));
+    }
+
+    /// <summary>
+    ///     The pixel box of crop-frame points in an image covering exactly <paramref name="min" />..<paramref name="max" />, clipped to the image;
+    ///     null when it lies wholly outside. Bounds, not a visibility certificate.
+    /// </summary>
+    public static RevitViewImagePixelRect? MarkPixels(IReadOnlyList<(double X, double Y)> framePoints,
+        (double X, double Y) min, (double X, double Y) max, int width, int height) {
+        double spanX = max.X - min.X, spanY = max.Y - min.Y;
+        if (framePoints.Count == 0 || spanX <= 0 || spanY <= 0) return null;
+        var left = (int)Math.Max(0, Math.Floor((framePoints.Min(p => p.X) - min.X) / spanX * width));
+        var right = (int)Math.Min(width, Math.Ceiling((framePoints.Max(p => p.X) - min.X) / spanX * width));
+        var top = (int)Math.Max(0, Math.Floor((max.Y - framePoints.Max(p => p.Y)) / spanY * height));
+        var bottom = (int)Math.Min(height, Math.Ceiling((max.Y - framePoints.Min(p => p.Y)) / spanY * height));
+        return right > left && bottom > top ? new RevitViewImagePixelRect(left, top, right - left, bottom - top) : null;
+    }
 
     public static (RevitViewImageRegistration? Registration, RevitViewImageRegistrationRefusal? Refusal) FromCrop(
         int width, int height, string imageSha256,

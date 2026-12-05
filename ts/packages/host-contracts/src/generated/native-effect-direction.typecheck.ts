@@ -56,10 +56,7 @@ const response: NativeResponseValue<"revit.context.view-image"> = Schema.decodeU
 )({});
 const disclosure = response.lens;
 void disclosure;
-for (const factory of [
-  nativeEffectSchemas["revit.context.view-image"].delivery,
-  nativeEffectSchemas["revit.context.view-image.focus"].delivery,
-]) {
+for (const factory of [nativeEffectSchemas["revit.context.view-image"].delivery]) {
   const delivery = factory(Schema.Struct({ sha: Schema.String }));
   const value = Schema.decodeUnknownSync(delivery)({});
   const sha: string | undefined = value.capture?.sha;

@@ -168,7 +168,7 @@ const undefinedKey: Test.Wire = { nullable: undefined };
   it("composes both image deliveries without exposing paths or losing native disclosure", () => {
     const recording = nativeRecordings("retained-view-image").responses["revit.context.view-image"];
     const receipt = Schema.Struct({ sha: Schema.String });
-    for (const key of ["revit.context.view-image", "revit.context.view-image.focus"] as const) {
+    for (const key of ["revit.context.view-image"] as const) {
       const raw = Schema.decodeUnknownSync(nativeEffectSchemas[key].response)(recording);
       const { filePath: _, imageUrl: __, ...native } = raw;
       const delivery = nativeEffectSchemas[key].delivery(receipt);
@@ -203,7 +203,7 @@ const undefinedKey: Test.Wire = { nullable: undefined };
     }
   });
   it("refuses image delivery source drift and root checks with operation provenance", () => {
-    for (const key of ["revit.context.view-image", "revit.context.view-image.focus"]) {
+    for (const key of ["revit.context.view-image"]) {
       const source = JSON.parse(hostOpCatalog.find((op) => op.key === key)!.responseSchemaJson);
       const compile = (response: object) =>
         generateNativeEffect([

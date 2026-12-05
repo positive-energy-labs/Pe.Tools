@@ -4,7 +4,7 @@ import { nativeOutputAssets, nativeOutputSchema } from "@pe/agent-contracts/nati
 import { callPolicies } from "../../../packages/agent-contracts/src/call-policy.ts";
 import { nativeRead } from "@pe/host-internal/read-graph";
 
-const keys = ["revit.context.view-image", "revit.context.view-image.focus"] as const;
+const keys = ["revit.context.view-image"] as const;
 // Deliberately synthetic: this proves the wire boundary, never model visibility.
 const image = {
   view: { kind: "View", documentKey: "doc", elementId: 1, uniqueId: "view", label: "Plan" },
@@ -32,9 +32,10 @@ const capture = {
   url: `/captures/${"a".repeat(64)}.png`,
 };
 
-test("the read door admits the unfocused capture and refuses its SessionWrite twin", () => {
+// Mutant: restore the SessionWrite focus twin and the catalog names it, so the read door has a write beside it.
+test("the read door admits view capture, focused or not, and no focus twin exists", () => {
   expect(() => nativeRead(keys[0])).not.toThrow();
-  expect(() => nativeRead(keys[1])).toThrow(/not a catalog Read/);
+  expect(() => nativeRead("revit.context.view-image.focus" as never)).toThrow();
 });
 
 test.each(keys)("%s keeps category disclosure at raw and projected output boundaries", (key) => {

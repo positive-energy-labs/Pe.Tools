@@ -1,6 +1,5 @@
 using System.IO;
 using Pe.Revit.DocumentData.AgentContext;
-using Pe.Revit.Operations;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
@@ -62,10 +61,9 @@ public sealed class ViewImageMarksProofTests {
             const double marginPercent = 30;
             var margin = Math.Max(maxX - minX, maxY - minY) * marginPercent / 100;
             var image = RevitViewImageExporter.ExportFocused(doc, view, focus, marginPercent, 900,
-                new SessionWrite(doc), elements.Select(e => e.Id.Value()).ToList());
+                elements.Select(e => e.Id.Value()).ToList());
             file = image.FilePath;
             Assert.That(image.Marks, Has.Count.EqualTo(2));
-            Assert.That(image.Restore?.Held, Is.True);
             Assert.That(image.Width, Is.EqualTo(900).Within(15), "ExportPng fits the horizontal side");
             foreach (var element in elements) {
                 var box = element.get_BoundingBox(view);

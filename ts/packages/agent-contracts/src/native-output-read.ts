@@ -13,15 +13,13 @@ import type {
 import {
   captureReceiptSchema,
   VIEW_IMAGE_KEY,
-  FOCUSED_VIEW_IMAGE_KEY,
   type ViewImageKey,
   type CaptureReceipt,
 } from "./capture.ts";
 import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 
-/** The read and its focused twin (a SessionWrite) answer the same image; the host keeps both as captures. */
-export const isViewImage = (key: string): key is ViewImageKey =>
-  key === VIEW_IMAGE_KEY || key === FOCUSED_VIEW_IMAGE_KEY;
+/** The one view-image read (focus included); the host keeps its PNG as a capture. */
+export const isViewImage = (key: string): key is ViewImageKey => key === VIEW_IMAGE_KEY;
 export type NativeReadOutput<K extends HostOperationKey> = K extends ViewImageKey
   ? Omit<OpResponseOf<K>, "filePath"> & { capture: CaptureReceipt | null; imageUrl: string | null }
   : OpResponseOf<K>;

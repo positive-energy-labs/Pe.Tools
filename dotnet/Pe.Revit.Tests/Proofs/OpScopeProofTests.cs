@@ -1,6 +1,5 @@
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
-using Pe.Revit.DocumentData.AgentContext;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Bridge;
@@ -117,10 +116,10 @@ public sealed class OpScopeProofTests {
     }
 
     /// <summary>
-    ///     The capture's undo is forced to roll back by a FailuresProcessing handler that acts only on the transaction
-    ///     named "PE restore crop". The image must still come back, and both the answer and <c>touched</c> must name
-    ///     the view and the crop it was left with. Mutant: restore the throw in SessionWrite.Temporarily and this fails
-    ///     with an exception instead of an image.
+    ///     A temporary crop's undo is forced to roll back by a FailuresProcessing handler that acts only on the transaction
+    ///     named "PE restore crop". The result must still come back, and <c>touched</c> must name the view and the crop it
+    ///     was left with. Mutant: restore the throw in SessionWrite.Temporarily and this fails with an exception instead.
+    ///     (View capture no longer uses a temporary since it went read-only; this drives the scope directly.)
     /// </summary>
     [Test]
     public void When_the_crop_restore_fails_the_answer_names_the_view_left_cropped() {
@@ -153,19 +152,26 @@ public sealed class OpScopeProofTests {
 
             using var suspended = RevitTestFailureGuard.Suspend();
             app.FailuresProcessing += Fail;
-            Pe.Shared.RevitData.RevitViewImageData image;
+            bool used;
             using var window = OperationMonitor.Watch(scope);
-            try { image = RevitViewImageExporter.ExportFocused(doc, view, box, 8, 600, scope); }
-            finally { app.FailuresProcessing -= Fail; }
+            try {
+                used = scope.Temporarily(view, ViewTemporary.Crop, "crop",
+                    set: () => {
+                        var crop = view.CropBox;
+                        crop.Min = box.Min;
+                        crop.Max = box.Max;
+                        view.CropBox = crop;
+                        view.CropBoxActive = true;
+                    },
+                    use: () => true,
+                    undo: () => view.CropBoxActive = activeBefore);
+            } finally { app.FailuresProcessing -= Fail; }
 
             var touched = OpRunner.Touch(OpEffect.SessionWrite, scope.Facts(), window.Changes, window.Overlapped);
-            Console.WriteLine($"[PE_OP_SCOPE] restore-failure forced={forced} restore={JsonConvert.SerializeObject(image.Restore)} touched={JsonConvert.SerializeObject(touched)} changes={JsonConvert.SerializeObject(window.Changes)}");
+            Console.WriteLine($"[PE_OP_SCOPE] restore-failure forced={forced} touched={JsonConvert.SerializeObject(touched)} changes={JsonConvert.SerializeObject(window.Changes)}");
             Assert.Multiple(() => {
                 Assert.That(forced, Is.GreaterThan(0), "the handler reached 'PE restore crop'");
-                Assert.That(File.Exists(image.FilePath), Is.True, "the image survives the failed restore");
-                Assert.That(image.Restore, Is.Not.Null);
-                Assert.That(image.Restore!.Held, Is.False);
-                Assert.That(image.Restore.Left, Does.Contain("crop"));
+                Assert.That(used, Is.True, "the result survives the failed restore");
                 Assert.That(view.CropBoxActive, Is.Not.EqualTo(activeBefore), "the view really is left cropped");
                 Assert.That(touched, Is.InstanceOf<Touched.RestoreFailed>());
                 var left = (touched as Touched.RestoreFailed)?.Views.Single();

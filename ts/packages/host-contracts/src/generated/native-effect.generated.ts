@@ -3316,7 +3316,7 @@ export namespace Op53request {
 namespace Decoded {
 
 const RevitViewImageTarget = Schema.Struct({ "id": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "onSheet": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,\nsheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).\nName matches view name, sheet name, sheet number, or schedule name — exact first, then\nunique substring. OnSheet (sheet number or name) disambiguates names that appear on\nmultiple sheets and selects which placement of a schedule to capture.\n            ", "identifier": "RevitViewImageTarget" });
-const RevitViewImageFocus = Schema.Struct({ "elementIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "selection": Schema.optionalKey(Schema.Boolean), "scopeBox": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported\nwith a temporary crop around the focus and, for requested elements, the later of their latest creation phase\nand the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;\nnot supported on sheets.\n            ", "identifier": "RevitViewImageFocus" });
+const RevitViewImageFocus = Schema.Struct({ "elementIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "selection": Schema.optionalKey(Schema.Boolean), "scopeBox": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported unchanged and the focus is\ncut from that image by its registration: nothing is committed, and the view's own phase, filters and hiding decide\nwhat draws (NotDrawn names requested elements they exclude). On a sheet, ElementIds or Selection pick the one placed\nview that draws them. Refused on a schedule and on a perspective 3D view.\n            ", "identifier": "RevitViewImageFocus" });
 const codec = Schema.Struct({ "target": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageTarget], { mode: "oneOf" })), "focus": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageFocus], { mode: "oneOf" })), "marginPercent": Schema.optionalKey(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "pixelSize": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))) }).annotate({ "title": "RevitViewImageRequest" });
 export const decoder = strictDecoder(codec);
 }
@@ -3340,14 +3340,13 @@ const HiddenWhy = Schema.Literals(["PeDefault", "NotEvaluated"]).annotate({ "des
 const RevitViewImageModelRect = Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a\n                rotated crop; use RevitViewImageRegistration to place pixels.", "identifier": "RevitViewImageModelRect" });
 const RevitViewImageRegistration = Schema.Struct({ "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "imageSha256": Schema.String, "topLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "topRight": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "bottomLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))) }).annotate({ "description": "Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel\ncorners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.\nWhen absent, RegistrationRefusal says why.\n            ", "identifier": "RevitViewImageRegistration" });
 const RevitViewImageRegistrationRefusal = Schema.Literals(["NoCrop", "NoImage", "DegenerateCrop", "AspectDisagrees", "CropOutsideImage"]).annotate({ "description": "Why a view image carries no RevitViewImageRegistration.", "identifier": "RevitViewImageRegistrationRefusal" });
-const RevitViewImageRestore = Schema.Struct({ "held": Schema.Boolean, "left": Schema.Array(Schema.String) }).annotate({ "description": "Whether a focused capture put the view back. When Held is false the image is still good, and\nLeft names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.\n            ", "identifier": "RevitViewImageRestore" });
 const RevitViewImageMark = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "left": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "top": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "description": "An element's projected bounding box in the delivered PNG, in pixels from the top-left.", "identifier": "RevitViewImageMark" });
 const RevitViewImageNotDrawnReason = Schema.Literals(["ElementMissing", "PhaseHidden", "ElementHidden", "CategoryHidden", "NoBoundingBox", "OutsideCrop", "OutsideSectionBox"]).annotate({ "description": "", "identifier": "RevitViewImageNotDrawnReason" });
 const RevitAgentContextHandle = Schema.Struct({ "kind": RevitAgentContextHandleKind, "documentKey": Schema.String, "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "label": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitAgentContextHandle" });
 const Lens = Schema.Struct({ "basis": LensBasis, "viewId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })) }).annotate({ "description": "The view used, without inferring who configured a referenced view.", "identifier": "Lens" });
 const Hidden = Schema.Struct({ "what": HiddenKind, "count": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "why": HiddenWhy }).annotate({ "description": "Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.\n            Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.", "identifier": "Hidden" });
 const RevitViewImageNotDrawn = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "reasons": Schema.Array(RevitViewImageNotDrawnReason) }).annotate({ "identifier": "RevitViewImageNotDrawn" });
-const codec = Schema.Struct({ "view": RevitAgentContextHandle, "filePath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Exported PNG, or null on refusal. A refusal has zero byte size and dimensions." })), "byteSize": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "width": Schema.Number.annotate({ "description": "Delivered PNG width in pixels, read from the final file (not the export width it was cut from).", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "lens": Lens, "hidden": Schema.Array(Hidden), "warning": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Why the image is far smaller than asked, in words; null when it is not." })), "viewScale": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "modelRect": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageModelRect], { mode: "oneOf" })), "sheetNumber": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "registration": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistration], { mode: "oneOf" })), "registrationRefusal": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistrationRefusal], { mode: "oneOf" })), "restore": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRestore], { mode: "oneOf" })), "imageUrl": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\nnull exactly when Registration is. FilePath stays the host-side record.\n            " })), "marks": Schema.Array(RevitViewImageMark).annotate({ "description": "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility." }), "refused": Schema.Boolean.annotate({ "description": "No PNG was exported because every requested element was excluded. NotDrawn gives the reasons." }), "notDrawn": Schema.Array(RevitViewImageNotDrawn).annotate({ "description": "Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion." }) }).annotate({ "title": "RevitViewImageData" });
+const codec = Schema.Struct({ "view": RevitAgentContextHandle, "filePath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Exported PNG, or null on refusal. A refusal has zero byte size and dimensions." })), "byteSize": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "width": Schema.Number.annotate({ "description": "Delivered PNG width in pixels, read from the final file (not the export width it was cut from).", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "lens": Lens, "hidden": Schema.Array(Hidden), "warning": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Why the image is far smaller than asked, in words; null when it is not." })), "viewScale": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "modelRect": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageModelRect], { mode: "oneOf" })), "sheetNumber": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "registration": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistration], { mode: "oneOf" })), "registrationRefusal": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistrationRefusal], { mode: "oneOf" })), "sheet": Schema.optionalKey(Schema.Union([Schema.Null, RevitAgentContextHandle], { mode: "oneOf" })), "imageUrl": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\nnull exactly when Registration is. FilePath stays the host-side record.\n            " })), "marks": Schema.Array(RevitViewImageMark).annotate({ "description": "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility." }), "refused": Schema.Boolean.annotate({ "description": "No PNG was exported because every requested element was excluded. NotDrawn gives the reasons." }), "notDrawn": Schema.Array(RevitViewImageNotDrawn).annotate({ "description": "Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion." }) }).annotate({ "title": "RevitViewImageData" });
 export const decoder = strictDecoder(codec);
 export function delivery<S extends Schema.ConstraintDecoder<unknown, never>>(receipt: S) {
 return strictDecoder(codec.mapFields(fields => ({ ...Struct.omit(fields, ["filePath", "imageUrl"]), capture: Schema.NullOr(receipt), imageUrl: Schema.NullOr(Schema.String) })));
@@ -3366,7 +3365,6 @@ export const definitions = {
   ["RevitViewImageNotDrawnReason"]: strictDecoder(RevitViewImageNotDrawnReason),
   ["RevitViewImageRegistration"]: strictDecoder(RevitViewImageRegistration),
   ["RevitViewImageRegistrationRefusal"]: strictDecoder(RevitViewImageRegistrationRefusal),
-  ["RevitViewImageRestore"]: strictDecoder(RevitViewImageRestore),
 } as const;
 }
 export const decoder = Decoded.decoder;
@@ -3380,101 +3378,19 @@ type HiddenWhy = "PeDefault" | "NotEvaluated";
 type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number };
 type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": ReadonlyArray<number>, readonly "topRight": ReadonlyArray<number>, readonly "bottomLeft": ReadonlyArray<number> };
 type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage";
-type RevitViewImageRestore = { readonly "held": boolean, readonly "left": ReadonlyArray<string> };
 type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number };
 type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox";
 type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string };
 type Lens = { readonly "basis": LensBasis, readonly "viewId": number };
 type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy };
 type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": ReadonlyArray<RevitViewImageNotDrawnReason> };
-export type Root = { readonly "view": RevitAgentContextHandle, readonly "filePath"?: null | string, readonly "byteSize": number, readonly "width": number, readonly "height": number, readonly "lens": Lens, readonly "hidden": ReadonlyArray<Hidden>, readonly "warning"?: null | string, readonly "viewScale"?: number | null, readonly "modelRect"?: null | RevitViewImageModelRect, readonly "sheetNumber"?: null | string, readonly "registration"?: null | RevitViewImageRegistration, readonly "registrationRefusal"?: null | RevitViewImageRegistrationRefusal, readonly "restore"?: null | RevitViewImageRestore, readonly "imageUrl"?: null | string, readonly "marks": ReadonlyArray<RevitViewImageMark>, readonly "refused": boolean, readonly "notDrawn": ReadonlyArray<RevitViewImageNotDrawn> };
+export type Root = { readonly "view": RevitAgentContextHandle, readonly "filePath"?: null | string, readonly "byteSize": number, readonly "width": number, readonly "height": number, readonly "lens": Lens, readonly "hidden": ReadonlyArray<Hidden>, readonly "warning"?: null | string, readonly "viewScale"?: number | null, readonly "modelRect"?: null | RevitViewImageModelRect, readonly "sheetNumber"?: null | string, readonly "registration"?: null | RevitViewImageRegistration, readonly "registrationRefusal"?: null | RevitViewImageRegistrationRefusal, readonly "sheet"?: null | RevitAgentContextHandle, readonly "imageUrl"?: null | string, readonly "marks": ReadonlyArray<RevitViewImageMark>, readonly "refused": boolean, readonly "notDrawn": ReadonlyArray<RevitViewImageNotDrawn> };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
 export namespace Op54request {
-namespace Decoded {
-
-const RevitViewImageTarget = Schema.Struct({ "id": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "onSheet": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,\nsheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).\nName matches view name, sheet name, sheet number, or schedule name — exact first, then\nunique substring. OnSheet (sheet number or name) disambiguates names that appear on\nmultiple sheets and selects which placement of a schedule to capture.\n            ", "identifier": "RevitViewImageTarget" });
-const RevitViewImageFocus = Schema.Struct({ "elementIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "selection": Schema.optionalKey(Schema.Boolean), "scopeBox": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported\nwith a temporary crop around the focus and, for requested elements, the later of their latest creation phase\nand the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;\nnot supported on sheets.\n            ", "identifier": "RevitViewImageFocus" });
-const codec = Schema.Struct({ "target": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageTarget], { mode: "oneOf" })), "focus": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageFocus], { mode: "oneOf" })), "marginPercent": Schema.optionalKey(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "pixelSize": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))) }).annotate({ "title": "RevitViewImageRequest" });
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-type RevitViewImageTarget = { readonly "id"?: number | null, readonly "uniqueId"?: null | string, readonly "name"?: null | string, readonly "onSheet"?: null | string };
-type RevitViewImageFocus = { readonly "elementIds"?: ReadonlyArray<number> | null, readonly "selection"?: boolean, readonly "scopeBox"?: null | string };
-export type Root = { readonly "target"?: null | RevitViewImageTarget, readonly "focus"?: null | RevitViewImageFocus, readonly "marginPercent"?: number, readonly "pixelSize"?: number };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op54response {
-namespace Decoded {
-
-const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
-const LensBasis = Schema.Literals(["UserView", "PeDefault"]).annotate({ "description": "", "identifier": "LensBasis" });
-const HiddenKind = Schema.Literals(["Links", "ScopeBoxes", "Levels", "Grids", "ReferencePlanes", "Spaces", "Zones", "Rooms", "Areas"]).annotate({ "description": "", "identifier": "HiddenKind" });
-const HiddenWhy = Schema.Literals(["PeDefault", "NotEvaluated"]).annotate({ "description": "", "identifier": "HiddenWhy" });
-const RevitViewImageModelRect = Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a\n                rotated crop; use RevitViewImageRegistration to place pixels.", "identifier": "RevitViewImageModelRect" });
-const RevitViewImageRegistration = Schema.Struct({ "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "imageSha256": Schema.String, "topLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "topRight": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "bottomLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))) }).annotate({ "description": "Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel\ncorners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.\nWhen absent, RegistrationRefusal says why.\n            ", "identifier": "RevitViewImageRegistration" });
-const RevitViewImageRegistrationRefusal = Schema.Literals(["NoCrop", "NoImage", "DegenerateCrop", "AspectDisagrees", "CropOutsideImage"]).annotate({ "description": "Why a view image carries no RevitViewImageRegistration.", "identifier": "RevitViewImageRegistrationRefusal" });
-const RevitViewImageRestore = Schema.Struct({ "held": Schema.Boolean, "left": Schema.Array(Schema.String) }).annotate({ "description": "Whether a focused capture put the view back. When Held is false the image is still good, and\nLeft names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.\n            ", "identifier": "RevitViewImageRestore" });
-const RevitViewImageMark = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "left": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "top": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "description": "An element's projected bounding box in the delivered PNG, in pixels from the top-left.", "identifier": "RevitViewImageMark" });
-const RevitViewImageNotDrawnReason = Schema.Literals(["ElementMissing", "PhaseHidden", "ElementHidden", "CategoryHidden", "NoBoundingBox", "OutsideCrop", "OutsideSectionBox"]).annotate({ "description": "", "identifier": "RevitViewImageNotDrawnReason" });
-const RevitAgentContextHandle = Schema.Struct({ "kind": RevitAgentContextHandleKind, "documentKey": Schema.String, "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "label": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitAgentContextHandle" });
-const Lens = Schema.Struct({ "basis": LensBasis, "viewId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })) }).annotate({ "description": "The view used, without inferring who configured a referenced view.", "identifier": "Lens" });
-const Hidden = Schema.Struct({ "what": HiddenKind, "count": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "why": HiddenWhy }).annotate({ "description": "Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.\n            Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.", "identifier": "Hidden" });
-const RevitViewImageNotDrawn = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "reasons": Schema.Array(RevitViewImageNotDrawnReason) }).annotate({ "identifier": "RevitViewImageNotDrawn" });
-const codec = Schema.Struct({ "view": RevitAgentContextHandle, "filePath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Exported PNG, or null on refusal. A refusal has zero byte size and dimensions." })), "byteSize": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "width": Schema.Number.annotate({ "description": "Delivered PNG width in pixels, read from the final file (not the export width it was cut from).", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "lens": Lens, "hidden": Schema.Array(Hidden), "warning": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Why the image is far smaller than asked, in words; null when it is not." })), "viewScale": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "modelRect": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageModelRect], { mode: "oneOf" })), "sheetNumber": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "registration": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistration], { mode: "oneOf" })), "registrationRefusal": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistrationRefusal], { mode: "oneOf" })), "restore": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRestore], { mode: "oneOf" })), "imageUrl": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\nnull exactly when Registration is. FilePath stays the host-side record.\n            " })), "marks": Schema.Array(RevitViewImageMark).annotate({ "description": "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility." }), "refused": Schema.Boolean.annotate({ "description": "No PNG was exported because every requested element was excluded. NotDrawn gives the reasons." }), "notDrawn": Schema.Array(RevitViewImageNotDrawn).annotate({ "description": "Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion." }) }).annotate({ "title": "RevitViewImageData" });
-export const decoder = strictDecoder(codec);
-export function delivery<S extends Schema.ConstraintDecoder<unknown, never>>(receipt: S) {
-return strictDecoder(codec.mapFields(fields => ({ ...Struct.omit(fields, ["filePath", "imageUrl"]), capture: Schema.NullOr(receipt), imageUrl: Schema.NullOr(Schema.String) })));
-}
-export const definitions = {
-  ["Hidden"]: strictDecoder(Hidden),
-  ["HiddenKind"]: strictDecoder(HiddenKind),
-  ["HiddenWhy"]: strictDecoder(HiddenWhy),
-  ["Lens"]: strictDecoder(Lens),
-  ["LensBasis"]: strictDecoder(LensBasis),
-  ["RevitAgentContextHandle"]: strictDecoder(RevitAgentContextHandle),
-  ["RevitAgentContextHandleKind"]: strictDecoder(RevitAgentContextHandleKind),
-  ["RevitViewImageMark"]: strictDecoder(RevitViewImageMark),
-  ["RevitViewImageModelRect"]: strictDecoder(RevitViewImageModelRect),
-  ["RevitViewImageNotDrawn"]: strictDecoder(RevitViewImageNotDrawn),
-  ["RevitViewImageNotDrawnReason"]: strictDecoder(RevitViewImageNotDrawnReason),
-  ["RevitViewImageRegistration"]: strictDecoder(RevitViewImageRegistration),
-  ["RevitViewImageRegistrationRefusal"]: strictDecoder(RevitViewImageRegistrationRefusal),
-  ["RevitViewImageRestore"]: strictDecoder(RevitViewImageRestore),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-export const delivery = Decoded.delivery;
-namespace WireTypes {
-type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family";
-type LensBasis = "UserView" | "PeDefault";
-type HiddenKind = "Links" | "ScopeBoxes" | "Levels" | "Grids" | "ReferencePlanes" | "Spaces" | "Zones" | "Rooms" | "Areas";
-type HiddenWhy = "PeDefault" | "NotEvaluated";
-type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number };
-type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": ReadonlyArray<number>, readonly "topRight": ReadonlyArray<number>, readonly "bottomLeft": ReadonlyArray<number> };
-type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage";
-type RevitViewImageRestore = { readonly "held": boolean, readonly "left": ReadonlyArray<string> };
-type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number };
-type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox";
-type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string };
-type Lens = { readonly "basis": LensBasis, readonly "viewId": number };
-type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy };
-type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": ReadonlyArray<RevitViewImageNotDrawnReason> };
-export type Root = { readonly "view": RevitAgentContextHandle, readonly "filePath"?: null | string, readonly "byteSize": number, readonly "width": number, readonly "height": number, readonly "lens": Lens, readonly "hidden": ReadonlyArray<Hidden>, readonly "warning"?: null | string, readonly "viewScale"?: number | null, readonly "modelRect"?: null | RevitViewImageModelRect, readonly "sheetNumber"?: null | string, readonly "registration"?: null | RevitViewImageRegistration, readonly "registrationRefusal"?: null | RevitViewImageRegistrationRefusal, readonly "restore"?: null | RevitViewImageRestore, readonly "imageUrl"?: null | string, readonly "marks": ReadonlyArray<RevitViewImageMark>, readonly "refused": boolean, readonly "notDrawn": ReadonlyArray<RevitViewImageNotDrawn> };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op55request {
 namespace Decoded {
 
 const RevitAgentViewRenderingScope = Schema.Literals(["ActiveView", "ViewReferences"]).annotate({ "description": "", "identifier": "RevitAgentViewRenderingScope" });
@@ -3490,7 +3406,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op55response {
+export namespace Op54response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -3546,7 +3462,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op56request {
+export namespace Op55request {
 namespace Decoded {
 
 const RevitAgentVisibleContextScope = Schema.Literals(["ActiveViewVisible", "ViewReferences"]).annotate({ "description": "", "identifier": "RevitAgentVisibleContextScope" });
@@ -3564,7 +3480,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op56response {
+export namespace Op55response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -3611,7 +3527,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op57request {
+export namespace Op56request {
 namespace Decoded {
 
 
@@ -3627,7 +3543,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op57response {
+export namespace Op56response {
 namespace Decoded {
 
 const DataTableColumnKind = Schema.Literals(["Text", "Number"]).annotate({ "description": "Contracts for synthetic data tables: key schedules on a dummy category whose rows are\nabstract key elements populated from a fixed shared-parameter column pool. Rows carry a\nstable key (the Revit key name) and real element handles, so cells stay addressable by\nparameter-links and external UIs while remaining freely editable in Revit's schedule editor.\n            ", "identifier": "DataTableColumnKind" });
@@ -3665,7 +3581,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op58request {
+export namespace Op57request {
 namespace Decoded {
 
 const ElectricalCircuitFilter = Schema.Struct({ "panelNames": Schema.optionalKey(Schema.Array(Schema.String)), "circuitNumbers": Schema.optionalKey(Schema.Array(Schema.String)), "loadNames": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ElectricalCircuitFilter" });
@@ -3691,7 +3607,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op58response {
+export namespace Op57response {
 namespace Decoded {
 
 const ElectricalInsightRole = Schema.Literals(["Panel", "DownstreamPanel", "LoadFamilyInstance", "ProxyFixture", "InlineElectricalEquipment", "Circuit", "Wire", "LoadClassification", "Element"]).annotate({ "description": "", "identifier": "ElectricalInsightRole" });
@@ -3756,7 +3672,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op59request {
+export namespace Op58request {
 namespace Decoded {
 
 const ElectricalPanelSchedulesQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "PanelReferences"]).annotate({ "description": "", "identifier": "ElectricalPanelSchedulesQueryKind" });
@@ -3778,7 +3694,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op59response {
+export namespace Op58response {
 namespace Decoded {
 
 const ElectricalPanelSchedulesQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "PanelReferences"]).annotate({ "description": "", "identifier": "ElectricalPanelSchedulesQueryKind" });
@@ -3825,7 +3741,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op60request {
+export namespace Op59request {
 namespace Decoded {
 
 const ElementDigestReference = Schema.Struct({ "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "source": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "base": Schema.optionalKey(Schema.Boolean) }).annotate({ "identifier": "ElementDigestReference" });
@@ -3841,7 +3757,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op60response {
+export namespace Op59response {
 namespace Decoded {
 
 const ElementDigestId = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String }).annotate({ "identifier": "ElementDigestId" });
@@ -3861,7 +3777,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op61request {
+export namespace Op60request {
 namespace Decoded {
 
 const ElementContextQueryKind = Schema.Literals(["CurrentSelection", "ElementReferences"]).annotate({ "description": "", "identifier": "ElementContextQueryKind" });
@@ -3887,7 +3803,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op61response {
+export namespace Op60response {
 namespace Decoded {
 
 const ElementContextQueryKind = Schema.Literals(["CurrentSelection", "ElementReferences"]).annotate({ "description": "", "identifier": "ElementContextQueryKind" });
@@ -3967,7 +3883,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op62request {
+export namespace Op61request {
 namespace Decoded {
 
 
@@ -3983,7 +3899,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op62response {
+export namespace Op61response {
 namespace Decoded {
 
 const ParameterIdentityKind = Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" });
@@ -4054,7 +3970,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op63request {
+export namespace Op62request {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -4074,7 +3990,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op63response {
+export namespace Op62response {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -4103,7 +4019,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op64request {
+export namespace Op63request {
 namespace Decoded {
 
 const ScheduleQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleQueryKind" });
@@ -4129,7 +4045,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op64response {
+export namespace Op63response {
 namespace Decoded {
 
 const ScheduleQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleQueryKind" });
@@ -4218,7 +4134,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op65request {
+export namespace Op64request {
 namespace Decoded {
 
 const SheetReferenceRequest = Schema.Struct({ "sheetNumbers": Schema.optionalKey(Schema.Array(Schema.String)), "sheetNumberContains": Schema.optionalKey(Schema.Array(Schema.String)), "sheetIds": Schema.optionalKey(Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })))), "sheetUniqueIds": Schema.optionalKey(Schema.Array(Schema.String)), "currentActiveSheet": Schema.optionalKey(Schema.Boolean) }).annotate({ "identifier": "SheetReferenceRequest" });
@@ -4240,7 +4156,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op65response {
+export namespace Op64response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -4302,7 +4218,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op66request {
+export namespace Op65request {
 namespace Decoded {
 
 const Placement = Schema.Struct({ "hostDocumentKey": Schema.String, "linkUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Stable source placement. Numeric Revit ids are payload, never exclusion identity.", "identifier": "Placement" });
@@ -4322,7 +4238,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op66response {
+export namespace Op65response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -4417,7 +4333,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op67request {
+export namespace Op66request {
 namespace Decoded {
 
 const Region = Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" });
@@ -4441,7 +4357,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op67response {
+export namespace Op66response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -4536,7 +4452,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op68request {
+export namespace Op67request {
 namespace Decoded {
 
 const Region = Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" });
@@ -4558,7 +4474,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op68response {
+export namespace Op67response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -4638,7 +4554,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69request {
+export namespace Op68request {
 namespace Decoded {
 
 const Aabb = Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned bounds in host internal feet.", "identifier": "Aabb" });
@@ -4658,7 +4574,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69response {
+export namespace Op68response {
 namespace Decoded {
 
 const Aabb = Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned bounds in host internal feet.", "identifier": "Aabb" });
@@ -4714,7 +4630,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69artifact {
+export namespace Op68artifact {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -4812,7 +4728,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op70request {
+export namespace Op69request {
 namespace Decoded {
 
 const Region = Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" });
@@ -4834,7 +4750,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op70response {
+export namespace Op69response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -4926,7 +4842,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op71request {
+export namespace Op70request {
 namespace Decoded {
 
 
@@ -4942,7 +4858,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op71response {
+export namespace Op70response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -5025,7 +4941,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op72request {
+export namespace Op71request {
 namespace Decoded {
 
 const Region = Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" });
@@ -5047,7 +4963,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op72response {
+export namespace Op71response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -5139,7 +5055,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op73request {
+export namespace Op72request {
 namespace Decoded {
 
 const Region = Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" });
@@ -5155,7 +5071,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op73response {
+export namespace Op72response {
 namespace Decoded {
 
 const SourceKind = Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" });
@@ -5235,7 +5151,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op74request {
+export namespace Op73request {
 namespace Decoded {
 
 
@@ -5251,7 +5167,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op74response {
+export namespace Op73response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -5322,7 +5238,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op75request {
+export namespace Op74request {
 namespace Decoded {
 
 
@@ -5338,7 +5254,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op75response {
+export namespace Op74response {
 namespace Decoded {
 
 const RevitDocumentSummary = Schema.Struct({ "documentKey": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "isFamilyDocument": Schema.Boolean, "isWorkshared": Schema.Boolean, "isActive": Schema.Boolean, "isHeadless": Schema.Boolean.annotate({ "description": "Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer." }), "isModifiable": Schema.Boolean, "isReadOnly": Schema.Boolean, "isModelInCloud": Schema.Boolean, "cloudProjectGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelUrn": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitDocumentSummary" });
@@ -5382,7 +5298,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op76request {
+export namespace Op75request {
 namespace Decoded {
 
 const LoadedFamilyPlacementScope = Schema.Literals(["AllLoaded", "PlacedOnly", "UnplacedOnly"]).annotate({ "description": "", "identifier": "LoadedFamilyPlacementScope" });
@@ -5428,7 +5344,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op76response {
+export namespace Op75response {
 namespace Decoded {
 
 const ParameterIdentityKind = Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" });
@@ -5493,7 +5409,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op77request {
+export namespace Op76request {
 namespace Decoded {
 
 const RevitElementScope = Schema.Literals(["All", "ActiveViewVisible", "ViewReferences", "CurrentSelection", "ExplicitHandles"]).annotate({ "description": "", "identifier": "RevitElementScope" });
@@ -5519,7 +5435,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op77response {
+export namespace Op76response {
 namespace Decoded {
 
 const ParameterIdentityKind = Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" });
@@ -5560,7 +5476,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op78request {
+export namespace Op77request {
 namespace Decoded {
 
 const RevitElementScope = Schema.Literals(["All", "ActiveViewVisible", "ViewReferences", "CurrentSelection", "ExplicitHandles"]).annotate({ "description": "", "identifier": "RevitElementScope" });
@@ -5604,7 +5520,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op78response {
+export namespace Op77response {
 namespace Decoded {
 
 const RevitElementHandle = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "displayName": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "familyName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "typeName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitElementHandle" });
@@ -5645,7 +5561,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op79request {
+export namespace Op78request {
 namespace Decoded {
 
 const ScheduleProfilesQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleProfilesQueryKind" });
@@ -5663,7 +5579,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op79response {
+export namespace Op78response {
 namespace Decoded {
 
 const ScheduleProfilesQueryKind = Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleProfilesQueryKind" });
@@ -5764,7 +5680,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80request {
+export namespace Op79request {
 namespace Decoded {
 
 
@@ -5780,7 +5696,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80response {
+export namespace Op79response {
 namespace Decoded {
 
 const RibbonCommandRow = Schema.Struct({ "id": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "shortcut": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "canPost": Schema.Boolean, "iconPngBase64": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RibbonCommandRow" });
@@ -5803,7 +5719,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81request {
+export namespace Op80request {
 namespace Decoded {
 
 
@@ -5819,7 +5735,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81response {
+export namespace Op80response {
 namespace Decoded {
 
 const ElementContextElementRef = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "elementUniqueId": Schema.String, "className": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "familyName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "typeName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "mark": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ElementContextElementRef" });
@@ -5848,7 +5764,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82request {
+export namespace Op81request {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -5864,7 +5780,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82response {
+export namespace Op81response {
 namespace Decoded {
 
 const RevitAgentContextHandleKind = Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" });
@@ -5902,7 +5818,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83request {
+export namespace Op82request {
 namespace Decoded {
 
 
@@ -5918,7 +5834,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83response {
+export namespace Op82response {
 namespace Decoded {
 
 
@@ -5938,7 +5854,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84request {
+export namespace Op83request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -5956,7 +5872,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84response {
+export namespace Op83response {
 namespace Decoded {
 
 
@@ -5976,7 +5892,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op85request {
+export namespace Op84request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -5994,7 +5910,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op85response {
+export namespace Op84response {
 namespace Decoded {
 
 
@@ -6014,7 +5930,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op86request {
+export namespace Op85request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -6032,7 +5948,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op86response {
+export namespace Op85response {
 namespace Decoded {
 
 
@@ -6052,7 +5968,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op87request {
+export namespace Op86request {
 namespace Decoded {
 
 
@@ -6063,6 +5979,51 @@ export const decoder = Decoded.decoder;
 namespace WireTypes {
 
 export type Root = { readonly [x: string]: never };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op86response {
+namespace Decoded {
+
+const RoomsPlanView = Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" });
+const RoomsRegion = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" });
+const TakeoffUnreadableBlob = Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" });
+const RoomsLevel = Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" });
+const codec = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" });
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["RoomsLevel"]: strictDecoder(RoomsLevel),
+  ["RoomsPlanView"]: strictDecoder(RoomsPlanView),
+  ["RoomsRegion"]: strictDecoder(RoomsRegion),
+  ["TakeoffUnreadableBlob"]: strictDecoder(TakeoffUnreadableBlob),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string };
+type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": ReadonlyArray<ReadonlyArray<number>>, readonly "holes": ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>, readonly "label": ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: ReadonlyArray<string> | null };
+type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string };
+type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": ReadonlyArray<RoomsPlanView> };
+export type Root = { readonly "levels": ReadonlyArray<RoomsLevel>, readonly "regions": ReadonlyArray<RoomsRegion>, readonly "unreadable"?: ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: ReadonlyArray<string> | null };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op87request {
+namespace Decoded {
+
+
+const codec = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" });
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+
+export type Root = { readonly "view": string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -6101,51 +6062,6 @@ export namespace Op88request {
 namespace Decoded {
 
 
-const codec = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" });
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-
-export type Root = { readonly "view": string };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op88response {
-namespace Decoded {
-
-const RoomsPlanView = Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" });
-const RoomsRegion = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" });
-const TakeoffUnreadableBlob = Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Number.check(Schema.isInt().annotate({ "expected": "an integer" })), Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" });
-const RoomsLevel = Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" });
-const codec = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" });
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["RoomsLevel"]: strictDecoder(RoomsLevel),
-  ["RoomsPlanView"]: strictDecoder(RoomsPlanView),
-  ["RoomsRegion"]: strictDecoder(RoomsRegion),
-  ["TakeoffUnreadableBlob"]: strictDecoder(TakeoffUnreadableBlob),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string };
-type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": ReadonlyArray<ReadonlyArray<number>>, readonly "holes": ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>, readonly "label": ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: ReadonlyArray<string> | null };
-type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string };
-type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": ReadonlyArray<RoomsPlanView> };
-export type Root = { readonly "levels": ReadonlyArray<RoomsLevel>, readonly "regions": ReadonlyArray<RoomsRegion>, readonly "unreadable"?: ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: ReadonlyArray<string> | null };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op89request {
-namespace Decoded {
-
-
 const codec = Schema.Struct({ "view": Schema.String, "runId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "RoomsTraceRequest" });
 export const decoder = strictDecoder(codec);
 }
@@ -6158,7 +6074,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op89response {
+export namespace Op88response {
 namespace Decoded {
 
 const RoomsTraceRail = Schema.Struct({ "a": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "b": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "thicknessFt": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "source": Schema.String, "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "category": Schema.String, "layer": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsTraceRail" });
@@ -6202,7 +6118,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90request {
+export namespace Op89request {
 namespace Decoded {
 
 const RoomsWriteRegion = Schema.Struct({ "uniqueId": Schema.String.check(Schema.isPattern(new RegExp("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "type": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Number.check(Schema.isFinite().annotate({ "expected": "a finite number" }))]).annotate({ "format": "double" })), "role": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsWriteRegion" });
@@ -6222,7 +6138,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90response {
+export namespace Op89response {
 namespace Decoded {
 
 const RoomField = Schema.Literals(["name", "type", "ceilingFt", "people", "lightingW", "equipSensible", "equipLatent", "ventilationCfm", "role"]).annotate({ "description": "", "identifier": "RoomField" });
@@ -6245,7 +6161,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91request {
+export namespace Op90request {
 namespace Decoded {
 
 const PodRunOrigin = Schema.Literals(["SavedMember", "SuppliedDraft", "Operation"]).annotate({ "description": "What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.", "identifier": "PodRunOrigin" });
@@ -6267,7 +6183,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91response {
+export namespace Op90response {
 namespace Decoded {
 
 
@@ -6287,7 +6203,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92request {
+export namespace Op91request {
 namespace Decoded {
 
 
@@ -6303,7 +6219,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92response {
+export namespace Op91response {
 namespace Decoded {
 
 
@@ -6323,7 +6239,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93request {
+export namespace Op92request {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -6349,7 +6265,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93response {
+export namespace Op92response {
 namespace Decoded {
 
 const RequestedParameterStorageType = Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" });
@@ -6396,7 +6312,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94request {
+export namespace Op93request {
 namespace Decoded {
 
 const ScriptPermissionMode = Schema.Literals(["ReadOnly", "WriteTransaction", "NoTransaction"]).annotate({ "description": "", "identifier": "ScriptPermissionMode" });
@@ -6420,7 +6336,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94response {
+export namespace Op93response {
 namespace Decoded {
 
 const ScriptExecutionStatus = Schema.Literals(["Succeeded", "ReferenceResolutionFailed", "CompilationFailed", "RuntimeFailed", "Rejected", "PolicyRejected", "Cancelled", "TimedOut"]).annotate({ "description": "", "identifier": "ScriptExecutionStatus" });
@@ -6479,7 +6395,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95request {
+export namespace Op94request {
 namespace Decoded {
 
 
@@ -6495,7 +6411,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95response {
+export namespace Op94response {
 namespace Decoded {
 
 
@@ -6515,7 +6431,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96request {
+export namespace Op95request {
 namespace Decoded {
 
 
@@ -6531,7 +6447,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96response {
+export namespace Op95response {
 namespace Decoded {
 
 
@@ -6551,7 +6467,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97request {
+export namespace Op96request {
 namespace Decoded {
 
 
@@ -6567,7 +6483,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97response {
+export namespace Op96response {
 namespace Decoded {
 
 const ValidationIssue = Schema.Struct({ "instancePath": Schema.String, "schemaPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "code": Schema.String, "severity": Schema.String, "message": Schema.String, "suggestion": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ValidationIssue" });
@@ -6587,7 +6503,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98request {
+export namespace Op97request {
 namespace Decoded {
 
 const TakeoffAdoptItem = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "name": Schema.String, "systemTag": Schema.String }).annotate({ "identifier": "TakeoffAdoptItem" });
@@ -6607,7 +6523,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98response {
+export namespace Op97response {
 namespace Decoded {
 
 const RevitCropCoverage = Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" });
@@ -6630,7 +6546,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99request {
+export namespace Op98request {
 namespace Decoded {
 
 
@@ -6646,7 +6562,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99response {
+export namespace Op98response {
 namespace Decoded {
 
 const RevitCropCoverage = Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" });
@@ -6669,7 +6585,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op100request {
+export namespace Op99request {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -6687,7 +6603,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op100response {
+export namespace Op99response {
 namespace Decoded {
 
 const TakeoffPromotionFacts = Schema.Struct({ "accepted": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "held": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "strict": Schema.Boolean }).annotate({ "identifier": "TakeoffPromotionFacts" });
@@ -6731,7 +6647,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op101request {
+export namespace Op100request {
 namespace Decoded {
 
 
@@ -6747,7 +6663,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op101response {
+export namespace Op100response {
 namespace Decoded {
 
 const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
@@ -6765,6 +6681,48 @@ namespace WireTypes {
 type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
 type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
 export type Root = { readonly "regions"?: null | OwnerBlobReplacement, readonly "registry"?: null | OwnerBlobReplacement };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op101request {
+namespace Decoded {
+
+const TakeoffRhvacLink = Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" });
+const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
+const TakeoffRhvacLinkWrite = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" });
+const OwnerBlobReplacement = Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" });
+const codec = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" });
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number };
+type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
+type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink };
+type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
+export type Root = { readonly "writes": ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement };
+}
+export type Wire = WireTypes.Root;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op101response {
+namespace Decoded {
+
+const TakeoffWriteResult = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" });
+const codec = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" });
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["TakeoffWriteResult"]: strictDecoder(TakeoffWriteResult),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string };
+export type Root = { readonly "writes": ReadonlyArray<TakeoffWriteResult> };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -6815,48 +6773,6 @@ export type Value = typeof decoder.Type;
 export namespace Op103request {
 namespace Decoded {
 
-const TakeoffRhvacLink = Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" });
-const OwnerBlobStatus = Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" });
-const TakeoffRhvacLinkWrite = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" });
-const OwnerBlobReplacement = Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" });
-const codec = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" });
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number };
-type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion";
-type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink };
-type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string };
-export type Root = { readonly "writes": ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op103response {
-namespace Decoded {
-
-const TakeoffWriteResult = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" });
-const codec = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" });
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["TakeoffWriteResult"]: strictDecoder(TakeoffWriteResult),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string };
-export type Root = { readonly "writes": ReadonlyArray<TakeoffWriteResult> };
-}
-export type Wire = WireTypes.Root;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op104request {
-namespace Decoded {
-
 
 const codec = Schema.Struct({ "views": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "zoneUniqueIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "TakeoffReadRequest", "description": "Geometry scope. Empty scope reads only the geometry-free roster." });
 export const decoder = strictDecoder(codec);
@@ -6870,7 +6786,7 @@ export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op104response {
+export namespace Op103response {
 namespace Decoded {
 
 const Reading = Schema.Struct({ "at": Schema.String, "version": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "observedAt": Schema.String }).annotate({ "identifier": "Reading" });
@@ -6969,57 +6885,56 @@ export const nativeEffectSchemas = {
 "revit.context.show-elements": { request: Op51request.decoder, response: Op51response.decoder },
 "revit.context.summary": { request: Op52request.decoder, response: Op52response.decoder },
 "revit.context.view-image": { request: Op53request.decoder, response: Op53response.decoder, delivery: Op53response.delivery },
-"revit.context.view-image.focus": { request: Op54request.decoder, response: Op54response.decoder, delivery: Op54response.delivery },
-"revit.context.view-rendering-state": { request: Op55request.decoder, response: Op55response.decoder },
-"revit.context.visible-summary": { request: Op56request.decoder, response: Op56response.decoder },
-"revit.detail.data-tables": { request: Op57request.decoder, response: Op57response.decoder },
-"revit.detail.electrical-circuits.walk": { request: Op58request.decoder, response: Op58response.decoder },
-"revit.detail.electrical-panel-schedules": { request: Op59request.decoder, response: Op59response.decoder },
-"revit.detail.element-digest-diff": { request: Op60request.decoder, response: Op60response.decoder },
-"revit.detail.elements": { request: Op61request.decoder, response: Op61response.decoder },
-"revit.detail.parameter-links": { request: Op62request.decoder, response: Op62response.decoder },
-"revit.detail.parameter-values": { request: Op63request.decoder, response: Op63response.decoder },
-"revit.detail.schedules": { request: Op64request.decoder, response: Op64response.decoder },
-"revit.detail.sheets": { request: Op65request.decoder, response: Op65response.decoder },
-"revit.detail.space-census": { request: Op66request.decoder, response: Op66response.decoder },
-"revit.detail.space-probe": { request: Op67request.decoder, response: Op67response.decoder },
-"revit.detail.space-rows": { request: Op68request.decoder, response: Op68response.decoder },
-"revit.detail.space-scene": { request: Op69request.decoder, response: Op69response.decoder, artifact: Op69artifact.decoder },
-"revit.detail.space-slice": { request: Op70request.decoder, response: Op70response.decoder },
-"revit.detail.space-status": { request: Op71request.decoder, response: Op71response.decoder },
-"revit.detail.space-sweep": { request: Op72request.decoder, response: Op72response.decoder },
-"revit.detail.space-tree": { request: Op73request.decoder, response: Op73response.decoder },
-"revit.glance.attention": { request: Op74request.decoder, response: Op74response.decoder },
-"revit.glance.model": { request: Op75request.decoder, response: Op75response.decoder },
-"revit.matrix.loaded-families": { request: Op76request.decoder, response: Op76response.decoder },
-"revit.matrix.parameter-coverage": { request: Op77request.decoder, response: Op77response.decoder },
-"revit.matrix.schedule-coverage": { request: Op78request.decoder, response: Op78response.decoder },
-"revit.matrix.schedule-profiles": { request: Op79request.decoder, response: Op79response.decoder },
-"revit.read.commands.list": { request: Op80request.decoder, response: Op80response.decoder },
-"revit.resolve.family-instances": { request: Op81request.decoder, response: Op81response.decoder },
-"revit.resolve.references": { request: Op82request.decoder, response: Op82response.decoder },
-"revit.resolve.unit-value": { request: Op83request.decoder, response: Op83response.decoder },
-"rooms.draw": { request: Op84request.decoder, response: Op84response.decoder },
-"rooms.merge": { request: Op85request.decoder, response: Op85response.decoder },
-"rooms.partition": { request: Op86request.decoder, response: Op86response.decoder },
-"rooms.roster": { request: Op87request.decoder, response: Op87response.decoder },
-"rooms.snapshot": { request: Op88request.decoder, response: Op88response.decoder },
-"rooms.trace": { request: Op89request.decoder, response: Op89response.decoder },
-"rooms.write": { request: Op90request.decoder, response: Op90response.decoder },
-"schedule.apply": { request: Op91request.decoder, response: Op91response.decoder },
-"schedule.capture": { request: Op92request.decoder, response: Op92response.decoder },
-"schedule.cells.apply": { request: Op93request.decoder, response: Op93response.decoder },
-"scripting.execute": { request: Op94request.decoder, response: Op94response.decoder },
-"scripting.workspace.bootstrap": { request: Op95request.decoder, response: Op95response.decoder },
-"settings.schema": { request: Op96request.decoder, response: Op96response.decoder },
-"settings.validate": { request: Op97request.decoder, response: Op97response.decoder },
-"takeoffs.adopt": { request: Op98request.decoder, response: Op98response.decoder },
-"takeoffs.candidates": { request: Op99request.decoder, response: Op99response.decoder },
-"takeoffs.partition": { request: Op100request.decoder, response: Op100response.decoder },
-"takeoffs.record-replacements": { request: Op101request.decoder, response: Op101response.decoder },
-"takeoffs.rhvac-links": { request: Op102request.decoder, response: Op102response.decoder },
-"takeoffs.rhvac-links.preflight": { request: Op103request.decoder, response: Op103response.decoder },
-"takeoffs.snapshot": { request: Op104request.decoder, response: Op104response.decoder }
+"revit.context.view-rendering-state": { request: Op54request.decoder, response: Op54response.decoder },
+"revit.context.visible-summary": { request: Op55request.decoder, response: Op55response.decoder },
+"revit.detail.data-tables": { request: Op56request.decoder, response: Op56response.decoder },
+"revit.detail.electrical-circuits.walk": { request: Op57request.decoder, response: Op57response.decoder },
+"revit.detail.electrical-panel-schedules": { request: Op58request.decoder, response: Op58response.decoder },
+"revit.detail.element-digest-diff": { request: Op59request.decoder, response: Op59response.decoder },
+"revit.detail.elements": { request: Op60request.decoder, response: Op60response.decoder },
+"revit.detail.parameter-links": { request: Op61request.decoder, response: Op61response.decoder },
+"revit.detail.parameter-values": { request: Op62request.decoder, response: Op62response.decoder },
+"revit.detail.schedules": { request: Op63request.decoder, response: Op63response.decoder },
+"revit.detail.sheets": { request: Op64request.decoder, response: Op64response.decoder },
+"revit.detail.space-census": { request: Op65request.decoder, response: Op65response.decoder },
+"revit.detail.space-probe": { request: Op66request.decoder, response: Op66response.decoder },
+"revit.detail.space-rows": { request: Op67request.decoder, response: Op67response.decoder },
+"revit.detail.space-scene": { request: Op68request.decoder, response: Op68response.decoder, artifact: Op68artifact.decoder },
+"revit.detail.space-slice": { request: Op69request.decoder, response: Op69response.decoder },
+"revit.detail.space-status": { request: Op70request.decoder, response: Op70response.decoder },
+"revit.detail.space-sweep": { request: Op71request.decoder, response: Op71response.decoder },
+"revit.detail.space-tree": { request: Op72request.decoder, response: Op72response.decoder },
+"revit.glance.attention": { request: Op73request.decoder, response: Op73response.decoder },
+"revit.glance.model": { request: Op74request.decoder, response: Op74response.decoder },
+"revit.matrix.loaded-families": { request: Op75request.decoder, response: Op75response.decoder },
+"revit.matrix.parameter-coverage": { request: Op76request.decoder, response: Op76response.decoder },
+"revit.matrix.schedule-coverage": { request: Op77request.decoder, response: Op77response.decoder },
+"revit.matrix.schedule-profiles": { request: Op78request.decoder, response: Op78response.decoder },
+"revit.read.commands.list": { request: Op79request.decoder, response: Op79response.decoder },
+"revit.resolve.family-instances": { request: Op80request.decoder, response: Op80response.decoder },
+"revit.resolve.references": { request: Op81request.decoder, response: Op81response.decoder },
+"revit.resolve.unit-value": { request: Op82request.decoder, response: Op82response.decoder },
+"rooms.draw": { request: Op83request.decoder, response: Op83response.decoder },
+"rooms.merge": { request: Op84request.decoder, response: Op84response.decoder },
+"rooms.partition": { request: Op85request.decoder, response: Op85response.decoder },
+"rooms.roster": { request: Op86request.decoder, response: Op86response.decoder },
+"rooms.snapshot": { request: Op87request.decoder, response: Op87response.decoder },
+"rooms.trace": { request: Op88request.decoder, response: Op88response.decoder },
+"rooms.write": { request: Op89request.decoder, response: Op89response.decoder },
+"schedule.apply": { request: Op90request.decoder, response: Op90response.decoder },
+"schedule.capture": { request: Op91request.decoder, response: Op91response.decoder },
+"schedule.cells.apply": { request: Op92request.decoder, response: Op92response.decoder },
+"scripting.execute": { request: Op93request.decoder, response: Op93response.decoder },
+"scripting.workspace.bootstrap": { request: Op94request.decoder, response: Op94response.decoder },
+"settings.schema": { request: Op95request.decoder, response: Op95response.decoder },
+"settings.validate": { request: Op96request.decoder, response: Op96response.decoder },
+"takeoffs.adopt": { request: Op97request.decoder, response: Op97response.decoder },
+"takeoffs.candidates": { request: Op98request.decoder, response: Op98response.decoder },
+"takeoffs.partition": { request: Op99request.decoder, response: Op99response.decoder },
+"takeoffs.record-replacements": { request: Op100request.decoder, response: Op100response.decoder },
+"takeoffs.rhvac-links": { request: Op101request.decoder, response: Op101response.decoder },
+"takeoffs.rhvac-links.preflight": { request: Op102request.decoder, response: Op102response.decoder },
+"takeoffs.snapshot": { request: Op103request.decoder, response: Op103response.decoder }
 } as const;
 
 export const nativeEffectResponseDefinitions = {
@@ -7077,57 +6992,56 @@ export const nativeEffectResponseDefinitions = {
   ["revit.context.show-elements"]: Op51response.definitions,
   ["revit.context.summary"]: Op52response.definitions,
   ["revit.context.view-image"]: Op53response.definitions,
-  ["revit.context.view-image.focus"]: Op54response.definitions,
-  ["revit.context.view-rendering-state"]: Op55response.definitions,
-  ["revit.context.visible-summary"]: Op56response.definitions,
-  ["revit.detail.data-tables"]: Op57response.definitions,
-  ["revit.detail.electrical-circuits.walk"]: Op58response.definitions,
-  ["revit.detail.electrical-panel-schedules"]: Op59response.definitions,
-  ["revit.detail.element-digest-diff"]: Op60response.definitions,
-  ["revit.detail.elements"]: Op61response.definitions,
-  ["revit.detail.parameter-links"]: Op62response.definitions,
-  ["revit.detail.parameter-values"]: Op63response.definitions,
-  ["revit.detail.schedules"]: Op64response.definitions,
-  ["revit.detail.sheets"]: Op65response.definitions,
-  ["revit.detail.space-census"]: Op66response.definitions,
-  ["revit.detail.space-probe"]: Op67response.definitions,
-  ["revit.detail.space-rows"]: Op68response.definitions,
-  ["revit.detail.space-scene"]: Op69response.definitions,
-  ["revit.detail.space-slice"]: Op70response.definitions,
-  ["revit.detail.space-status"]: Op71response.definitions,
-  ["revit.detail.space-sweep"]: Op72response.definitions,
-  ["revit.detail.space-tree"]: Op73response.definitions,
-  ["revit.glance.attention"]: Op74response.definitions,
-  ["revit.glance.model"]: Op75response.definitions,
-  ["revit.matrix.loaded-families"]: Op76response.definitions,
-  ["revit.matrix.parameter-coverage"]: Op77response.definitions,
-  ["revit.matrix.schedule-coverage"]: Op78response.definitions,
-  ["revit.matrix.schedule-profiles"]: Op79response.definitions,
-  ["revit.read.commands.list"]: Op80response.definitions,
-  ["revit.resolve.family-instances"]: Op81response.definitions,
-  ["revit.resolve.references"]: Op82response.definitions,
-  ["revit.resolve.unit-value"]: Op83response.definitions,
-  ["rooms.draw"]: Op84response.definitions,
-  ["rooms.merge"]: Op85response.definitions,
-  ["rooms.partition"]: Op86response.definitions,
-  ["rooms.roster"]: Op87response.definitions,
-  ["rooms.snapshot"]: Op88response.definitions,
-  ["rooms.trace"]: Op89response.definitions,
-  ["rooms.write"]: Op90response.definitions,
-  ["schedule.apply"]: Op91response.definitions,
-  ["schedule.capture"]: Op92response.definitions,
-  ["schedule.cells.apply"]: Op93response.definitions,
-  ["scripting.execute"]: Op94response.definitions,
-  ["scripting.workspace.bootstrap"]: Op95response.definitions,
-  ["settings.schema"]: Op96response.definitions,
-  ["settings.validate"]: Op97response.definitions,
-  ["takeoffs.adopt"]: Op98response.definitions,
-  ["takeoffs.candidates"]: Op99response.definitions,
-  ["takeoffs.partition"]: Op100response.definitions,
-  ["takeoffs.record-replacements"]: Op101response.definitions,
-  ["takeoffs.rhvac-links"]: Op102response.definitions,
-  ["takeoffs.rhvac-links.preflight"]: Op103response.definitions,
-  ["takeoffs.snapshot"]: Op104response.definitions,
+  ["revit.context.view-rendering-state"]: Op54response.definitions,
+  ["revit.context.visible-summary"]: Op55response.definitions,
+  ["revit.detail.data-tables"]: Op56response.definitions,
+  ["revit.detail.electrical-circuits.walk"]: Op57response.definitions,
+  ["revit.detail.electrical-panel-schedules"]: Op58response.definitions,
+  ["revit.detail.element-digest-diff"]: Op59response.definitions,
+  ["revit.detail.elements"]: Op60response.definitions,
+  ["revit.detail.parameter-links"]: Op61response.definitions,
+  ["revit.detail.parameter-values"]: Op62response.definitions,
+  ["revit.detail.schedules"]: Op63response.definitions,
+  ["revit.detail.sheets"]: Op64response.definitions,
+  ["revit.detail.space-census"]: Op65response.definitions,
+  ["revit.detail.space-probe"]: Op66response.definitions,
+  ["revit.detail.space-rows"]: Op67response.definitions,
+  ["revit.detail.space-scene"]: Op68response.definitions,
+  ["revit.detail.space-slice"]: Op69response.definitions,
+  ["revit.detail.space-status"]: Op70response.definitions,
+  ["revit.detail.space-sweep"]: Op71response.definitions,
+  ["revit.detail.space-tree"]: Op72response.definitions,
+  ["revit.glance.attention"]: Op73response.definitions,
+  ["revit.glance.model"]: Op74response.definitions,
+  ["revit.matrix.loaded-families"]: Op75response.definitions,
+  ["revit.matrix.parameter-coverage"]: Op76response.definitions,
+  ["revit.matrix.schedule-coverage"]: Op77response.definitions,
+  ["revit.matrix.schedule-profiles"]: Op78response.definitions,
+  ["revit.read.commands.list"]: Op79response.definitions,
+  ["revit.resolve.family-instances"]: Op80response.definitions,
+  ["revit.resolve.references"]: Op81response.definitions,
+  ["revit.resolve.unit-value"]: Op82response.definitions,
+  ["rooms.draw"]: Op83response.definitions,
+  ["rooms.merge"]: Op84response.definitions,
+  ["rooms.partition"]: Op85response.definitions,
+  ["rooms.roster"]: Op86response.definitions,
+  ["rooms.snapshot"]: Op87response.definitions,
+  ["rooms.trace"]: Op88response.definitions,
+  ["rooms.write"]: Op89response.definitions,
+  ["schedule.apply"]: Op90response.definitions,
+  ["schedule.capture"]: Op91response.definitions,
+  ["schedule.cells.apply"]: Op92response.definitions,
+  ["scripting.execute"]: Op93response.definitions,
+  ["scripting.workspace.bootstrap"]: Op94response.definitions,
+  ["settings.schema"]: Op95response.definitions,
+  ["settings.validate"]: Op96response.definitions,
+  ["takeoffs.adopt"]: Op97response.definitions,
+  ["takeoffs.candidates"]: Op98response.definitions,
+  ["takeoffs.partition"]: Op99response.definitions,
+  ["takeoffs.record-replacements"]: Op100response.definitions,
+  ["takeoffs.rhvac-links"]: Op101response.definitions,
+  ["takeoffs.rhvac-links.preflight"]: Op102response.definitions,
+  ["takeoffs.snapshot"]: Op103response.definitions,
 } as const;
 
 export interface NativeEffectValues {
@@ -7185,57 +7099,56 @@ export interface NativeEffectValues {
 "revit.context.show-elements": { request: { wire: Op51request.Wire; value: Op51request.Value }; response: { wire: Op51response.Wire; value: Op51response.Value } };
 "revit.context.summary": { request: { wire: Op52request.Wire; value: Op52request.Value }; response: { wire: Op52response.Wire; value: Op52response.Value } };
 "revit.context.view-image": { request: { wire: Op53request.Wire; value: Op53request.Value }; response: { wire: Op53response.Wire; value: Op53response.Value } };
-"revit.context.view-image.focus": { request: { wire: Op54request.Wire; value: Op54request.Value }; response: { wire: Op54response.Wire; value: Op54response.Value } };
-"revit.context.view-rendering-state": { request: { wire: Op55request.Wire; value: Op55request.Value }; response: { wire: Op55response.Wire; value: Op55response.Value } };
-"revit.context.visible-summary": { request: { wire: Op56request.Wire; value: Op56request.Value }; response: { wire: Op56response.Wire; value: Op56response.Value } };
-"revit.detail.data-tables": { request: { wire: Op57request.Wire; value: Op57request.Value }; response: { wire: Op57response.Wire; value: Op57response.Value } };
-"revit.detail.electrical-circuits.walk": { request: { wire: Op58request.Wire; value: Op58request.Value }; response: { wire: Op58response.Wire; value: Op58response.Value } };
-"revit.detail.electrical-panel-schedules": { request: { wire: Op59request.Wire; value: Op59request.Value }; response: { wire: Op59response.Wire; value: Op59response.Value } };
-"revit.detail.element-digest-diff": { request: { wire: Op60request.Wire; value: Op60request.Value }; response: { wire: Op60response.Wire; value: Op60response.Value } };
-"revit.detail.elements": { request: { wire: Op61request.Wire; value: Op61request.Value }; response: { wire: Op61response.Wire; value: Op61response.Value } };
-"revit.detail.parameter-links": { request: { wire: Op62request.Wire; value: Op62request.Value }; response: { wire: Op62response.Wire; value: Op62response.Value } };
-"revit.detail.parameter-values": { request: { wire: Op63request.Wire; value: Op63request.Value }; response: { wire: Op63response.Wire; value: Op63response.Value } };
-"revit.detail.schedules": { request: { wire: Op64request.Wire; value: Op64request.Value }; response: { wire: Op64response.Wire; value: Op64response.Value } };
-"revit.detail.sheets": { request: { wire: Op65request.Wire; value: Op65request.Value }; response: { wire: Op65response.Wire; value: Op65response.Value } };
-"revit.detail.space-census": { request: { wire: Op66request.Wire; value: Op66request.Value }; response: { wire: Op66response.Wire; value: Op66response.Value } };
-"revit.detail.space-probe": { request: { wire: Op67request.Wire; value: Op67request.Value }; response: { wire: Op67response.Wire; value: Op67response.Value } };
-"revit.detail.space-rows": { request: { wire: Op68request.Wire; value: Op68request.Value }; response: { wire: Op68response.Wire; value: Op68response.Value } };
-"revit.detail.space-scene": { request: { wire: Op69request.Wire; value: Op69request.Value }; response: { wire: Op69response.Wire; value: Op69response.Value }; artifact: { wire: Op69artifact.Wire; value: Op69artifact.Value } };
-"revit.detail.space-slice": { request: { wire: Op70request.Wire; value: Op70request.Value }; response: { wire: Op70response.Wire; value: Op70response.Value } };
-"revit.detail.space-status": { request: { wire: Op71request.Wire; value: Op71request.Value }; response: { wire: Op71response.Wire; value: Op71response.Value } };
-"revit.detail.space-sweep": { request: { wire: Op72request.Wire; value: Op72request.Value }; response: { wire: Op72response.Wire; value: Op72response.Value } };
-"revit.detail.space-tree": { request: { wire: Op73request.Wire; value: Op73request.Value }; response: { wire: Op73response.Wire; value: Op73response.Value } };
-"revit.glance.attention": { request: { wire: Op74request.Wire; value: Op74request.Value }; response: { wire: Op74response.Wire; value: Op74response.Value } };
-"revit.glance.model": { request: { wire: Op75request.Wire; value: Op75request.Value }; response: { wire: Op75response.Wire; value: Op75response.Value } };
-"revit.matrix.loaded-families": { request: { wire: Op76request.Wire; value: Op76request.Value }; response: { wire: Op76response.Wire; value: Op76response.Value } };
-"revit.matrix.parameter-coverage": { request: { wire: Op77request.Wire; value: Op77request.Value }; response: { wire: Op77response.Wire; value: Op77response.Value } };
-"revit.matrix.schedule-coverage": { request: { wire: Op78request.Wire; value: Op78request.Value }; response: { wire: Op78response.Wire; value: Op78response.Value } };
-"revit.matrix.schedule-profiles": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
-"revit.read.commands.list": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
-"revit.resolve.family-instances": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
-"revit.resolve.references": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
-"revit.resolve.unit-value": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
-"rooms.draw": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
-"rooms.merge": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
-"rooms.partition": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
-"rooms.roster": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
-"rooms.snapshot": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
-"rooms.trace": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
-"rooms.write": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
-"schedule.apply": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
-"schedule.capture": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
-"schedule.cells.apply": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
-"scripting.execute": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
-"scripting.workspace.bootstrap": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
-"settings.schema": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
-"settings.validate": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
-"takeoffs.adopt": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
-"takeoffs.candidates": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
-"takeoffs.partition": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
-"takeoffs.record-replacements": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
-"takeoffs.rhvac-links": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
-"takeoffs.rhvac-links.preflight": { request: { wire: Op103request.Wire; value: Op103request.Value }; response: { wire: Op103response.Wire; value: Op103response.Value } };
-"takeoffs.snapshot": { request: { wire: Op104request.Wire; value: Op104request.Value }; response: { wire: Op104response.Wire; value: Op104response.Value } };
+"revit.context.view-rendering-state": { request: { wire: Op54request.Wire; value: Op54request.Value }; response: { wire: Op54response.Wire; value: Op54response.Value } };
+"revit.context.visible-summary": { request: { wire: Op55request.Wire; value: Op55request.Value }; response: { wire: Op55response.Wire; value: Op55response.Value } };
+"revit.detail.data-tables": { request: { wire: Op56request.Wire; value: Op56request.Value }; response: { wire: Op56response.Wire; value: Op56response.Value } };
+"revit.detail.electrical-circuits.walk": { request: { wire: Op57request.Wire; value: Op57request.Value }; response: { wire: Op57response.Wire; value: Op57response.Value } };
+"revit.detail.electrical-panel-schedules": { request: { wire: Op58request.Wire; value: Op58request.Value }; response: { wire: Op58response.Wire; value: Op58response.Value } };
+"revit.detail.element-digest-diff": { request: { wire: Op59request.Wire; value: Op59request.Value }; response: { wire: Op59response.Wire; value: Op59response.Value } };
+"revit.detail.elements": { request: { wire: Op60request.Wire; value: Op60request.Value }; response: { wire: Op60response.Wire; value: Op60response.Value } };
+"revit.detail.parameter-links": { request: { wire: Op61request.Wire; value: Op61request.Value }; response: { wire: Op61response.Wire; value: Op61response.Value } };
+"revit.detail.parameter-values": { request: { wire: Op62request.Wire; value: Op62request.Value }; response: { wire: Op62response.Wire; value: Op62response.Value } };
+"revit.detail.schedules": { request: { wire: Op63request.Wire; value: Op63request.Value }; response: { wire: Op63response.Wire; value: Op63response.Value } };
+"revit.detail.sheets": { request: { wire: Op64request.Wire; value: Op64request.Value }; response: { wire: Op64response.Wire; value: Op64response.Value } };
+"revit.detail.space-census": { request: { wire: Op65request.Wire; value: Op65request.Value }; response: { wire: Op65response.Wire; value: Op65response.Value } };
+"revit.detail.space-probe": { request: { wire: Op66request.Wire; value: Op66request.Value }; response: { wire: Op66response.Wire; value: Op66response.Value } };
+"revit.detail.space-rows": { request: { wire: Op67request.Wire; value: Op67request.Value }; response: { wire: Op67response.Wire; value: Op67response.Value } };
+"revit.detail.space-scene": { request: { wire: Op68request.Wire; value: Op68request.Value }; response: { wire: Op68response.Wire; value: Op68response.Value }; artifact: { wire: Op68artifact.Wire; value: Op68artifact.Value } };
+"revit.detail.space-slice": { request: { wire: Op69request.Wire; value: Op69request.Value }; response: { wire: Op69response.Wire; value: Op69response.Value } };
+"revit.detail.space-status": { request: { wire: Op70request.Wire; value: Op70request.Value }; response: { wire: Op70response.Wire; value: Op70response.Value } };
+"revit.detail.space-sweep": { request: { wire: Op71request.Wire; value: Op71request.Value }; response: { wire: Op71response.Wire; value: Op71response.Value } };
+"revit.detail.space-tree": { request: { wire: Op72request.Wire; value: Op72request.Value }; response: { wire: Op72response.Wire; value: Op72response.Value } };
+"revit.glance.attention": { request: { wire: Op73request.Wire; value: Op73request.Value }; response: { wire: Op73response.Wire; value: Op73response.Value } };
+"revit.glance.model": { request: { wire: Op74request.Wire; value: Op74request.Value }; response: { wire: Op74response.Wire; value: Op74response.Value } };
+"revit.matrix.loaded-families": { request: { wire: Op75request.Wire; value: Op75request.Value }; response: { wire: Op75response.Wire; value: Op75response.Value } };
+"revit.matrix.parameter-coverage": { request: { wire: Op76request.Wire; value: Op76request.Value }; response: { wire: Op76response.Wire; value: Op76response.Value } };
+"revit.matrix.schedule-coverage": { request: { wire: Op77request.Wire; value: Op77request.Value }; response: { wire: Op77response.Wire; value: Op77response.Value } };
+"revit.matrix.schedule-profiles": { request: { wire: Op78request.Wire; value: Op78request.Value }; response: { wire: Op78response.Wire; value: Op78response.Value } };
+"revit.read.commands.list": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
+"revit.resolve.family-instances": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
+"revit.resolve.references": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
+"revit.resolve.unit-value": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
+"rooms.draw": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
+"rooms.merge": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
+"rooms.partition": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
+"rooms.roster": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
+"rooms.snapshot": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
+"rooms.trace": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
+"rooms.write": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
+"schedule.apply": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
+"schedule.capture": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
+"schedule.cells.apply": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
+"scripting.execute": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
+"scripting.workspace.bootstrap": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
+"settings.schema": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
+"settings.validate": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
+"takeoffs.adopt": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
+"takeoffs.candidates": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
+"takeoffs.partition": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
+"takeoffs.record-replacements": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
+"takeoffs.rhvac-links": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
+"takeoffs.rhvac-links.preflight": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
+"takeoffs.snapshot": { request: { wire: Op103request.Wire; value: Op103request.Value }; response: { wire: Op103response.Wire; value: Op103response.Value } };
 }
 export type NativeKey = keyof NativeEffectValues;
 export type NativeRequestWire<K extends NativeKey> = NativeEffectValues[K]["request"]["wire"];

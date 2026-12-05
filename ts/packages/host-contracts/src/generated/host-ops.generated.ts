@@ -6085,7 +6085,7 @@ export namespace RevitContextSummary {
   }
 }
 
-/** Export a view exactly as the user sees it (templates, VG overrides, temporary hide/isolate all apply) to a PNG and return its path. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows). Changes nothing and opens no transaction; to crop to element ids, the selection or a scope box, or to see a sheet-filtered schedule whole, call revit.context.view-image.focus. A cropped view's image is exactly its model crop, cut from the export (which covers the view's whole outline) at the requested width (the response gives the delivered width and height, and a warning when a crop that is a small part of the view comes back a thumbnail), and returns registration: the model XY of the image's top-left, top-right and bottom-left corners plus the image sha256, which places pixels under model geometry even on a rotated crop. */
+/** See a named Revit view exactly as the user sees it (template, VG overrides, phase, phase filter, temporary hide/isolate all apply) as a PNG. Read-only: changes nothing and opens no transaction. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows; its full rows are data: revit.query.schedule). Focus (element ids, the selection, or a scope box) cuts the view's own export around them, exported wide enough that the cut gets pixelSize when the 8000 px cap allows; elements the view's phase, filters or hiding exclude stay out and are named in notDrawn, and refused means all were excluded and nothing was exported. A sheet placement answers in two parts: a viewport, a view with target.onSheet, or a focus on a sheet (ids or selection; the one placed view that draws them) returns the placed view for detail with sheet naming the sheet to capture for placement. A cropped or focused image comes with registration: the model XY of its top-left, top-right and bottom-left corners plus its sha256, placing pixels under model geometry even on a rotated crop; marks give focus elements' bounds in its pixels. The response gives the delivered width and height and warns when the image comes back a thumbnail. Focus is refused on schedules and perspective 3D views: an arbitrary or unframed 3D pose is revit.detail.space-scene, which does not certify what any Revit view shows. */
 export namespace RevitContextViewImage {
   export namespace Req {
     export interface Request {
@@ -6109,10 +6109,10 @@ export namespace RevitContextViewImage {
       onSheet?: null | string;
     }
     /**
-     * Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported
-     * with a temporary crop around the focus and, for requested elements, the later of their latest creation phase
-     * and the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;
-     * not supported on sheets.
+     * Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported unchanged and the focus is
+     * cut from that image by its registration: nothing is committed, and the view's own phase, filters and hiding decide
+     * what draws (NotDrawn names requested elements they exclude). On a sheet, ElementIds or Selection pick the one placed
+     * view that draws them. Refused on a schedule and on a perspective 3D view.
      *
      */
     export interface RevitViewImageFocus {
@@ -6183,7 +6183,7 @@ export namespace RevitContextViewImage {
       sheetNumber?: null | string;
       registration?: null | RevitViewImageRegistration;
       registrationRefusal?: null | RevitViewImageRegistrationRefusal;
-      restore?: null | RevitViewImageRestore;
+      sheet?: null | RevitAgentContextHandle;
       /**
        * Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;
        * null exactly when Registration is. FilePath stays the host-side record.
@@ -6251,208 +6251,6 @@ export namespace RevitContextViewImage {
       topLeft: number[];
       topRight: number[];
       bottomLeft: number[];
-    }
-    /**
-     * Whether a focused capture put the view back. When Held is false the image is still good, and
-     * Left names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.
-     *
-     */
-    export interface RevitViewImageRestore {
-      held: boolean;
-      left: string[];
-    }
-    /**
-     * An element's projected bounding box in the delivered PNG, in pixels from the top-left.
-     */
-    export interface RevitViewImageMark {
-      elementId: number;
-      left: number;
-      top: number;
-      width: number;
-      height: number;
-    }
-    export interface RevitViewImageNotDrawn {
-      elementId: number;
-      reasons: RevitViewImageNotDrawnReason[];
-    }
-  }
-}
-
-/** Capture a view cropped to element ids, the current selection or a scope box, or a sheet-filtered schedule with all its rows. For requested elements, temporarily uses the later of the view's phase and their latest creation phase in document order, and a phase filter showing New and Existing. When switching filters, prefers one hiding Demolished and Temporary unless a broader filter draws more requested elements. Commits temporary view state (crop, scope box, annotation crop, phase, phase filter; or the schedule's sheet filter), exports, then commits its undo. Needs an editable document. NotDrawn names requested elements excluded by phase/filter, element/category hiding or bounds; these checks do not certify pixels or occlusion. Refused means every requested element is excluded: no PNG is exported. Restore says whether undo held; restore.left names state left on the view (crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter). Same request as revit.context.view-image. */
-export namespace RevitContextViewImageFocus {
-  export namespace Req {
-    export interface Request {
-      target?: null | RevitViewImageTarget;
-      focus?: null | RevitViewImageFocus;
-      marginPercent?: number;
-      pixelSize?: number;
-    }
-    /**
-     * What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,
-     * sheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).
-     * Name matches view name, sheet name, sheet number, or schedule name — exact first, then
-     * unique substring. OnSheet (sheet number or name) disambiguates names that appear on
-     * multiple sheets and selects which placement of a schedule to capture.
-     *
-     */
-    export interface RevitViewImageTarget {
-      id?: number | null;
-      uniqueId?: null | string;
-      name?: null | string;
-      onSheet?: null | string;
-    }
-    /**
-     * Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported
-     * with a temporary crop around the focus and, for requested elements, the later of their latest creation phase
-     * and the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;
-     * not supported on sheets.
-     *
-     */
-    export interface RevitViewImageFocus {
-      elementIds?: number[] | null;
-      selection?: boolean;
-      scopeBox?: null | string;
-    }
-  }
-  export namespace Res {
-    export type RevitAgentContextHandleKind =
-      | "Document"
-      | "View"
-      | "Sheet"
-      | "Element"
-      | "Schedule"
-      | "Category"
-      | "Family";
-    export type LensBasis = "UserView" | "PeDefault";
-    export type HiddenKind =
-      | "Links"
-      | "ScopeBoxes"
-      | "Levels"
-      | "Grids"
-      | "ReferencePlanes"
-      | "Spaces"
-      | "Zones"
-      | "Rooms"
-      | "Areas";
-    export type HiddenWhy = "PeDefault" | "NotEvaluated";
-    /**
-     * Why a view image carries no RevitViewImageRegistration.
-     */
-    export type RevitViewImageRegistrationRefusal =
-      | "NoCrop"
-      | "NoImage"
-      | "DegenerateCrop"
-      | "AspectDisagrees"
-      | "CropOutsideImage";
-    export type RevitViewImageNotDrawnReason =
-      | "ElementMissing"
-      | "PhaseHidden"
-      | "ElementHidden"
-      | "CategoryHidden"
-      | "NoBoundingBox"
-      | "OutsideCrop"
-      | "OutsideSectionBox";
-
-    export interface Response {
-      view: RevitAgentContextHandle;
-      /**
-       * Exported PNG, or null on refusal. A refusal has zero byte size and dimensions.
-       */
-      filePath?: null | string;
-      byteSize: number;
-      /**
-       * Delivered PNG width in pixels, read from the final file (not the export width it was cut from).
-       */
-      width: number;
-      height: number;
-      lens: Lens;
-      hidden: Hidden[];
-      /**
-       * Why the image is far smaller than asked, in words; null when it is not.
-       */
-      warning?: null | string;
-      viewScale?: number | null;
-      modelRect?: null | RevitViewImageModelRect;
-      sheetNumber?: null | string;
-      registration?: null | RevitViewImageRegistration;
-      registrationRefusal?: null | RevitViewImageRegistrationRefusal;
-      restore?: null | RevitViewImageRestore;
-      /**
-       * Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;
-       * null exactly when Registration is. FilePath stays the host-side record.
-       *
-       */
-      imageUrl?: null | string;
-      /**
-       * Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).
-       *                 Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility.
-       */
-      marks: RevitViewImageMark[];
-      /**
-       * No PNG was exported because every requested element was excluded. NotDrawn gives the reasons.
-       */
-      refused: boolean;
-      /**
-       * Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion.
-       */
-      notDrawn: RevitViewImageNotDrawn[];
-    }
-    export interface RevitAgentContextHandle {
-      kind: RevitAgentContextHandleKind;
-      documentKey: string;
-      elementId?: number | null;
-      uniqueId?: null | string;
-      label: string;
-      categoryName?: null | string;
-    }
-    /**
-     * The view used, without inferring who configured a referenced view.
-     */
-    export interface Lens {
-      basis: LensBasis;
-      viewId: number;
-    }
-    /**
-     * Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.
-     *             Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.
-     */
-    export interface Hidden {
-      what: HiddenKind;
-      count: number;
-      why: HiddenWhy;
-    }
-    /**
-     * Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a
-     *                 rotated crop; use RevitViewImageRegistration to place pixels.
-     */
-    export interface RevitViewImageModelRect {
-      minX: number;
-      minY: number;
-      maxX: number;
-      maxY: number;
-    }
-    /**
-     * Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel
-     * corners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.
-     * When absent, RegistrationRefusal says why.
-     *
-     */
-    export interface RevitViewImageRegistration {
-      width: number;
-      height: number;
-      imageSha256: string;
-      topLeft: number[];
-      topRight: number[];
-      bottomLeft: number[];
-    }
-    /**
-     * Whether a focused capture put the view back. When Held is false the image is still good, and
-     * Left names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.
-     *
-     */
-    export interface RevitViewImageRestore {
-      held: boolean;
-      left: string[];
     }
     /**
      * An element's projected bounding box in the delivered PNG, in pixels from the top-left.
@@ -12644,7 +12442,6 @@ export interface HostOps {
   "revit.context.show-elements": { request: RevitContextShowElements.Req.Request; response: RevitContextShowElements.Res.Response };
   "revit.context.summary": { request: RevitContextSummary.Req.Request; response: RevitContextSummary.Res.Response };
   "revit.context.view-image": { request: RevitContextViewImage.Req.Request; response: RevitContextViewImage.Res.Response };
-  "revit.context.view-image.focus": { request: RevitContextViewImageFocus.Req.Request; response: RevitContextViewImageFocus.Res.Response };
   "revit.context.view-rendering-state": { request: RevitContextViewRenderingState.Req.Request; response: RevitContextViewRenderingState.Res.Response };
   "revit.context.visible-summary": { request: RevitContextVisibleSummary.Req.Request; response: RevitContextVisibleSummary.Res.Response };
   "revit.detail.data-tables": { request: RevitDetailDataTables.Req.Request; response: RevitDetailDataTables.Res.Response };
@@ -12753,7 +12550,6 @@ export const hostOpKeys = [
   "revit.context.show-elements",
   "revit.context.summary",
   "revit.context.view-image",
-  "revit.context.view-image.focus",
   "revit.context.view-rendering-state",
   "revit.context.visible-summary",
   "revit.detail.data-tables",
@@ -12862,7 +12658,6 @@ export const hostOpSafety = {
   "revit.context.show-elements": {"costTier":"Mutation","subject":"Elements","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "revit.context.summary": {"costTier":"Cheap","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.view-image": {"costTier":"Cheap","subject":"View","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
-  "revit.context.view-image.focus": {"costTier":"Mutation","subject":"View","touches":"Geometry","effect":"SessionWrite","cardinality":"One","internal":false},
   "revit.context.view-rendering-state": {"costTier":"Cheap","subject":"View","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.visible-summary": {"costTier":"Cheap","subject":"View","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.data-tables": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},

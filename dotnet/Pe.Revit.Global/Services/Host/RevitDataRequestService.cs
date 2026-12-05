@@ -1279,28 +1279,25 @@ internal sealed class RevitDataRequestService {
         }
     }
 
-    [Op("revit.context.view-image", OpSubject.View, OpTouches.Geometry, Does = "Export a view exactly as the user sees it (templates, VG overrides, temporary hide/isolate all apply) to a PNG and return its path. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows). Changes nothing and opens no transaction; to crop to element ids, the selection or a scope box, or to see a sheet-filtered schedule whole, call revit.context.view-image.focus. A cropped view's image is exactly its model crop, cut from the export (which covers the view's whole outline) at the requested width (the response gives the delivered width and height, and a warning when a crop that is a small part of the view comes back a thumbnail), and returns registration: the model XY of the image's top-left, top-right and bottom-left corners plus the image sha256, which places pixels under model geometry even on a rotated crop.", Title = "Export View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Example = "{ \"target\": { \"name\": \"A101\" }, \"pixelSize\": 2000 }")]
+    [Op("revit.context.view-image", OpSubject.View, OpTouches.Geometry, Does = "See a named Revit view exactly as the user sees it (template, VG overrides, phase, phase filter, temporary hide/isolate all apply) as a PNG. Read-only: changes nothing and opens no transaction. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows; its full rows are data: revit.query.schedule). Focus (element ids, the selection, or a scope box) cuts the view's own export around them, exported wide enough that the cut gets pixelSize when the 8000 px cap allows; elements the view's phase, filters or hiding exclude stay out and are named in notDrawn, and refused means all were excluded and nothing was exported. A sheet placement answers in two parts: a viewport, a view with target.onSheet, or a focus on a sheet (ids or selection; the one placed view that draws them) returns the placed view for detail with sheet naming the sheet to capture for placement. A cropped or focused image comes with registration: the model XY of its top-left, top-right and bottom-left corners plus its sha256, placing pixels under model geometry even on a rotated crop; marks give focus elements' bounds in its pixels. The response gives the delivered width and height and warns when the image comes back a thumbnail. Focus is refused on schedules and perspective 3D views: an arbitrary or unframed 3D pose is revit.detail.space-scene, which does not certify what any Revit view shows.", Title = "Export View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Example = "{ \"target\": { \"name\": \"A101\" }, \"pixelSize\": 2000 }")]
     private RevitViewImageData GetRevitViewImageCore(RevitViewImageRequest request, RevitDocument activeDocument) =>
-        CaptureView(request, activeDocument.Value, null);
+        CaptureView(request, activeDocument.Value);
 
-    // Split from the read (ADR 0042): a handler has one effect, and the crop and the sheet-filter lift are committed.
-    [Op("revit.context.view-image.focus", OpSubject.View, OpTouches.Geometry, Does = "Capture a view cropped to element ids, the current selection or a scope box, or a sheet-filtered schedule with all its rows. For requested elements, temporarily uses the later of the view's phase and their latest creation phase in document order, and a phase filter showing New and Existing. When switching filters, prefers one hiding Demolished and Temporary unless a broader filter draws more requested elements. Commits temporary view state (crop, scope box, annotation crop, phase, phase filter; or the schedule's sheet filter), exports, then commits its undo. Needs an editable document. NotDrawn names requested elements excluded by phase/filter, element/category hiding or bounds; these checks do not certify pixels or occlusion. Refused means every requested element is excluded: no PNG is exported. Restore says whether undo held; restore.left names state left on the view (crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter). Same request as revit.context.view-image.", Title = "Export Focused View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"focus\": { \"elementIds\": [12345] }, \"pixelSize\": 2000 }")]
-    private RevitViewImageData GetFocusedViewImageCore(RevitViewImageRequest request, RevitDocument activeDocument, SessionWrite scope) =>
-        CaptureView(request, activeDocument.Value, scope);
-
-    /// <summary>One capture path. A null <paramref name="scope" /> is the read: it refuses a focus and lifts no sheet filter.</summary>
-    private static RevitViewImageData CaptureView(RevitViewImageRequest request, DbDocument document, SessionWrite? scope) {
+    /// <summary>The one capture path. Read-only (S2, seat-20261202): a focus is cut from the view's own export, never set on the view.</summary>
+    private static RevitViewImageData CaptureView(RevitViewImageRequest request, DbDocument document) {
         // Wire deserialization does not honor record ctor defaults (0 arrives when omitted).
         var pixelSize = request.PixelSize > 0 ? request.PixelSize : 1500;
         var marginPercent = request.MarginPercent > 0 ? request.MarginPercent : 8;
-        var resolved = ResolveCaptureTarget(document, request.Target);
+        var (resolved, placement) = ResolveCaptureTarget(document, request.Target);
 
         // Schedules only capture as placed on a sheet — never rendered on a contrived view.
         if (resolved is ViewSchedule schedule) {
+            if (request.Focus is not null)
+                throw FocusError("FocusOnSchedule",
+                    "A schedule is captured as placed on its sheet, so there is nothing to crop; a sheet-filtered schedule shows that sheet's rows. Read every row with revit.query.schedule.");
             var (sheet, instance) = ResolveScheduleplacement(document, schedule, request.Target?.OnSheet);
             try {
-                return RevitViewImageExporter.ExportSheetedSchedule(
-                    document, sheet, instance, marginPercent, pixelSize, scope);
+                return RevitViewImageExporter.ExportSheetedSchedule(document, sheet, instance, marginPercent, pixelSize);
             } catch (Exception ex) {
                 throw BridgeOperationExceptions.Unexpected("ViewImageExportException", ex,
                     "Schedule capture exports its sheet and crops to the placement; verify the sheet exports normally.");
@@ -1309,25 +1306,27 @@ internal sealed class RevitDataRequestService {
 
         if (resolved is not View { IsTemplate: false } view) throw CaptureTargetError();
 
-        if (request.Focus is { Selection: true } && request.Focus.ElementIds is not { Count: > 0 })
-            request = request with { Focus = request.Focus with {
-                ElementIds = SelectionOf(RequireUi(document, "selection"))!.Select(id => id.Value()).ToList()
-            } };
-        if (scope is not null && request.Focus?.ElementIds is { Count: > 0 } requestedIds
+        if (request.Focus is { Selection: true } && request.Focus.ElementIds is not { Count: > 0 }) {
+            var selected = RequireUi(document, "selection").Selection.GetElementIds().Select(id => id.Value()).ToList();
+            if (selected.Count == 0) throw FocusError("EmptySelection", "Nothing is selected in Revit.");
+            request = request with { Focus = request.Focus with { ElementIds = selected } };
+        }
+        if (view is ViewSheet sheetTarget && request.Focus is not null)
+            (view, placement) = (PlacedViewDrawing(document, sheetTarget, request.Focus), sheetTarget);
+        if (request.Focus is not null && view is View3D { IsPerspective: true })
+            throw FocusError("FocusOnPerspective",
+                "A perspective has no model frame to cut a focus in. Capture it whole (omit focus), or frame an arbitrary 3D pose with revit.detail.space-scene, which does not certify what any Revit view shows.");
+        if (request.Focus?.ElementIds is { Count: > 0 } requestedIds
             && requestedIds.All(id => document.GetElement(id.ToElementId())?.get_BoundingBox(view) is null))
-            return RevitViewImageExporter.Refused(document, view,
-                RevitViewImageExporter.ReadNotDrawn(document, view, requestedIds));
+            return RevitViewImageExporter.Refused(document, view, RevitViewImageExporter.ReadNotDrawn(document, view, requestedIds));
         var focusBox = ResolveFocusBox(document, view, request.Focus);
-        if (focusBox is not null && scope is null)
-            throw BridgeOperationExceptions.BadRequest(
-                "revit.context.view-image changes nothing, so it cannot crop to a focus.",
-                [BridgeOperationExceptions.Issue("$.focus", "FocusNeedsSessionWrite",
-                    "A focused capture commits a temporary crop.", "Call revit.context.view-image.focus with the same request.")]);
+        var sheetHandle = placement is null ? null : new RevitAgentContextHandle(RevitAgentContextHandleKind.Sheet,
+            PeDocumentIdentity.KeyOf(document).Value, placement.Id.Value(), placement.UniqueId, $"{placement.SheetNumber} - {placement.Name}");
         try {
-            return focusBox is null
+            var image = focusBox is null
                 ? RevitViewImageExporter.Export(document, view, pixelSize)
-                : RevitViewImageExporter.ExportFocused(
-                    document, view, focusBox, marginPercent, pixelSize, scope!, request.Focus?.ElementIds);
+                : RevitViewImageExporter.ExportFocused(document, view, focusBox, marginPercent, pixelSize, request.Focus?.ElementIds);
+            return sheetHandle is null ? image : image with { Sheet = sheetHandle, SheetNumber = placement!.SheetNumber };
         } catch (Exception ex) {
             throw BridgeOperationExceptions.Unexpected(
                 "ViewImageExportException",
@@ -1335,6 +1334,25 @@ internal sealed class RevitDataRequestService {
                 "Verify the view is a graphical view or sheet that Revit can export as an image, then retry."
             );
         }
+    }
+
+    /// <summary>
+    ///     The one view placed on <paramref name="sheet" /> that draws any focused element (S2: a target on a sheet alone can be a few
+    ///     pixels, so the placed view is the detail and the sheet the placement).
+    /// </summary>
+    private static View PlacedViewDrawing(DbDocument document, ViewSheet sheet, RevitViewImageFocus focus) {
+        if (focus.ElementIds is not { Count: > 0 } ids)
+            throw FocusError("FocusOnSheet", "On a sheet, focus names elements (elementIds or selection) so the placed view that draws them can be found.");
+        var drawing = sheet.GetAllPlacedViews().Select(id => document.GetElement(id) as View)
+            .Where(view => view is { IsTemplate: false } and not ViewSchedule and not ViewSheet)
+            .Where(view => RevitViewImageExporter.ReadNotDrawn(document, view!, ids).Count < ids.Distinct().Count())
+            .ToList();
+        return drawing.Count switch {
+            1 => drawing[0]!,
+            0 => throw FocusError("FocusNotOnSheet", $"No view placed on sheet '{sheet.SheetNumber}' draws the focused elements."),
+            _ => throw FocusError("FocusAmbiguousOnSheet",
+                $"Several views placed on sheet '{sheet.SheetNumber}' draw the focused elements: {string.Join(", ", drawing.Select(view => $"'{view!.Name}' ({view.Id.Value()})"))}. Target one of them with target.onSheet.")
+        };
     }
 
     [Op("revit.context.show-elements", OpSubject.Elements, OpTouches.Metadata, Does = "Select elements in the active windowed document, or select model elements and box a 3D view around them. Selection changes UI state. Boxing creates or updates one view in one transaction, then activates it and zooms. With viewId, select and zoom that graphical view; with selectOnly, change selection only. ExpectedUniqueIds verify paired identity before selection. Answers selected, missing, identity-verified, boxed, hidden and unavailable targets separately; boxed does not guarantee visible. Nested linked elements are unsupported; no link-instance substitution. Requires an exact open document lifetime and refuses headless or linked documents.", Title = "Show Elements (Point At)", Finds = ["show", "select", "selection", "zoom", "focus", "point-at", "section-box", "3d", "highlight", "find", "navigate", "elements", "view"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Default, Example = "{ \"elementIds\": [12345, 67890] }")]
@@ -1482,7 +1500,8 @@ internal sealed class RevitDataRequestService {
     );
 
     /// <summary>Resolve target to a View: active view when omitted; viewports deref to their view.</summary>
-    private static Element? ResolveCaptureTarget(DbDocument document, RevitViewImageTarget? target) {
+    /// <summary>The element to capture, and the sheet when the target is a placement (a viewport, or a view named with onSheet).</summary>
+    private static (Element? Element, ViewSheet? Placement) ResolveCaptureTarget(DbDocument document, RevitViewImageTarget? target) {
         Element? element;
         if (target is null || target.Id is null && string.IsNullOrWhiteSpace(target.UniqueId) && string.IsNullOrWhiteSpace(target.Name)) {
             element = RequireUi(document, "active view").ActiveView;
@@ -1495,9 +1514,11 @@ internal sealed class RevitDataRequestService {
         }
 
         return element switch {
-            Viewport viewport => document.GetElement(viewport.ViewId),
-            ScheduleSheetInstance instance => document.GetElement(instance.ScheduleId),
-            _ => element
+            Viewport viewport => (document.GetElement(viewport.ViewId), document.GetElement(viewport.SheetId) as ViewSheet),
+            ScheduleSheetInstance instance => (document.GetElement(instance.ScheduleId), null),
+            View view and not ViewSheet and not ViewSchedule when !string.IsNullOrWhiteSpace(target?.OnSheet)
+                => (view, FindSheet(document, target!.OnSheet!) is { } sheet && sheet.GetAllPlacedViews().Contains(view.Id) ? sheet : null),
+            _ => (element, null)
         };
     }
 
@@ -1576,29 +1597,17 @@ internal sealed class RevitDataRequestService {
     /// <summary>Union bbox for the requested focus, in model coords; null when no focus given.</summary>
     private static BoundingBoxXYZ? ResolveFocusBox(DbDocument document, View view, RevitViewImageFocus? focus) {
         if (focus is null) return null;
-        if (view is ViewSheet) {
-            throw BridgeOperationExceptions.Conflict(
-                "Focus is not supported on sheets.",
-                [
-                    BridgeOperationExceptions.Issue("$.focus", "FocusOnSheet",
-                        "Sheets have no model crop box.", "Capture the placed view instead, with the same focus.")
-                ]
-            );
-        }
-
         List<ElementId> ids;
         if (focus.ElementIds is { Count: > 0 } explicitIds) {
             ids = explicitIds.Select(id => id.ToElementId()).ToList();
-        } else if (focus.Selection) {
-            ids = SelectionOf(RequireUi(document, "selection"))!;
-            if (ids.Count == 0) throw FocusError("EmptySelection", "Nothing is selected in Revit.");
         } else if (!string.IsNullOrWhiteSpace(focus.ScopeBox)) {
             var scopeBox = new FilteredElementCollector(document)
                 .OfCategory(BuiltInCategory.OST_VolumeOfInterest)
                 .FirstOrDefault(e => string.Equals(e.Name, focus.ScopeBox, StringComparison.OrdinalIgnoreCase)
                                      || e.Id.Value().ToString(CultureInfo.InvariantCulture) == focus.ScopeBox)
                 ?? throw FocusError("ScopeBoxNotFound", $"No scope box named '{focus.ScopeBox}'.");
-            return scopeBox.get_BoundingBox(null);
+            return scopeBox.get_BoundingBox(null)
+                   ?? throw FocusError("NoFocusGeometry", $"Scope box '{scopeBox.Name}' has no bounding box.");
         } else {
             throw FocusError("EmptyFocus", "Set exactly one of focus.elementIds, focus.selection, or focus.scopeBox.");
         }

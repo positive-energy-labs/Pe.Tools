@@ -95,7 +95,7 @@ import { callPolicies } from "./call-policy.ts";
 import { isViewImage, nativeOutputSchema } from "./native-output-read.ts";
 // The host projects a call's picture when its policy says capture, and a command step when
 // isViewImage says so. One list drifting from the other hands a host file path to a caller.
-test("the capture policy rows are exactly the view-image keys, and the focused twin is the SessionWrite", () => {
+test("the capture policy rows are exactly the view-image keys, and seeing a view is a Read with no twin", () => {
   const captures = Object.entries(callPolicies)
     .filter(([, row]) => row.capture)
     .map(([key]) => key);
@@ -107,7 +107,10 @@ test("the capture policy rows are exactly the view-image keys, and the focused t
   );
   const effect = (key: string) => hostOpCatalog.find((op) => op.key === key)?.effect;
   expect(effect("revit.context.view-image")).toBe("Read");
-  expect(effect("revit.context.view-image.focus")).toBe("SessionWrite");
+  // The focused SessionWrite twin was deleted (S2): a focus is cut from the read's own export.
+  expect(hostOpCatalog.filter((op) => op.key.startsWith("revit.context.view-image"))).toHaveLength(
+    1,
+  );
   for (const key of captures)
     expect(JSON.stringify(nativeOutputSchema(key as never).toJSONSchema()), key).not.toContain(
       "filePath",

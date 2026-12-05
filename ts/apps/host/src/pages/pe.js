@@ -614,12 +614,11 @@
 
   /**
    * A picture of elements the agent can cite: `revit.context.lens` boxes a 3D view around them (a mutation, through
-   * `pe.do`), then `revit.context.view-image.focus` exports that view cropped to them (it commits a temporary crop and
-   * its undo, so it too goes through `pe.do`; its `restore` says whether the undo held). The host keeps the PNG once
-   * per sha at `url`; `marks` locates eligible elements' bounds in image pixels, including in 3D. `notDrawn` names
-   * exclusions; when all are excluded it throws with those typed reasons on error.notDrawn. Phase/filter changes
-   * are temporary too. These checks do not certify pixels or occlusion. The default crop adds
-   * twice the focus size on each side for context. `registration` places pixels in model XY when available.
+   * `pe.do`), then the read `revit.context.view-image` cuts that view's own export to them (`pe.read`: nothing on the
+   * view changes). The host keeps the PNG once per sha at `url`; `marks` locates eligible elements' bounds in image
+   * pixels, including in 3D. `notDrawn` names elements the view's phase, filters or hiding exclude; when all are
+   * excluded it throws with those typed reasons on error.notDrawn. These checks do not certify pixels or occlusion. The
+   * default crop adds twice the focus size on each side for context. `registration` places pixels in model XY when available.
    */
   pe.picture = async (
     elementIds,
@@ -632,7 +631,6 @@
       );
       error.refused = true;
       error.notDrawn = result.notDrawn;
-      error.restore = result.restore;
       throw error;
     };
     const lens = await pe.do(
@@ -642,8 +640,8 @@
     );
     check(lens);
     const image = check(
-      await pe.do(
-        "revit.context.view-image.focus",
+      await pe.read(
+        "revit.context.view-image",
         {
           target: { id: lens.viewId },
           focus: { elementIds },
@@ -670,7 +668,6 @@
       width: image.width,
       height: image.height,
       notDrawn: image.notDrawn,
-      restore: image.restore,
     };
   };
 

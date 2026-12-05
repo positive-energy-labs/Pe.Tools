@@ -83,12 +83,12 @@ public sealed class ViewImageRegistrationProofTests {
     }
 
     /// <summary>
-    ///     A ~10 ft focus in a plan whose far notes keep its extent ~800 ft wide. Before annotation crop went on for the duration, the
-    ///     export hit the 8000 px cap and the cut came out 92x92 px while reporting "8000" (fresh rung, 2fa00104). It must now deliver
-    ///     the requested long side, register, carry no warning, and leave the view's crop and annotation crop as they were.
+    ///     A ~10 ft focus in a plan whose far notes keep its extent ~800 ft wide. The focus is cut from the view's own export, which hits
+    ///     the 8000 px cap (fresh rung, 2fa00104: ~92 px). Read-only means the view keeps its extent, so the answer must register the cut,
+    ///     say it is a thumbnail, and leave the view exactly as it was (the old focus path turned annotation crop on for the duration).
     /// </summary>
     [Test]
-    public void Focus_capture_delivers_the_requested_pixels_in_a_wide_plan() {
+    public void Focus_capture_changes_nothing_and_says_when_a_wide_plan_makes_it_a_thumbnail() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
             var center = new XYZ(1000, 1000, 0);
@@ -112,13 +112,13 @@ public sealed class ViewImageRegistrationProofTests {
             var (activeBefore, annotationBefore) = (view.CropBoxActive, annotationCrop.AsInteger());
             var box = new BoundingBoxXYZ { Min = center - new XYZ(4, 4, 0), Max = center + new XYZ(4, 4, 1) };
 
-            var image = RevitViewImageExporter.ExportFocused(doc, view, box, 8, 1500, new Pe.Revit.Operations.SessionWrite(doc));
+            var image = RevitViewImageExporter.ExportFocused(doc, view, box, 8, 1500);
             Console.WriteLine($"[PE_VIEW_IMAGE_FOCUS] delivered={image.Width}x{image.Height} warning={image.Warning} refusal={image.RegistrationRefusal} file={image.FilePath}");
             Assert.Multiple(() => {
-                Assert.That(Math.Max(image.Width, image.Height), Is.EqualTo(1500).Within(15), "the crop gets the requested long side");
-                Assert.That(image.Warning, Is.Null);
+                Assert.That(Math.Max(image.Width, image.Height), Is.LessThan(RevitViewImageData.SmallLongSide), "the 8000 px cap binds");
+                Assert.That(image.Warning, Is.Not.Null, "and the answer says so");
                 Assert.That(image.RegistrationRefusal, Is.Null);
-                Assert.That(image.Restore?.Held, Is.True, "the answer says the restore held");
+                Assert.That(image.Registration, Is.Not.Null, "the cut registers");
                 Assert.That(view.CropBoxActive, Is.EqualTo(activeBefore), "crop active restored");
                 Assert.That(view.CropBox.Min.DistanceTo(cropBefore.Min) + view.CropBox.Max.DistanceTo(cropBefore.Max), Is.LessThan(1e-6), "crop box restored");
                 Assert.That(annotationCrop.AsInteger(), Is.EqualTo(annotationBefore), "annotation crop restored");
