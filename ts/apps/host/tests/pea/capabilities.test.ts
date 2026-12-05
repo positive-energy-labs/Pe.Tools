@@ -31,7 +31,10 @@ import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { commands } from "@pe/mcps/product-actions";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { canonicalDo } from "../canonical-do-fixture.mjs";
-import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
+import {
+  fakeRuntimeHost,
+  fixtureViewImage,
+} from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
@@ -209,7 +212,8 @@ test.each(["http", "stdio"])(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
-    const capturePath = `/captures/${createHash("sha256").update(image).digest("hex")}.png`;
+    const imageSha = createHash("sha256").update(image).digest("hex");
+    const capturePath = `/captures/${imageSha}.png`;
     const writes: Array<{ caller: unknown; target: unknown; basis: unknown }> = [];
     const reads: Array<{ key: string; documentKey: string }> = [];
     const tokens = new Set<string>();
@@ -271,14 +275,12 @@ test.each(["http", "stdio"])(
           reads.push({ key, documentKey });
           return key === "revit.context.view-image"
             ? Response.json(
-                {
-                  view: { label: "User view" },
-                  lens: { basis: "UserView", viewId: 1 },
-                  hidden: [],
+                fixtureViewImage(documentKey, "User view", {
+                  id: "f-a",
+                  sha: imageSha,
+                  url: capturePath,
                   byteSize: image.length,
-                  width: 1500,
-                  height: 1500,
-                },
+                }),
                 { headers: { "x-pe-capture-id": "f-a", "x-pe-capture-url": capturePath } },
               )
             : Response.json({ families: 3 });

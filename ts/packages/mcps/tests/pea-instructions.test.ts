@@ -3,10 +3,9 @@ import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { type CaptureDisclosure } from "@pe/agent-contracts";
 import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
 import { createPeaMcpServer } from "../src/server.ts";
-import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
+import { fakeRuntimeHost, fixtureViewImage } from "./runtime-host-fixture.ts";
 import { defaultReadImageMaxBytes } from "../src/shared/read-image.ts";
 
 test("one MCP connection discovers session and target changes without startup context", async () => {
@@ -68,7 +67,9 @@ test("capture_view refuses a missing target and sends a document key to native r
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     "base64",
   );
-  const capturePath = `/captures/${createHash("sha256").update(image).digest("hex")}.png`;
+  const imageSha = createHash("sha256").update(image).digest("hex");
+  const capturePath = `/captures/${imageSha}.png`;
+  const selectedDocument = fixtureDocumentKey("selected-session/selected-open");
   let returnedCapturePath = capturePath;
   let reportedSize = image.length;
   let refused = false;
@@ -108,7 +109,7 @@ test("capture_view refuses a missing target and sends a document key to native r
               {
                 openId: "selected-open",
                 fence: fixtureFence({ openId: "selected-open" }),
-                key: fixtureDocumentKey("selected-session/selected-open"),
+                key: selectedDocument,
                 title: "Selected",
                 isActive: false,
                 projectHome: null,
@@ -118,28 +119,35 @@ test("capture_view refuses a missing target and sends a document key to native r
         ],
       });
     const headers = new Headers(init?.headers);
-    expect(headers.get("x-pe-document-key")).toBe(
-      encodeURIComponent(fixtureDocumentKey("selected-session/selected-open")),
-    );
+    expect(headers.get("x-pe-document-key")).toBe(encodeURIComponent(selectedDocument));
     expect(headers.get("x-pe-open-document-id")).toBeNull();
     expect(headers.get("x-pe-bridge-session-id")).toBeNull();
     expect(headers.has("x-pe-action-actor")).toBe(false);
     expect(JSON.parse(typeof init?.body === "string" ? init.body : "{}").key).toBe(
       "revit.context.view-image",
     );
+    const projected = fixtureViewImage(
+      selectedDocument,
+      "Selected view",
+      refused
+        ? null
+        : {
+            id: "capture-1",
+            sha: imageSha,
+            url: returnedCapturePath,
+            byteSize: reportedSize,
+          },
+    );
     return Response.json(
       {
-        view: { label: "Selected view" },
-        byteSize: reportedSize,
-        width: 1500,
-        height: 1500,
-        refused,
+        ...projected,
         notDrawn: refused ? [{ elementId: 7, reasons: ["PhaseHidden"] }] : [],
-        ...({ lens: { basis: "UserView", viewId: 1 }, hidden: [] } satisfies CaptureDisclosure),
       },
-      {
-        headers: { "x-pe-capture-id": "capture-1", "x-pe-capture-url": returnedCapturePath },
-      },
+      refused
+        ? undefined
+        : {
+            headers: { "x-pe-capture-id": "capture-1", "x-pe-capture-url": returnedCapturePath },
+          },
     );
   });
   const server = await createPeaMcpServer({ hostBaseUrl: "http://127.0.0.1:9" });
@@ -159,7 +167,7 @@ test("capture_view refuses a missing target and sends a document key to native r
     const capture = () =>
       client.callTool({
         name: "capture_view",
-        arguments: { documentKey: fixtureDocumentKey("selected-session/selected-open") },
+        arguments: { documentKey: selectedDocument },
       });
     const captured = await capture();
     expect(captured.isError, JSON.stringify(captured.content)).not.toBe(true);
