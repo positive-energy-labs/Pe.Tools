@@ -159,7 +159,7 @@ function sdkReadingArgs(request: SdkReading): string[] {
     case "sessions":
       return sessionStatusArgs(request.session, request.all);
     case "doctor":
-      return doctorArgv({ deadline: new Date(Date.now() + 20_000).toISOString() });
+      return doctorArgv({ deadline: "20s" });
     case "recents":
       return docRecentsArgs(request.year);
     case "documents":

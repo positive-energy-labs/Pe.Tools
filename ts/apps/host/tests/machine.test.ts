@@ -556,6 +556,26 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
   }
 });
 
+test("reads installed Revit years with the SDK's duration syntax", async () => {
+  const sources = machineSources(testJournal(), undefined, fixture().sources.update);
+  const revitYears = [2023, 2024, 2025, 2026];
+  sdkRun.mockResolvedValueOnce(
+    JSON.stringify({
+      result: { partial: [], revitYears },
+      resolved: null,
+      diagnostics: [],
+      exitCode: 0,
+      ...sdkFrame,
+    }),
+  );
+  try {
+    expect(await settle(sources.years())).toEqual(revitYears);
+    expect(sdkRun).toHaveBeenLastCalledWith(["doctor", "--deadline", "5s", "--json"]);
+  } finally {
+    sdkRun.mockReset();
+  }
+});
+
 // The CLI writes CLR names; the SDK's TS contract advertises camelCase. Absent or malformed is unread (null).
 const stampCases = [
   ["camelCase", { saves: 2, isModified: false }, { saves: 2, isModified: false }],
