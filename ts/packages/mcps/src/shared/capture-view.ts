@@ -1,7 +1,8 @@
 import { createTool } from "./tool.ts";
-import { readImage, type ReadImageResult } from "./read-image.ts";
+import { imageModelOutput, type ReadImageFailure, type ReadImageSuccess } from "./read-image.ts";
 import { deliverCapturePng } from "./capture-png.ts";
 import { captureRevitWindow } from "./capture-revit-window.ts";
+import type { OpRequestOf } from "@pe/host-contracts/operation-types";
 import z from "zod";
 import {
   documentKeySchema,
@@ -9,7 +10,7 @@ import {
   type DocumentKey,
 } from "@pe/agent-contracts";
 import type { HostRpcCaller } from "./host-rpc-caller.ts";
-import type { NativeReadOutput } from "@pe/agent-contracts/native-output-read";
+import { nativeOutputSchema, type NativeReadOutput } from "@pe/agent-contracts/native-output-read";
 
 const captureViewInputSchema = z.object({
   documentKey: documentKeySchema.describe("The open document key from pe_find."),
@@ -17,7 +18,9 @@ const captureViewInputSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("Exact Revit session from pe_find when the key is ambiguous."),
+    .describe(
+      "For a model capture, copy session from the same nested pe_find document row as documentKey. The window capture uses its SDK session ID in revitWindow.session.",
+    ),
   target: z
     .object({
       id: z
@@ -54,7 +57,7 @@ const captureViewInputSchema = z.object({
     })
     .optional()
     .describe(
-      "Optional crop — exactly one of elementIds, selection, or scopeBox. Sets a temporary crop box on the view, commits it, and then commits its undo; the answer's restore says whether the undo held and what the view was left with if it did not. Needs an editable document; not supported on sheets.",
+      "Optional crop — exactly one of elementIds, selection, or scopeBox. Cut from the view's own export: nothing on the view changes, and the view’s filters and hiding still apply (known exclusions are named as not drawn). On a sheet, elementIds or selection pick the placed view that draws them. Refused on schedules and perspective views.",
     ),
   marginPercent: z
     .number()
@@ -92,82 +95,123 @@ const captureInputSchema = captureViewInputSchema
   );
 
 type RevitViewImageData = NativeReadOutput<"revit.context.view-image">;
+const viewImageOutputSchema = nativeOutputSchema("revit.context.view-image");
+type Image = Pick<ReadImageSuccess, "mediaType" | "byteSize" | "data">;
+/** One capture_view answer: the asked image first, then (for a sheet placement) its sheet. */
+export type CaptureViewResult = (ReadImageSuccess & { also?: Image[] }) | ReadImageFailure;
+
+const describe = (data: RevitViewImageData, url: string, receipt: string) => {
+  const exclusions = (data.notDrawn ?? [])
+    .map((item) => `${item.elementId}: ${item.reasons.join(", ")}`)
+    .join("; ");
+  const extras = [
+    exclusions ? `not drawn: ${exclusions}` : null,
+    `lens ${data.lens.basis} (view ${data.lens.viewId})`,
+    ...data.hidden.map(
+      (item) =>
+        `hidden ${item.what}: ${item.count} host-document instances (${item.why}; category switch only)`,
+    ),
+    data.sheetNumber ? `on sheet ${data.sheetNumber}` : null,
+    data.viewScale ? `1:${data.viewScale}` : null,
+    data.modelRect
+      ? `model rect (${data.modelRect.minX.toFixed(1)},${data.modelRect.minY.toFixed(1)})→(${data.modelRect.maxX.toFixed(1)},${data.modelRect.maxY.toFixed(1)}) ft`
+      : null,
+  ].filter(Boolean);
+  return `Native model view export, ${data.view?.label ?? "view"}: ${url} (capture ${receipt}, ${data.byteSize} bytes, ${data.width}x${data.height}px delivered${extras.length ? `; ${extras.join("; ")}` : ""})${
+    data.warning ? `\nWarning: ${data.warning}` : ""
+  }`;
+};
 
 /**
- * One-hop "let me see Revit": export a view through the host, which keeps it as a capture. The
+ * One-hop "let me see Revit": a read-only export through the host, which keeps it as a capture. The
  * tool delivers the kept PNG as MCP image content beside its URL and receipt id. Every surface
  * links the same `/captures/<sha>.png`; only that returned capture is fetched from the bound host.
+ * A sheet placement answers in two parts (S2): the placed view for detail, then its sheet for placement.
  */
 export function createCaptureViewTool(
-  createHostRpcCaller: (documentKey: DocumentKey, session?: string) => Promise<HostRpcCaller>,
+  createHostRpcCaller: (
+    documentKey: DocumentKey,
+    session?: string,
+  ) => Promise<Pick<HostRpcCaller, "hostBaseUrl" | "callOperation">>,
 ) {
   return createTool({
     id: "capture_view",
     description:
-      "With revitWindow, see actual Revit UI as untouched window pixels. Give the exact SDK session ID and optionally a previous window observation. With documentKey, see a native model view export: templates, VG overrides, and temporary hide/isolate apply. Captures the active view (default), a view/sheet/viewport by id or name, or a schedule placed on a sheet, optionally cropped to elements / the selection / a scope box. Element focus temporarily uses the latest requested creation phase and a phase filter showing New and Existing, then restores the view. Reports requested elements excluded by phase/filter, hiding or bounds; refuses when all are excluded. Never creates views. The answer includes the kept PNG as an image, its URL (open it, or put it in a page as <img src>), and its receipt id. Model exports over 5MB require a smaller pixelSize.",
+      "With revitWindow, see actual Revit UI as untouched window pixels. Give the exact SDK session ID and optionally a previous window observation. With documentKey, see a named Revit view exactly as it is set (template, VG overrides, phase, phase filter, temporary hide/isolate apply). Read-only: changes nothing on the view or model. Captures the active view (default), a view/sheet/viewport by id or name, or a schedule placed on a sheet, optionally cut to elements / the selection / a scope box. Reports known exclusions for requested elements, including phase and its filter, category or element hiding, and bounds; refuses when all are known to be excluded. A sheet placement (a viewport, a view with onSheet, or a focus on a sheet) answers with two images: the placed view for detail and its sheet for placement. An arbitrary 3D pose Revit has not framed is not this tool: use revit.detail.space-scene, which does not certify what any Revit view shows. Never creates views. The answer includes the kept PNG as an image, its URL (open it, or put it in a page as <img src>), and its receipt id. Images over 5MB require a smaller pixelSize. Use after placements/mutations so the user can check the result, or to show the user what you are looking at.",
     inputSchema: captureInputSchema,
-    execute: async (input): Promise<ReadImageResult> => {
+    execute: async (input): Promise<CaptureViewResult> => {
       if (input.revitWindow) return captureRevitWindow(input.revitWindow);
       if (!input.documentKey)
         return { text: "A model view capture needs documentKey.", isError: true };
       const caller = await createHostRpcCaller(input.documentKey, input.session);
-      // A focus commits a temporary crop, so it is the SessionWrite twin; no focus is the read.
-      const result = await caller.callOperation(
-        input.focus ? "revit.context.view-image.focus" : "revit.context.view-image",
-        {
-          target: input.target,
-          focus: input.focus,
+      const base = caller.hostBaseUrl.replace(/\/$/, "");
+      const take = async (
+        request: Pick<OpRequestOf<"revit.context.view-image">, "target" | "focus">,
+      ): Promise<
+        | { error: string }
+        | { data: RevitViewImageData; capture: { id: string; url: string }; text: string }
+      > => {
+        const result = await caller.callOperation("revit.context.view-image", {
+          ...request,
           marginPercent: input.marginPercent,
           pixelSize: input.pixelSize,
-        },
-      );
-      if (!result.ok) return { text: `capture_view failed: ${result.message}`, isError: true };
-      const data = result.response as RevitViewImageData;
-      const exclusions = (data.notDrawn ?? [])
-        .map((item) => `${item.elementId}: ${item.reasons.join(", ")}`)
-        .join("; ");
-      const restoreWarning =
-        data.restore && !data.restore.held
-          ? ` View restore failed: ${data.restore.left.join(", ")}.`
-          : "";
-      if (data.refused)
-        return { text: `capture_view refused: ${exclusions}.${restoreWarning}`, isError: true };
-      // The read names its capture in headers; the focused command carries it on its result.
-      const capture = result.capture ?? data?.capture;
-      if (!capture)
-        return { text: "capture_view: the host answered without keeping a capture", isError: true };
-      const extras = [
-        exclusions ? `not drawn: ${exclusions}` : null,
-        `lens ${data.lens.basis} (view ${data.lens.viewId})`,
-        ...data.hidden.map(
-          (item) =>
-            `hidden ${item.what}: ${item.count} host-document instances (${item.why}; category switch only)`,
-        ),
-        data.sheetNumber ? `on sheet ${data.sheetNumber}` : null,
-        data.viewScale ? `1:${data.viewScale}` : null,
-        data.modelRect
-          ? `model rect (${data.modelRect.minX.toFixed(1)},${data.modelRect.minY.toFixed(1)})→(${data.modelRect.maxX.toFixed(1)},${data.modelRect.maxY.toFixed(1)}) ft`
-          : null,
-      ].filter(Boolean);
-      const text = `Native model view export, ${data.view?.label ?? "view"}: ${caller.hostBaseUrl.replace(/\/$/, "")}${capture.url} (capture ${capture.id}, ${data.byteSize} bytes, ${data.width}x${data.height}px delivered${extras.length ? `; ${extras.join("; ")}` : ""})${
-        data.warning
-          ? `
-Warning: ${data.warning}`
-          : ""
-      }${
-        data.restore
-          ? data.restore.held
-            ? "\nThe temporary view state was undone; the view is as it was."
-            : `\nWarning: temporary view state could not be undone. The view was left with: ${data.restore.left.join(", ")}. Tell the user and restore those settings.`
-          : ""
-      }`;
-      return deliverCapturePng(
-        caller.hostBaseUrl,
-        { url: capture.url, byteSize: data.byteSize },
+        });
+        if (!result.ok) return { error: `capture_view failed: ${result.message}` } as const;
+        const decoded = viewImageOutputSchema.safeParse(result.response);
+        if (!decoded.success)
+          return { error: `capture_view: invalid view response (${decoded.error.message})` };
+        const data = decoded.data;
+        if (data.refused)
+          return {
+            error: `capture_view refused: ${(data.notDrawn ?? []).map((item) => `${item.elementId}: ${item.reasons.join(", ")}`).join("; ")}.${data.warning ? ` ${data.warning}` : ""}`,
+          } as const;
+        // The read names its capture in headers or on its result.
+        const capture = result.capture ?? data?.capture;
+        if (!capture)
+          return { error: "capture_view: the host answered without keeping a capture" } as const;
+        return {
+          data,
+          capture,
+          text: describe(data, `${base}${capture.url}`, capture.id),
+        } as const;
+      };
+      const detail = await take({ target: input.target, focus: input.focus });
+      if ("error" in detail) return { text: detail.error, isError: true };
+      const sheet = detail.data.sheet
+        ? await take({ target: { id: detail.data.sheet.elementId } })
+        : null;
+      const text = sheet
+        ? "error" in sheet
+          ? `${detail.text}\nPlacement: the sheet capture failed (${sheet.error})`
+          : `${detail.text}\nPlacement on its sheet: ${sheet.text}`
+        : detail.text;
+      const overLimit = "Image exceeds the 5MB limit; capture again with a smaller pixelSize";
+      const image = await deliverCapturePng(
+        base,
+        { url: detail.capture.url, byteSize: detail.data.byteSize },
         text,
-        "Image exceeds the 5MB limit; capture again with a smaller pixelSize",
+        overLimit,
       );
+      if ("isError" in image || !sheet || "error" in sheet) return image;
+      const placement = await deliverCapturePng(
+        base,
+        { url: sheet.capture.url, byteSize: sheet.data.byteSize },
+        sheet.text,
+        overLimit,
+      );
+      if ("isError" in placement)
+        return { ...image, text: `${detail.text}\nPlacement: ${placement.text}` };
+      return {
+        ...image,
+        also: [
+          {
+            mediaType: placement.mediaType,
+            byteSize: placement.byteSize,
+            data: placement.data,
+          },
+        ],
+      };
     },
-    toModelOutput: readImage.toModelOutput,
+    toModelOutput: imageModelOutput,
   });
 }

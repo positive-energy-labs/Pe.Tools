@@ -16,6 +16,5 @@ export const callPolicies: Readonly<Record<string, CallPolicy>> = {
   "op.cancel": { cancel: true, admission: "intrinsic" },
   "scripting.execute": { script: true },
   "revit.context.view-image": { capture: true },
-  "revit.context.view-image.focus": { capture: true },
   "host.shell.open": { shell: true },
 };

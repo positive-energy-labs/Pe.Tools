@@ -1,10 +1,15 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { Effect } from "effect";
+import { stateTree } from "@pe/host-contracts/service-identity";
+import { PictureCaptures } from "../src/captures-route.ts";
+import { projectNativeOutput } from "../src/native-output.ts";
+import { effectTest } from "./effect-test.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { nativeOutputAssets, nativeOutputSchema } from "@pe/agent-contracts/native-output-read";
 import { callPolicies } from "../../../packages/agent-contracts/src/call-policy.ts";
 import { nativeRead } from "@pe/host-internal/read-graph";
 
-const keys = ["revit.context.view-image", "revit.context.view-image.focus"] as const;
+const keys = ["revit.context.view-image"] as const;
 // Deliberately synthetic: this proves the wire boundary, never model visibility.
 const image = {
   view: { kind: "View", documentKey: "doc", elementId: 1, uniqueId: "view", label: "Plan" },
@@ -32,9 +37,10 @@ const capture = {
   url: `/captures/${"a".repeat(64)}.png`,
 };
 
-test("the read door admits the unfocused capture and refuses its SessionWrite twin", () => {
+// Mutant: restore the SessionWrite focus twin and the catalog names it, so the read door has a write beside it.
+test("the read door admits view capture, focused or not, and no focus twin exists", () => {
   expect(() => nativeRead(keys[0])).not.toThrow();
-  expect(() => nativeRead(keys[1])).toThrow(/not a catalog Read/);
+  expect(() => nativeRead("revit.context.view-image.focus" as never)).toThrow();
 });
 
 test.each(keys)("%s keeps category disclosure at raw and projected output boundaries", (key) => {
@@ -59,20 +65,43 @@ test.each(keys)("%s keeps category disclosure at raw and projected output bounda
   }
 });
 
-test.each(keys)("%s preserves a typed refusal without an image asset", (key) => {
-  const notDrawn = [{ elementId: 7, reasons: ["PhaseHidden", "OutsideSectionBox"] }];
-  const raw = {
-    ...image,
-    refused: true,
-    notDrawn,
-    filePath: null,
-    byteSize: 0,
-    width: 0,
-    height: 0,
-  };
-  expect(nativeResponseSchema(key).parse(raw)).toMatchObject({ refused: true, notDrawn });
-  const { filePath: _, ...body } = raw;
-  const output = nativeOutputSchema(key).parse({ ...body, capture: null, imageUrl: null });
-  expect(output).toMatchObject({ refused: true, notDrawn, capture: null, imageUrl: null });
-  expect(nativeOutputAssets(key, output)).toEqual([]);
-});
+effectTest("a typed view refusal survives both real asset projections", () =>
+  Effect.gen(function* () {
+    const key = keys[0];
+    const notDrawn = [{ elementId: 7, reasons: ["PhaseHidden", "OutsideSectionBox"] }];
+    const raw = {
+      ...image,
+      refused: true,
+      notDrawn,
+      filePath: null,
+      byteSize: 0,
+      width: 0,
+      height: 0,
+    };
+    const pictures = new PictureCaptures(
+      stateTree(process.env.PE_TEST_HOME_ROOT!).directory("unused"),
+      1024,
+      () => 1,
+    );
+    const keep = vi.spyOn(pictures, "keep");
+    const project = (value: unknown) =>
+      projectNativeOutput(pictures, key, value, {}, {}, { kind: "human", via: "local" });
+
+    const first = yield* project(raw);
+    expect(first).toMatchObject({ refused: true, notDrawn, capture: null, imageUrl: null });
+    expect(first).not.toHaveProperty("filePath");
+    const second = yield* project(JSON.parse(JSON.stringify(first)));
+    expect(second).toEqual(first);
+    expect(nativeOutputAssets(key, second)).toEqual([]);
+
+    const refusal = nativeOutputSchema(key).parse(second);
+    for (const malformed of [
+      { ...refusal, refused: false },
+      { ...refusal, imageUrl: capture.url },
+    ]) {
+      const failure = yield* Effect.flip(project(malformed));
+      expect(failure).toMatchObject({ status: 502, problem: "native.asset" });
+    }
+    expect(keep).not.toHaveBeenCalled();
+  }),
+);

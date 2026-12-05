@@ -417,9 +417,7 @@ export function generateNativeEffect(operations: readonly Operation[]): string {
       const json = op[`${direction}SchemaJson`];
       if (!json) continue;
       const name = `Op${index}${direction}`;
-      const delivery =
-        direction === "response" &&
-        (op.key === "revit.context.view-image" || op.key === "revit.context.view-image.focus");
+      const delivery = direction === "response" && op.key === "revit.context.view-image";
       try {
         chunks.push(emitSchema(JSON.parse(json), name, direction === "response", delivery));
       } catch (cause) {

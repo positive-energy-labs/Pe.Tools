@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { resolveLaneAndRoot } from "../src/shared/host-config.ts";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
+import type { CaptureReceipt } from "@pe/agent-contracts";
+import type { NativeReadOutput } from "@pe/agent-contracts/native-output-read";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -45,4 +47,35 @@ export function fakeRuntimeHost(base = "http://127.0.0.1:19999"): string {
     }),
   );
   return base;
+}
+
+/** The projected model capture returned by the Host's native read door. */
+export function fixtureViewImage(
+  documentKey: string,
+  label: string,
+  asset: Pick<CaptureReceipt, "id" | "sha" | "byteSize" | "url"> | null,
+): NativeReadOutput<"revit.context.view-image"> {
+  const capture = asset && {
+    ...asset,
+    at: "2026-12-04T00:00:00Z",
+    origin: "agent",
+    document: {},
+    view: {},
+    focus: null,
+    registration: null,
+    marks: [],
+  };
+  return {
+    view: { kind: "View", documentKey, elementId: 1, uniqueId: "fixture-view", label },
+    lens: { basis: "UserView", viewId: 1 },
+    hidden: [],
+    marks: [],
+    notDrawn: [],
+    refused: capture === null,
+    byteSize: capture?.byteSize ?? 0,
+    width: capture ? 1500 : 0,
+    height: capture ? 1500 : 0,
+    capture,
+    imageUrl: capture?.url ?? null,
+  };
 }

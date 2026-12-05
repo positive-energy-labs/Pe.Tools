@@ -1,22 +1,16 @@
 ﻿using Pe.Shared.Product;
 using System.IO;
 using System.Windows.Media.Imaging;
-using Pe.Revit.Operations;
 using Pe.Shared.RevitData;
 using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.DocumentData.AgentContext;
 
 /// <summary>
-///     Exports a graphical view or sheet to a PNG file so agents can visually inspect it.
-///     Unfocused captures use views as configured — templates, VG overrides, and temporary
-///     hide/isolate all apply. Never creates or permanently mutates views.
-///     A cropped view exports unmodified and is cut to exactly its crop arithmetically; focus capture
-///     sets a temporary crop box (clearing any scope box, annotation crop on), a phase that never moves backward,
-///     and a phase filter for requested
-///     elements, then restores them (editable doc only).
-///     A focused capture of a sheet-filtered schedule lifts the filter the same way. Both temporaries are committed
-///     and then undone through the op's <see cref="SessionWrite" /> scope; the unfocused read commits nothing.
+///     Exports a graphical view or sheet to a PNG file so agents can visually inspect it. Views export as configured
+///     (templates, VG overrides, phase, phase filter, temporary hide/isolate all apply) and are never changed: no
+///     transaction opens on any path. A cropped view is cut to exactly its crop, and a focus is cut from the same plain
+///     export by its registration, so what the image shows is what the named view shows.
 /// </summary>
 public static class RevitViewImageExporter {
     // One policy for setting the lens and disclosing category switches on any referenced view.
@@ -87,9 +81,11 @@ public static class RevitViewImageExporter {
     }
 
     /// <summary>
-    ///     Focus capture: a temporary crop box around <paramref name="modelBox" />, committed, exported, then undone by a
-    ///     second committed transaction. When that undo does not hold the image is still returned, and
-    ///     <see cref="RevitViewImageData.Restore" /> names what the view was left with.
+    ///     Focus capture, read-only: the view exports unchanged, wide enough that the focus gets <paramref name="pixelSize" /> across
+    ///     (up to the 8000 px cap, past which <see cref="RevitViewImageData.Warning" /> says it is a thumbnail), and the focus is cut out
+    ///     in the crop frame (View.Outline x Scale, the frame <see cref="ExportCropped" /> already cuts a crop in). The cut carries its
+    ///     own registration. Requested elements the view's own phase, filters or hiding exclude stay excluded and are named in NotDrawn;
+    ///     when every one is excluded nothing is exported. Not for sheets or perspective views (no model frame to cut in).
     /// </summary>
     public static RevitViewImageData ExportFocused(
         Document document,
@@ -97,105 +93,59 @@ public static class RevitViewImageExporter {
         BoundingBoxXYZ modelBox,
         double marginPercent,
         int pixelSize,
-        SessionWrite scope,
         IReadOnlyList<long>? elementIds = null
     ) {
-        if (document.IsReadOnly)
-            throw new InvalidOperationException("Focus capture needs an editable document (it sets a temporary crop box).");
+        var notDrawn = ReadNotDrawn(document, view, elementIds);
+        if (elementIds is { Count: > 0 } && notDrawn.Count == elementIds.Distinct().Count())
+            return Refused(document, view, notDrawn);
+        var crop = view.CropBox;
+        var outline = view.Outline;
+        (double X, double Y) outlineMin = (outline.Min.U, outline.Min.V), outlineMax = (outline.Max.U, outline.Max.V);
+        var focus = RevitViewImageRegistration.FocusFrame(FramePoints(crop, modelBox), marginPercent, outlineMin, outlineMax, view.Scale,
+            view.CropBoxActive ? (crop.Min.X, crop.Min.Y) : null, view.CropBoxActive ? (crop.Max.X, crop.Max.Y) : null);
+        if (focus is not { } frame)
+            return Refused(document, view, notDrawn) with { Warning = "The focus lies outside everything this view draws; nothing was exported." };
 
-        // set → export → restore with committed transactions, NOT a rollback that unwinds itself.
-        // What ExportImage renders relative to in-flight transactions was live-proven twice
-        // (project-a 2026-07, Old_Template spike 2026-07-30, Revit 2025) and splits by change kind:
-        //   - inside an open TransactionGroup: pre-group state, even after inner commits — never usable;
-        //   - inside an open plain Transaction + Regenerate: element/annotation mutations and
-        //     ScheduleDefinition.IsFilteredBySheet flips DO render (DocumentSandbox.BeginRollback is
-        //     viable for those — see the sheeted-schedule path);
-        //   - CropBox writes do NOT render until committed — which forces THIS committed dance,
-        //     restore transaction and all. Do not "simplify" it back to a rollback sandbox.
-        // Perf is not a reason to prefer either shape: a commit regenerates just like an explicit
-        // Regenerate, and both regen + rollback are noise next to the export itself (measured
-        // 2-6ms + 12-23ms vs ~300ms export on a small model).
-        // A scope box assigned to the view LOCKS its crop to the scope-box extent — a CropBox
-        // write is silently ignored (verified: crop snaps back). So clear the scope box for the
-        // duration, then restore it; a scope box drives graphics-free geometry, so clearing it
-        // does not change what the export shows other than the crop we are deliberately setting.
-        // Annotation crop ON for the duration makes View.Outline (the extent ExportImage fits) exactly the crop: with it off,
-        // far annotations keep the extent wide, the export hits the 8000 px cap and a 10 ft focus in an 800 ft plan came out
-        // ~92 px (PROVEN[fresh, ViewImageRegistrationProofTests.Focus_capture_delivers_the_requested_pixels_in_a_wide_plan]: outline
-        // 804 ft -> 10 ft). It hides annotations past the crop.
-        var annotationCropParam = view.get_Parameter(BuiltInParameter.VIEWER_ANNOTATION_CROP_ACTIVE);
-        var originalAnnotationCrop = annotationCropParam is { IsReadOnly: false } ? annotationCropParam.AsInteger() : (int?)null;
-        var scopeParam = view.get_Parameter(BuiltInParameter.VIEWER_VOLUME_OF_INTEREST_CROP);
-        var originalScopeId = scopeParam is { IsReadOnly: false } ? scopeParam.AsElementId() : ElementId.InvalidElementId;
-        var originalCrop = view.CropBox;
-        var originalActive = view.CropBoxActive;
-        var originalVisible = view.CropBoxVisible;
-        var phaseParam = view.get_Parameter(BuiltInParameter.VIEW_PHASE);
-        var filterParam = view.get_Parameter(BuiltInParameter.VIEW_PHASE_FILTER);
-        var originalPhase = phaseParam?.AsElementId();
-        var originalFilter = filterParam?.AsElementId();
-        var latestPhase = elementIds is not { Count: > 0 } ? null : RevitViewImageVisibility.LatestPhase(document.Phases.Cast<Phase>().Select(p => p.Id.Value()),
-            (elementIds ?? []).Select(id => document.GetElement(id.ToElementId()))
-                .Where(e => e is not null).Select(e => e!.CreatedPhaseId.Value()), originalPhase?.Value());
-        var phase = latestPhase?.ToElementId();
-        var filter = document.GetElement(originalFilter ?? ElementId.InvalidElementId) as PhaseFilter;
-        // Choose an existing filter; never edit the shared phase filter and affect other views.
-        var captureFilter = phase is null || ShowsNewAndExisting(filter) ? filter
-            : new FilteredElementCollector(document).OfClass(typeof(PhaseFilter)).Cast<PhaseFilter>()
-                .Where(ShowsNewAndExisting)
-                .OrderByDescending(candidate => (elementIds ?? []).Select(id => document.GetElement(id.ToElementId()))
-                    .Where(element => element is not null)
-                    .Count(element => !PhaseHidden(candidate, element!.GetPhaseStatus(phase))))
-                .ThenByDescending(candidate => candidate.GetPhaseStatusPresentation(ElementOnPhaseStatus.Demolished) == PhaseStatusPresentation.DontShow
-                    && candidate.GetPhaseStatusPresentation(ElementOnPhaseStatus.Temporary) == PhaseStatusPresentation.DontShow)
-                .FirstOrDefault();
-        var changePhase = phase is not null && phase != originalPhase && phaseParam is { IsReadOnly: false };
-        var changeFilter = phase is not null && captureFilter is not null && captureFilter.Id != originalFilter
-                           && filterParam is { IsReadOnly: false };
-        var what = ViewTemporary.Crop
-                   | (changePhase ? ViewTemporary.Phase : 0)
-                   | (changeFilter ? ViewTemporary.PhaseFilter : 0)
-                   | (originalScopeId != ElementId.InvalidElementId ? ViewTemporary.ScopeBox : 0)
-                   | (originalAnnotationCrop is not null ? ViewTemporary.AnnotationCrop : 0);
-        return scope.Temporarily(view, what, "crop",
-            set: () => {
-                if (changePhase) phaseParam!.Set(phase!);
-                if (changeFilter) filterParam!.Set(captureFilter!.Id);
-                if (originalScopeId != ElementId.InvalidElementId) scopeParam!.Set(ElementId.InvalidElementId);
-                ApplyCrop(view, modelBox, marginPercent);
-                if (originalAnnotationCrop is not null) annotationCropParam!.Set(1);
-            },
-            use: () => {
-                var notDrawn = ReadNotDrawn(document, view, elementIds);
-                if (elementIds is { Count: > 0 } && notDrawn.Count == elementIds.Distinct().Count())
-                    return Refused(document, view, notDrawn) with { Restore = new(true, []) };
-                var producedPath = ExportCropped(document, view, pixelSize, out var refusal);
-                // Read while the temporary crop is still set: it is the crop the image was exported with.
-                var result = BuildResult(document, view, producedPath, pixelSize, TryModelRect(view), null,
-                    refusal is { } refused ? (null, refused) : TryRegistration(view, producedPath));
-                return result with {
-                    Restore = new(true, []),
-                    NotDrawn = notDrawn,
-                    Marks = refusal is null ? ProjectMarks(document, view,
-                        elementIds?.Except(notDrawn.Select(item => item.ElementId)).ToList(), result.Width, result.Height) : []
-                };
-            },
-            undo: () => {
-                if (changePhase) phaseParam!.Set(originalPhase!);
-                if (changeFilter) filterParam!.Set(originalFilter!);
-                view.CropBox = originalCrop;
-                view.CropBoxActive = originalActive;
-                view.CropBoxVisible = originalVisible;
-                if (originalAnnotationCrop is { } annotationCrop) annotationCropParam!.Set(annotationCrop);
-                // Re-assigning the scope box re-locks the crop to its extent (the original state).
-                if (originalScopeId != ElementId.InvalidElementId) scopeParam!.Set(originalScopeId);
-            },
-            whenLeft: data => data with { Restore = new(false, what.Codes()) });
+        var path = ExportToTemp(document, view,
+            RevitViewImageRegistration.ExportWidth(pixelSize, outlineMin, outlineMax, view.Scale, frame.Min, frame.Max));
+        var (width, height) = PixelSize(path);
+        var (rect, refusal) = RevitViewImageRegistration.CropPixels(width, height, outlineMin, outlineMax, view.Scale, frame.Min, frame.Max);
+        // An uncut export is still the view as it is; say why it is not the focus rather than stretch a guess.
+        if (rect is null)
+            return BuildResult(document, view, path, pixelSize, TryModelRect(view), null, (null, refusal)) with {
+                NotDrawn = notDrawn,
+                Warning = $"Could not register the focus crop ({refusal}); showing the full export."
+            };
+
+        var cutPath = CutPng(path, new System.Windows.Int32Rect(rect.Left, rect.Top, rect.Width, rect.Height));
+        var cut = RevitViewImageRegistration.PixelFrame(rect, width, height, outlineMin, outlineMax, view.Scale);
+        var corners = new[] { (cut.Min.X, cut.Min.Y), (cut.Max.X, cut.Min.Y), (cut.Max.X, cut.Max.Y), (cut.Min.X, cut.Max.Y) }
+            .Select(p => crop.Transform.OfPoint(new XYZ(p.Item1, p.Item2, 0))).ToList();
+        var modelRect = new RevitViewImageModelRect(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Max(p => p.X), corners.Max(p => p.Y));
+        var excluded = notDrawn.Select(item => item.ElementId).ToHashSet();
+        return BuildResult(document, view, cutPath, pixelSize, modelRect, null, Register(crop, cutPath, cut.Min, cut.Max)) with {
+            NotDrawn = notDrawn,
+            Marks = (elementIds ?? []).Distinct().Where(id => !excluded.Contains(id))
+                .Select(id => (Id: id, Box: document.GetElement(id.ToElementId())?.get_BoundingBox(view)))
+                .Where(item => item.Box is not null)
+                .Select(item => (item.Id, Pixels: RevitViewImageRegistration.MarkPixels(FramePoints(crop, item.Box!), cut.Min, cut.Max, rect.Width, rect.Height)))
+                .Where(item => item.Pixels is not null)
+                .Select(item => new RevitViewImageMark(item.Id, item.Pixels!.Left, item.Pixels.Top, item.Pixels.Width, item.Pixels.Height))
+                .ToList()
+        };
     }
 
-    private static bool ShowsNewAndExisting(PhaseFilter? filter) => filter is not null
-        && filter.GetPhaseStatusPresentation(ElementOnPhaseStatus.New) != PhaseStatusPresentation.DontShow
-        && filter.GetPhaseStatusPresentation(ElementOnPhaseStatus.Existing) != PhaseStatusPresentation.DontShow;
+    /// <summary>A model box's corners in the crop frame (image X right, Y up); the full height counts in a 3D or section view.</summary>
+    private static List<(double X, double Y)> FramePoints(BoundingBoxXYZ crop, BoundingBoxXYZ modelBox) {
+        var toView = crop.Transform.Inverse;
+        return Corners(modelBox).Select(toView.OfPoint).Select(p => (p.X, p.Y)).ToList();
+    }
+
+    private static (int Width, int Height) PixelSize(string path) {
+        using var stream = File.OpenRead(path);
+        var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+        return (frame.PixelWidth, frame.PixelHeight);
+    }
 
     private static bool PhaseHidden(PhaseFilter? filter, ElementOnPhaseStatus status) =>
         status is ElementOnPhaseStatus.Future or ElementOnPhaseStatus.Past
@@ -208,7 +158,7 @@ public static class RevitViewImageExporter {
             Refused = true, NotDrawn = reasons
         };
 
-    /// <summary>Known exclusions, not a raster/occlusion certificate. Read only after the temporary state commits.</summary>
+    /// <summary>Known exclusions in the view as it is set, not a raster/occlusion certificate.</summary>
     public static IReadOnlyList<RevitViewImageNotDrawn> ReadNotDrawn(Document document, View view, IReadOnlyList<long>? ids) {
         var phase = view.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
         var filterId = view.get_Parameter(BuiltInParameter.VIEW_PHASE_FILTER)?.AsElementId();
@@ -239,44 +189,10 @@ public static class RevitViewImageExporter {
     }
 
     /// <summary>
-    ///     Sheeted-schedule capture: export the sheet, then pixel-crop to the schedule
-    ///     instance's outline. With a <paramref name="scope" /> (the focused capture) a sheet filter is
-    ///     temporarily lifted (set → export → restore, like the crop) so the image shows the FULL schedule.
-    ///     Without one (the read) the schedule is captured as placed: the one-sheet slice, and no transaction.
+    ///     Sheeted-schedule capture: export the sheet, then pixel-crop to the schedule instance's outline. The schedule is
+    ///     captured as placed: a sheet-filtered schedule shows that sheet's rows (its full rows are data: revit.detail.schedules).
     /// </summary>
     public static RevitViewImageData ExportSheetedSchedule(
-        Document document,
-        ViewSheet sheet,
-        ScheduleSheetInstance instance,
-        double marginPercent,
-        int pixelSize,
-        SessionWrite? scope = null
-    ) {
-        var schedule = (ViewSchedule)document.GetElement(instance.ScheduleId);
-        if (scope is null || !schedule.Definition.IsFilteredBySheet)
-            return ExportSheetedScheduleCore(document, sheet, instance, marginPercent, pixelSize);
-
-        if (document.IsReadOnly)
-            throw new InvalidOperationException(
-                "This schedule is filtered by sheet; capturing its full contents needs an editable document (the filter is temporarily lifted during export).");
-
-        // Unlike CropBox, an UNCOMMITTED IsFilteredBySheet flip does render in ExportImage
-        // (live-proven 2026-07-30, Revit 2025), so this lift could equally run inside one
-        // DocumentSandbox.BeginRollback (auto-unwind, no undo-stack entries, PeSandbox::-prefixed
-        // churn the bridge ignores). Perf does not separate the shapes — commits regenerate too,
-        // and flip-regen (2-6ms) + rollback (12-23ms) are noise against the ~300ms export.
-        // Committed set → export → restore is kept for symmetry with the crop path above, where
-        // it is the only shape that works.
-        return scope.Temporarily(schedule, ViewTemporary.SheetFilter, "schedule sheet filter",
-            set: () => schedule.Definition.IsFilteredBySheet = false,
-            // Re-fetch: the instance regrows to full contents once the filter is lifted.
-            use: () => ExportSheetedScheduleCore(document, sheet, (ScheduleSheetInstance)document.GetElement(instance.Id),
-                marginPercent, pixelSize) with { Restore = new(true, []) },
-            undo: () => schedule.Definition.IsFilteredBySheet = true,
-            whenLeft: data => data with { Restore = new(false, ViewTemporary.SheetFilter.Codes()) });
-    }
-
-    private static RevitViewImageData ExportSheetedScheduleCore(
         Document document,
         ViewSheet sheet,
         ScheduleSheetInstance instance,
@@ -301,51 +217,12 @@ public static class RevitViewImageExporter {
         return BuildResult(document, schedule, croppedPath, pixelSize, null, sheet.SheetNumber, (null, RevitViewImageRegistrationRefusal.NoCrop));
     }
 
-    private static void ApplyCrop(View view, BoundingBoxXYZ modelBox, double marginPercent) {
-        var cropBox = view.CropBox;
-        var toView = cropBox.Transform.Inverse;
-        // The full height contributes to image XY in a 3D lens or section.
-        var corners = Corners(modelBox).Select(toView.OfPoint).ToList();
-        double minX = corners.Min(p => p.X), maxX = corners.Max(p => p.X);
-        double minY = corners.Min(p => p.Y), maxY = corners.Max(p => p.Y);
-        var margin = Math.Max(maxX - minX, maxY - minY) * marginPercent / 100.0;
-        cropBox.Min = new XYZ(minX - margin, minY - margin, cropBox.Min.Z);
-        cropBox.Max = new XYZ(maxX + margin, maxY + margin, cropBox.Max.Z);
-        view.CropBox = cropBox;
-        view.CropBoxActive = true;
-        view.CropBoxVisible = false;
-    }
-
     private static IEnumerable<XYZ> Corners(BoundingBoxXYZ box) {
         var transform = box.Transform;
         foreach (var x in new[] { box.Min.X, box.Max.X })
         foreach (var y in new[] { box.Min.Y, box.Max.Y })
         foreach (var z in new[] { box.Min.Z, box.Max.Z })
             yield return transform.OfPoint(new XYZ(x, y, z));
-    }
-
-    private static IReadOnlyList<RevitViewImageMark> ProjectMarks(
-        Document document, View view, IReadOnlyList<long>? elementIds, int width, int height
-    ) {
-        if (elementIds is null || view is View3D { IsPerspective: true }) return [];
-        var crop = view.CropBox;
-        var toView = crop.Transform.Inverse;
-        var spanX = crop.Max.X - crop.Min.X;
-        var spanY = crop.Max.Y - crop.Min.Y;
-        if (spanX <= 0 || spanY <= 0) return [];
-        var marks = new List<RevitViewImageMark>();
-        foreach (var id in elementIds.Distinct()) {
-            var box = document.GetElement(id.ToElementId())?.get_BoundingBox(view);
-            if (box is null) continue;
-            var points = Corners(box).Select(toView.OfPoint).ToList();
-            var left = (int)Math.Max(0, Math.Floor((points.Min(p => p.X) - crop.Min.X) / spanX * width));
-            var right = (int)Math.Min(width, Math.Ceiling((points.Max(p => p.X) - crop.Min.X) / spanX * width));
-            var top = (int)Math.Max(0, Math.Floor((crop.Max.Y - points.Max(p => p.Y)) / spanY * height));
-            var bottom = (int)Math.Min(height, Math.Ceiling((crop.Max.Y - points.Min(p => p.Y)) / spanY * height));
-            if (right > left && bottom > top)
-                marks.Add(new(id, left, top, right - left, bottom - top));
-        }
-        return marks;
     }
 
     /// <summary>Model-space XY extent of the view's crop box, when crop is active.</summary>
@@ -369,20 +246,22 @@ public static class RevitViewImageExporter {
         if (view is ViewSheet || !view.CropBoxActive) return (null, RevitViewImageRegistrationRefusal.NoCrop);
         if (!File.Exists(imagePath)) return (null, RevitViewImageRegistrationRefusal.NoImage);
         var crop = view.CropBox;
+        return Register(crop, imagePath, (crop.Min.X, crop.Min.Y), (crop.Max.X, crop.Max.Y));
+    }
+
+    /// <summary>Registers <paramref name="imagePath" /> as exactly the crop-frame rectangle <paramref name="min" />..<paramref name="max" />.</summary>
+    private static (RevitViewImageRegistration?, RevitViewImageRegistrationRefusal?) Register(
+        BoundingBoxXYZ crop, string imagePath, (double X, double Y) min, (double X, double Y) max) {
         var transform = crop.Transform;
-        BitmapFrame frame;
-        using (var stream = File.OpenRead(imagePath))
-            frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+        var (width, height) = PixelSize(imagePath);
         string sha;
         using (var stream = File.OpenRead(imagePath))
         using (var hash = System.Security.Cryptography.SHA256.Create())
             sha = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-        return RevitViewImageRegistration.FromCrop(frame.PixelWidth, frame.PixelHeight, sha,
-            (crop.Min.X, crop.Min.Y), (crop.Max.X, crop.Max.Y),
+        return RevitViewImageRegistration.FromCrop(width, height, sha, min, max,
             (transform.Origin.X, transform.Origin.Y), (transform.BasisX.X, transform.BasisX.Y),
             (transform.BasisY.X, transform.BasisY.Y));
     }
-
 
     private static string CropSheetPng(string sheetPath, BoundingBoxUV outline, BoundingBoxXYZ box, double marginPercent) {
         BitmapFrame frame;

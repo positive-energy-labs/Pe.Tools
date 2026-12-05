@@ -33,13 +33,6 @@ export function ViewImageView({ data }: OpViewProps) {
             </Provenance>
           </div>
         ))}
-        {res.restore && !res.restore.held ? (
-          <OutcomeLine
-            kind="error"
-            label="View restore failed"
-            says={res.restore.left.join(", ")}
-          />
-        ) : null}
       </Section>
     );
   const sha = res.registration?.imageSha256;

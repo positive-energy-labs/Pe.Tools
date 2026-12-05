@@ -10,8 +10,7 @@ import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
 
 export const VIEW_IMAGE_KEY = "revit.context.view-image";
-export const FOCUSED_VIEW_IMAGE_KEY = "revit.context.view-image.focus";
-export type ViewImageKey = typeof VIEW_IMAGE_KEY | typeof FOCUSED_VIEW_IMAGE_KEY;
+export type ViewImageKey = typeof VIEW_IMAGE_KEY;
 /** C# owns the disclosed lens and category counts; consumers use the generated response. */
 export type CaptureDisclosure = Pick<OpResponseOf<typeof VIEW_IMAGE_KEY>, "lens" | "hidden">;
 

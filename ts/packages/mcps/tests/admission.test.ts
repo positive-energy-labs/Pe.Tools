@@ -677,7 +677,7 @@ test("the assembled local catalog has one row per assembled schema key", () => {
 });
 // Mutant: make opWrites read `intent` for a native op and the first two lines go red.
 test("native and host-local ops select the write door by effect, regardless of intent", () => {
-  const native = { key: "revit.context.view-image.focus", intent: "Read" } as const;
+  const native = { key: "revit.context.lens", intent: "Read" } as const;
   expect(opWrites({ ...native, effect: "SessionWrite" })).toBe(true);
   const read = { ...native, effect: "TransactRead", intent: "Mutate" } as const;
   expect(opWrites(read)).toBe(false);
