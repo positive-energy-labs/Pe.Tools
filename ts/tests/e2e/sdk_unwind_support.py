@@ -119,7 +119,7 @@ def acceptance_state(accept, run):
 class OwnedDrive:
     """Use a named acceptance run and let the harness enforce SDK and process custody."""
 
-    def __init__(self, run, label, *, pea=False):
+    def __init__(self, run, label, *, pea=False, quarantine=False):
         self.accept = load_acceptance()
         self.run = run
         self.state = acceptance_state(self.accept, run)
@@ -135,8 +135,10 @@ class OwnedDrive:
                 and row["case"] == "controlled-active", "Session is outside controlled custody")
         plan = read_json(self.ev / "session-start-plan.json")
         require(plan["exitCode"] == 0 and plan["result"]["phase"] == "planned"
-                and plan["result"]["shape"]["quarantine"] is False and row["shape"]["quarantine"] is False,
-                "Use acceptance setup --all-addins with a plan and session that both allow all add-ins")
+                and plan["result"]["shape"]["quarantine"] is quarantine
+                and row["shape"]["quarantine"] is quarantine,
+                "The acceptance plan and controlled session must match the witness add-in policy")
+        require(not quarantine or row["year"] == 2026, "Use the admitted private Revit 2026 session")
         self.process = row["process"]
         self.accept.refuse_owner(self.state, self.process["pid"])
 

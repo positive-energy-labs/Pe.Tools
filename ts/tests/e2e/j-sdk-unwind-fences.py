@@ -5,17 +5,17 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
-from sdk_unwind_support import CHECKOUT, OwnedDrive, effect, envelope, journey, matching_docs, pea_reply, pea_result, require
+from sdk_unwind_support import CHECKOUT, OwnedDrive, envelope, journey, matching_docs, pea_reply, pea_result, require
 
 NAME = "j1-revit-copy.rvt"
 
 
 def require_stale_refusal(reply):
-    result = pea_result(reply, "instances.close", caller="pea")
     receipt = reply["result"]["receipt"]
-    require(result["state"] == "refused" and (receipt.get("refusal") or {}).get("code") == "stale-fence",
-            "Close did not return the public stale-fence refusal")
-    effect(result, "not-sent")
+    require(reply["kind"] == "executed" and receipt["key"] == "instances.close"
+            and receipt["caller"]["kind"] == "pea" and receipt["state"] == "failed"
+            and receipt.get("notDispatched") is True and (receipt.get("refusal") or {}).get("code") == "stale-fence",
+            "Close did not return the public not-dispatched stale-fence refusal")
 
 
 def check(observe):
@@ -23,7 +23,6 @@ def check(observe):
     path = observe("j1-model")
     opened = pea_result(observe("j1-open"), "instances.open", caller="pea")
     require(opened["state"] == "ok", "Pea open did not succeed")
-    effect(opened, "effect-observed")
     before = observe("j1-previous")
     previous, = matching_docs(before, path)
     current, = matching_docs(observe("j1-live"), path)
@@ -34,7 +33,6 @@ def check(observe):
     require(still_open["fence"] == current["fence"], "The stale close changed the live document")
     closed = pea_result(observe("j1-live-close"), "instances.close", caller="pea")
     require(closed["state"] == "ok", "Live close did not succeed")
-    effect(closed, "effect-observed")
     after = observe("j1-after-close")
     require(not matching_docs(after, path), "Document still open in Revit")
     require(witness["document"] == current["key"], "The browser saw a different document")
@@ -52,6 +50,18 @@ def check(observe):
             and witness["rosterReadsAfterBaseline"] == 0 and witness["explicitDocumentReads"] == 0
             and witness["reloadsAfterBaseline"] == 0,
             "The browser did not show the close on the existing subscription")
+    reconnected = observe("j1-reconnect")
+    reopened, = matching_docs(observe("j1-after-reconnect-open"), path)
+    reopened_action = pea_result(observe("j1-reconnect-open"), "instances.open", caller="pea")
+    require(reopened_action["state"] == "ok", "Pea could not open the model after reconnect")
+    require(reconnected["firstTransfer"] == "full" and reconnected["controlFence"] == control["fence"]
+            and reconnected["openedFence"] == reopened["fence"]
+            and reopened["fence"]["openId"] not in (previous["fence"]["openId"], current["fence"]["openId"])
+            and reconnected["subscriptions"] == 2 and reconnected["explicitDocumentReads"] == 0
+            and reconnected["rosterReadsAfterReconnect"] == 0
+            and reconnected["reloadsAfterBaseline"] == 0,
+            "The original page did not receive a fresh full cut and then the new opening without a poll")
+
 
 
 @contextmanager
@@ -88,7 +98,7 @@ def browser_witness(drive, target, control):
 
 
 def native(args, verify):
-    drive = OwnedDrive(args.run, "j1", pea=True)
+    drive = OwnedDrive(args.run, "j1", pea=True, quarantine=True)
     require(args.control != args.model, "Use two different disposable non-workshared models")
     control_path, = (row["copy"] for row in drive.state["modelCopies"]
                      if Path(row["copy"]).name == args.control)
@@ -106,7 +116,7 @@ def native(args, verify):
         step("before")
         step("arm-present")
         initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
-        effect(initial_close, "effect-observed")
+        require(initial_close["state"] == "ok", "Pea setup close did not succeed")
         step("between")
         require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
         step("arm-absent")
@@ -123,7 +133,12 @@ def native(args, verify):
         step("arm-present")
         drive.close("j1-live-close", current)
         step("after-close")
-    drive.sdk("j1-after-close", "doc", "list")
+        drive.sdk("j1-after-close", "doc", "list")
+        step("reconnect")
+        step("arm-absent")
+        drive.open("j1-reconnect-open", path)
+        step("after-reconnect-open")
+        drive.sdk("j1-after-reconnect-open", "doc", "list")
     drive.verify(verify)
 
 
@@ -136,8 +151,10 @@ def configure(parser):
 if __name__ == "__main__":
     before = {"path": NAME, "key": "fixture-document", "fence": {"openId": "previous"}}
     after = {**before, "fence": {"openId": "current"}}
+    reconnected = {**before, "fence": {"openId": "reconnected"}}
     control = {"path": "B.rvt", "key": "control-document", "fence": {"openId": "control"}, "isActive": True}
     stale = pea_reply("instances.close", "refused", "not-sent")
+    stale["result"]["receipt"]["notDispatched"] = True
     stale["result"]["receipt"]["refusal"] = {"kind": "domain", "code": "stale-fence", "message": "The open fence changed"}
     journey(check, {
         "j1-model": NAME,
@@ -149,6 +166,11 @@ if __name__ == "__main__":
         "j1-after-refusal": envelope([after]),
         "j1-live-close": pea_reply("instances.close", "ok", "effect-observed"),
         "j1-after-close": envelope([control]),
+        "j1-reconnect-open": pea_reply("instances.open", "ok", "effect-observed"),
+        "j1-after-reconnect-open": envelope([reconnected, control]),
+        "j1-reconnect": {"firstTransfer": "full", "controlFence": control["fence"],
+                         "openedFence": reconnected["fence"], "subscriptions": 2,
+                         "explicitDocumentReads": 0, "reloadsAfterBaseline": 0, "rosterReadsAfterReconnect": 0},
         "j1-subscription": {
             "document": after["key"], "visible": [True, False, True, True, False], "subscriptions": 1,
             "inventoryChanges": [False, True, False], "rosterReadsAfterBaseline": 0, "reloadsAfterBaseline": 0,

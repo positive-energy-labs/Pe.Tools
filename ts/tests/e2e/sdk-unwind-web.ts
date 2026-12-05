@@ -44,6 +44,8 @@ const inventorySchema = z.object({
   }),
 });
 const shellKey = readingKey({ kind: "shell" });
+const firstShell = new Map<string, ReturnType<typeof shellTransferSchema.parse>>();
+const failedStreams = new Set<string>();
 const inventory: z.infer<typeof inventorySchema>[] = [];
 const openings: (OpenFence | null)[] = [];
 const targetFence = (row = inventory.at(-1)) =>
@@ -66,7 +68,7 @@ let loads = 0;
 let wireError: unknown;
 const visible: boolean[] = [];
 
-function streamBuffer() {
+function streamBuffer(requestId: string) {
   const decoder = new TextDecoder();
   let buffer = "";
   return (data: string) => {
@@ -83,6 +85,7 @@ function streamBuffer() {
       const frame = readingFrameSchema.parse(JSON.parse(value));
       if (frame.kind !== "snapshot" || frame.key !== shellKey) continue;
       const transfer = shellTransferSchema.parse(frame.value);
+      if (!firstShell.has(requestId)) firstShell.set(requestId, transfer);
       const cut = transfer.frames.find((entry) => entry.domain === "Inventory");
       if (!cut || cut.outcome.kind !== "success") continue;
       inventory.push(inventorySchema.parse(cut.outcome.value));
@@ -95,6 +98,8 @@ const streams = new Map<string, (data: string) => void>();
 page.onEvent((event) => {
   const p = event.params;
   if (event.method === "Page.loadEventFired") loads++;
+  if (event.method === "Network.loadingFailed" && subscriptions.has(p.requestId))
+    failedStreams.add(p.requestId);
   if (event.method === "Network.requestWillBeSent") {
     const url = new URL(p.request.url);
     if (url.pathname === "/pe/resources" && url.search.includes("shell"))
@@ -108,7 +113,7 @@ page.onEvent((event) => {
     p.response.mimeType === "text/event-stream"
   ) {
     subscriptions.add(p.requestId);
-    const consume = streamBuffer();
+    const consume = streamBuffer(p.requestId);
     const early: string[] = [];
     streams.set(p.requestId, (data) => early.push(data));
     void page
@@ -169,6 +174,15 @@ const expectChange = async (expected: boolean, label: string) => {
   inventoryChanges.push(expected);
   openings.push(targetFence());
 };
+let reconnected: { requestId: string; sequence: number; controlFence: OpenFence } | null = null;
+let readingsAfterReconnect = 0;
+const setOffline = (offline: boolean) =>
+  page.send("Network.emulateNetworkConditions", {
+    offline,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
 const input = createInterface({ input: process.stdin });
 try {
   for await (const step of input) {
@@ -223,6 +237,54 @@ try {
           subscriptions: subscriptions.size,
           inventoryChanges,
           rosterReadsAfterBaseline: rosterReads.size - initialRequests,
+          reloadsAfterBaseline: loads - initialLoads,
+        }),
+      );
+    } else if (step === "reconnect") {
+      assert.equal(subscriptions.size, 1, "The picker lost its original subscription early");
+      const [original] = subscriptions;
+      assert(original);
+      try {
+        await setOffline(true);
+        await page.until(
+          async () => failedStreams.has(original),
+          "the original shell stream to lose its connection",
+        );
+      } finally {
+        await setOffline(false);
+      }
+      const replacement = await page.until(
+        async () => [...firstShell.keys()].find((id) => id !== original),
+        "the replacement shell subscription's first transfer",
+        30_000,
+      );
+      const first = firstShell.get(replacement);
+      assert.equal(first?.kind, "full", "The replacement stream must start with a full cut");
+      const cut = first?.frames.find((entry) => entry.domain === "Inventory");
+      assert(cut?.outcome.kind === "success");
+      const restored = inventorySchema.parse(cut.outcome.value);
+      assert(!targetFence(restored) && retainedControl(restored) && originalControl);
+      assert(await pickerShows(false), "The reconnected picker did not retain only the control");
+      assert(first);
+      assert(!wireError, String(wireError));
+      readingsAfterReconnect = rosterReads.size;
+      reconnected = {
+        requestId: replacement,
+        sequence: first.sequence,
+        controlFence: originalControl,
+      };
+    } else if (step === "after-reconnect-open") {
+      await expectChange(true, "the open after reconnect");
+      assert(reconnected && targetFence());
+      writeFileSync(
+        join(evidence, "j1-reconnect.json"),
+        JSON.stringify({
+          ...reconnected,
+          firstTransfer: "full",
+          rosterReadsAfterReconnect: rosterReads.size - readingsAfterReconnect,
+          openedFence: targetFence(),
+          explicitDocumentReads: explicitDocumentReads.size,
+          subscriptions: subscriptions.size,
           reloadsAfterBaseline: loads - initialLoads,
         }),
       );
