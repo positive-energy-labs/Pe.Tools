@@ -157,9 +157,12 @@ def native(args, verify):
             "document": {"key": row["key"], "fence": row["fence"]}, "unsaved": "keep",
         })
 
+    def activate_control(label):
+        focus = drive.sdk(label, "doc", "open", control_path, "--window", "windowed", "--links", "allow")
+        require(focus["exitCode"] == 0, "Could not activate the owned control model")
+
     ask_open("j1-initial-open")
-    focus = drive.sdk("j1-focus-control", "doc", "open", control_path, "--window", "windowed", "--links", "allow")
-    require(focus["exitCode"] == 0, "Could not activate the owned control model")
+    activate_control("j1-focus-control")
     before = drive.sdk("j1-previous", "doc", "list")
     control, = matching_docs(before, control_path)
     previous, = matching_docs(before, path)
@@ -176,6 +179,7 @@ def native(args, verify):
         current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
         require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
                 "No real stale fence was produced")
+        activate_control("j1-focus-control-after-reopen")
         step("arm-present")
         require_stale_refusal(ask_close("j1-stale-close", previous), args.thread)
         still_open, = matching_docs(drive.sdk("j1-after-refusal", "doc", "list"), path)

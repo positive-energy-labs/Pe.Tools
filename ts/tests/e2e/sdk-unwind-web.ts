@@ -20,8 +20,7 @@ const address = new URL(route, web);
 address.searchParams.set("target", key);
 const page = await connect();
 
-const subscriptions = new Set<string>();
-const rosterReads = new Set<string>();
+const resourceRequests = new Set<string>();
 const explicitDocumentReads = new Set<string>();
 const rawInventory: string[] = [];
 const documentSchema = z.object({ key: z.string(), fence: openFenceSchema.nullable() });
@@ -45,7 +44,6 @@ const inventorySchema = z.object({
 });
 const shellKey = readingKey({ kind: "shell" });
 const firstShell = new Map<string, ReturnType<typeof shellTransferSchema.parse>>();
-const failedStreams = new Set<string>();
 const inventory: z.infer<typeof inventorySchema>[] = [];
 const openings: (OpenFence | null)[] = [];
 const targetFence = (row = inventory.at(-1)) =>
@@ -55,14 +53,11 @@ const active = (row = inventory.at(-1)) =>
     .flatMap((entry) => entry.openDocuments ?? [])
     .find((entry) => entry.isActive && (entry.key === control || entry.key === key));
 let originalControl: OpenFence | null = null;
-const retainedControl = (row = inventory.at(-1)) => {
-  const entry = active(row);
-  return (
-    entry?.key === control &&
-    entry.fence &&
-    originalControl &&
-    sameOpenFence(entry.fence, originalControl)
-  );
+const retainedControl = (row = inventory.at(-1), requireActive = true) => {
+  const entry = row?.sessions.sessions
+    .flatMap((session) => session.openDocuments ?? [])
+    .find((document) => document.key === control && (!requireActive || document.isActive));
+  return entry?.fence && originalControl && sameOpenFence(entry.fence, originalControl);
 };
 let loads = 0;
 let wireError: unknown;
@@ -98,21 +93,23 @@ const streams = new Map<string, (data: string) => void>();
 page.onEvent((event) => {
   const p = event.params;
   if (event.method === "Page.loadEventFired") loads++;
-  if (event.method === "Network.loadingFailed" && subscriptions.has(p.requestId))
-    failedStreams.add(p.requestId);
   if (event.method === "Network.requestWillBeSent") {
     const url = new URL(p.request.url);
-    if (url.pathname === "/pe/resources" && url.search.includes("shell"))
-      rosterReads.add(p.requestId);
+    // EventSource opens before the browser adds the shell key over the subscription POST.
+    if (
+      url.origin === address.origin &&
+      url.pathname === "/pe/resources" &&
+      p.request.method === "GET"
+    )
+      resourceRequests.add(p.requestId);
     if (url.pathname === "/instances/readings" && url.searchParams.get("read") === "documents")
       explicitDocumentReads.add(p.requestId);
   }
   if (
     event.method === "Network.responseReceived" &&
-    rosterReads.has(p.requestId) &&
+    resourceRequests.has(p.requestId) &&
     p.response.mimeType === "text/event-stream"
   ) {
-    subscriptions.add(p.requestId);
     const consume = streamBuffer(p.requestId);
     const early: string[] = [];
     streams.set(p.requestId, (data) => early.push(data));
@@ -147,28 +144,43 @@ const pickerState = () =>
         .filter((row) => row.getClientRects().length > 0)
         .map((row) => row.textContent ?? "");
       return {
+        open: !!list?.getClientRects().length,
         target: labels.some((label) => label.includes(target)),
         control: labels.some((label) => label.includes(kept)),
       };
     },
     { target: title, kept: controlTitle },
   );
-const pickerShows = async (present: boolean) => {
-  const state = await pickerState();
-  return state.control && state.target === present;
-};
+const openPicker = () =>
+  page.click(
+    /^(Document: .*; choose this window's document|Choose a document)$/,
+    undefined,
+    async () => (await pickerState()).open,
+  );
+const observePicker = (present: boolean, label: string) =>
+  page.until(async () => {
+    const state = await pickerState();
+    if (!state.open) {
+      await openPicker();
+      return false;
+    }
+    return state.control && state.target === present;
+  }, label);
 let initialRequests = 0;
 let initialLoads = 0;
 let changeStart = 0;
 const inventoryChanges: boolean[] = [];
-const expectChange = async (expected: boolean, label: string) => {
-  await page.until(() => pickerShows(expected), `the document picker after ${label}`);
+const expectChange = async (expected: boolean, label: string, controlActive = true) => {
   await page.until(
     async () =>
-      inventory.length > changeStart && !!targetFence() === expected && !!retainedControl(),
+      inventory.length > changeStart &&
+      !!targetFence() === expected &&
+      !!retainedControl(undefined, controlActive),
     `the pushed inventory after ${label}`,
   );
   assert(!wireError, String(wireError));
+  // Closing the bound document can dismiss the picker. Read the new choices without navigating.
+  await observePicker(expected, `the document picker after ${label}`);
   changeStart = inventory.length;
   visible.push(expected);
   inventoryChanges.push(expected);
@@ -188,8 +200,7 @@ try {
   for await (const step of input) {
     if (step === "before") {
       await page.open(address.href);
-      await page.click(/^(Document: .*; choose this window's document|Choose a document)$/);
-      await page.until(() => pickerShows(true), "the original two entries in the document picker");
+      await observePicker(true, "the original two entries in the document picker");
       await page.until(
         async () => !!targetFence() && active()?.key === control && !!active()?.fence,
         "the original opening and the active control on the shell stream",
@@ -197,21 +208,21 @@ try {
       openings.push(targetFence());
       originalControl = active()?.fence ?? null;
       assert(!wireError, String(wireError));
-      initialRequests = rosterReads.size;
+      initialRequests = resourceRequests.size;
       initialLoads = loads;
       visible.push(true);
     } else if (step === "arm-present" || step === "arm-absent") {
       const present = step === "arm-present";
-      assert(await pickerShows(present), "The document picker moved before dispatch");
+      await page.until(async () => retainedControl(), "the unchanged control opening to be active");
+      await observePicker(present, "the document picker before dispatch");
       assert.equal(!!targetFence(), present, "The inventory moved before dispatch");
-      assert(retainedControl(), "The control document is no longer active");
       changeStart = inventory.length;
     } else if (step === "between") {
       await expectChange(false, "the setup close");
     } else if (step === "after-open") {
-      await expectChange(true, "the reopen");
+      await expectChange(true, "the reopen", false);
     } else if (step === "after-refusal") {
-      assert(await pickerShows(true), "The stale close changed the document picker");
+      await observePicker(true, "the unchanged picker after the stale close");
       assert(
         inventory
           .slice(changeStart)
@@ -234,21 +245,23 @@ try {
           openedFences: openings,
           explicitDocumentReads: explicitDocumentReads.size,
           visible,
-          subscriptions: subscriptions.size,
+          subscriptions: firstShell.size,
           inventoryChanges,
-          rosterReadsAfterBaseline: rosterReads.size - initialRequests,
+          rosterReadsAfterBaseline: resourceRequests.size - initialRequests,
           reloadsAfterBaseline: loads - initialLoads,
         }),
       );
     } else if (step === "reconnect") {
-      assert.equal(subscriptions.size, 1, "The picker lost its original subscription early");
-      const [original] = subscriptions;
+      assert.equal(firstShell.size, 1, "The picker lost its original subscription early");
+      const [original] = firstShell.keys();
       assert(original);
       try {
         await setOffline(true);
+        // The browser wakes its reading owner on the online event, even when an existing SSE
+        // socket did not emit loadingFailed during the offline emulation.
         await page.until(
-          async () => failedStreams.has(original),
-          "the original shell stream to lose its connection",
+          async () => !(await page.evaluate(() => navigator.onLine)),
+          "the observed Chrome page to go offline",
         );
       } finally {
         await setOffline(false);
@@ -264,27 +277,27 @@ try {
       assert(cut?.outcome.kind === "success");
       const restored = inventorySchema.parse(cut.outcome.value);
       assert(!targetFence(restored) && retainedControl(restored) && originalControl);
-      assert(await pickerShows(false), "The reconnected picker did not retain only the control");
+      await observePicker(false, "the reconnected picker with only the control");
       assert(first);
       assert(!wireError, String(wireError));
-      readingsAfterReconnect = rosterReads.size;
+      readingsAfterReconnect = resourceRequests.size;
       reconnected = {
         requestId: replacement,
         sequence: first.sequence,
         controlFence: originalControl,
       };
     } else if (step === "after-reconnect-open") {
-      await expectChange(true, "the open after reconnect");
+      await expectChange(true, "the open after reconnect", false);
       assert(reconnected && targetFence());
       writeFileSync(
         join(evidence, "j1-reconnect.json"),
         JSON.stringify({
           ...reconnected,
           firstTransfer: "full",
-          rosterReadsAfterReconnect: rosterReads.size - readingsAfterReconnect,
+          rosterReadsAfterReconnect: resourceRequests.size - readingsAfterReconnect,
           openedFence: targetFence(),
           explicitDocumentReads: explicitDocumentReads.size,
-          subscriptions: subscriptions.size,
+          subscriptions: firstShell.size,
           reloadsAfterBaseline: loads - initialLoads,
         }),
       );
