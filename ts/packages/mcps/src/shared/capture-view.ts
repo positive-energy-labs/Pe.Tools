@@ -1,5 +1,5 @@
 import { createTool } from "./tool.ts";
-import { readImage, type ReadImageFailure, type ReadImageSuccess } from "./read-image.ts";
+import { imageModelOutput, type ReadImageFailure, type ReadImageSuccess } from "./read-image.ts";
 import { deliverCapturePng } from "./capture-png.ts";
 import { captureRevitWindow } from "./capture-revit-window.ts";
 import type { OpRequestOf } from "@pe/host-contracts/operation-types";
@@ -10,7 +10,7 @@ import {
   type DocumentKey,
 } from "@pe/agent-contracts";
 import type { HostRpcCaller } from "./host-rpc-caller.ts";
-import type { NativeReadOutput } from "@pe/agent-contracts/native-output-read";
+import { nativeOutputSchema, type NativeReadOutput } from "@pe/agent-contracts/native-output-read";
 
 const captureViewInputSchema = z.object({
   documentKey: documentKeySchema.describe("The open document key from pe_find."),
@@ -95,6 +95,7 @@ const captureInputSchema = captureViewInputSchema
   );
 
 type RevitViewImageData = NativeReadOutput<"revit.context.view-image">;
+const viewImageOutputSchema = nativeOutputSchema("revit.context.view-image");
 type Image = Pick<ReadImageSuccess, "mediaType" | "byteSize" | "data">;
 /** One capture_view answer: the asked image first, then (for a sheet placement) its sheet. */
 export type CaptureViewResult = (ReadImageSuccess & { also?: Image[] }) | ReadImageFailure;
@@ -128,7 +129,10 @@ const describe = (data: RevitViewImageData, url: string, receipt: string) => {
  * A sheet placement answers in two parts (S2): the placed view for detail, then its sheet for placement.
  */
 export function createCaptureViewTool(
-  createHostRpcCaller: (documentKey: DocumentKey, session?: string) => Promise<HostRpcCaller>,
+  createHostRpcCaller: (
+    documentKey: DocumentKey,
+    session?: string,
+  ) => Promise<Pick<HostRpcCaller, "hostBaseUrl" | "callOperation">>,
 ) {
   return createTool({
     id: "capture_view",
@@ -153,7 +157,10 @@ export function createCaptureViewTool(
           pixelSize: input.pixelSize,
         });
         if (!result.ok) return { error: `capture_view failed: ${result.message}` } as const;
-        const data = result.response as RevitViewImageData;
+        const decoded = viewImageOutputSchema.safeParse(result.response);
+        if (!decoded.success)
+          return { error: `capture_view: invalid view response (${decoded.error.message})` };
+        const data = decoded.data;
         if (data.refused)
           return {
             error: `capture_view refused: ${(data.notDrawn ?? []).map((item) => `${item.elementId}: ${item.reasons.join(", ")}`).join("; ")}.${data.warning ? ` ${data.warning}` : ""}`,
@@ -205,24 +212,6 @@ export function createCaptureViewTool(
         ],
       };
     },
-    toModelOutput: (output) => {
-      const first = readImage.toModelOutput?.(output) as
-        | { type: "content"; value: object[] }
-        | undefined;
-      const also = (output as { also?: Image[] } | null)?.also ?? [];
-      return first
-        ? {
-            ...first,
-            value: [
-              ...first.value,
-              ...also.map((image) => ({
-                type: "media",
-                data: image.data,
-                mediaType: image.mediaType,
-              })),
-            ],
-          }
-        : undefined;
-    },
+    toModelOutput: imageModelOutput,
   });
 }

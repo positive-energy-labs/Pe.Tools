@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema, type CaptureReceipt } from "@pe/agent-contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createCaptureViewTool } from "../src/shared/capture-view.ts";
 import { toContent } from "../src/server.ts";
@@ -13,6 +13,19 @@ const png = (label: string) => {
 };
 const view = (label: string, extra: object = {}) => {
   const image = png(label);
+  const capture: CaptureReceipt = {
+    id: `capture-${label}`,
+    sha: image.sha,
+    at: "2026-12-04T00:00:00Z",
+    origin: "agent",
+    document: {},
+    view: {},
+    focus: null,
+    registration: null,
+    marks: [],
+    byteSize: image.bytes.length,
+    url: image.url,
+  };
   return {
     image,
     response: {
@@ -26,7 +39,7 @@ const view = (label: string, extra: object = {}) => {
       notDrawn: [],
       refused: false,
       imageUrl: image.url,
-      capture: { id: `capture-${label}`, url: image.url },
+      capture,
       ...extra,
     },
   };
@@ -44,10 +57,19 @@ const serve = (...images: ReturnType<typeof png>[]) =>
   );
 
 const tool = (...responses: object[]) => {
-  const callOperation = vi.fn();
-  for (const response of responses) callOperation.mockResolvedValueOnce({ ok: true, response });
-  const caller = { hostBaseUrl: host, callOperation } as unknown as HostRpcCaller;
-  return { callOperation, capture: createCaptureViewTool(async () => caller) };
+  const callOperation = vi.fn<HostRpcCaller["callOperation"]>();
+  for (const response of responses) {
+    callOperation.mockResolvedValueOnce({
+      ok: true,
+      key: "revit.context.view-image",
+      elapsedMs: 0,
+      response,
+    });
+  }
+  return {
+    callOperation,
+    capture: createCaptureViewTool(async () => ({ hostBaseUrl: host, callOperation })),
+  };
 };
 
 const input = { documentKey: documentKeySchema.parse("doc"), marginPercent: 8, pixelSize: 1500 };
@@ -89,19 +111,24 @@ test("a sheet placement answers in two parts: the placed view for detail, its sh
     marginPercent: 8,
     pixelSize: 1500,
   });
-  const text = (result as { text: string }).text;
+  const { content } = toContent(capture, result);
+  const text = content.find((part) => part.type === "text")?.text;
   expect(text).toContain(`${host}${placed.image.url}`);
   expect(text).toContain(`${host}${sheet.image.url}`);
   expect(text).toMatch(/placement/i);
-  const content = toContent(capture, result).content;
   expect(content.filter((part) => part.type === "image")).toHaveLength(2);
 });
 
 test("a request excluded by the current phase reports the reason without fetching an image", async () => {
-  const excluded = {
+  const excluded = view("Earlier phase", {
     refused: true,
+    byteSize: 0,
+    width: 0,
+    height: 0,
     notDrawn: [{ elementId: 11, reasons: ["PhaseHidden"] }],
-  };
+    capture: null,
+    imageUrl: null,
+  }).response;
   serve();
   const { callOperation, capture } = tool(excluded);
   const result = await capture.execute({ ...input, focus: { elementIds: [11] } }, {});

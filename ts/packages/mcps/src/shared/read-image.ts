@@ -70,6 +70,24 @@ function isReadImageSuccess(value: unknown): value is ReadImageSuccess {
   );
 }
 
+const additionalImages = z.array(z.object({ data: z.string(), mediaType: z.string() }));
+
+export function imageModelOutput(output: unknown) {
+  if (!isReadImageSuccess(output)) return undefined;
+  const also = "also" in output ? additionalImages.safeParse(output.also).data : undefined;
+  return {
+    type: "content" as const,
+    value: [
+      { type: "text" as const, text: output.text },
+      ...[output, ...(also ?? [])].map(({ data, mediaType }) => ({
+        type: "media" as const,
+        data,
+        mediaType,
+      })),
+    ],
+  };
+}
+
 export const readImage = createTool({
   id: "read_image",
   description:
@@ -116,16 +134,7 @@ export const readImage = createTool({
   // Modern mastra path: the agent loop stores this under providerMetadata.mastra.modelOutput and
   // the v5 llmPrompt substitutes it as the tool-result output, so the model receives the image
   // as a media part (translated to image-data for AI SDK v6 providers).
-  toModelOutput: (output) => {
-    if (!isReadImageSuccess(output)) return undefined;
-    return {
-      type: "content",
-      value: [
-        { type: "text", text: output.text },
-        { type: "media", data: output.data, mediaType: output.mediaType },
-      ],
-    };
-  },
+  toModelOutput: imageModelOutput,
 });
 
 function readImageFailure(text: string): ReadImageFailure {

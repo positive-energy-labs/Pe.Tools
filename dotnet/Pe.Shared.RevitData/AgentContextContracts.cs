@@ -480,14 +480,7 @@ public record RevitViewImageRegistration(
     double[] TopRight,
     double[] BottomLeft
 ) {
-    /// <summary>
-    ///     Crop min/max are in the crop box's own frame; origin and bases are its transform projected to model XY.
-    ///     The image's X runs along basisX and its up along basisY, so top-left is (min.X, max.Y).
-    /// </summary>
-    /// <summary>
-    ///     Where model XY points sit against a crop, read in the crop's own frame (same inputs as <see cref="FromCrop" />; a crop
-    ///     transform's bases are orthonormal, so the frame coordinate is a dot product).
-    /// </summary>
+    /// <summary>Checks where model XY points sit against the crop in its own view frame.</summary>
     public static RevitCropCoverage Coverage(
         IEnumerable<double[]> points,
         (double X, double Y) min, (double X, double Y) max,
@@ -581,6 +574,7 @@ public record RevitViewImageRegistration(
         return right > left && bottom > top ? new RevitViewImagePixelRect(left, top, right - left, bottom - top) : null;
     }
 
+    /// <summary>Maps view-frame crop corners into model XY, from top-left (min.X, max.Y) down and to the right.</summary>
     public static (RevitViewImageRegistration? Registration, RevitViewImageRegistrationRefusal? Refusal) FromCrop(
         int width, int height, string imageSha256,
         (double X, double Y) min, (double X, double Y) max,
