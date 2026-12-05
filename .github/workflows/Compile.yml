@@ -101,8 +101,6 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: ts/pnpm-lock.yaml
 
       - name: Prepare Chrome's Windows uninstall registry
         # Chrome needs this parent on a fresh user profile before it can register an installed web app.
@@ -118,6 +116,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         working-directory: ts
         run: |
-          pnpm install --frozen-lockfile
+          # A restored pnpm store left Vite Plus native dependency links inaccessible across Windows workers.
+          pnpm install --frozen-lockfile --store-dir (Join-Path $env:RUNNER_TEMP 'pe-verify-store')
           $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
           pnpm verify --no-restore
