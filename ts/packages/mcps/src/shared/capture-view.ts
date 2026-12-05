@@ -18,7 +18,9 @@ const captureViewInputSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("Exact Revit session from pe_find when the key is ambiguous."),
+    .describe(
+      "For a model capture, copy session from the same nested pe_find document row as documentKey. The window capture uses its SDK session ID in revitWindow.session.",
+    ),
   target: z
     .object({
       id: z

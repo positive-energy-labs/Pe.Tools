@@ -190,7 +190,7 @@ public static class RevitViewImageExporter {
 
     /// <summary>
     ///     Sheeted-schedule capture: export the sheet, then pixel-crop to the schedule instance's outline. The schedule is
-    ///     captured as placed: a sheet-filtered schedule shows that sheet's rows (its full rows are data: revit.query.schedule).
+    ///     captured as placed: a sheet-filtered schedule shows that sheet's rows (its full rows are data: revit.detail.schedules).
     /// </summary>
     public static RevitViewImageData ExportSheetedSchedule(
         Document document,

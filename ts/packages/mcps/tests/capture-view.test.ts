@@ -123,7 +123,7 @@ test("an unavailable sheet PNG leaves the placed-view detail readable", async ()
   const result = await capture.execute({ ...input, target: { id: 500 } }, {});
   const { content } = toContent(capture, result);
   expect(content.filter((part) => part.type === "image")).toHaveLength(1);
-  expect(result.text).toContain("Image not delivered");
+  expect(result).toMatchObject({ text: expect.stringContaining("Image not delivered") });
 });
 
 test("capture_view says a named view is answered natively and an unframed 3D pose is scene work", () => {
