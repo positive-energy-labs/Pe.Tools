@@ -112,6 +112,7 @@ export async function dispatchSdk(
   const envelope = await sdkEnvelope<unknown>(args, read);
   const result = envelope.result as {
     state?: string;
+    requestId?: string;
     legs?: readonly unknown[];
     ok?: boolean;
   } | null;
@@ -157,6 +158,13 @@ export async function dispatchSdk(
   if (doc && state === "failed") {
     await markDispatched(requestId, "sdk");
     throw new StepFailure(said, 502, "failed", result);
+  }
+  if (doc && args[1] === "open" && state === "timed-out") {
+    const notSent =
+      result?.requestId === requestId &&
+      envelope.effect?.name === "doc.open" &&
+      envelope.effect.state === "not-sent";
+    throw new StepFailure(said, 504, notSent ? "refused" : "unknown", envelope);
   }
   if (doc && state === "cancelled") throw new StepFailure(said, 499, "cancelled", result);
   throw new StepFailure(said, 504, "unknown", result);

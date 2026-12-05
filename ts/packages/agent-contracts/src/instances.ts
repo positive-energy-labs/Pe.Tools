@@ -47,6 +47,11 @@ export const instancesLaunchSchema = z.strictObject({
   upgrade: z.boolean().optional(),
   /** A missing linked file: allow (open without it, reported) or refuse the open. Default refuse. */
   links: z.enum(["allow", "refuse"]).optional(),
+  deadline: z
+    .string()
+    .min(1)
+    .describe("SDK budget for the document open, such as 500ms, 30s or 2m.")
+    .optional(),
   /** Reload the latest central changes into this open document lifetime; `source` is its key. */
   reload: documentActTargetSchema.optional(),
 });

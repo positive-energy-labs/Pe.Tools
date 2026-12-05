@@ -1114,6 +1114,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               upgrade: spec.upgrade,
               links: origin?.kind === "version-copy" ? "refuse" : spec.links,
               reload: !!spec.reload,
+              deadline: spec.deadline,
               unsynced: origin?.kind === "version-copy" ? undefined : launchUnsynced(spec),
               expectDoc: spec.reload ?? (spec.template ? "new" : "absent"),
             }),
