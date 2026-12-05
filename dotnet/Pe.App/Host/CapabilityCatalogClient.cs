@@ -124,24 +124,34 @@ internal static class CapabilityCatalogClient {
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         using var request = Request(HttpMethod.Get, uri, target);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
-            .ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes) return null;
-        var mediaType = response.Content.Headers.ContentType?.MediaType;
-        if (mediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
-        // Some .NET Framework response streams only interrupt a pending read when the response closes.
-        using var abort = token.Register(response.Dispose);
-        using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var bytes = new MemoryStream();
-        var buffer = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0) {
-            if (bytes.Length + read > maxBytes) return null;
-            bytes.Write(buffer, 0, read);
-        }
+        try {
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes) return null;
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (mediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
+#if NETFRAMEWORK
+            // Framework aborts a pending read on disposal, which can block for 500 ms per icon.
+            // The palette cancels all six downloads on the Revit UI thread.
+            using var abort = token.Register(() => ThreadPool.QueueUserWorkItem(_ => response.Dispose()));
+#endif
+            using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var bytes = new MemoryStream();
+            var buffer = new byte[8192];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0) {
+                if (bytes.Length + read > maxBytes) return null;
+                bytes.Write(buffer, 0, read);
+            }
 
-        token.ThrowIfCancellationRequested();
-        return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
+            token.ThrowIfCancellationRequested();
+            return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
+        } catch (Exception ex) when (token.IsCancellationRequested &&
+                                     ex is IOException or HttpRequestException or ObjectDisposedException or OperationCanceledException) {
+            // Framework reports an aborted response body as an I/O error. Keep the initiating token.
+            throw new OperationCanceledException("The catalog icon read was cancelled.", ex,
+                ct.IsCancellationRequested ? ct : token);
+        }
     }
 
     internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) {

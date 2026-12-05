@@ -11,6 +11,12 @@
         <PeAddinContextName>Pe.Tools</PeAddinContextName>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
     </PropertyGroup>
+    <!-- PeCreateBundle selects years in its outer build. The SDK's per-year PublishAddin builds
+         and their library references need the complete compiler matrix to define every lower Revit API threshold. -->
+    <PropertyGroup Condition="'$(PeDesktopBundleYears)' != '' And '$(PublishAddin)' != 'true'">
+        <PeRevitYears>$([MSBuild]::Unescape('$(PeDesktopBundleYears)'))</PeRevitYears>
+        <PeDefaultRevitYear>$(PeRevitYears.Split(';')[0])</PeDefaultRevitYear>
+    </PropertyGroup>
     <PropertyGroup>
         <UseWPF>true</UseWPF>
         <!-- Dev-lane default only: the SDK's lane guard makes DeployAddin=true a hard error in
