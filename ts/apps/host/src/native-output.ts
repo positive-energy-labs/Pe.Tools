@@ -32,7 +32,12 @@ export const projectNativeOutput = (
         value &&
         typeof value === "object" &&
         "capture" in value &&
-        captureReceiptSchema.safeParse(value.capture).success
+        (captureReceiptSchema.safeParse(value.capture).success ||
+          (value.capture === null &&
+            "refused" in value &&
+            value.refused === true &&
+            "imageUrl" in value &&
+            value.imageUrl === null))
       )
         return nativeOutputSchema(captureKey).parse(value);
       const raw = nativeResponseSchema(captureKey).parse(

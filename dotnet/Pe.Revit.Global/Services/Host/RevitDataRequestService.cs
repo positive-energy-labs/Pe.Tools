@@ -1279,7 +1279,7 @@ internal sealed class RevitDataRequestService {
         }
     }
 
-    [Op("revit.context.view-image", OpSubject.View, OpTouches.Geometry, Does = "See a named Revit view exactly as the user sees it (template, VG overrides, phase, phase filter, temporary hide/isolate all apply) as a PNG. Read-only: changes nothing and opens no transaction. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows; its full rows are data: revit.query.schedule). Focus (element ids, the selection, or a scope box) cuts the view's own export around them, exported wide enough that the cut gets pixelSize when the 8000 px cap allows; elements the view's phase, filters or hiding exclude stay out and are named in notDrawn, and refused means all were excluded and nothing was exported. A sheet placement answers in two parts: a viewport, a view with target.onSheet, or a focus on a sheet (ids or selection; the one placed view that draws them) returns the placed view for detail with sheet naming the sheet to capture for placement. A cropped or focused image comes with registration: the model XY of its top-left, top-right and bottom-left corners plus its sha256, placing pixels under model geometry even on a rotated crop; marks give focus elements' bounds in its pixels. The response gives the delivered width and height and warns when the image comes back a thumbnail. Focus is refused on schedules and perspective 3D views: an arbitrary or unframed 3D pose is revit.detail.space-scene, which does not certify what any Revit view shows.", Title = "Export View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Example = "{ \"target\": { \"name\": \"A101\" }, \"pixelSize\": 2000 }")]
+    [Op("revit.context.view-image", OpSubject.View, OpTouches.Geometry, Does = "See a named Revit view exactly as the user sees it (template, VG overrides, phase, phase filter, temporary hide/isolate all apply) as a PNG. Read-only: changes nothing and opens no transaction. Target the active view (omit target), a view/sheet/viewport by id or name, or a schedule placed on a sheet (captured as placed, so a sheet-filtered schedule shows that sheet's rows; its full rows are data: revit.detail.schedules). Focus (element ids, the selection, or a scope box) cuts the view's own export around them, exported wide enough that the cut gets pixelSize when the 8000 px cap allows; elements the view's phase, filters or hiding exclude stay out and are named in notDrawn, and refused means all were excluded and nothing was exported. A sheet placement answers in two parts: a viewport, a view with target.onSheet, or a focus on a sheet (ids or selection; the one placed view that draws them) returns the placed view for detail with sheet naming the sheet to capture for placement. A cropped or focused image comes with registration: the model XY of its top-left, top-right and bottom-left corners plus its sha256, placing pixels under model geometry even on a rotated crop; marks give focus elements' bounds in its pixels. The response gives the delivered width and height and warns when the image comes back a thumbnail. Focus is refused on schedules and perspective 3D views: an arbitrary or unframed 3D pose is revit.detail.space-scene, which does not certify what any Revit view shows.", Title = "Export View Image", Finds = ["view", "sheet", "viewport", "schedule", "image", "capture", "screenshot", "png", "export", "visual", "see", "look", "crop", "focus", "zoom", "registration", "underlay", "plan"], Example = "{ \"target\": { \"name\": \"A101\" }, \"pixelSize\": 2000 }")]
     private RevitViewImageData GetRevitViewImageCore(RevitViewImageRequest request, RevitDocument activeDocument) =>
         CaptureView(request, activeDocument.Value);
 
@@ -1294,7 +1294,7 @@ internal sealed class RevitDataRequestService {
         if (resolved is ViewSchedule schedule) {
             if (request.Focus is not null)
                 throw FocusError("FocusOnSchedule",
-                    "A schedule is captured as placed on its sheet, so there is nothing to crop; a sheet-filtered schedule shows that sheet's rows. Read every row with revit.query.schedule.");
+                    "A schedule is captured as placed on its sheet, so there is nothing to crop; a sheet-filtered schedule shows that sheet's rows. Read every row with revit.detail.schedules.");
             var (sheet, instance) = ResolveScheduleplacement(document, schedule, request.Target?.OnSheet);
             try {
                 return RevitViewImageExporter.ExportSheetedSchedule(document, sheet, instance, marginPercent, pixelSize);
@@ -1598,7 +1598,7 @@ internal sealed class RevitDataRequestService {
                     "$.target",
                     "ScheduleNotSheeted",
                     "Schedules can only be captured as placed on a sheet (what the user actually sees).",
-                    "Read the schedule contents with revit.query.schedule instead, or place it on a sheet first."
+                    "Read the schedule contents with revit.detail.schedules instead, or place it on a sheet first."
                 )
             ]
         );
