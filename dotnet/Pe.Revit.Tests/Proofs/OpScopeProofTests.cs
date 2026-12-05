@@ -52,6 +52,37 @@ public sealed class OpScopeProofTests {
         return ran;
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void A_view_capture_refuses_an_explicit_sheet_without_the_view(bool byName) {
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
+        try {
+            ViewPlan view;
+            ViewSheet emptySheet;
+            using (var transaction = new Transaction(doc, "Seed view placement proof")) {
+                _ = transaction.Start();
+                var planType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
+                    .Cast<ViewFamilyType>().First(type => type.ViewFamily == ViewFamily.FloorPlan);
+                view = ViewPlan.Create(doc, planType.Id, Level.Create(doc, 0).Id);
+                emptySheet = ViewSheet.Create(doc, ElementId.InvalidElementId);
+                emptySheet.SheetNumber = "PLACEMENT-PROOF";
+                Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+
+            foreach (var number in new[] { emptySheet.SheetNumber, "MISSING-PLACEMENT-PROOF" }) {
+                object target = byName ? new { name = view.Name, onSheet = number } : new { id = view.Id.Value(), onSheet = number };
+                var ran = Run("revit.context.view-image", new { target }, doc);
+                var refusal = ran.Error as BridgeOperationException;
+                Assert.That(refusal, Is.Not.Null, number);
+                Assert.Multiple(() => {
+                    Assert.That(refusal!.StatusCode, Is.EqualTo(BridgeOperationExceptions.ConflictStatusCode));
+                    Assert.That(refusal.Issues.Select(issue => issue.Code), Is.EqualTo(new[] { "ViewNotPlacedOnSheet" }));
+                    Assert.That(ran.Touched, Is.InstanceOf<Touched.None>());
+                });
+            }
+        } finally { doc.Close(false); }
+    }
+
     [Test]
     public void A_handler_with_no_scope_that_commits_fails_unauthorized_and_the_same_commit_under_a_scope_is_a_write() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);

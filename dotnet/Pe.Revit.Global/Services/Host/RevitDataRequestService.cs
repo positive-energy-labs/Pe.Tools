@@ -1516,10 +1516,21 @@ internal sealed class RevitDataRequestService {
         return element switch {
             Viewport viewport => (document.GetElement(viewport.ViewId), document.GetElement(viewport.SheetId) as ViewSheet),
             ScheduleSheetInstance instance => (document.GetElement(instance.ScheduleId), null),
-            View view and not ViewSheet and not ViewSchedule when !string.IsNullOrWhiteSpace(target?.OnSheet)
-                => (view, FindSheet(document, target!.OnSheet!) is { } sheet && sheet.GetAllPlacedViews().Contains(view.Id) ? sheet : null),
+            View { IsTemplate: false } view and not ViewSheet and not ViewSchedule when target?.OnSheet is { } onSheet && !string.IsNullOrWhiteSpace(onSheet)
+                => (view, RequireViewPlacement(document, view, onSheet)),
             _ => (element, null)
         };
+    }
+
+    private static ViewSheet RequireViewPlacement(DbDocument document, View view, string onSheet) {
+        var sheet = FindSheet(document, onSheet);
+        if (sheet is not null && sheet.GetAllPlacedViews().Contains(view.Id)) return sheet;
+
+        throw BridgeOperationExceptions.Conflict(
+            $"View '{view.Name}' is not placed on a sheet matching '{onSheet}'.",
+            [BridgeOperationExceptions.Issue("$.target.onSheet", "ViewNotPlacedOnSheet",
+                "The sheet was not found or does not contain the requested view.",
+                "Specify the sheet number or name that contains this view, or omit onSheet to capture the view alone.")]);
     }
 
     private static View? FindViewByName(DbDocument document, string name, string? onSheet) {
