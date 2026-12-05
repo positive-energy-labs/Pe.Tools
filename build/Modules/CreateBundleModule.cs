@@ -46,10 +46,6 @@ public sealed class CreateBundleModule(IOptions<BuildOptions> buildOptions) : Mo
         if (File.Exists(bundleZipPath))
             File.Delete(bundleZipPath);
 
-        // The SDK requires the default year to be in the matrix for this isolated package build.
-        (string, string?)[] narrowedDefault = revitYears.Length == 1
-            ? [("PeDefaultRevitYear", revitYears[0].ToString())]
-            : [];
         await BuildDotNetCli.BuildTargetQuietAsync(
             context,
             appProjectPath,
@@ -59,8 +55,7 @@ public sealed class CreateBundleModule(IOptions<BuildOptions> buildOptions) : Mo
                 ("PeIsolatedBuild", "true"),
                 ("DeployAddin", "false"),
                 ("LaunchRevit", "false"),
-                ("PeRevitYears", string.Join(";", revitYears)),
-                .. narrowedDefault,
+                ("PeDesktopBundleYears", string.Join(";", revitYears)),
                 ("PePublishStagingRoot", publishStagingRoot),
                 ("PeBundleStagingDir", bundleStagingDir),
                 ("PeBundleZipPath", bundleZipPath),
