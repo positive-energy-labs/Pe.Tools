@@ -29,7 +29,11 @@ public sealed class ButtonRegistry {
             Text = "Pea",
             SmallImage = "square-terminal16.png",
             LargeImage = "square-terminal32.png",
+#if REVIT2025_OR_GREATER
             ToolTip = "Open Pea in your browser. Choose the target there; this entry does not resume existing Work.",
+#else
+            ToolTip = "Open Pea in your browser and choose the Revit model to work on. Embedded toolbar Pages and the Pages pane require Revit 2025 or later.",
+#endif
             Container = new ButtonContainer.Panel("Pea")
         }),
         Register(new ButtonRegistration<CmdFamilyAudit> {
@@ -208,6 +212,7 @@ public sealed class ButtonRegistry {
                               """,
             Container = new ButtonContainer.Panel("Revit Tools")
         }),
+#if REVIT2025_OR_GREATER
         Register(new ButtonRegistration<CmdFocusFirmToolbar> {
             Text = "Focus Firm toolbar",
             Container = new ButtonContainer.Stack("Toolbar focus")
@@ -220,6 +225,7 @@ public sealed class ButtonRegistry {
             Text = "Focus Mine toolbar",
             Container = new ButtonContainer.Stack("Toolbar focus")
         }),
+#endif
         Register(new ButtonRegistration<CmdPeTools> {
             Text = "Connection / Setup",
             SmallImage = "monitor-down16.png",

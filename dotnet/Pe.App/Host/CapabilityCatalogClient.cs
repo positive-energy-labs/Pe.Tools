@@ -129,20 +129,33 @@ internal static class CapabilityCatalogClient {
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes) return null;
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (mediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
-        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        // Some .NET Framework response streams only interrupt a pending read when the response closes.
+        using var abort = token.Register(response.Dispose);
+        using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var bytes = new MemoryStream();
         var buffer = new byte[8192];
         int read;
-        while ((read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0) {
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0) {
             if (bytes.Length + read > maxBytes) return null;
             bytes.Write(buffer, 0, read);
         }
 
+        token.ThrowIfCancellationRequested();
         return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) =>
-        new(await Task.Run(() => HostEndpoint.ResolveHostBaseUrl(), ct).WaitAsync(ct).ConfigureAwait(false));
+    internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
+        var host = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancel = ct.Register(() => host.TrySetCanceled(ct));
+        // Discovery performs a synchronous health check. Closing the palette cancels its wait immediately.
+        _ = Task.Run(() => {
+            if (host.Task.IsCompleted) return;
+            try { host.TrySetResult(new Uri(HostEndpoint.ResolveHostBaseUrl())); }
+            catch (Exception ex) { host.TrySetException(ex); }
+        });
+        return await host.Task.ConfigureAwait(false);
+    }
 
     internal static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget target) {
         var service = HostEndpoint.RuntimeServiceName;
@@ -168,7 +181,9 @@ internal static class CapabilityCatalogClient {
 
     internal static async Task<JToken> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
         using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        // SendAsync buffers the body under ct before returning.
+        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         if (response.IsSuccessStatusCode) return JToken.Parse(body);
         throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
     }

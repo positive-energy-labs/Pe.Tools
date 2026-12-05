@@ -36,7 +36,9 @@ public sealed class AppCore : IPePayload {
     private RevitTaskQueue? _revitTaskQueue;
     private BridgeConnectionSupervisor? _bridgeConnectionSupervisor;
     private IDisposable? _sdkOperations;
+#if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
+#endif
 
     public void Startup(PePayloadContext context) {
         // The SDK decided the lane and roots at load time; every state path (including the log
@@ -68,7 +70,9 @@ public sealed class AppCore : IPePayload {
             app.Idling += once;
         });
         documents.ViewActivated += (doc, viewId) => {
+#if REVIT2025_OR_GREATER
             Toolbar?.Focus.ClearDrawingWindow();
+#endif
             MruViewBuffer.Instance.RecordViewActivation(doc, viewId);
             // Tab coloring hooks lazily here: the docking manager only exists once a document is open.
             RevitTabColorizer.EnsureStarted();
@@ -103,7 +107,9 @@ public sealed class AppCore : IPePayload {
 
         const string ribbonTab = "PE TOOLS";
         ButtonRegistry.BuildRibbon(context, ribbonTab);
+#if REVIT2025_OR_GREATER
         Toolbar = new ToolbarWebViews(app, ribbonTab);
+#endif
 
         // Every palette gets the switcher for free: the UI layer reads this provider slot.
         PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;
@@ -130,8 +136,10 @@ public sealed class AppCore : IPePayload {
     }
 
     public void Shutdown() {
+#if REVIT2025_OR_GREATER
         Toolbar?.Dispose();
         Toolbar = null;
+#endif
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         Autodesk.Windows.ComponentManager.ItemExecuted -= OnRibbonItemExecuted;
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)

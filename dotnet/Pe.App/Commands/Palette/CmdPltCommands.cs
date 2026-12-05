@@ -10,6 +10,7 @@ using Pe.Revit.Ui.Core.Services;
 using Pe.Revit.Ui.ViewModels;
 using Pe.Shared.StorageRuntime;
 using Serilog;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -41,6 +42,7 @@ public class CmdPltCommands : IExternalCommand {
         private PaletteViewModel<CapabilityPaletteItem> _viewModel = null!;
         private bool _busy;
         private bool _probing;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
         private long _refreshAt;
         private string _sourceText = "";
         private string _activityText = "";
@@ -115,7 +117,7 @@ public class CmdPltCommands : IExternalCommand {
         private void ObserveTarget(CapabilityTarget target, bool viewActivated = false) {
             var sameTarget = target == this._target;
             if (sameTarget && (this._catalog is not null ||
-                (!viewActivated && Environment.TickCount64 < this._refreshAt))) return;
+                (!viewActivated && this._clock.ElapsedMilliseconds < this._refreshAt))) return;
             if (!sameTarget) {
                 this.ClearScope();
                 this._target = target;
@@ -161,8 +163,9 @@ public class CmdPltCommands : IExternalCommand {
                 var catalog = await CapabilityCatalogClient.FindAsync(target, ct, revalidate: revalidate);
                 if (!await this.IsCurrentAsync(target, ct) || ct.IsCancellationRequested) return;
                 var previous = this._rows.ToDictionary(item => item.Key, StringComparer.Ordinal);
+                var keys = new HashSet<string>(StringComparer.Ordinal);
                 var rows = catalog.Rows.Where(row => row.Kind is "op" or "script" or "page" or "tool" or "revit")
-                    .DistinctBy(row => row.Key, StringComparer.Ordinal)
+                    .Where(row => keys.Add(row.Key))
                     .Select(row => previous.TryGetValue(row.Key, out var item) && item.Matches(row)
                         ? item : new CapabilityPaletteItem(row, target, scope)).ToArray();
                 if (!rows.SequenceEqual(this._rows)) {
@@ -176,13 +179,13 @@ public class CmdPltCommands : IExternalCommand {
                     .Select(source => $"{source.Key}: {source.Value.Reason}"));
                 if (rows.Length == 0 && this._sourceText.Length == 0)
                     this._sourceText = "No actions for this target.";
-                this._refreshAt = Environment.TickCount64 + 2_000;
+                this._refreshAt = this._clock.ElapsedMilliseconds + 2_000;
                 this.ShowStatus();
             } catch (Exception ex) {
                 if (ct.IsCancellationRequested) return;
                 this._catalogUnavailable = true;
                 this._sourceText = $"Could not refresh actions. {ex.Message}";
-                this._refreshAt = Environment.TickCount64 + 5_000;
+                this._refreshAt = this._clock.ElapsedMilliseconds + 5_000;
                 this.ShowStatus();
                 Log.Warning(ex, "Do palette catalog read failed.");
             } finally {

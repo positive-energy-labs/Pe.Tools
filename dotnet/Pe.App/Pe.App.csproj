@@ -10,7 +10,6 @@
         <PeAddinUseRevitContext>False</PeAddinUseRevitContext>
         <PeAddinContextName>Pe.Tools</PeAddinContextName>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
-        <PeRevitYears>2025;2026</PeRevitYears>
     </PropertyGroup>
     <PropertyGroup>
         <UseWPF>true</UseWPF>
@@ -36,11 +35,17 @@
     <PropertyGroup Condition="'$(Configuration)' != '' and $(Configuration.Contains('Release'))">
         <IsRepackable>true</IsRepackable>
     </PropertyGroup>
-    <ItemGroup>
-        <!-- Revit Platform -->
+    <!-- The embedded Pages use Revit 2025+ WebView2. Older Revit uses the native Do palette and external browser. -->
+    <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
+        <Compile Remove="Toolbar/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />
+        <Compile Include="Toolbar/ToolbarPageNavigation.cs" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(RevitVersion)' != '2023' And '$(RevitVersion)' != '2024'">
         <!-- Revit supplies the managed assemblies and native WebView2 loader. -->
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' == '2025'" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' != '2025'" />
+    </ItemGroup>
+    <ItemGroup>
         <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" />
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" />
         <!-- ponytail: 2025.2.4 adds long.ToElementId() ambiguous with Pe.Revit.Compat (CS0121); unpin when one owner is chosen -->

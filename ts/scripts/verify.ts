@@ -67,7 +67,7 @@ const steps: Step[] = [
     [
       "dotnet",
       "build",
-      "dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj",
+      "dotnet/Pe.App/Pe.App.csproj",
       "-c",
       "Debug.R24",
       ...(process.argv.includes("--no-restore") ? ["--no-restore"] : []),
