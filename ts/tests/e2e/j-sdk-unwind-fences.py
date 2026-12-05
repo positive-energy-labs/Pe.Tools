@@ -3,6 +3,7 @@
 import os
 import subprocess
 from contextlib import contextmanager
+from pathlib import Path
 
 from sdk_unwind_support import CHECKOUT, OwnedDrive, effect, envelope, journey, matching_docs, pea_reply, pea_result, require
 
@@ -23,7 +24,8 @@ def check(observe):
     opened = pea_result(observe("j1-open"), "instances.open", caller="pea")
     require(opened["state"] == "ok", "Pea open did not succeed")
     effect(opened, "effect-observed")
-    previous, = matching_docs(observe("j1-previous"), path)
+    before = observe("j1-previous")
+    previous, = matching_docs(before, path)
     current, = matching_docs(observe("j1-live"), path)
     require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
             "The fences must come from different lifetimes of the same document")
@@ -33,25 +35,38 @@ def check(observe):
     closed = pea_result(observe("j1-live-close"), "instances.close", caller="pea")
     require(closed["state"] == "ok", "Live close did not succeed")
     effect(closed, "effect-observed")
-    require(not matching_docs(observe("j1-after-close"), path), "Document still open in Revit")
+    after = observe("j1-after-close")
+    require(not matching_docs(after, path), "Document still open in Revit")
     require(witness["document"] == current["key"], "The browser saw a different document")
+    require(witness["openedFences"] == [previous["fence"], None, current["fence"], current["fence"], None],
+            "The shell stream moved a different document lifetime")
+    control_path = observe("j1-control-model")
+    control, = matching_docs(before, control_path)
+    after_control, = matching_docs(after, control_path)
+    require(control["isActive"] and after_control["isActive"] and after_control["fence"] == control["fence"]
+            and witness["control"] == control["key"] and witness["controlFence"] == control["fence"],
+            "The same control opening must stay active through the close")
     require(witness["visible"] == [True, False, True, True, False],
             "The browser did not show the open, retain the document on refusal, and show the close")
     require(witness["subscriptions"] == 1 and witness["inventoryChanges"] == [False, True, False]
-            and witness["rosterReadsAfterBaseline"] == 0 and witness["reloadsAfterBaseline"] == 0,
+            and witness["rosterReadsAfterBaseline"] == 0 and witness["explicitDocumentReads"] == 0
+            and witness["reloadsAfterBaseline"] == 0,
             "The browser did not show the close on the existing subscription")
 
 
 @contextmanager
-def browser_witness(drive, key):
+def browser_witness(drive, target, control):
     port = os.environ.get("CDP_PORT", "")
     require(port.isdecimal() and os.environ.get("CDP_TARGET"), "Name the owned CDP port and exact page")
     _, ports = drive.accept.browser_targets(drive.state)
     drive.accept.refuse_owner(drive.state, port=int(port))
     require(int(port) in ports and isinstance(drive.state["web"], str),
             "Start a headless browser through this run's isolated acceptance environment")
+    require(target["title"] not in control["title"] and control["title"] not in target["title"],
+            "Use copies with distinct titles in the picker")
     argv = ["node", "--import", "jiti/register", "tests/e2e/sdk-unwind-web.ts",
-            drive.state["web"], "/rooms", key, str(drive.ev)]
+            drive.state["web"], "/rooms", target["key"], target["title"],
+            control["key"], control["title"], str(drive.ev)]
     with (drive.ev / "j1-browser.stderr").open("wb") as errors:
         with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                               encoding="utf8", cwd=CHECKOUT / "ts") as browser:
@@ -74,23 +89,32 @@ def browser_witness(drive, key):
 
 def native(args, verify):
     drive = OwnedDrive(args.run, "j1", pea=True)
+    require(args.control != args.model, "Use two different disposable non-workshared models")
+    control_path, = (row["copy"] for row in drive.state["modelCopies"]
+                     if Path(row["copy"]).name == args.control)
+    drive.save("j1-control-model", control_path)
     path = drive.stage_model(args.model, NAME)
     drive.save("j1-model", path)
     drive.open("j1-initial-open", path)
-    previous, = matching_docs(drive.sdk("j1-previous", "doc", "list"), path)
-    with browser_witness(drive, previous["key"]) as step:
+    focus = drive.sdk("j1-focus-control", "doc", "open", control_path, "--window", "windowed", "--links", "allow")
+    require(focus["exitCode"] == 0, "Could not activate the owned control model")
+    before = drive.sdk("j1-previous", "doc", "list")
+    control, = matching_docs(before, control_path)
+    previous, = matching_docs(before, path)
+    require(control["isActive"] and not previous["isActive"], "Keep only the control model active")
+    with browser_witness(drive, previous, control) as step:
         step("before")
         step("arm-present")
         initial_close = pea_result(drive.close("j1-initial-close", previous), "instances.close", caller="pea")
         effect(initial_close, "effect-observed")
-        require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
         step("between")
+        require(not matching_docs(drive.sdk("j1-between", "doc", "list"), path), "Setup close failed")
         step("arm-absent")
         drive.open("j1-open", path)
+        step("after-open")
         current, = matching_docs(drive.sdk("j1-live", "doc", "list"), path)
         require(previous["key"] == current["key"] and previous["fence"] != current["fence"],
                 "No real stale fence was produced")
-        step("after-open")
         step("arm-present")
         require_stale_refusal(drive.close("j1-stale-close", previous))
         still_open, = matching_docs(drive.sdk("j1-after-refusal", "doc", "list"), path)
@@ -105,25 +129,30 @@ def native(args, verify):
 
 def configure(parser):
     parser.add_argument("--run", help="Acceptance run with --web and an owned headless browser")
-    parser.add_argument("--model", default="A.rvt", help="Seed copy in the acceptance run")
+    parser.add_argument("--model", default="A.rvt", help="Seed copy in the background acceptance run")
+    parser.add_argument("--control", default="B.rvt", help="Separate acceptance copy kept active throughout")
 
 
 if __name__ == "__main__":
     before = {"path": NAME, "key": "fixture-document", "fence": {"openId": "previous"}}
     after = {**before, "fence": {"openId": "current"}}
+    control = {"path": "B.rvt", "key": "control-document", "fence": {"openId": "control"}, "isActive": True}
     stale = pea_reply("instances.close", "refused", "not-sent")
     stale["result"]["receipt"]["refusal"] = {"kind": "domain", "code": "stale-fence", "message": "The open fence changed"}
     journey(check, {
         "j1-model": NAME,
+        "j1-control-model": control["path"],
         "j1-open": pea_reply("instances.open", "ok", "effect-observed"),
-        "j1-previous": envelope([before]),
+        "j1-previous": envelope([before, control]),
         "j1-live": envelope([after]),
         "j1-stale-close": stale,
         "j1-after-refusal": envelope([after]),
         "j1-live-close": pea_reply("instances.close", "ok", "effect-observed"),
-        "j1-after-close": envelope([]),
+        "j1-after-close": envelope([control]),
         "j1-subscription": {
             "document": after["key"], "visible": [True, False, True, True, False], "subscriptions": 1,
             "inventoryChanges": [False, True, False], "rosterReadsAfterBaseline": 0, "reloadsAfterBaseline": 0,
+            "openedFences": [before["fence"], None, after["fence"], after["fence"], None],
+            "control": control["key"], "controlFence": control["fence"], "explicitDocumentReads": 0,
         },
     }, native, configure)
