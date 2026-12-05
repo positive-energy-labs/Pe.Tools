@@ -105,16 +105,23 @@ export function sameProcess(expected: ProcessIdentity, actual: ProcessIdentity):
 export async function rescueProcess(expected: ProcessIdentity): Promise<boolean> {
   // POSIX has no portable process handle here. A real survivor still fails acceptance; refuse PID-only rescue.
   if (process.platform !== "win32") return false;
-  return powershell(
+  const proof = await powershell<{ killed: boolean; reason: string; pid: number }>(
     `$expected=[Console]::In.ReadToEnd() | ConvertFrom-Json;
-    $p=Get-Process -Id $expected.pid -ErrorAction SilentlyContinue; $killed=$false;
+    $proof=@{pid=$expected.pid;killed=$false;reason='absent'};
+    $p=Get-Process -Id $expected.pid -ErrorAction SilentlyContinue
     if($p) { try {
-      $null=$p.Handle;
-      if(!$p.HasExited -and $p.StartTime.ToUniversalTime().Ticks.ToString() -eq $expected.started -and $p.Path -eq $expected.executable) {
-        $p.Kill(); if(!$p.WaitForExit(5000)) { throw 'Owned process rescue did not finish' }; $killed=$true;
+      $null=$p.Handle
+      if($p.HasExited) { $proof.reason='exited' }
+      elseif($p.StartTime.ToUniversalTime().Ticks.ToString() -ne $expected.started) { $proof.reason='creation-time' }
+      elseif($p.Path -ne $expected.executable) { $proof.reason='path' }
+      else {
+        $p.Kill(); if(!$p.WaitForExit(5000)) { throw 'Owned process rescue did not finish' }
+        $proof.killed=$true; $proof.reason='owned-process-ended'
       }
     } finally { $p.Dispose() } }
-    ConvertTo-Json -Compress -InputObject $killed`,
+    ConvertTo-Json -Compress -InputObject $proof`,
     expected,
   );
+  if (!proof.killed) console.error("A10 keeper identity:", JSON.stringify(proof));
+  return proof.killed;
 }
