@@ -141,9 +141,43 @@ const updateHistory = {
 /** A discard watermark prevents replay of a plan this host did not check. */
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
 const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
+// Recover the exact saved request through the SDK before persisting the current admission.
+const predecessorAdmissionSchema = admissionSchema
+  .pick({
+    requestId: true,
+    planId: true,
+    admittedAtUtc: true,
+    receiptObservedAtUtc: true,
+  })
+  .extend({
+    receipt: z.object({ requestId: z.string(), planId: z.string() }).nullable(),
+    receiptError: z.string().nullable().default(null),
+    candidate: z.string().nullable().default(null),
+    automatic: z.boolean().nullable().default(null),
+    discardedAtUtc: z.string().nullable().default(null),
+  })
+  .strict()
+  .refine(
+    ({ requestId, planId, receipt }) =>
+      receipt === null || (receipt.requestId === requestId && receipt.planId === planId),
+  )
+  .transform(
+    ({ receipt: _, automatic, ...record }): Admission => ({
+      ...record,
+      deadlineAtUtc: record.admittedAtUtc,
+      port: null,
+      revits: [],
+      reopenNames: [],
+      receipt: null,
+      receiptObservedAtUtc: null,
+      bannerShownAtUtc: null,
+      launchFailure: null,
+      source: automatic ? "automatic" : "command",
+    }),
+  );
 export type StoredUpdate = z.infer<typeof storedAdmissionSchema> | z.infer<typeof discardedSchema>;
 export const updateAdmissionKind = fenceKind<StoredUpdate, [name?: string]>({
-  schema: z.union([storedAdmissionSchema, discardedSchema]),
+  schema: z.union([storedAdmissionSchema, predecessorAdmissionSchema, discardedSchema]),
   place: (_name: string = "host-update.json") => "Update status",
   segments: (name: string = "host-update.json") => [name],
 });
