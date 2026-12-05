@@ -53,6 +53,8 @@ function Copy-Evidence([string]$Source, [string]$Relative) {
 Copy-Evidence (Join-Path $productRoot 'product.payloads.json') 'product\product.payloads.json'
 Copy-Evidence (Join-Path $productRoot 'state') 'product\state'
 Copy-Evidence (Join-Path $productRoot 'logs') 'product\logs'
+# This is the guest's raw incident archive. SDK diagnostics redact receipts and services and
+# leave out update plans and some installer logs. Keep those byte copies until the SDK offers them.
 Copy-Evidence (Join-Path $sdkRoot 'sessions\updates') 'sdk\sessions\updates'
 Copy-Evidence (Join-Path $sdkRoot 'sessions\receipts\_update') 'sdk\sessions\receipts\_update'
 Copy-Evidence (Join-Path $sdkRoot 'sessions\services') 'sdk\sessions\services'

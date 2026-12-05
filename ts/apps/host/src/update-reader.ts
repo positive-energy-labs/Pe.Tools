@@ -248,7 +248,7 @@ export function createUpdateReader(options: UpdateReaderOptions) {
   }
 
   async function recover(record: Admission | null = admission) {
-    if (!record || settledState(record)) return;
+    if (!record || (settledState(record) && record.receipt?.timingsStatus !== "pending")) return;
     const attemptedAtUtc = now();
     try {
       // A successor records its shorter evidence window when it starts recovery.
@@ -559,7 +559,11 @@ export function createUpdateReader(options: UpdateReaderOptions) {
     },
     announce: (fact: UpdateFact) => options.fact?.(fact),
     current,
-    timings: () => readUpdateTimings(current().receipt, options.serviceFile),
+    async timings() {
+      const before = current().receipt;
+      if (before?.state !== "running" && before?.timingsStatus === "pending") await refresh(false);
+      return readUpdateTimings(current().receipt, options.serviceFile);
+    },
     observe(accept: (update: MachineUpdate) => void) {
       listeners.add(accept);
       return () => void listeners.delete(accept);

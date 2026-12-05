@@ -10,11 +10,10 @@ import {
 } from "@pe/agent-contracts";
 import { type Envelope, type UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import { basename } from "node:path";
-import { z } from "zod";
 import type { HistoryEntry, StoredUpdate } from "./update-record.ts";
 
 import type { UpdateFact } from "./update-reader-contract.ts";
-import { type Admission, type leg, type Receipt, type ReceiptLeg } from "./update-record.ts";
+import { type Admission, type Receipt, type ReceiptLeg } from "./update-record.ts";
 
 export const UPDATE_EVIDENCE_MS = 30_000;
 const RESULT_MS = 120_000;
@@ -36,7 +35,7 @@ export function shortenWait(record: Admission, at: string): Admission {
 }
 
 // Both the apply reply and journal carry snapshots of the same request.
-function legStage(name: z.infer<typeof leg>["name"]): number {
+function legStage(name: ReceiptLeg["name"]): number {
   switch (name) {
     case "download":
       return 0;
@@ -71,8 +70,20 @@ export function mergeReceipt(
   at: string,
   receiptError: string | null,
 ): Admission {
-  if (settledState(record)) return record;
   const held = record.receipt;
+  if (settledState(record)) {
+    // SDK timings can arrive after the outcome is settled. Refresh only that observation.
+    if (
+      held?.timingsStatus !== "pending" ||
+      receipt.state !== held.state ||
+      (receipt.timingsStatus !== "published" && receipt.timingsStatus !== "failed")
+    )
+      return record;
+    return {
+      ...record,
+      receipt: { ...held, timings: receipt.timings, timingsStatus: receipt.timingsStatus },
+    };
+  }
   if (held && receipt.state === "running") {
     const stage = receiptStage(receipt) - receiptStage(held);
     if (stage < 0 || (stage === 0 && receipt.legs.length < held.legs.length)) return record;
@@ -83,61 +94,40 @@ export function mergeReceipt(
 }
 
 const verdicts = {
-  admission: { refused: "failed" },
-  download: { ok: "succeeded", failed: "failed" },
-  stop: { ok: "succeeded", failed: "failed" },
-  failure: { failed: "failed" },
-  handoff: { ok: "succeeded" },
-  install: {
-    none: "not-attempted",
-    started: "not-confirmed",
-    ok: "succeeded",
-    failed: "failed",
-    refused: "not-attempted",
-    unobserved: "not-confirmed",
-  },
   relaunch: { waiting: "not-confirmed", ok: "succeeded", failed: "failed" },
   reopen: { ok: "succeeded", failed: "failed" },
   successor: { ok: "succeeded", failed: "failed", unproven: "not-confirmed" },
-  restore: { ok: "succeeded", incomplete: "failed" },
-  timings: { failed: "failed" },
-  done: { ok: "succeeded", warning: "not-confirmed" },
 } as const satisfies {
-  [Entry in ReceiptLeg as Entry["name"]]: Record<Entry["status"], UpdateVerdict>;
+  [Entry in ResultLeg as Entry["name"]]: Record<Entry["status"], UpdateVerdict>;
 };
 
-function recordedVerdict(entry: ReceiptLeg) {
+type ResultLeg = Extract<ReceiptLeg, { name: "relaunch" | "reopen" | "successor" }>;
+function recordedVerdict(entry: ResultLeg) {
   // Keep each lookup coupled to the schema for that leg.
   switch (entry.name) {
-    case "admission":
-      return verdicts.admission[entry.status];
-    case "download":
-      return verdicts.download[entry.status];
-    case "failure":
-      return verdicts.failure[entry.status];
-    case "handoff":
-      return verdicts.handoff[entry.status];
-    case "install":
-      return verdicts.install[entry.status];
     case "relaunch":
       return verdicts.relaunch[entry.status];
     case "successor":
       return verdicts.successor[entry.status];
-    case "restore":
-      return verdicts.restore[entry.status];
-    case "timings":
-      return verdicts.timings[entry.status];
-    case "done":
-      return verdicts.done[entry.status];
-    case "stop":
-      return verdicts.stop[entry.status];
     case "reopen":
       return verdicts.reopen[entry.status];
   }
 }
 
-const legVerdict = (entry: ReceiptLeg | undefined): UpdateVerdict =>
+const legVerdict = (entry: ResultLeg | undefined): UpdateVerdict =>
   entry ? recordedVerdict(entry) : "not-attempted";
+
+const installerBlocked = "The update gave up because Revit or Pe.Tools processes were running.";
+const installStep = (receipt: Receipt | null) =>
+  receipt?.legs.findLast((entry) => entry.name === "install");
+const installationVerdict = {
+  failed: "failed",
+  ok: "succeeded",
+  unknown: "not-confirmed",
+} as const satisfies Record<
+  Exclude<UpdateReceipt["outcome"]["installation"], "none">,
+  UpdateVerdict
+>;
 
 export function settledState(record: Admission) {
   const { status } = interpretUpdate(record);
@@ -162,23 +152,20 @@ export function interpretUpdate(record: Admission): UpdateOutcome {
     return record.launchFailure
       ? finish("failed", record.launchFailure)
       : { status: "pending", evidence: null };
-  const install = receipt.legs.findLast(
-    (entry): entry is Extract<z.infer<typeof leg>, { name: "install" }> => entry.name === "install",
-  );
   if (receipt.state === "running") {
-    return receipt.legs.some(({ name }) => name === "handoff") && !install
+    return receipt.legs.some(({ name }) => name === "handoff") && !installStep(receipt)
       ? { status: "handoff", evidence: details }
       : { status: "pending", evidence: details };
   }
   if (receipt.state === "abandoned")
     return finish("failed", "The installer stopped before reporting all results.");
-  if (receipt.state === "refused")
-    return finish("refused", "The installer declined to start the update.");
-  if (install?.status === "refused")
-    return finish("failed", "The installer declined to start the update.");
-  if (install?.status === "unobserved")
+  if (receipt.state === "refused") return finish("refused");
+  if (receipt.state === "timed-out")
+    return finish("failed", "Tools ran out of time preparing the update.");
+  if (receipt.outcome.installation === "unknown")
     return finish("failed", "Tools could not confirm the installer result.");
-  if (install?.status === "failed") return finish("failed", INSTALL_FAILED);
+  if (receipt.outcome.installation === "failed") return finish("failed", INSTALL_FAILED);
+  if (receipt.state === "unchanged") return finish("ok");
   if (receipt.state === "ok") {
     return receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
       ? finish("warning", "Pe.Tools installed the update, but recovery was incomplete.")
@@ -190,27 +177,27 @@ export function interpretUpdate(record: Admission): UpdateOutcome {
 function evidence(record: Admission): UpdateEvidence {
   const receipt = record.receipt;
   const legs = receipt?.legs ?? [];
-  const last = (name: ReceiptLeg["name"], argument: string | null = null) =>
-    legs.findLast((entry) => entry.name === name && entry.argument === argument);
-  const status = (name: ReceiptLeg["name"], argument: string | null = null) =>
-    last(name, argument)?.status;
-  const install = legs.findLast(
-    (entry): entry is Extract<ReceiptLeg, { name: "install" }> => entry.name === "install",
-  );
+  const stop = (pid: number) =>
+    legs.findLast(({ name, argument }) => name === "stop" && argument === String(pid));
+  const install = installStep(receipt);
+  const installation = receipt?.outcome.installation ?? "none";
   const sources = [
     ...new Set([
       ...(receipt?.reopen ?? []),
       ...legs.filter((leg) => leg.name === "reopen").map(({ argument }) => argument),
     ]),
   ];
-  const reopenVerdicts = sources.map((source) => legVerdict(last("reopen", source)));
+  const reopen = legs.filter((entry) => entry.name === "reopen");
+  const reopenVerdicts = sources.map((source) =>
+    legVerdict(reopen.findLast(({ argument }) => argument === source)),
+  );
   // A missing stop leg does not say whether Revit exited independently.
   const closure = record.revits.map(({ pid, label }) => ({
     session: label,
     verdict:
-      status("stop", String(pid)) === "ok"
+      stop(pid)?.status === "ok"
         ? ("succeeded" as const)
-        : status("stop", String(pid)) || legs.some(({ name }) => name === "stop")
+        : legs.some(({ name }) => name === "stop")
           ? ("not-confirmed" as const)
           : ("not-attempted" as const),
   }));
@@ -223,10 +210,10 @@ function evidence(record: Admission): UpdateEvidence {
     );
   let reason =
     record.launchFailure ??
-    (install?.status === "refused" ? "The installer declined to start the update." : null);
+    (installation === "none" && install?.status === "refused" ? installerBlocked : null);
   if (!reason && !install) {
-    if (receipt?.state === "refused") reason = "The installer declined to start the update.";
-    else if (status("download") === "failed")
+    if (receipt?.state === "refused") reason = "Pe.Tools could not start the update.";
+    else if (legs.some(({ name, status }) => name === "download" && status === "failed"))
       reason = "Tools could not download or verify the update.";
     else if (legs.some(({ name, status }) => name === "stop" && status === "failed"))
       reason = "Tools could not finish preparing Revit for the update.";
@@ -235,26 +222,22 @@ function evidence(record: Admission): UpdateEvidence {
     else if (receipt?.state === "failed") reason = "Pe.Tools could not prepare the update.";
   }
   const context = { closure, reason };
-  if (
-    install?.status === "refused" ||
-    install?.status === "none" ||
-    (!legs.some(({ name }) => name === "handoff") && !install)
-  )
-    return { ...context, kind: install?.status === "none" ? "up-to-date" : "not-attempted" };
-  const relaunch = legs.filter(({ name }) => name === "relaunch");
-  const successor = legs.findLast(({ name }) => name === "successor");
+  if (installation === "none")
+    return { ...context, kind: receipt?.state === "unchanged" ? "up-to-date" : "not-attempted" };
+  const relaunch = legs.filter((entry) => entry.name === "relaunch");
+  const successor = legs.findLast((entry) => entry.name === "successor");
   const restart =
     successor?.status === "failed" && /^pid \d+ /.test(successor.detail ?? "")
       ? "not-ready"
       : successor
         ? recordedVerdict(successor)
-        : status("done")
+        : legs.some(({ name }) => name === "done")
           ? "not-attempted"
           : "not-confirmed";
   return {
     ...context,
     kind: "attempted",
-    installation: install ? verdicts.install[install.status] : "not-confirmed",
+    installation: installationVerdict[installation],
     revitStart: relaunch.some(({ status }) => status === "failed")
       ? "failed"
       : !relaunch.length && (receipt?.restartYears.length || sources.length)

@@ -136,10 +136,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       line: "$planDirectory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\updates'",
       reason: "SDK-owned update registry.",
     },
-    {
-      line: "$directory=Join-Path $env:LOCALAPPDATA 'Pe.Revit.Sdk\\sessions\\receipts\\_update'",
-      reason: "SDK-owned update receipts.",
-    },
   ],
   "tools/release-sandbox/Guest.ps1": [
     {

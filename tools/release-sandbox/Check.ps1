@@ -5,6 +5,7 @@ try {
     . "$PSScriptRoot\Boundary.ps1"
     . "$PSScriptRoot\Evidence.ps1"
     . "$PSScriptRoot\AutomaticBoundary.ps1"
+    . "$PSScriptRoot\Automatic.ps1"
     . "$PSScriptRoot\UpdateReceipt.ps1"
     . "$PSScriptRoot\CompareSdkClosure.ps1"
     . "$PSScriptRoot\VcRuntime.ps1"
@@ -220,7 +221,7 @@ try {
     $refused = $false
     try { AssertCandidate $plan $config 20 } catch { $refused = $true }
     if (!$refused) { throw 'Wrong published candidate accepted.' }
-    $receipt = [pscustomobject]@{ state = 'ok'; legs = @(@{ name = 'install'; status = 'ok'; exitCode = 0 }, @{ name = 'done'; status = 'ok' }) }
+    $receipt = [pscustomobject]@{ state = 'ok'; outcome = @{ installation = 'ok' }; legs = @(@{ name = 'install'; status = 'ok'; exitCode = 0 }, @{ name = 'done'; status = 'ok' }) }
     AssertTerminal $receipt
     $receipt.legs = @(@{ name = 'handoff'; status = 'ok' })
     $refused = $false
@@ -231,32 +232,54 @@ try {
     try { Assert-GateConsoleEvents @(@{ Window = @{ Displayed = $true }; Ancestry = @(@{ Executable = 'C:\FixtureProduct\bin\host\Pe.Host.exe' }) }) 'C:\FixtureProduct' } catch { $refused = $true }
     if (!$refused) { throw 'Final drain allowed a product-owned visible console.' }
     $request = '11111111-2222-3333-4444-555555555555'; $planId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
-    $rawDirectory = Join-Path $scratch 'raw-receipts'; New-Item -ItemType Directory $rawDirectory | Out-Null
-    $startedPath = Join-Path $rawDirectory ($request + '.123-456.started.json')
-    @{ requestId = $request; key = 'update.apply'; body = @{ requestId = $request; planId = $planId; receiptPath = $startedPath; legs = @(); state = 'running' } } | ConvertTo-Json -Depth 6 | Set-Content $startedPath
-    '{"name":"install","status":"started"}' | Set-Content ($startedPath + '.legs.jsonl')
-    $raw = Read-GateUpdateReceipt $rawDirectory $request $planId "$scratch\raw-observation"
-    if ($raw.state -ne 'running' -or (Test-Path "$scratch\absent-installed-cli.exe")) { throw 'Missing CLI observation fixture broke.' }
-    '{"name":"install","status":"ok","exitCode":0}' | Add-Content ($startedPath + '.legs.jsonl')
-    '{"name":"done","status":"ok"}' | Add-Content ($startedPath + '.legs.jsonl')
-    $raw = Read-GateUpdateReceipt $rawDirectory $request $planId "$scratch\raw-terminal"; AssertTerminal $raw
-    $timingFile = $startedPath + '.timings.json'
-    $oldTimings = @{ requestId = $request; timings = @() } | ConvertTo-Json -Compress
-    $wrongRequest = @{ requestId = $planId; timings = @(); installerActions = @() } | ConvertTo-Json -Compress
-    foreach ($timing in '{"requestId":', $oldTimings, $wrongRequest) {
-        [IO.File]::WriteAllText($timingFile, $timing)
-        $output = Join-Path $scratch ('bad-timing-' + [guid]::NewGuid())
-        AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
-        if (Test-Path (Join-Path $output 'timings.json')) { throw 'Malformed, old or foreign timing file was archived.' }
+    $snapshot = @{
+        requestId = $request; planId = $planId; state = 'running'; readerPath = "$scratch\reader.exe"
+        outcome = @{ installation = 'failed' }; legs = @(@{ name = 'install'; status = 'failed'; exitCode = 1603 })
     }
-    $validTimings = @{ requestId = $request; timings = @(); installerActions = @(@{ name = 'InstallFiles'; durationMs = 10 }) } | ConvertTo-Json -Depth 4
-    [IO.File]::WriteAllText($timingFile, $validTimings)
-    $output = Join-Path $scratch 'valid-timings'
-    AssertTerminal (Read-GateUpdateReceipt $rawDirectory $request $planId $output)
-    if ([IO.File]::ReadAllText((Join-Path $output 'timings.json')) -ne $validTimings) { throw 'Current timing record was not archived intact.' }
+    $poll = @{ result = @{ requestId = $request; state = 'running'; response = @{
+        requestId = $request; key = 'update.apply'; result = $snapshot
+    } } }
+    $observed = Read-GateUpdateReceipt $poll $request $planId
+    if ($observed.state -ne 'running' -or $observed.readerPath -ne $snapshot.readerPath) {
+        throw 'The gate settled an installation failure while SDK recovery was running.'
+    }
+    $snapshot.state = $poll.result.state = 'ok'
+    $snapshot.legs = @(@{ name = 'install'; status = 'ok'; exitCode = 0 }, @{ name = 'done'; status = 'ok' })
     $refused = $false
-    try { Read-GateUpdateReceipt $rawDirectory $request 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' "$scratch\wrong-plan" | Out-Null } catch { $refused = $true }
-    if (!$refused) { throw 'Wrong plan accepted by raw receipt observer.' }
+    try { AssertTerminal (Read-GateUpdateReceipt $poll $request $planId) } catch { $refused = $true }
+    if (!$refused) { throw 'A successful leg overrode the SDK installation result.' }
+    $snapshot.outcome.installation = 'ok'
+    AssertTerminal (Read-GateUpdateReceipt $poll $request $planId)
+    $refused = $false
+    try { Read-GateUpdateReceipt $poll $request 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee' | Out-Null } catch { $refused = $true }
+    if (!$refused) { throw 'Wrong plan accepted by SDK receipt observer.' }
+    & {
+        $root = Join-Path $scratch 'changing-install'
+        $cli = Join-Path $root 'installed.exe'
+        New-Item -ItemType Directory (Join-Path $root 'state') | Out-Null
+        New-Item -ItemType File -Path $snapshot.readerPath | Out-Null
+        @{ requestId = $request; planId = $planId; receipt = $snapshot } |
+            ConvertTo-Json -Depth 10 | Set-Content (Join-Path $root 'state\host-update.json')
+        $fixtureEnvelope = $poll
+        function NoRevit {}
+        function Start-Sleep {
+            param([int]$Seconds)
+            if ($index -gt 1) { throw 'The reader fixture did not settle after the installed CLI returned.' }
+        }
+        function Invoke-GateSdk($exe, $arguments, $name) {
+            if ($exe -eq $snapshot.readerPath -and !($arguments -contains '--installed')) {
+                New-Item -ItemType File -Path $cli | Out-Null
+                return $fixtureEnvelope
+            }
+            if ($exe -eq $cli -and $arguments[0] -eq '--installed') {
+                return $fixtureEnvelope
+            }
+            throw "Unexpected reader: $exe $arguments"
+        }
+        if ((Wait-GateUpdate $request $planId).requestId -ne $request -or !(Test-Path $cli)) {
+            throw 'The staged reader did not bridge the missing installed CLI.'
+        }
+    }
     $xml = [xml](Get-Content $wsb -Raw)
     $maps = @($xml.Configuration.MappedFolders.MappedFolder)
     if ($maps.Count -ne 2 -or $maps[0].ReadOnly -ne 'true' -or $maps[1].ReadOnly -ne 'false' -or $maps[0].SandboxFolder -ne 'C:\GateInput' -or $maps[1].SandboxFolder -ne 'C:\GateEvidence' -or $xml.Configuration.ClipboardRedirection -ne 'Disable') { throw 'Unsafe Sandbox mappings.' }

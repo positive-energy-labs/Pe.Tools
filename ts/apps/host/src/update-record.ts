@@ -16,7 +16,7 @@ const step = z.object({
   argument: z.null(),
 });
 // The pinned SDK projects the journal's stop and reopen arguments into separate fields.
-export const leg = z.union([
+const leg = z.union([
   step.extend({ name: z.literal("admission"), status: z.literal("refused") }),
   step.extend({ name: z.literal("download"), status: z.enum(["ok", "failed"]) }),
   step.extend({
@@ -43,7 +43,7 @@ export const leg = z.union([
 ]);
 const sdkReceipt = sdkSchema("UpdateReceipt").shape;
 const receiptSchema = z.object({
-  state: z.enum(["running", "ok", "failed", "refused", "abandoned"]),
+  state: z.enum(["running", "ok", "unchanged", "failed", "refused", "abandoned", "timed-out"]),
   requestId: z.string().min(1),
   planId: z.string().min(1),
   readerPath: sdkReceipt.readerPath,
