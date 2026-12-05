@@ -186,7 +186,7 @@ class OwnedDrive:
     def pea(self, name, key, body, *, watchdog_ms=None):
         self.health()
         self.save(f"{name}-request", body)
-        argv = ["node", "--import", "jiti/register", "apps/pea/src/main.ts", "host", "call",
+        argv = ["node", "--import", "jiti/register", "apps/pea/src/main.ts", "host", "call", "--json",
                 "--host", f"http://127.0.0.1:{self.host['port']}", "--key", key, "--action-id",
                 str(uuid.uuid4()), "--request-file", str(self.ev / f"{name}-request.json")]
         env = self.accept.env(self.state)
