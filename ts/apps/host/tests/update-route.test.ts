@@ -175,13 +175,14 @@ test.each(["confirmed", "incomplete", "foreign-plan"] as const)(
           discardedAtUtc: null,
         }),
       );
-      const confirmed = receipt(requestId, "ok");
-      confirmed.outcome = {
-        installation: "ok",
-        restoration: scenario === "incomplete" ? "incomplete" : "ok",
-        successor: "ok",
-      };
-      f.confirm(confirmed);
+      f.confirm({
+        ...receipt(requestId, "ok"),
+        outcome: {
+          installation: "ok",
+          restoration: scenario === "incomplete" ? "incomplete" : "ok",
+          successor: "ok",
+        },
+      });
       const result = await f.reader.refresh(false);
       if (scenario === "foreign-plan") {
         expect(result.receipt).toBeNull();

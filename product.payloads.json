@@ -2,7 +2,7 @@
   "product": "Pe.Tools",
   "vendor": "Positive Energy",
   "releases": "positive-energy-labs/Pe.Tools",
-  "version": "0.7.38",
+  "version": "0.7.39",
   "sdk": {
     "feed": null,
     "tsPackage": "ts/packages/host-contracts/package.json"
