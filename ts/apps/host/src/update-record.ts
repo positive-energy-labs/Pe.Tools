@@ -141,8 +141,7 @@ const updateHistory = {
 /** A discard watermark prevents replay of a plan this host did not check. */
 const discardedSchema = z.strictObject({ discardedAtUtc: z.string(), ...updateHistory });
 const storedAdmissionSchema = admissionSchema.extend(updateHistory).refine(validAdmission);
-// Pe.Tools 0.7.37 persists the handoff before the older Host exits. Recover its exact
-// request through the SDK and persist the current admission only after reading it.
+// Recover the exact saved request through the SDK before persisting the current admission.
 const predecessorAdmissionSchema = admissionSchema
   .pick({
     requestId: true,
