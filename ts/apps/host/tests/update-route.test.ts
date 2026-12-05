@@ -146,16 +146,16 @@ async function fixture() {
   };
 }
 
-test.each([true, false])(
+test.each(["confirmed", "incomplete", "foreign-plan"] as const)(
   "recovers the admitted update after an older Host exits (%s)",
-  async (matches) => {
+  async (scenario) => {
     const f = await fixture();
     try {
       const requestId = "78521e90-9d1c-4c68-8ebd-b554c4791fd1";
       const started = {
         state: "running",
         requestId,
-        planId: matches ? plan.planId : "another-plan",
+        planId: scenario === "foreign-plan" ? "another-plan" : plan.planId,
         receiptPath: "exact.receipt.json",
         reopen: [],
         restartYears: [],
@@ -175,14 +175,25 @@ test.each([true, false])(
           discardedAtUtc: null,
         }),
       );
-      f.confirm(receipt(requestId, "ok"));
+      const confirmed = receipt(requestId, "ok");
+      confirmed.outcome = {
+        installation: "ok",
+        restoration: scenario === "incomplete" ? "incomplete" : "ok",
+        successor: "ok",
+      };
+      f.confirm(confirmed);
       const result = await f.reader.refresh(false);
-      if (!matches) {
+      if (scenario === "foreign-plan") {
         expect(result.receipt).toBeNull();
         expect(f.calls).toEqual([]);
         return;
       }
       expect(result.receipt).toMatchObject({ requestId, state: "ok" });
+      expect(result.lifecycle).toMatchObject({
+        state: "result",
+        requestId,
+        outcome: { status: scenario === "incomplete" ? "warning" : "ok" },
+      });
       expect(f.calls).toEqual([{ args: ["op", "result", requestId, "--json"], detached: false }]);
       expect(JSON.parse(await readFile(f.path, "utf8"))).toMatchObject({
         requestId,

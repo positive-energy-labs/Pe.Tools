@@ -180,7 +180,8 @@ export function interpretUpdate(record: Admission): UpdateOutcome {
     return finish("failed", "Tools could not confirm the installer result.");
   if (install?.status === "failed") return finish("failed", INSTALL_FAILED);
   if (receipt.state === "ok") {
-    return receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
+    return receipt.outcome.restoration === "incomplete" ||
+      receipt.legs.findLast(({ name }) => name === "done")?.status === "warning"
       ? finish("warning", "Pe.Tools installed the update, but recovery was incomplete.")
       : finish("ok");
   }
