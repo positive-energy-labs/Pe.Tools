@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, "..");
 const fast = process.argv.includes("--fast");
 type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
 const steps: Step[] = [
-  ["format", root, ["python", "../tools/format.py", "vp", "--check", "--allow-directory", "."]],
+  ["format", root, ["vp", "fmt", "--check"]],
   // Compiler diagnostics run below through each package's actual tsconfig, separately from lint.
   [
     "lint",

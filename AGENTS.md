@@ -75,7 +75,6 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 ## Running under WSL
 Keep the checkout under `~/src` on the Linux filesystem and create sibling worktrees with `mise run wt`.
 Run Windows-only proof with `mise run win` and inspect prerequisites with `mise run doctor`.
-Format through `python tools/format.py` from the checkout.
 
 ## Repo Operating Etiquette
 

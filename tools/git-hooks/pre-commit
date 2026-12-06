@@ -1,8 +1,26 @@
 #!/bin/sh
-# The formatter launcher handles staged paths and preserves unstaged edits.
+# Formats the staged TypeScript-workspace files.
+# A file with unstaged changes is left alone, because re-adding it would stage them.
+# Use the main checkout's formatter when a linked worktree has no install.
+staged=$(git diff --cached --name-only --diff-filter=ACMR --relative=ts -- ts/) || exit 1
+[ -n "$staged" ] || exit 0
 root=$(git rev-parse --show-toplevel) || exit 1
-launcher="$root/tools/format.py"
-if [ ! -f "$launcher" ]; then
-    launcher="$(dirname "$0")/../format.py"
+vp="$root/ts/node_modules/.bin/vp"
+if [ ! -x "$vp" ]; then
+    common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+    vp="$common/../ts/node_modules/.bin/vp"
+    if [ ! -x "$vp" ]; then
+        echo 'pre-commit: Vite+ is missing. Run vp i --frozen-lockfile --prefer-offline from ts/.' >&2
+        exit 1
+    fi
 fi
-exec python "$launcher" vp --staged
+# Git exports worktree-relative paths to hooks, so keep Git at the root.
+unstaged=$(git diff --name-only --relative=ts -- ts/) || exit 1
+files=$(printf '%s\n' "$staged" | grep -vxF -e "$unstaged")
+[ -n "$files" ] || exit 0
+# Quiet on success: a borrowed formatter warns that the worktree cannot resolve vite-plus.
+out=$(cd "$root/ts" && printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 "$vp" fmt --no-error-on-unmatched-pattern 2>&1) || {
+    printf '%s\n' "$out" >&2
+    exit 1
+}
+printf '%s\n' "$files" | sed 's|^|ts/|' | tr '\n' '\0' | xargs -0 git add --
