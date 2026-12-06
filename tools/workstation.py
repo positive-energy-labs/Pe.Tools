@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,19 @@ def probe(*args, timeout=15, cwd=ROOT):
         # Resolve Windows package-manager shims through the shell only for fixed version checks.
         if os.name == "nt" and args == ("pnpm", "--version"):
             args = ("cmd.exe", "/d", "/c", *args)
+        if os.name != "nt" and args[0] == "ssh":
+            # A timed-out SSH probe may own a ProxyCommand process as well.
+            with subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  encoding="utf-8", errors="replace", start_new_session=True) as ssh:
+                try:
+                    out, err = ssh.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(ssh.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    raise
+                return subprocess.CompletedProcess(args, ssh.returncode, out, err)
         return subprocess.run(args, cwd=cwd, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):

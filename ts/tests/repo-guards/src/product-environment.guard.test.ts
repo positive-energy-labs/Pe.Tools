@@ -105,6 +105,12 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Diagnostic describing Autodesk-owned journals, no path construction.",
     },
   ],
+  "tools/win_bridge.ps1": [
+    {
+      line: "$root = Join-Path $env:USERPROFILE 'source\\verify'",
+      reason: "Locates the dedicated Git clone under the SSH user's home for source verification.",
+    },
+  ],
   "tools/dotnet-sandbox-safe.ps1": [
     {
       line: "$userProfile = [Environment]::GetEnvironmentVariable('USERPROFILE', 'Process')",
