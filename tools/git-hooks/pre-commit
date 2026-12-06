@@ -1,4 +1,8 @@
 #!/bin/sh
 # The formatter launcher handles staged paths and preserves unstaged edits.
-root=/home/kaitpw/src/PeTools-wsl-tooling || exit 1
-exec python /tools/format.py vp --staged
+root=$(git rev-parse --show-toplevel) || exit 1
+launcher="$root/tools/format.py"
+if [ ! -f "$launcher" ]; then
+    launcher="$(dirname "$0")/../format.py"
+fi
+exec python "$launcher" vp --staged
