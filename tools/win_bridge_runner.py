@@ -1,7 +1,7 @@
 """Commands executed on the Windows verification machine."""
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
@@ -38,6 +38,17 @@ def command_for(mode, args):
         return SDK + args
     raise ValueError("Use a fresh SDK test, session list, seat status, or session start --plan. "
                      "Durable session changes belong to the desktop acceptance driver.")
+
+
+def tracked_target(value, suffixes, root):
+    path = PureWindowsPath(value)
+    if path.anchor or ".." in path.parts or path.suffix.lower() not in suffixes:
+        raise ValueError("Use a checkout-relative, tracked project or solution.")
+    file = (root / Path(*path.parts)).resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        raise ValueError("The project or solution must be a file within the verification checkout.")
+    subprocess.run(["git", "--literal-pathspecs", "ls-files", "--error-unmatch", "--",
+                    file.relative_to(root).as_posix()], cwd=root, stdout=subprocess.DEVNULL, check=True)
 
 
 class Runner:
@@ -88,9 +99,16 @@ class Runner:
         mode = self.request["mode"]
         args = self.request["args"]
         command = command_for(mode, args)
+        if mode == "build":
+            tracked_target(command[2], {".csproj", ".sln", ".slnx"}, Path.cwd())
         if mode in ("build", "exec"):
             return self.invoke(command)
 
+        if command[len(SDK)] == "test":
+            values = [value for flag, value in zip(command, command[1:]) if flag == "--project"]
+            if len(values) != 1:
+                raise ValueError("Specify one SDK test project with --project.")
+            tracked_target(values[0], {".csproj"}, Path.cwd())
         if not self.interactive:
             code = self.invoke(["dotnet", "tool", "restore"])
             if code:

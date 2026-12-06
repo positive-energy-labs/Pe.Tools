@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import win_bridge
-from win_bridge_runner import SDK, command_for
+from win_bridge_runner import SDK, command_for, tracked_target
 import worktree
 
 
@@ -56,6 +56,17 @@ class WindowsBridgeTests(unittest.TestCase):
             command_for("revit", ["test", "--attach", "someone-elses-session"])
         with self.assertRaises(ValueError):
             command_for("exec", ["dotnet", "tool", "run", "pe-revit", "--", "test"])
+
+    def test_windows_proof_uses_a_tracked_checkout_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            git(root, "init", "-q")
+            (root / "example.csproj").touch()
+            git(root, "add", "example.csproj")
+            tracked_target("example.csproj", {".csproj"}, root)
+            for target in ("../example.csproj", "C:/example.csproj", "D:example.csproj"):
+                with self.subTest(target=target), self.assertRaises(ValueError):
+                    tracked_target(target, {".csproj"}, root)
 
     def test_bundle_transports_unpublished_commit_and_cleans_temporary_ref(self):
         with tempfile.TemporaryDirectory() as temp:
