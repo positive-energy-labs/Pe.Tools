@@ -72,6 +72,11 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 - When departing from a prior decision or philosophy, leave a short comment at the exception naming the rule, why it does not apply, and the boundary that still holds. Fix nearby comments that now contradict the code.
 - Optimize code for linear execution flow (LINQ, fluent APIs, extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
 
+## Running under WSL
+Keep the checkout under `~/src` on the Linux filesystem and create sibling worktrees with `mise run wt`.
+Run Windows-only proof with `mise run win` and inspect prerequisites with `mise run doctor`.
+Format through `python tools/format.py` from the checkout.
+
 ## Repo Operating Etiquette
 
 ### Executing code
