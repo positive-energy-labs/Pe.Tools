@@ -25,3 +25,7 @@ run = "python tools/worktree.py"
 [tasks."wt:list"]
 description = "List worktrees with age and dirty state"
 run = "python tools/worktree.py --list"
+
+[tasks.win]
+description = "Verify a commit through Windows OpenSSH"
+run = "python tools/win_bridge.py"
