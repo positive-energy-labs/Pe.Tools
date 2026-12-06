@@ -42,5 +42,3 @@ class FormatterTests(unittest.TestCase):
             (root / "linked.ts").symlink_to(external)
             with self.assertRaises(ValueError):
                 list(operands(root, root, ["linked.ts"], False))
-
-

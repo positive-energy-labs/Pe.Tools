@@ -73,7 +73,10 @@ class Runner:
     def desk_ready(self):
         # The documented SDK status supplies the three desktop readings from
         # the interactive seat worker. Refuse if any sensor is inconclusive.
-        status = self.capture(SDK + ["seat", "status", "--json"]).get("result") or {}
+        try:
+            status = self.capture(SDK + ["seat", "status", "--json"]).get("result") or {}
+        except (ValueError, subprocess.SubprocessError) as error:
+            raise ValueError(f"Display blocked or unavailable: SDK seat status failed ({error}).") from error
         problems = [f"{label}: {(status.get(key) or {}).get('state', 'unavailable')}"
                     for label, key in (("lock screen", "locked"), ("screensaver", "saverRunning"),
                                        ("display off", "displayOff"))
