@@ -214,59 +214,59 @@ def setup():
             print(f"Missing executable: {args[0]}", file=sys.stderr)
             return 127
 
-    failed = run("mise", "install", "--jobs", "1")
-    if not failed:
-        pnpm = ("cmd.exe", "/d", "/c", "pnpm") if os.name == "nt" else ("pnpm",)
-        failed |= run(*pnpm, "install", "--frozen-lockfile", "--prefer-offline", cwd=ROOT / "ts")
-        if BROWSER.is_dir() and not chromium():
-            failed |= run("node", str(BROWSER / "cli.js"), "install", "chromium")
-        elif not BROWSER.is_dir():
-            print("Setup: Chromium skipped because Playwright is missing.")
-        else:
-            print("Setup: Chromium already launches.")
+    pnpm = ("cmd.exe", "/d", "/c", "pnpm") if os.name == "nt" else ("pnpm",)
+    failed = run(*pnpm, "install", "--frozen-lockfile", "--prefer-offline", cwd=ROOT / "ts")
+    if BROWSER.is_dir() and not chromium():
+        failed |= run("node", str(BROWSER / "cli.js"), "install", "chromium")
+    elif not BROWSER.is_dir():
+        print("Setup: Chromium skipped because Playwright is missing.")
+    else:
+        print("Setup: Chromium already launches.")
 
-        login, token, error = credential()
-        if error:
-            print(f"Setup: private NuGet restores skipped. {error}", file=sys.stderr)
-            failed = 1
-        else:
-            scratch = ROOT / ".artifacts"
-            scratch.mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=scratch) as temp:
-                # Pass credentials to NuGet via its source-specific environment variable.
-                # The scratch config and all command arguments are credential-free.
-                config = Path(temp) / "nuget.config"
-                tree = ET.parse(ROOT / "nuget.config")
-                sources = tree.find("packageSources")
-                sources.remove(sources.find("./add[@key='pe-revit-sdk']"))
-                ET.SubElement(sources, "add", key=FEED_NAME, value=FEED)
-                tree.write(config, encoding="utf-8", xml_declaration=True)
-                env = {**os.environ, f"NuGetPackageSourceCredentials_{FEED_NAME}":
-                       f"Username={login};Password={token};ValidAuthenticationTypes=Basic",
-                       "RestoreConfigFile": str(config)}
-                # The MSBuild SDK resolver consults the checkout config even
-                # when project restore gets --configfile. Seed the configured
-                # NuGet package cache before evaluating the solution.
-                bootstrap = Path(temp) / "sdk.csproj"
-                bootstrap.write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
-  <ItemGroup><PackageDownload Include="Pe.Revit.Sdk" Version="[{sdk_pin()}]" /></ItemGroup>
-</Project>
-""", encoding="utf-8")
-                restore_sdk = run("dotnet", "restore", str(bootstrap), "--configfile", str(config),
-                                  "-p:EnableWindowsTargeting=false", env=env)
-                failed |= restore_sdk
-                failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
-                if not restore_sdk:
-                    failed |= run("dotnet", "restore", "Pe.Tools.slnx", "--configfile", str(config),
-                                  "-p:Configuration=Debug.R25", env=env)
+    login, token, error = credential()
+    if error:
+        print(f"Setup: private NuGet restores skipped. {error}", file=sys.stderr)
+        failed = 1
+    else:
+        scratch = ROOT / ".artifacts"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as temp:
+            # Pass credentials to NuGet via its source-specific environment variable.
+            # The scratch config and all command arguments are credential-free.
+            config = Path(temp) / "nuget.config"
+            tree = ET.parse(ROOT / "nuget.config")
+            sources = tree.find("packageSources")
+            sources.remove(sources.find("./add[@key='pe-revit-sdk']"))
+            ET.SubElement(sources, "add", key=FEED_NAME, value=FEED)
+            tree.write(config, encoding="utf-8", xml_declaration=True)
+            env = {**os.environ, f"NuGetPackageSourceCredentials_{FEED_NAME}":
+                   f"Username={login};Password={token};ValidAuthenticationTypes=Basic",
+                   "RestoreConfigFile": str(config)}
+            # The MSBuild SDK resolver consults the checkout config even
+            # when project restore gets --configfile. Seed the configured
+            # NuGet package cache before evaluating the solution.
+            bootstrap = Path(temp) / "sdk.csproj"
+            bootstrap.write_text(
+                '<Project Sdk="Microsoft.NET.Sdk">\n'
+                '  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n'
+                f'  <ItemGroup><PackageDownload Include="Pe.Revit.Sdk" Version="[{sdk_pin()}]" /></ItemGroup>\n'
+                '</Project>\n',
+                encoding="utf-8",
+            )
+            restore_sdk = run("dotnet", "restore", str(bootstrap), "--configfile", str(config),
+                              "-p:EnableWindowsTargeting=false", env=env)
+            failed |= restore_sdk
+            failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
+            if not restore_sdk:
+                failed |= run("dotnet", "restore", "Pe.Tools.slnx", "--configfile", str(config),
+                              "-p:Configuration=Debug.R25", env=env)
 
-        model = sdk_model()
-        if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):
-            print(f"Setup: verified TLA+ module from pinned SDK {model.parent.parent.name}.")
-        else:
-            print("Setup: TLA+ module missing or invalid. Restore the pinned SDK package.", file=sys.stderr)
-            failed = 1
+    model = sdk_model()
+    if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):
+        print(f"Setup: verified TLA+ module from pinned SDK {model.parent.parent.name}.")
+    else:
+        print("Setup: TLA+ module missing or invalid. Restore the pinned SDK package.", file=sys.stderr)
+        failed = 1
     return doctor() | int(bool(failed))
 
 

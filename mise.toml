@@ -10,9 +10,13 @@ dotnet = ["10.0", "8.0"]   # global.json pins the 10 SDK; 8 is the runtime the n
 [env]
 EnableWindowsTargeting = "true"
 
+# Setup owns installation, and doctor should be able to report missing tools.
+[settings.task]
+run_auto_install = false
+
 [tasks.setup]
 description = "Install pinned tools and restore development dependencies"
-run = "python tools/workstation.py setup"
+run = ["mise install --jobs 1", "mise exec -- python tools/workstation.py setup"]
 
 [tasks.doctor]
 description = "Check checkout placement, tools and proof prerequisites"
