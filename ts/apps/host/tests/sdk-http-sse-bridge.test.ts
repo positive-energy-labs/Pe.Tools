@@ -728,6 +728,99 @@ test("watcher removal mid-op stops polling dead port and keeps dispatched op and
   }
 }, 15_000);
 
+test("a refused SDK project.home.get is retried for the same open document", async () => {
+  const scope = Scope.makeUnsafe();
+  const sessionId = "project-home-retry";
+  const frame = snapshot("home-retry", 0, "Office", false);
+  const opening = frame.documents[0]!;
+  const target = { key: opening.key, fence: opening.fence };
+  const retryReceived = Promise.withResolvers<void>();
+  const answerRetry = Promise.withResolvers<void>();
+  const homeUpdated = Promise.withResolvers<void>();
+  const reads: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    if (request.url?.startsWith("/events")) {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      sendSnapshot(response, frame);
+      return;
+    }
+    if (request.url !== "/op/run") return void response.writeHead(404).end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    reads.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const first = reads.length === 1;
+    if (!first) {
+      retryReceived.resolve();
+      await answerRetry.promise;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(
+      JSON.stringify(
+        first
+          ? { verdict: "refused" }
+          : {
+              verdict: "ok",
+              result: { path: "Projects/Recovered" },
+            },
+      ),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Expected an ephemeral loopback port");
+    const discovery = Effect.succeed({
+      complete: true,
+      unreadable: new Set<string>(),
+      sessions: [
+        {
+          sessionId,
+          sdkSessionId: null,
+          processId: nativeProcess.pid,
+          processStartUtc: nativeProcess.processStartUtc,
+          processStartUtcUnixMs: 1000,
+          year: 2026,
+          instanceId: "home-retry",
+          port: address.port,
+          token,
+        },
+      ],
+    });
+    const bridge = Context.get(
+      await settle(
+        Layer.buildWithScope(RevitBridgeLive, scope).pipe(
+          Effect.provideService(SdkBridgeDiscovery, discovery),
+        ),
+      ),
+      RevitBridge,
+    );
+    bridge.subscribe((event) => {
+      if (event.kind === "state-sync" && event.changedDocuments?.some((key) => key === opening.key))
+        homeUpdated.resolve();
+    });
+    await retryReceived.promise;
+    expect(
+      (await settle(bridge.snapshot(sessionId))).state?.openDocuments[0]?.projectHome,
+    ).toBeNull();
+    expect(reads).toEqual([
+      expect.objectContaining({ key: "project.home.get", target }),
+      expect.objectContaining({ key: "project.home.get", target }),
+    ]);
+    answerRetry.resolve();
+    await homeUpdated.promise;
+    expect((await settle(bridge.snapshot(sessionId))).state?.openDocuments[0]?.projectHome).toBe(
+      "Projects/Recovered",
+    );
+  } finally {
+    answerRetry.resolve();
+    await settle(Scope.close(scope, Exit.void));
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
+
 test("SDK door carries via attribution, caches and refreshes projectHome, and refuses fence-less writes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-sdk-home-via-"));
   const scope = Scope.makeUnsafe();

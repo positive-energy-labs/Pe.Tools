@@ -75,11 +75,8 @@ internal static class RevitReceipts {
             while (!shutdown.IsCancellationRequested && Pending.Peek() is { } fact) {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                if (await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false)) {
-                    Pending.Delivered(fact);
-                } else {
-                    await Task.Delay(TimeSpan.FromSeconds(5), shutdown.Token).ConfigureAwait(false);
-                }
+                if (!await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false)) return;
+                Pending.Delivered(fact);
             }
             drained = true;
         } catch {

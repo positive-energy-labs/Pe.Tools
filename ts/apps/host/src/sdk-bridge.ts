@@ -78,20 +78,22 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
     const ready = new Map<string, Deferred.Deferred<SdkOpAvailability>>();
     // Per-(incarnationId, openId) cache of Project Information's project home pointer (W1-3C-P1).
     const projectHomes = new Map<string, string | null>();
-    const projectHomeFetched = new Set<string>();
 
     const publishProjectHome = Effect.fn("RevitBridge.publishProjectHome")(function* (
       incarnationId: string,
       openId: string,
       path: string | null,
     ) {
+      if (
+        !session ||
+        inventory?.incarnationId !== incarnationId ||
+        !inventory.documents.has(openId)
+      )
+        return;
       const cacheKey = projectHomeCacheKey(incarnationId, openId);
       const previous = projectHomes.get(cacheKey);
       projectHomes.set(cacheKey, path);
-      projectHomeFetched.add(cacheKey);
-      if (previous === path || !session || !inventory || inventory.incarnationId !== incarnationId)
-        return;
-      if (!inventory.documents.has(openId)) return;
+      if (previous === path) return;
       const before = yield* Ref.get(session.state);
       const now = yield* Clock.currentTimeMillis;
       const state = sdkInventoryState(inventory, endpoint.year, now, projectHomes);
@@ -100,29 +102,42 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
       yield* emit(rosterChange(sessionId, before, state));
     });
 
+    const readProjectHome = Effect.fn("RevitBridge.readProjectHome")(function* (
+      row: SdkInventoryDocument,
+    ) {
+      const body = JSON.stringify({
+        requestId: randomUUID(),
+        key: "project.home.get",
+        body: {},
+        target: { key: row.key, fence: row.fence },
+      });
+      // Read-only inventory metadata bypasses the write dispatcher queue and action journal.
+      const response = yield* Effect.result(
+        sdkBridgeOp(endpoint, BridgeWireRoutes.OpRun, "POST", body),
+      );
+      if (response._tag !== "Success" || response.success.verdict !== "ok") return;
+      return projectHomeGetResult.safeParse(response.success.result).data;
+    });
+
     const scheduleProjectHomeRead = (row: SdkInventoryDocument, force = false) => {
       if (row.isFamily) return Effect.void;
       const cacheKey = projectHomeCacheKey(row.fence.incarnationId, row.openId);
-      if (!force && projectHomeFetched.has(cacheKey)) return Effect.void;
-      projectHomeFetched.add(cacheKey);
+      if (!force && projectHomes.has(cacheKey)) return Effect.void;
       return FiberMap.run(
         homeReads,
         cacheKey,
         Effect.gen(function* () {
-          const body = JSON.stringify({
-            requestId: randomUUID(),
-            key: "project.home.get",
-            body: {},
-            target: { key: row.key, fence: row.fence },
-          });
-          const response = yield* Effect.result(
-            sdkBridgeOp(endpoint, BridgeWireRoutes.OpRun, "POST", body),
-          );
-          if (response._tag !== "Success" || response.success.verdict !== "ok") return;
-          const parsed = projectHomeGetResult.safeParse(response.success.result);
-          if (!parsed.success) return;
-          yield* publishProjectHome(row.fence.incarnationId, row.openId, parsed.data.path);
-        }).pipe(Effect.ignore),
+          let result = yield* readProjectHome(row);
+          if (!result) {
+            yield* Effect.sleep("250 millis");
+            const current = inventory?.documents.get(row.openId);
+            if (!current || !sameOpenFence(current.fence, row.fence)) return;
+            result = yield* readProjectHome(current);
+          }
+          if (result && (force || !projectHomes.has(cacheKey)))
+            yield* publishProjectHome(row.fence.incarnationId, row.openId, result.path);
+        }),
+        { onlyIfMissing: !force },
       );
     };
 
@@ -425,12 +440,10 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               const now = yield* Clock.currentTimeMillis;
               if (event === "snapshot" && inventory?.incarnationId !== data.incarnationId) {
                 projectHomes.clear();
-                projectHomeFetched.clear();
               } else {
                 for (const removedId of data.removedOpenIds ?? []) {
                   const cacheKey = projectHomeCacheKey(data.incarnationId, removedId);
                   projectHomes.delete(cacheKey);
-                  projectHomeFetched.delete(cacheKey);
                 }
               }
               inventory = applySdkInventory(inventory, event, data);
