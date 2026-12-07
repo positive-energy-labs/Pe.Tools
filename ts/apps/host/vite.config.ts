@@ -88,7 +88,7 @@ if (process.env.PE_KNIP !== "1") {
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
-const serialTestFiles = ["tests/host-binding.test.ts", "tests/t3-engine.test.ts"];
+const serialTestFiles = ["tests/host-binding.test.ts"];
 
 const testDefaults = {
   // Tests import the host graph directly, so the source entry point never sets the lane.
@@ -153,7 +153,7 @@ export default defineConfig(({ mode }) => ({
               },
             },
             {
-              // Keep the installed-port and provider process-tree checks alone.
+              // Keep the installed-port check alone.
               test: {
                 ...testDefaults,
                 name: "host-lifecycle",

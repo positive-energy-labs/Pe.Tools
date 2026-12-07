@@ -1,0 +1,5 @@
+{
+  "extends": "../../packages/browser/tsconfig.json",
+  "compilerOptions": { "declaration": false, "lib": ["ES2024", "DOM"] },
+  "include": ["boot-smoke.ts", "owned-runtime.ts"]
+}

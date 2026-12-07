@@ -15,7 +15,7 @@ const exec = promisify(execFile);
  * when that folder is missing, writes `Microsoft/Windows/PowerShell/ModuleAnalysisCache` into its
  * working directory: the checkout. With the folder in place the cache stays in the temp root.
  */
-export function fixtureHome(root: string) {
+function fixtureHome(root: string) {
   mkdirSync(join(root, "AppData", "Local"), { recursive: true });
   return root;
 }
