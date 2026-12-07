@@ -45,9 +45,19 @@ describe("SDK private state and vendored copies", () => {
     ]);
   });
 
-  it("is red when a vendored copy moves out of vendor/ instead of being deleted", () => {
+  it("is red when a vendored copy moves out of vendor/ or a retired TS client returns", () => {
     expect(violations(censusOf({}), base, ["ts/packages/x.ts", "ts/vendor/x.ts"])).toEqual([
       "vendored SDK file outside vendor/: ts/packages/x.ts",
+    ]);
+    expect(
+      violations(
+        censusOf({ "ts/packages/host-contracts/src/vendor/pe-service.ts": "1\n2" }),
+        base,
+        ["ts/packages/host-contracts/src/pe-service-host.ts"],
+      ),
+    ).toEqual([
+      "vendor lines in ts/packages/host-contracts/src/vendor/pe-service.ts: 0 -> 2",
+      "vendored SDK file outside vendor/: ts/packages/host-contracts/src/pe-service-host.ts",
     ]);
   });
 
@@ -84,7 +94,6 @@ describe("SDK private state and vendored copies", () => {
         "Copy-Evidence (Join-Path $sdkRoot 'sessions\\services') 'sdk\\sessions\\services'",
       ],
       "vendored-client-calls": [
-        "const own = await readServiceFile(appBase, name);",
         "if (!PeServiceDiscovery.TryDiscover(root, out var found)) return null;",
       ],
     };

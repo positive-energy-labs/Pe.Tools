@@ -338,6 +338,11 @@ test("reading a service file masks its shutdown credential in an unlabeled diagn
     if (!file) throw new Error("The fixture service file did not decode.");
     expect(redactDiagnosticLines(`Service error ${token}`)).toBe("Service error [redacted]");
     expect(reveal(file.token)).toBe(token);
+    expect(JSON.stringify(file)).not.toContain(token);
+    await rm(path);
+    expect(await readServiceFile(dir, "fixture")).toBeNull();
+    expect(() => reveal(file.token)).toThrow(TypeError);
+    expect(currentDiagnosticSecrets().has(token)).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

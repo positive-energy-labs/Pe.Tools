@@ -23,7 +23,7 @@ const allow = new Set([
   "apps/host/src/remote-device.ts",
   "apps/host/src/request-identity.ts",
   "packages/host-contracts/src/shared-keys.ts",
-  "packages/host-contracts/src/vendor/pe-service.ts",
+  "packages/host-contracts/src/service-credentials.ts",
   "packages/mcps/src/shared/host-config.ts",
   "packages/mcps/src/shared/read-document.ts",
   "packages/mcps/src/stdio.ts",

@@ -349,8 +349,8 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
 }
 
 /**
- * Claims sole ownership of this runtime's service file on start via the SDK `claimServiceHost`
- * primitive (D3): it writes the identity file with the ACTUAL bound port, evicts a policy-permitted
+ * Claims sole ownership through the product's credential adapter over the SDK. The SDK
+ * writes the identity file with the actual bound port, evicts a policy-permitted
  * incumbent end-to-end (SDK-owned — no local probe/takeover), and its handle deletes the file on
  * graceful shutdown. Depends on `HttpServer` so it runs after bind (the bound port is authoritative,
  * A10 discovery is file-based), and on `HostLifecycle` to publish the claim handle for the shutdown

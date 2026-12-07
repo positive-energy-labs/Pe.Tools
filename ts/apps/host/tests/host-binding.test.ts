@@ -4,25 +4,25 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { execFile } from "node:child_process";
-import { claimServiceHost, type ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { readCredential } from "@pe/host-contracts/credential-read";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import {
-  createServiceFile,
-  discoverService,
-  readServiceFile,
-  writeServiceFile,
-} from "@pe/host-contracts/pe-service";
+  authorizeShutdownFor,
+  claimServiceHost,
+  chooseServicePort,
+  type ServiceHostHandle,
+} from "@pe/host-contracts/pe-service-host";
+import {
+  currentDiagnosticSecrets,
+  readCredential,
+  reveal,
+} from "@pe/host-contracts/credential-read";
+import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
+import { createServiceFile, writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { chooseServicePort } from "@pe/host-contracts/pe-service-host";
 import { hostServiceName } from "@pe/host-contracts/service-identity";
 import { installedPort, prepareHostBinding } from "../src/host-lifecycle.ts";
 import type { HostOwnership } from "../src/host-ownership.ts";
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, execFile: vi.fn(actual.execFile) };
-});
 
 // 2026-11-03: a test Revit's orphaned dev host held 127.0.0.1:5180 and the user's installed v0.7.30
 // host refused to start. A dev host must never take the installed port or name, and a foreign holder
@@ -47,13 +47,16 @@ test.skipIf(process.platform !== "win32")(
       policy: { evicts: [] },
     });
     if (!claimed.claimed) throw Error(claimed.reason);
+    const execFile = vi.spyOn(childProcess, "execFile");
+    // The packaged SDK reads Node's named export even when Vitest externalizes it.
+    syncBuiltinESMExports();
     try {
       expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
-      vi.mocked(execFile).mockImplementationOnce(((...args: unknown[]) => {
+      execFile.mockImplementationOnce(((...args: unknown[]) => {
         const callback = args.at(-1) as (error: Error, stdout: string, stderr: string) => void;
         callback(Error("identity query timed out"), "", "");
         return {} as ReturnType<typeof execFile>;
-      }) as typeof execFile);
+      }) as typeof childProcess.execFile);
       // SDK pe-service.ts recordedProcessAlive treats an unreadable identity as no live owner.
       expect(await discoverService(root, "host", { verifyOwner: true })).toBeNull();
       expect(execFile).toHaveBeenLastCalledWith(
@@ -65,10 +68,57 @@ test.skipIf(process.platform !== "win32")(
       expect(await readServiceFile(root, "host")).toEqual(claimed.handle.serviceFile);
       expect(await discoverService(root, "host")).toEqual(claimed.handle.serviceFile);
     } finally {
+      execFile.mockRestore();
+      syncBuiltinESMExports();
       await claimed.handle.release();
     }
   },
 );
+
+test("claim denial and release revoke only their own shutdown credentials", async () => {
+  const root = temp();
+  const descriptor = {
+    name: "host",
+    lane: "installed",
+    version: "test",
+    port: 53123,
+    executablePath: process.execPath,
+    shutdown: "/admin/shutdown",
+    policy: { evicts: [] },
+  };
+  const result = await claimServiceHost(root, descriptor);
+  if (!result.claimed) throw Error(result.reason);
+  const { handle } = result;
+  const token = reveal(handle.serviceFile.token);
+  try {
+    expect(currentDiagnosticSecrets().has(token)).toBe(true);
+    const record = await readServiceFile(root, descriptor.name);
+    if (!record) throw Error("Missing service receipt");
+    const before = currentDiagnosticSecrets();
+    expect(before.has(token)).toBe(true);
+    const denied = await claimServiceHost(root, descriptor);
+    expect(denied.claimed).toBe(false);
+    expect(currentDiagnosticSecrets()).toEqual(before);
+    expect(authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null)).toBe(true);
+    expect(JSON.stringify(handle)).not.toContain(token);
+
+    const successorToken = "fixture-successor-credential";
+    await writeServiceFile(root, descriptor.name, {
+      ...record,
+      instanceId: "successor",
+      token: () => successorToken,
+    });
+    await handle.release();
+    expect(() => reveal(handle.serviceFile.token)).toThrow(TypeError);
+    expect(() => reveal(record.token)).toThrow(TypeError);
+    const successor = await readServiceFile(root, descriptor.name);
+    expect(successor?.instanceId).toBe("successor");
+    expect(reveal(successor!.token)).toBe(successorToken);
+    expect(currentDiagnosticSecrets().has(successorToken)).toBe(true);
+  } finally {
+    await handle.release();
+  }
+}, 15_000);
 
 test("a second installed launch waits for the booting host and leaves its request running", async () => {
   const ownership = { ...owner("installed", temp()), executablePath: process.execPath };
@@ -263,7 +313,7 @@ test("an installed launch refuses an unverifiable recorded peer after the boot-w
     53123,
     "0.7.31",
     "installed",
-    readCredential("binding-test", () => "token"),
+    () => "token",
     ownership.executablePath,
   );
   if (!file) throw Error("Cannot verify the test process start time");
@@ -293,7 +343,9 @@ test("an installed launch refuses an unverifiable recorded peer after the boot-w
   );
   expect(dependencies.choosePort).not.toHaveBeenCalled();
   expect(dependencies.retire).not.toHaveBeenCalled();
-  expect(await readServiceFile(ownership.rootPath, ownership.serviceName)).toEqual(file);
+  const recorded = await readServiceFile(ownership.rootPath, ownership.serviceName);
+  expect(recorded).toEqual({ ...file, token: expect.any(Object) });
+  expect(reveal(recorded!.token)).toBe(file.token());
 });
 
 test("an installed launch binds 5180 as soon as its recordless peer frees the port", async () => {
@@ -324,14 +376,18 @@ test.each([false, true])(
   "an older verified incumbent is retired after discovery (boot window: %s)",
   async (bootWindow) => {
     const ownership = owner("installed", temp());
-    const file = await createServiceFile(
+    const identity = await createServiceFile(
       installedPort,
       "0.7.30",
       "installed",
-      readCredential("binding-test", () => "token"),
+      () => "token",
       ownership.executablePath,
     );
-    if (!file) throw Error("Cannot verify the test process start time");
+    if (!identity) throw Error("Cannot verify the test process start time");
+    const file = {
+      ...identity,
+      token: readCredential("fixture:binding-incumbent", identity.token),
+    };
     let shutdowns = 0;
     let discoveries = 0;
     let aliveChecks = 0;

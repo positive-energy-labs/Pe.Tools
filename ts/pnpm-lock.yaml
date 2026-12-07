@@ -216,6 +216,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 'catalog:'
         version: 2.4.0
+      '@pe/revit-client':
+        specifier: file:../../../sdk/pe-revit-client-0.1.0-beta.236.tgz
+        version: file:../sdk/pe-revit-client-0.1.0-beta.236.tgz
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2

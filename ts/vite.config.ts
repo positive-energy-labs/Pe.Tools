@@ -43,14 +43,6 @@ const config = {
       "**/pe-revit-wire.ts",
       // `pe-revit context product` writes this file ("DO NOT EDIT"); regeneration undoes any reformat
       "**/product.g.ts",
-      // Pe.Revit.Sdk owns these files byte-for-byte and `pe-revit doctor`'s ts-client-drift check
-      // compares them to the copies embedded in the CLI. Reformatting one IS drift: the check goes
-      // red and the remedy is "re-copy clients/ts from the Pe.Revit.Sdk package", which undoes the
-      // reformat every time. They are vendored, not authored here.
-      "**/pe-revit-cli.ts",
-      "**/pe-service.ts",
-      "**/pe-service-host.ts",
-      "**/pe-revit-contract.ts",
     ],
   },
   lint: {
@@ -59,11 +51,6 @@ const config = {
       "**/dist-installed/**",
       "**/node_modules/**",
       "**/.artifacts/**",
-      // Same reason as fmt: SDK-owned bytes. Its generated-code style is not ours to lint.
-      "**/pe-revit-cli.ts",
-      "**/pe-service.ts",
-      "**/pe-service-host.ts",
-      "**/pe-revit-contract.ts",
     ],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
