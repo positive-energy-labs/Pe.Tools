@@ -270,7 +270,7 @@ internal sealed class RevitDataRequestService {
     private static RoomsPartitionResult PartitionRoomsCore(RoomsPartitionRequest request, ProjectDocument activeDocument,
         ModelWrite scope, CancellationToken cancellationToken) =>
         RunTakeoff(activeDocument.Value, document => Rooms.Partition(document, request, cancellationToken,
-            progress => _ = RevitReceiptTransport.ReportRoomsProgressAsync(progress)), opensOwnTransaction: true);
+            report: null), opensOwnTransaction: true);
 
     [Op("rooms.draw", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord"], Does = "Draw one room or zone region from loops on a plan view by view UniqueId; a person's designation, so a room is locked.", Title = "Draw Room Region", Finds = ["rooms", "draw", "room-regions", "filled-regions", "loops"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsDrawResult DrawRoomCore(RoomsDrawRequest request, ProjectDocument activeDocument, ModelWrite scope) =>

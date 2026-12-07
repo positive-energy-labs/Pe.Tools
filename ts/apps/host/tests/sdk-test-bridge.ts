@@ -47,6 +47,8 @@ export type TestSdkSessionHandle = {
   readonly complete: (requestId: string, outcome: SdkOpOutcome) => Effect.Effect<boolean>;
   readonly updateState: (next: BridgeStateSnapshot) => Effect.Effect<void>;
   readonly emit: (event: HostBridgeEvent) => Effect.Effect<void>;
+  readonly disconnect: Effect.Effect<void>;
+  readonly reconnect: Effect.Effect<void>;
   readonly end: Effect.Effect<void>;
 };
 
@@ -267,6 +269,8 @@ export const TestSdkBridgeLive = Layer.effectContext(
               yield* emit(rosterChange(sessionId, before, next));
             }),
           emit,
+          disconnect: Ref.set(session.transport, null),
+          reconnect: Ref.set(session.transport, transport),
           end: dispatcher.endIncarnation(session),
         };
       }),

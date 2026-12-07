@@ -29,13 +29,14 @@ import {
   type ReceiptFact,
   type ReceiptStamp,
   type ReceiptJoin,
+  type ReceiptProducer,
 } from "@pe/agent-contracts";
+import type { Lane } from "@pe/host-contracts/contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/mcps/product-operations";
 import { ActionJournal } from "./action-journal.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
-import { subscribeReceiptProducers, type NativeReceiptProducer } from "./bridge.ts";
 import type { UpdateFact } from "./update-reader.ts";
 
 const mcpFields = [
@@ -816,17 +817,15 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
           });
           if (!stamps.host)
             exporter.track(exporter.record({ kind: "diagnostic", code: "identity.unavailable" }));
-          const unbindNative = bindNativeProducers(exporter);
           receiptProducerPort = exporter;
-          return { exporter, unbindNative };
+          return exporter;
         }),
-        ({ exporter, unbindNative }) =>
+        (exporter) =>
           Effect.promise(async () => {
-            unbindNative();
             if (receiptProducerPort === exporter) receiptProducerPort = undefined;
             await exporter.close();
           }),
-      ).pipe(Effect.map(({ exporter }) => exporter)),
+      ),
     );
   }
 }
@@ -848,6 +847,17 @@ export function recordHostFact(body: ReceiptFact, join?: ReceiptJoin) {
   }
   exporter.track(exporter.record(body, join));
 }
+
+type NativeReceiptProducer = {
+  readonly fact: ReceiptProducer;
+  readonly connection: Readonly<{
+    sessionId: string;
+    processId: number;
+    processStartUtcUnixMs: number | null;
+    lane: Lane | null;
+    buildStamp: string | null;
+  }>;
+};
 
 /** The connection admits the native incarnation and payload; raw process/session identity stays local. */
 export async function acceptNativeProducer(
@@ -873,10 +883,6 @@ export async function acceptNativeProducer(
       : null;
   await exporter.record(fact.body, join, stamp, { id: fact.id, at: fact.at });
 }
-export function bindNativeProducers(exporter: ReceiptExporter) {
-  return subscribeReceiptProducers((p) => exporter.track(acceptNativeProducer(exporter, p)));
-}
-
 export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
   exporter.track(
     (async () => {

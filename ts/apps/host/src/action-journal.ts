@@ -1032,17 +1032,19 @@ export class ActionJournal implements ReceiptReader {
     return this.dispatchRefusal(requestId);
   }
   async markDispatched(requestId: string, transport: "bridge" | "sdk") {
-    await this.serial(async () => {
+    return this.serial(async () => {
       const action = this.stepAction.get(requestId),
         row = action ? this.rows.get(action) : undefined;
-      if (!row) return;
+      const step = row?.steps.find((candidate) => candidate.id === requestId);
+      if (!row || !step) return false;
+      if (step.transport && step.transport !== transport)
+        throw Error("Dispatch cannot change a step's recorded transport");
+      if (step.dispatchedAt) return false;
       await this.commit([
         {
           ...row,
           steps: row.steps.map((step) => {
             if (step.id !== requestId) return step;
-            if (step.transport && step.transport !== transport)
-              throw Error("Dispatch cannot change a step's recorded transport");
             return actionStepSchema.parse({
               ...step,
               transport,
@@ -1052,6 +1054,7 @@ export class ActionJournal implements ReceiptReader {
         },
       ]);
       this.notify();
+      return true;
     }, "owned");
   }
   async dispatchRefusal(requestId: string): Promise<DispatchRefusal | null> {
@@ -2006,15 +2009,15 @@ export class ActionJournal implements ReceiptReader {
                     refusal: () => journal.dispatchRefusal(step.id),
                     validate: () => journal.validateDispatch(step.id),
                     dispatched: (transport) => journal.markDispatched(step.id, transport),
-                    progress: (progress) =>
-                      save((current) =>
-                        current.state === "running" &&
-                        current.steps.some(
-                          (held) => held.id === step.id && held.state === "running",
-                        )
-                          ? { ...current, progress }
-                          : current,
-                      ),
+                    notDispatched: () =>
+                      save((current) => ({
+                        ...current,
+                        steps: current.steps.map((held) => {
+                          if (held.id !== step.id || held.state !== "running") return held;
+                          const { dispatchedAt: _, transport: __, ...unsent } = held;
+                          return unsent;
+                        }),
+                      })),
                     terminal: async (receipt) => {
                       await save((current) => ({
                         ...current,

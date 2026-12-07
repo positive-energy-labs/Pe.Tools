@@ -57,6 +57,7 @@ import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
 import { peRoutesLayer } from "./host-program.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
+import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { createDevices, devicesKind, type Devices } from "./remote-device.ts";
 import { requestIdentityLayer } from "./request-identity.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
@@ -424,6 +425,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         historyRoutes(reads.history),
         adminShutdownRoute,
         adminWindowRoute,
+        ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
         peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
         demoRoutes(),

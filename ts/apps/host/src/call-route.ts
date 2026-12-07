@@ -30,6 +30,7 @@ import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@
 import { addressSchema, actionStatusSchema } from "@pe/agent-contracts";
 
 import type { HostErrorKind } from "@pe/host-contracts/contracts";
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -1476,7 +1477,7 @@ function toProblem(error: unknown): {
       return {
         kind:
           error.statusCode === 423 &&
-          (error.evidence.notDispatched || error.nativeCode === "RefusedQueueUnresponsive")
+          (error.evidence.notDispatched || error.nativeCode === BridgeWireCodes.QueueUnresponsive)
             ? "BridgeBusy"
             : error.statusCode === 503
               ? "Disconnected"

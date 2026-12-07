@@ -125,8 +125,16 @@ export const sdkNotDispatched = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
   timedOutBeforeDispatch(frame) ||
   (frame.verdict === "cancelled" && frame.code === BridgeWireCodes.CancelledBeforeDispatch);
 
-export const sdkFailureStatus = (verdict: SdkOpFrame["verdict"]) =>
-  verdict === "cancelled" ? 499 : verdict === "refused" ? 409 : verdict === "timed-out" ? 504 : 502;
+export const sdkFailureStatus = ({ verdict, code }: Pick<SdkOpFrame, "verdict" | "code">) =>
+  verdict === "cancelled"
+    ? 499
+    : verdict === "refused"
+      ? code === BridgeWireCodes.QueueUnresponsive
+        ? 423
+        : 409
+      : verdict === "timed-out"
+        ? 504
+        : 502;
 
 /** An eventual result belongs to the receipt only when both frames identify the same attempt. */
 export function matchingSdkFrame(frame: SdkOpFrame, requestId: string, key: string) {

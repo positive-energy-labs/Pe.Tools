@@ -8,6 +8,7 @@ import {
   type ReceiptFact,
 } from "@pe/agent-contracts";
 import {
+  BridgeWireCodes,
   BridgeWireVerdictsTerminal,
   OP_RESULT_STATES,
   opResultArgv,
@@ -161,7 +162,7 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
       ...intent,
       state: "failed" as const,
       error,
-      status: sdkFailureStatus(frame.verdict),
+      status: sdkFailureStatus(frame),
       ...(frame.code ? { nativeOutcome: frame.code } : {}),
       ...(sdkNotDispatched(frame) ? { notDispatched: true as const } : {}),
     },
@@ -338,13 +339,28 @@ export async function readNativeReceipt(
   if (!("error" in response)) return unchanged();
   const { error, statusCode: status, outcome: nativeOutcome } = response;
   if (receipt.data.verdict === "cancelled" && status === 499)
-    return { step: { ...terminal, state: "cancelled", error, status }, evidence, observation };
+    return {
+      step: {
+        ...terminal,
+        state: "cancelled",
+        error,
+        status,
+        ...(nativeOutcome === BridgeWireCodes.CancelledBeforeDispatch
+          ? { nativeOutcome, notDispatched: true }
+          : {}),
+      },
+      evidence,
+      observation,
+    };
   // The typed outcome establishes whether the operation was dispatched.
   if (
     nativeOutcome &&
-    ["CancelledBeforeDispatch", "RefusedQueueUnresponsive", "RefusedQueueDisposed"].includes(
-      nativeOutcome,
-    )
+    new Set<string>([
+      BridgeWireCodes.CancelledBeforeDispatch,
+      BridgeWireCodes.TimedOutBeforeDispatch,
+      BridgeWireCodes.QueueUnresponsive,
+      BridgeWireCodes.QueueDisposed,
+    ]).has(nativeOutcome)
   )
     return {
       step: { ...terminal, state: "failed", error, status, nativeOutcome, notDispatched: true },

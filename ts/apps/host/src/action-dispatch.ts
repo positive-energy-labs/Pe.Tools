@@ -1,18 +1,5 @@
 /** Transient routing to the journal that owns a wire request. No execution or writable state lives here. */
-import {
-  nativeProgressSchema,
-  type NativeProgress,
-  type Observed,
-  type Touched,
-} from "@pe/agent-contracts";
-import { z } from "zod";
-
-/** A native operation reports progress on the event `<operationKey>.progress`. */
-const PROGRESS_EVENT = ".progress";
-const progressFrame = z.strictObject({
-  requestId: z.string().min(1),
-  progress: nativeProgressSchema,
-});
+import type { Observed, Touched } from "@pe/agent-contracts";
 
 export type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
 export type NativeTerminal = { readonly nativeEvidence?: Observed } & (
@@ -25,9 +12,9 @@ export type NativeTerminal = { readonly nativeEvidence?: Observed } & (
 type Owner = {
   refusal(): DispatchRefusal | null | Promise<DispatchRefusal | null>;
   validate(): Promise<DispatchRefusal | null>;
-  dispatched(transport: "bridge" | "sdk"): Promise<void>;
+  dispatched(transport: "bridge" | "sdk"): Promise<boolean | void>;
+  notDispatched?(): Promise<void>;
   terminal?(receipt: NativeTerminal): Promise<void>;
-  progress?(value: NativeProgress): Promise<void>;
   uncertain?(reason: "lost-response" | "process-exit"): Promise<void>;
 };
 const owners = new Map<string, Owner>();
@@ -42,17 +29,9 @@ export const dispatchRefusal = (id: string) => Promise.resolve(owners.get(id)?.r
 export const validateDispatch = (id: string) => owners.get(id)?.validate() ?? Promise.resolve(null);
 export const markDispatched = (id: string, transport: "bridge" | "sdk") =>
   owners.get(id)?.dispatched(transport) ?? Promise.resolve();
+export const recordNotDispatched = (id: string) =>
+  owners.get(id)?.notDispatched?.() ?? Promise.resolve();
 export const recordDecodedTerminal = (id: string, receipt: NativeTerminal) =>
   owners.get(id)?.terminal?.(receipt) ?? Promise.resolve();
-export async function recordNativeProgress(
-  eventName: string,
-  payload: string | null | undefined,
-  lookup: (requestId: string) => { operationKey: string; phase: string } | undefined,
-): Promise<void> {
-  const { requestId, progress } = progressFrame.parse(JSON.parse(payload ?? "null"));
-  const request = lookup(requestId);
-  if (request?.phase === "dispatched" && request.operationKey + PROGRESS_EVENT === eventName)
-    await owners.get(requestId)?.progress?.(progress);
-}
 export const recordNativeUncertainty = (id: string, reason: "lost-response" | "process-exit") =>
   owners.get(id)?.uncertain?.(reason) ?? Promise.resolve();

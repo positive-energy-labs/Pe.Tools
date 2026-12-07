@@ -1,3 +1,4 @@
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { replay } from "./sdk-replay.ts";
 import { findCredential } from "@pe/host-contracts/credential-read";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -394,7 +395,7 @@ export async function fixtureNative(
                       error: new BridgeError("Injected late transport refusal", 409, {
                         ...(opTouched
                           ? { dispatched: true as const }
-                          : { nativeOutcome: "RefusedQueueDisposed" }),
+                          : { nativeOutcome: BridgeWireCodes.QueueDisposed }),
                       }),
                     });
                     continue;

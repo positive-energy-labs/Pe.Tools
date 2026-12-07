@@ -1,3 +1,4 @@
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { testHostInputs, journalAt, callRouteOver } from "./effect-test.ts";
 import { rm } from "node:fs/promises";
@@ -76,7 +77,7 @@ test.each([true, false])("/call projects the refusal code with notDispatched=%s"
   const wire = await failedCall(
     new BridgeError("queue refused before send", 423, {
       ...(flag ? { notDispatched: true } : {}),
-      nativeOutcome: "RefusedQueueUnresponsive",
+      nativeOutcome: BridgeWireCodes.QueueUnresponsive,
     }),
   );
   expect(wire.status).toBe(423);
@@ -84,7 +85,7 @@ test.each([true, false])("/call projects the refusal code with notDispatched=%s"
     kind: "BridgeBusy",
     message: "queue refused before send",
     status: 423,
-    nativeOutcome: "RefusedQueueUnresponsive",
+    nativeOutcome: BridgeWireCodes.QueueUnresponsive,
     ...(flag ? { notDispatched: true } : {}),
   });
   expect(wire.headers.get("content-type")).toBe("application/problem+json");

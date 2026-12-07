@@ -9,13 +9,7 @@ import {
   type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import {
-  admittedRouteEntries,
-  type DocumentKey,
-  type OpenFence,
-  type ReceiptProducer,
-} from "@pe/agent-contracts";
-import type { Lane } from "@pe/host-contracts/contracts";
+import { admittedRouteEntries, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
@@ -92,27 +86,6 @@ export function readBridge<A = unknown>(
         }
       }),
     );
-}
-
-export type NativeReceiptProducer = {
-  readonly fact: ReceiptProducer;
-  readonly connection: Readonly<{
-    sessionId: string;
-    processId: number;
-    processStartUtcUnixMs: number | null;
-    lane: Lane | null;
-    buildStamp: string | null;
-  }>;
-};
-const receiptProducers = new Set<(producer: NativeReceiptProducer) => void>();
-/** Host-only intake. The export owner validates emitter metadata and supplies opaque identity. */
-export function subscribeReceiptProducers(
-  consume: (producer: NativeReceiptProducer) => void,
-): () => void {
-  receiptProducers.add(consume);
-  return () => {
-    receiptProducers.delete(consume);
-  };
 }
 
 /** Backpressure cap for transient world notifications; current state remains query-owned. */

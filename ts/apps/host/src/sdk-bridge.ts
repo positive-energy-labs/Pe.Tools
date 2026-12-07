@@ -14,7 +14,12 @@ import {
 } from "@pe/host-internal/dispatch";
 import { Clock, Deferred, Effect, FiberMap, Ref, Stream } from "effect";
 import { z } from "zod";
-import { dispatchRefusal, markDispatched, recordDecodedTerminal } from "./action-dispatch.ts";
+import {
+  dispatchRefusal,
+  markDispatched,
+  recordDecodedTerminal,
+  recordNotDispatched,
+} from "./action-dispatch.ts";
 import {
   applySdkInventory,
   projectHomeCacheKey,
@@ -62,6 +67,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
   const discover = yield* SdkBridgeDiscovery;
   const watchers = yield* FiberMap.make<string>();
   const online = new Map<string, SdkInventory>();
+  const watched = new Map<string, SdkBridgeSession>();
 
   const watch = Effect.fn("RevitBridge.watchSdkSession")(function* (endpoint: SdkBridgeSession) {
     const { sessionId, processId, processStartUtcUnixMs, sdkSessionId } = endpoint;
@@ -126,7 +132,9 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
       installedRoot: hostOwnership.installedRoot,
       serviceName: hostOwnership.serviceName,
       sdkSessionId,
-      buildStamp: null,
+      get buildStamp() {
+        return watched.get(sessionId)?.buildStamp ?? null;
+      },
       cancelOp: Effect.fn("RevitBridge.cancelSdkOp")(function* (id: string) {
         // A cancel racing the first POST waits until the SDK can name the original request,
         // then calls its out-of-band cancel endpoint.
@@ -197,8 +205,8 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
           ops,
           requestId,
           Effect.gen(function* () {
-            // Journal admission already committed this step UUID. Commit its dispatch stamp
-            // before the first POST so a crash cannot leave an unidentifiable native attempt.
+            // Stamp before the first possible POST. If the final admission check refuses,
+            // clear the stamp before answering so recovery keeps the proven no-send outcome.
             const stamp = yield* Effect.result(
               Effect.tryPromise({
                 try: () => markDispatched(requestId, "bridge"),
@@ -209,16 +217,32 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               yield* fail(stamp.failure);
               return;
             }
+            const refuseBeforePost = (error: BridgeError) =>
+              (stamp.success === true
+                ? Effect.tryPromise(() => recordNotDispatched(requestId))
+                : Effect.void
+              ).pipe(
+                Effect.matchEffect({
+                  onSuccess: () => fail(error),
+                  onFailure: () =>
+                    fail(
+                      new BridgeError(
+                        "The journal could not record that the SDK POST was withheld",
+                        503,
+                      ),
+                    ),
+                }),
+              );
             const refusal = yield* Effect.tryPromise({
               try: () => dispatchRefusal(requestId),
               catch: () => refuse("The action journal could not confirm native dispatch", 503),
             }).pipe(Effect.result);
             if (refusal._tag === "Failure") {
-              yield* fail(refusal.failure);
+              yield* refuseBeforePost(refusal.failure);
               return;
             }
             if (refusal.success) {
-              yield* fail(
+              yield* refuseBeforePost(
                 refuse(refusal.success.message, refusal.success.kind === "cancelled" ? 499 : 409),
               );
               return;
@@ -232,7 +256,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 }
             }
             if (!online.has(sessionId) || !targetMatched) {
-              yield* fail(refuse("The SDK document inventory changed before dispatch"));
+              yield* refuseBeforePost(refuse("The SDK document inventory changed before dispatch"));
               return;
             }
             sent = true;
@@ -255,9 +279,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                   yield* completeSdkOp(live.requests, requestId, {
                     kind: "unsettled",
                     message,
-                    code:
-                      frame.code ??
-                      (frame.verdict === "timed-out" ? "TimedOut" : "AbandonedStillRunning"),
+                    code: frame.code ?? frame.verdict,
                   });
                 }),
             );
@@ -333,7 +355,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               yield* fail(
                 new BridgeError(
                   answer.detail ?? `Revit answered ${answer.verdict}`,
-                  sdkFailureStatus(answer.verdict),
+                  sdkFailureStatus(answer),
                   {
                     nativeOutcome: answer.code,
                     ...(notDispatched ? { notDispatched: true } : { dispatched: true }),
@@ -460,7 +482,6 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
     );
   }, Effect.scoped);
 
-  const watched = new Map<string, SdkBridgeSession>();
   yield* Effect.forever(
     Effect.gen(function* () {
       const result = yield* Effect.result(discover);
@@ -474,8 +495,10 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             next?.instanceId === endpoint.instanceId &&
             next.port === endpoint.port &&
             next.token === endpoint.token
-          )
+          ) {
+            watched.set(id, next);
             continue;
+          }
           yield* FiberMap.remove(watchers, id);
           watched.delete(id);
         }

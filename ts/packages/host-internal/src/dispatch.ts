@@ -219,9 +219,6 @@ const REFUSED_OUTCOMES = new Set<string>([
   BridgeWireCodes.TimedOutBeforeDispatch,
   BridgeWireCodes.QueueUnresponsive,
   BridgeWireCodes.QueueDisposed,
-  "CancelledBeforeDispatch",
-  "RefusedQueueUnresponsive",
-  "RefusedQueueDisposed",
 ]);
 
 const nativeOutcomes = {

@@ -23,6 +23,7 @@ export type SdkBridgeSession = SdkEndpoint & {
   readonly processStartUtcUnixMs: number;
   readonly year: number;
   readonly instanceId: string;
+  readonly buildStamp?: string | null;
 };
 
 const census = z.object({
@@ -39,6 +40,7 @@ const sessionRow = z.object({
   process: nativeProcessSchema,
   year: z.int(),
   bridge: z.object({ bridge: z.string() }),
+  receipt: z.object({ payload: z.string(), buildStamp: z.string().nullish() }).optional(),
 });
 const endpointFile = z.object({
   pid: z.int().positive(),
@@ -149,6 +151,7 @@ export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(func
       processStartUtcUnixMs: start,
       year: row.year,
       instanceId: active.instanceId,
+      buildStamp: row.receipt?.payload === "checkout" ? (row.receipt.buildStamp ?? null) : null,
       port: endpoint.port,
       token: endpoint.token,
     });

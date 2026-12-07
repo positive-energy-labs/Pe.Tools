@@ -137,6 +137,7 @@ function localMounts() {
     { method: "POST", path: "/host/update", kind: "Command" },
     { method: "POST", path: hostProcessIdentity.shutdownPath, kind: "Act" },
     { method: "POST", path: "/admin/window", kind: "Act" },
+    { method: "POST", path: "/api/revit/receipts", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
     { method: "*", path: "/mcp", kind: "Command" },
     { method: "POST", path: browserAgentPath, kind: "Command" },

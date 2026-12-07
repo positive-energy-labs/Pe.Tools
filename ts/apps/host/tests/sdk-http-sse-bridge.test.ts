@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -360,6 +360,28 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
         { id: mode, key: "wire", target: { kind: "host" }, input: { mode } },
         { caller, basis: null },
       );
+
+    const originalRefusal = journal.dispatchRefusal.bind(journal);
+    const refusal = vi.spyOn(journal, "dispatchRefusal").mockImplementation(async (id) => {
+      const [row] = await journal.list(undefined, "before-post");
+      return row?.steps.some((step) => step.id === id && step.dispatchedAt)
+        ? { kind: "refused", message: "Admission changed before the SDK POST" }
+        : originalRefusal(id);
+    });
+    const postsBefore = posts.length;
+    try {
+      await invoke("before-post");
+      const result = await journal.wait("before-post");
+      expect(result.steps[0]).toMatchObject({
+        state: "failed",
+        notDispatched: true,
+        error: "Admission changed before the SDK POST",
+      });
+      expect(result.steps[0]).not.toHaveProperty("dispatchedAt");
+      expect(posts).toHaveLength(postsBefore);
+    } finally {
+      refusal.mockRestore();
+    }
 
     await invoke("drop");
     const originalId = await originalPost.promise;
