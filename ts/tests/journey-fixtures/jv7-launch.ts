@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { openBrowser } from "@pe/browser";
-import type { ServiceFile } from "../../packages/host-contracts/src/vendor/pe-service.ts";
+import type { ServiceFile } from "../../packages/host-contracts/src/service-credentials.ts";
 import { seedConversationWork, CONVERSATION_THREADS } from "./conversation-work.fixture.ts";
 
 const root = resolve(
@@ -61,7 +61,8 @@ const wait = <T>(read: () => Promise<T | undefined>, name: string) =>
     120_000,
   );
 let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
-let service: ServiceFile | undefined;
+type StoredServiceFile = Omit<ServiceFile, "token"> & { readonly token: string };
+let service: StoredServiceFile | undefined;
 const receipt: {
   commit: string;
   started: string;
@@ -80,7 +81,7 @@ try {
     const folder = join(home, ".local-state/state/service");
     for (const file of await readdir(folder).catch(() => [])) {
       if (!file.endsWith("-no-revit.json")) continue;
-      const row: ServiceFile = JSON.parse(await readFile(join(folder, file), "utf8"));
+      const row: StoredServiceFile = JSON.parse(await readFile(join(folder, file), "utf8"));
       if (
         row.pid === host.pid &&
         row.sourceRoot &&

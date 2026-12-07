@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, readFile, writeFile, access, readdir, rm } from "node:f
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import {
   openBrowser,
@@ -107,17 +108,24 @@ async function sourceHashes() {
     "../../host-contracts/src/service-identity.ts",
     "../../host-contracts/src/product-paths.ts",
     "../../host-contracts/src/contracts/product.ts",
-    "../../host-contracts/src/vendor/pe-service.ts",
+    "../../host-contracts/src/service-credentials.ts",
     "../../host-contracts/src/vendor/generated/product.g.ts",
   ];
+  const contractsRequire = createRequire(
+    new URL("../../host-contracts/package.json", import.meta.url),
+  );
+  const sources = paths.map((path) => [path, new URL(path, import.meta.url)] as const);
+  const sdk = ["@pe/revit-client/pe-service", "@pe/revit-client/pe-service-host"];
   return Object.fromEntries(
     await Promise.all(
-      paths.map(async (path) => [
-        path,
-        createHash("sha256")
-          .update(await readFile(new URL(path, import.meta.url)))
-          .digest("hex"),
-      ]),
+      [...sources, ...sdk.map((name) => [name, contractsRequire.resolve(name)] as const)].map(
+        async ([name, source]) => [
+          name,
+          createHash("sha256")
+            .update(await readFile(source))
+            .digest("hex"),
+        ],
+      ),
     ),
   );
 }

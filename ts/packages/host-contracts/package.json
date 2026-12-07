@@ -60,16 +60,8 @@
       "import": "./src/service-identity.ts",
       "default": "./src/service-identity.ts"
     },
-    "./pe-service": {
-      "types": "./src/vendor/pe-service.ts",
-      "import": "./src/vendor/pe-service.ts",
-      "default": "./src/vendor/pe-service.ts"
-    },
-    "./pe-service-host": {
-      "types": "./src/vendor/pe-service-host.ts",
-      "import": "./src/vendor/pe-service-host.ts",
-      "default": "./src/vendor/pe-service-host.ts"
-    },
+    "./pe-service": "./src/service-credentials.ts",
+    "./pe-service-host": "./src/service-credentials.ts",
     "./pe-revit-contract": {
       "types": "./src/sdk-contract.ts",
       "import": "./src/sdk-contract.ts",

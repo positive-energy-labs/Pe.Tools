@@ -1,7 +1,5 @@
-// Product service identity — the POLICY layer over the SDK's vendored service client
-// (./vendor/pe-service.ts). Naming mechanics (the worktree hash, a cross-language contract with the
-// SDK's C# client) live in the SDK; this module owns only what is Pe.Tools-specific: the product
-// root and the lane→name mapping.
+// Product service identity owns the product root and lane-to-name mapping.
+// The SDK owns the worktree hash shared with its C# client.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { filesystemPath, productPath } from "./windows-path.ts";
@@ -34,7 +32,7 @@ export {
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
 } from "./contracts/product.ts";
-import { normalizeSourceRoot, sourceServiceName } from "./vendor/pe-service.ts";
+import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
 
 export type HostLane = "dev" | "installed";
 
