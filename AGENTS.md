@@ -100,7 +100,7 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 
 ### Tooling Footguns
 
-- **Windows PowerShell quoting & exit codes:** `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.
+- **Windows PowerShell quoting & exit codes:** `@name` splats a single string into one argument per character (wrap command output in `@(...)`, or better, let a repo script build the list); `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.
 - **Windows Git Bash path rewriting:** Harness Bash rewrites arguments starting with `/` into Windows paths (`/fans/` → `C:/Program Files/Git/fans/`). Set `MSYS_NO_PATHCONV=1` when passing routes or `/regex/`.
 - **Windows `pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
 - **Minutes-scale commands:** Background and poll; read `status` before retrying.

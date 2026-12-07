@@ -1,12 +1,40 @@
-/** Source checkpoint. --fast runs format, syntax lint, Knip and the catalog hash. */
+/** Source checkpoint. --fast runs format, syntax lint, Knip and the catalog hash. --fmt formats this checkout's changed files. */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tsrs from "tsrs/package.json" with { type: "json" };
 
 const root = resolve(import.meta.dirname, "..");
 const fast = process.argv.includes("--fast");
+// --fmt formats the files this checkout changed, and nothing else. It builds its own list because a hand-built one
+// once left the checkout: PowerShell split a lone filename into characters, "/" among them, and the formatter
+// rewrote files across C:\ for 42 minutes (2026-12-04). No shell, so every path arrives as one argument.
+if (process.argv.includes("--fmt")) {
+  const checkout = resolve(root, "..");
+  const git = (...args: string[]) => {
+    const out = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" });
+    if (out.status !== 0) throw new Error(`git ${args[0]} failed: ${out.stderr}`);
+    return out.stdout.split("\0").filter(Boolean);
+  };
+  const files = [
+    ...git("diff", "--name-only", "-z", "--diff-filter=ACMR", "HEAD"),
+    ...git("ls-files", "-z", "--others", "--exclude-standard"),
+  ]
+    .map((name) => resolve(checkout, name))
+    .filter(
+      (file) => file.startsWith(root + sep) && lstatSync(file, { throwIfNoEntry: false })?.isFile(),
+    );
+  if (files.length) {
+    const vp = resolve(root, "node_modules/vite-plus/bin/vp");
+    const done = spawnSync(process.execPath, [vp, "fmt", ...files], {
+      cwd: root,
+      stdio: "inherit",
+    });
+    process.exitCode = done.status ?? 1;
+  } else console.log("gate --fmt: no changed files under ts");
+  process.exit();
+}
 type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
 const steps: Step[] = [
   ["format", root, ["vp", "fmt", "--check"]],
