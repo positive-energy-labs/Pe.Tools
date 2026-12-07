@@ -1,16 +1,21 @@
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import type { DocumentActTarget } from "@pe/agent-contracts";
+import { addressSchema, documentKeySchema, type DocumentActTarget } from "@pe/agent-contracts";
+import { contract } from "@pe/agent-contracts/handle";
+import { product } from "@pe/agent-contracts/product";
+import { z } from "zod";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import type { ReadingDemand } from "@pe/host-internal/native-read";
+import { HostNativeRead, type ReadingDemand } from "@pe/host-internal/native-read";
 import type { DoorFailure, NativeAnswer } from "@pe/host-internal/request-contracts";
-import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
+import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
+import { declareRetained, RetainedReadings } from "@pe/host-internal/retained-readings";
+import { retainedNativeRead } from "../src/call-route.ts";
 import { NativeReads } from "../src/native-reads.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
@@ -111,5 +116,107 @@ effectTest("a caller whose join arrived while the flight retired records no open
     yield* reply;
     yield* Fiber.await(join);
     expect(() => writeAct(caller, target, false)).toThrow("Read this document before writing it");
+  }),
+);
+
+effectTest("a retained cache hit fences the agent's write unless recording is suppressed", () =>
+  Effect.gen(function* () {
+    const key = "revit.context.summary";
+    declareRetained(
+      product({
+        id: "read-fence-fixture",
+        says: "Retained read fence fixture",
+        homes: {},
+        cells: {},
+        routes: {},
+        commands: {},
+        preflights: [],
+        readings: {
+          probe: {
+            handle: contract("fixture.probe", {
+              input: z.object({ kind: z.literal("fence-probe"), target: documentKeySchema }),
+              data: z.object({}),
+              uses: [key],
+            }),
+            sources: [],
+            load: { resource: true, scope: "document", calls: { [key]: {} } },
+          },
+        },
+      }),
+    );
+    const ref = fixtureDocumentKey("retained-hit");
+    const ranOn = { key: ref, fence: fixtureFence({ openId: "open-a" }) };
+    const target = { kind: "document" as const, ...ranOn };
+    const descriptor = {
+      operationKey: key,
+      operation: { key, intent: "Read" as const },
+      processIncarnation: { pid: 42, startedAt: 1000 },
+      openDocumentLifetime: ranOn,
+      freshnessGeneration: "generation:0",
+      representation: "overview" as const,
+      responseSchemaVersion: "1",
+    };
+    const owner = new RetainedReadings();
+    const actualTarget = {
+      processIncarnation: descriptor.processIncarnation,
+      openDocumentLifetime: descriptor.openDocumentLifetime,
+    };
+    let reads = 0;
+    const read = retainedNativeRead(
+      owner,
+      {
+        key,
+        input: {},
+        scope: { bridgeSessionId: "session", documentKey: ref },
+      },
+      {},
+      {
+        document: () =>
+          Effect.succeed({
+            ...ranOn,
+            session: "session",
+            address: addressSchema.parse("C:/model.rvt"),
+          }),
+        basis: undefined,
+      },
+    ).pipe(
+      Effect.provideService(HostNativeRead, {
+        resolve: () => Effect.succeed({ ...descriptor, normalizedInput: "{}" }),
+        read: () =>
+          Effect.gen(function* () {
+            const identity = yield* RequestIdentity;
+            const recorder = yield* NativeReadRecorder;
+            (recorder ?? ((act) => recordRead(identity.caller, act)))(ranOn);
+            return {
+              value: {},
+              nativeRequestId: `native-${++reads}`,
+              actualTarget,
+              freshness: { freshnessGeneration: "generation:0" },
+              cost: {},
+              outcome: "committed" as const,
+            };
+          }),
+      }),
+    );
+    const agent = pea("retained-fence");
+    yield* read.pipe(
+      Effect.provideService(
+        RequestIdentity,
+        admittedRequestIdentity({ kind: "human", via: "local" }, {}),
+      ),
+    );
+    const cached = yield* read.pipe(
+      Effect.provideService(RequestIdentity, admittedRequestIdentity(agent, {})),
+    );
+    expect(cached.headers["x-pe-reading-reused"]).toBe("true");
+    expect(reads).toBe(1);
+    expect(writeAct(agent, target, false)).toEqual(ranOn);
+
+    const noRecord = pea("retained-no-record");
+    yield* read.pipe(
+      Effect.provideService(RequestIdentity, admittedRequestIdentity(noRecord, {})),
+      Effect.provideService(NativeReadRecorder, null),
+    );
+    expect(() => writeAct(noRecord, target, false)).toThrow("Read this document before writing it");
   }),
 );

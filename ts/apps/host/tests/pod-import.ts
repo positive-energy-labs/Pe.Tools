@@ -8,7 +8,7 @@ import { human } from "./callers.ts";
 import { dirname, join } from "node:path";
 
 /** Exercise production admission even when an installation test needs an isolated destination. */
-export async function prepareImport(request: { archivePath: string; folder?: string }) {
+async function prepareImport(request: { archivePath: string; folder?: string }) {
   const executor = gatewayExecutor(
     "pod.import",
     detachedBridge(),
@@ -42,14 +42,14 @@ export async function prepareImport(request: { archivePath: string; folder?: str
       }),
     })
     .parse(await settle(bindingStep(() => bound.prepare?.())));
-  return { bound, archive: prepared.archive };
+  return prepared.archive;
 }
 
 export async function importPod(
   request: { archivePath: string; folder?: string },
   options: TransferOptions = {},
 ) {
-  const { archive } = await prepareImport(request);
+  const archive = await prepareImport(request);
   return installArchive(
     Buffer.from(archive.bytesBase64, "base64"),
     archive.locator,
