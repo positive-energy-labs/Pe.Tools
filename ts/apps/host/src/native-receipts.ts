@@ -18,6 +18,7 @@ import {
 import type { ActionStep } from "@pe/agent-contracts";
 import { readSdk } from "./sdk-session.ts";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
+import { decodeSdkTerminal, isUnresolvedSdkFrame, sdkOpFrame } from "./sdk-bridge-transport.ts";
 
 export type { NativeProcess } from "@pe/agent-contracts";
 export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
@@ -27,6 +28,101 @@ async function sdkResult<A>(args: readonly string[], read: SdkReceiptReader) {
 
 const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
 const terminalVerdictSchema = z.enum(BridgeWireVerdictsTerminal);
+const nativeObservation = z.object({
+  requestId: z.string(),
+  observation: z.discriminatedUnion("read", [
+    z.object({ read: z.literal("unverifiable"), problem: z.string() }),
+    z.object({
+      read: z.literal("observed"),
+      requestId: z.string(),
+      key: z.string(),
+      door: z.string().nullable(),
+      originalProcess: z.object({ pid: z.int().positive(), processStartUtc: z.string() }),
+      terminal: z.enum(["pending", "recorded"]),
+      response: z.object({ state: z.string(), value: z.unknown() }),
+    }),
+  ]),
+});
+
+/** An original attempt from the SDK's durable authority can answer a lost Host process. */
+function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw: unknown) {
+  const decoded = nativeObservation.safeParse(raw);
+  if (!decoded.success) return null;
+  const { requestId, observation: saved } = decoded.data;
+  const localRef = { requestId: step.id, key: step.key, process: original };
+  const observation: Extract<ReceiptFact, { kind: "native" }> = {
+    kind: "native",
+    verdict: "unknown",
+    localRef,
+  };
+  const unresolved = (problem: string) => ({ step, evidence: { requestId, problem }, observation });
+  if (saved.read === "unverifiable") return unresolved(saved.problem);
+  if (
+    requestId !== step.id ||
+    saved.requestId !== step.id ||
+    saved.key !== step.key ||
+    saved.originalProcess.pid !== original.pid ||
+    saved.originalProcess.processStartUtc !== original.processStartUtc
+  )
+    return unresolved("The SDK observation belongs to another operation or Revit process");
+  if (saved.door !== "pe-revit/op-run")
+    return unresolved(
+      "This attempt used the previous WebSocket bridge. The SDK door cannot replay it",
+    );
+  if (saved.terminal !== "recorded") return unresolved("The SDK still owes a terminal receipt");
+  const response = sdkOpFrame.safeParse(saved.response.value).data;
+  const frame = response?.late ?? response;
+  if (
+    !frame ||
+    frame.requestId !== step.id ||
+    frame.key !== step.key ||
+    isUnresolvedSdkFrame(frame)
+  )
+    return unresolved("The SDK has no matching terminal response");
+  const terminal = decodeSdkTerminal(frame);
+  if (!terminal) return unresolved("The SDK receipt has invalid touched or evidence data");
+  const evidence = { requestId, door: saved.door, verdict: frame.verdict, code: frame.code };
+  const fact = {
+    ...observation,
+    verdict: sdkVerdictSchema.safeParse(frame.verdict).data ?? "unknown",
+  } as const;
+  const { id, key, kind, input, process, dispatchedAt } = step;
+  const intent = {
+    id,
+    key,
+    kind,
+    input,
+    process,
+    dispatchedAt,
+    transport: "bridge" as const,
+    ...terminal,
+  };
+  if (frame.verdict === "ok")
+    return {
+      step: { ...intent, state: "succeeded" as const, result: frame.result ?? null },
+      evidence,
+      observation: fact,
+    };
+  const error = frame.detail ?? `Revit answered ${frame.verdict}`;
+  if (frame.verdict === "cancelled")
+    return {
+      step: { ...intent, state: "cancelled" as const, error, status: 499 },
+      evidence,
+      observation: fact,
+    };
+  return {
+    step: {
+      ...intent,
+      state: "failed" as const,
+      error,
+      status: frame.verdict === "refused" ? 409 : 502,
+      ...(frame.code ? { nativeOutcome: frame.code } : {}),
+      ...(frame.verdict === "refused" ? { notDispatched: true as const } : {}),
+    },
+    evidence,
+    observation: fact,
+  };
+}
 
 // Process identity is independent of the SDK's document and fence projections.
 const originalProcessResult = z.object({
@@ -94,6 +190,8 @@ export async function readNativeReceipt(
     read,
   );
   const result = evidence.result;
+  const originalAttempt = recoverBridgeObservation(step, original, result);
+  if (originalAttempt) return originalAttempt;
   const receipt = receiptSchema.safeParse("receipt" in result ? result.receipt : undefined);
   const matches =
     result.requestId === step.id &&

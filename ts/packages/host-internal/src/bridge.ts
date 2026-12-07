@@ -30,6 +30,13 @@ export type BridgeSessionView = {
   readonly sdkSessionId?: string | null;
   readonly buildStamp?: string | null;
   readonly state?: BridgeStateSnapshot;
+  readonly modal?: {
+    readonly title: string;
+    readonly class: string;
+    readonly handle: string | null;
+    readonly waitingObservationId?: string | null;
+    readonly waitingMessage?: string | null;
+  } | null;
   /** Jobs physically retained in the line, waiting (each holds its payload). Diagnostic. */
   readonly lineJobs?: number;
   readonly lineBytes?: number;

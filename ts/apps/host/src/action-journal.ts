@@ -197,8 +197,6 @@ import {
   persistActionReceipt,
   persistReceipt,
   actionStepSchema,
-  touchedSchema,
-  observedSchema,
   actionAdmissionSchema,
   type ActionAdmission,
   type Consumed,
@@ -2017,38 +2015,19 @@ export class ActionJournal implements ReceiptReader {
                           ? { ...current, progress }
                           : current,
                       ),
-                    terminal: async (touched, evidenceJson) => {
-                      const parsed = touchedSchema.safeParse(touched);
-                      let nativeEvidence: import("@pe/agent-contracts").Observed | undefined;
-                      try {
-                        nativeEvidence = observedSchema.safeParse(
-                          JSON.parse(evidenceJson ?? "null"),
-                        ).data;
-                      } catch {
-                        /* Malformed evidence cannot establish an observation. */
-                      }
+                    terminal: async (receipt) => {
                       await save((current) => ({
                         ...current,
                         steps: current.steps.map((held): ActionStep => {
                           if (
                             held.id !== step.id ||
                             held.transport !== "bridge" ||
-                            (!parsed.success && held.bridgeReply === "touched")
+                            (receipt.bridgeReply !== "touched" && held.bridgeReply === "touched")
                           )
                             return held;
                           const base = { ...held };
                           delete base.touched;
-                          const bridgeReply: typeof held.bridgeReply = parsed.success
-                            ? "touched"
-                            : touched == null
-                              ? "missing-touched"
-                              : "invalid-touched";
-                          return {
-                            ...base,
-                            bridgeReply,
-                            ...(parsed.success ? { touched: parsed.data } : {}),
-                            ...(nativeEvidence ? { nativeEvidence } : {}),
-                          };
+                          return { ...base, ...receipt };
                         }),
                       }));
                     },
