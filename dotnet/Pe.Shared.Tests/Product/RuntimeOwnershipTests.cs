@@ -384,7 +384,9 @@ namespace Pe.Revit.Tests {
                     pid = process.Id, processStartUtc = process.StartTime.ToUniversalTime()
                 }));
                 File.WriteAllText(service, JsonSerializer.Serialize(new {
-                    schemaVersion = 3, sourceRoot = runtime.OwnerRoot, lane = "dev", port, pid = process.Id
+                    schemaVersion = 3, instanceId = "watched-dev-host-test",
+                    processStartUtc = process.StartTime.ToUniversalTime().ToString("O"),
+                    sourceRoot = runtime.OwnerRoot, lane = "dev", port, pid = process.Id
                 }));
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, "http://127.0.0.1:1");
 
