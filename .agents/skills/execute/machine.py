@@ -292,7 +292,7 @@ def stop(pids):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             how = "taskkill /T /F"
-            ok = res.returncode == 0
+            ok = res.returncode in (0, 128)  # 128: already gone, usually taken with its parent's tree
             out = (res.stdout + res.stderr).strip()[:200]
         else:
             how = "SIGTERM"
