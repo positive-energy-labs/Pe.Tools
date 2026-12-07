@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { errnoCode } from "./errors.ts";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
 
 const guardianConfig = z.object({
@@ -45,7 +46,7 @@ async function terminateGroup(pid: number, deadline: number): Promise<void> {
   try {
     process.kill(-pid, "SIGKILL");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    if (errnoCode(error) === "ESRCH") return;
     throw error;
   }
   while (performance.now() < deadline) {
@@ -66,7 +67,7 @@ async function terminateGroup(pid: number, deadline: number): Promise<void> {
 async function releaseProfile(config: GuardianConfig): Promise<void> {
   const owned = async (file: string) =>
     (await readFile(file, "utf8").catch((error) => {
-      if (error.code === "ENOENT") return undefined;
+      if (errnoCode(error) === "ENOENT") return undefined;
       throw error;
     })) === config.id;
   try {
