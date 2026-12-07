@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, mkdir, readFile, readdir, readlink, realpath, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { BrowserError } from "./errors.ts";
+import { BrowserError, errnoCode } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
 import { isSea } from "node:sea";
 import { Readable, Writable } from "node:stream";
@@ -46,7 +47,7 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
             "/usr/bin/google-chrome",
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
-            ...(process.platform === "linux" && !isSea() ? [await checkoutChromium()] : []),
+            ...(process.platform === "linux" && !isSea() ? [checkoutChromium()] : []),
           ];
   for (const candidate of candidates) {
     try {
@@ -63,11 +64,10 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
   );
 }
 
-async function checkoutChromium(): Promise<string> {
-  // Playwright resolves its own cache and browser revision. Installed SEA bundles use system Chrome.
-  const playwright: typeof import("playwright-core") = await import(
-    import.meta.resolve("playwright-core")
-  );
+function checkoutChromium(): string {
+  // Resolve the checkout's Playwright cache through Node's loader. Installed bundles use system Chrome.
+  const require = createRequire(import.meta.url);
+  const playwright: typeof import("playwright-core") = require("playwright-core");
   return playwright.chromium.executablePath();
 }
 
@@ -101,10 +101,8 @@ async function isLinuxBrowser(processDir: string): Promise<boolean> {
   return linuxBrowserImages.has(basename(image).replace(/ \(deleted\)$/, ""));
 }
 
-function vanishedOrProtected(error: unknown): boolean {
-  return ["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(
-    (error as NodeJS.ErrnoException).code ?? "",
-  );
+function vanishedOrProtected(code: string | undefined): boolean {
+  return code === "ENOENT" || code === "ESRCH" || code === "EACCES" || code === "EPERM";
 }
 
 async function linuxSingletonInUse(profile: string): Promise<boolean> {
@@ -127,13 +125,13 @@ async function linuxSingletonInUse(profile: string): Promise<boolean> {
       try {
         if ((await readlink(join(descriptors, fd))) === `socket:[${inode}]`) return true;
       } catch (error) {
-        if (!vanishedOrProtected(error)) throw error;
+        if (!vanishedOrProtected(errnoCode(error))) throw error;
       }
     }
     return false;
   } catch (error) {
-    if (vanishedOrProtected(error) || (error as NodeJS.ErrnoException).code === "EINVAL")
-      return false;
+    const code = errnoCode(error);
+    if (vanishedOrProtected(code) || code === "EINVAL") return false;
     throw error;
   }
 }
@@ -141,7 +139,7 @@ async function linuxSingletonInUse(profile: string): Promise<boolean> {
 async function linuxProfileInUse(profile: string): Promise<boolean> {
   // An absent directory cannot be the active browser's canonical profile.
   const canonical = await realpath(profile).catch((error) => {
-    if (error.code === "ENOENT") return undefined;
+    if (errnoCode(error) === "ENOENT") return undefined;
     throw error;
   });
   if (!canonical) return false;
@@ -164,7 +162,7 @@ async function linuxProfileInUse(profile: string): Promise<boolean> {
       if ((await realpath(path)) === canonical) return true;
     } catch (error) {
       // Processes can exit during the census, and other users' executable links are protected.
-      if (!vanishedOrProtected(error)) throw error;
+      if (!vanishedOrProtected(errnoCode(error))) throw error;
     }
   }
   return false;
@@ -221,7 +219,7 @@ export async function assertProfileAvailable(profile: string): Promise<void> {
         outcome: "not-sent",
       });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (errnoCode(error) !== "ENOENT") throw error;
     }
   }
   if (busy)

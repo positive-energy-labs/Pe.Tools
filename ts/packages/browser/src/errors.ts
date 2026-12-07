@@ -1,5 +1,14 @@
 export type BrowserOutcome = "not-sent" | "unknown" | "rejected";
 
+export function errnoCode(error: unknown): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
 export interface BrowserErrorContext {
   method?: string;
   requestId?: number | string;
