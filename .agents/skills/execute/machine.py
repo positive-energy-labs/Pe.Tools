@@ -32,9 +32,12 @@ import ctypes
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 
 FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
 REVIT_CAP = 3  # owner, 2026-11-10: "3 is probably a reasonable limit for normal use"
@@ -45,24 +48,41 @@ RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")
 # kind, stoppable, and the test on (name, command line). First match wins.
 KINDS = [
     ("revit", False, lambda n, c: n in ("revit", "revitworker", "revitbrowsersubprocess")),
-    ("agent-host", False, lambda n, c: n in ("claude", "codex", "t3 code (nightly)", "t3 code", "muse") or "\\.codex\\" in c or "\\raycast" in c),
-    ("editor", True, lambda n, c: n in ("zed", "code") or "tsserver" in c or "vtsls" in c or "\\zed\\" in c or "language-service" in c),
+    ("agent-host", False, lambda n, c: n in ("claude", "codex", "t3 code (nightly)", "t3 code", "muse", "t3") or "\\.codex\\" in c or "/.codex/" in c or "\\raycast" in c),
+    ("editor", True, lambda n, c: n in ("zed", "code") or "tsserver" in c or "vtsls" in c or "\\zed\\" in c or "/zed/" in c or "language-service" in c),
     ("installed-host", False, lambda n, c: n == "pe.host" and "positive energy" in c and "pe.tools" in c and "bin" in c),
     ("test-worker", True, lambda n, c: n == "node" and "vitest" in c),
     ("codegen", True, lambda n, c: n == "node" and ("route-graphs" in c or "codegen" in c)),
-    ("dev-server", True, lambda n, c: n in ("pe.host",) or (n == "node" and ("dev-web.ts" in c or "src/dev.ts" in c or "jiti src/index.ts" in c or "jiti-cli.mjs\" src/index.ts" in c or "vite-plus\\bin\\vp" in c and " dev" in c or "/vp exec jiti" in c))),
+    ("dev-server", True, lambda n, c: n in ("pe.host",) or (n == "node" and ("dev-web.ts" in c or "src/dev.ts" in c or "jiti src/index.ts" in c or "jiti-cli.mjs\" src/index.ts" in c or ("vite-plus\\bin\\vp" in c or "vite-plus/bin/vp" in c) and " dev" in c or "/vp exec jiti" in c))),
     ("build-server", True, lambda n, c: n in ("vbcscompiler", "msbuild") or (n == "dotnet" and ("build-server" in c or "msbuild" in c or "vbcscompiler" in c))),
     ("helium", False, lambda n, c: n == "chrome" and "\\helium\\" in c),
-    ("agent-browser", True, lambda n, c: n == "chrome" and ("--remote-debugging-port" in c or "\\.artifacts\\" in c or "pea-browser" in c)),
+    ("agent-browser", True, lambda n, c: n in ("chrome", "chromium", "chrome-headless-shell") and ("--remote-debugging-port" in c or "\\.artifacts\\" in c or "/.artifacts/" in c or "pea-browser" in c or "ms-playwright" in c)),
     ("bystander", True, lambda n, c: n in ("chrome", "msedge", "chatgpt")),
     ("webview", False, lambda n, c: n == "msedgewebview2"),  # hosts other apps' windows, so its owner is unknown
     ("node-other", True, lambda n, c: n == "node"),
     ("dotnet-other", False, lambda n, c: n == "dotnet"),
 ]
-WORKTREE = re.compile(r"(?:\\|/)(?:\.t3(?:\\|/)worktrees(?:\\|/)Pe\.Tools(?:\\|/)([^\\/\" ]+)|source(?:\\|/)repos(?:\\|/)(Pe\.Tools[^\\/\" ]*))", re.I)
+WORKTREE = re.compile(r"(?:\\|/)(?:\.t3(?:\\|/)worktrees(?:\\|/)Pe\.Tools(?:\\|/)([^\\/\" ]+)|(?:source(?:\\|/)repos|src)(?:\\|/)(Pe\.Tools[^\\/\" ]*))", re.I)
 
 
 def free_gib():
+    if os.name != "nt":
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            values = {}
+            for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] in ("MemTotal:", "MemAvailable:"):
+                    values[parts[0]] = int(parts[1]) * 1024
+            if "MemTotal:" in values and "MemAvailable:" in values:
+                return values["MemAvailable:"] / 2**30, values["MemTotal:"] / 2**30
+        if hasattr(os, "sysconf"):
+            page = os.sysconf("SC_PAGE_SIZE")
+            total = os.sysconf("SC_PHYS_PAGES") * page
+            avail = os.sysconf("SC_AVPHYS_PAGES") * page if "SC_AVPHYS_PAGES" in os.sysconf_names else total
+            return avail / 2**30, total / 2**30
+        return 0.0, 0.0
+
     class Status(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
@@ -78,9 +98,44 @@ def free_gib():
     return status.ullAvailPhys / 2**30, status.ullTotalPhys / 2**30
 
 
+def _posix_processes():
+    fmt = "pid=,ppid=,rss=,etimes=,comm=,args=" if sys.platform.startswith("linux") else "pid=,ppid=,rss=,comm=,args="
+    res = subprocess.run(["ps", "-eo", fmt], capture_output=True, encoding="utf-8", errors="replace")
+    result = []
+    for line in res.stdout.splitlines():
+        if sys.platform.startswith("linux"):
+            parts = line.strip().split(None, 5)
+            if len(parts) < 5:
+                continue
+            pid_s, ppid_s, rss_s, etimes_s, comm = parts[:5]
+            cmd = parts[5] if len(parts) > 5 else comm
+            age_min = int(etimes_s) // 60 if etimes_s.isdigit() else None
+        else:
+            parts = line.strip().split(None, 4)
+            if len(parts) < 4:
+                continue
+            pid_s, ppid_s, rss_s, comm = parts[:4]
+            cmd = parts[4] if len(parts) > 4 else comm
+            age_min = None
+        if not (pid_s.isdigit() and ppid_s.isdigit() and rss_s.isdigit()):
+            continue
+        name = Path(comm).name.lower()
+        kind, stoppable = classify(name, cmd)
+        m = WORKTREE.search(cmd)
+        checkout = (m.group(1) or m.group(2)) if m else ""
+        result.append({
+            "pid": int(pid_s), "ppid": int(ppid_s), "name": name, "kind": kind,
+            "stoppable": stoppable, "gib": round((int(rss_s) * 1024) / 2**30, 2),
+            "age_min": age_min, "checkout": checkout, "cmd": cmd,
+        })
+    return result
+
+
 # TODO: Distinguish idle MSBuild/Roslyn servers from active builds before offering cleanup.
 # TODO: Measure kernel-pool memory under writer load before attributing growth to uptime.
 def processes():
+    if os.name != "nt":
+        return _posix_processes()
     script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,"
               "WorkingSetSize,@{n='Created';e={$_.CreationDate.ToUniversalTime().ToString('o')}} | ConvertTo-Json -Compress")
     out = subprocess.run(
@@ -230,16 +285,39 @@ def stop(pids):
             rc = 3
             continue
         # Build servers too: `dotnet build-server shutdown` stops every server on the machine, not this pid.
-        res = subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            capture_output=True, text=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        how = "taskkill /T /F"
-        ok = res.returncode == 0
+        if os.name == "nt":
+            res = subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True, text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            how = "taskkill /T /F"
+            ok = res.returncode == 0
+            out = (res.stdout + res.stderr).strip()[:200]
+        else:
+            how = "SIGTERM"
+            out = ""
+            try:
+                os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.05)
+                    except ProcessLookupError:
+                        break
+                else:
+                    os.kill(pid, signal.SIGKILL)
+                    how = "SIGKILL"
+                ok = True
+            except ProcessLookupError:
+                ok = True
+            except OSError as error:
+                ok = False
+                out = str(error)[:200]
         receipt = {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "caller": caller, "pid": pid, "kind": p["kind"],
                    "gib": p["gib"], "age_min": p["age_min"], "checkout": p["checkout"], "cmd": p["cmd"][:300],
-                   "how": how, "ok": ok, "out": (res.stdout + res.stderr).strip()[:200]}
+                   "how": how, "ok": ok, "out": out}
         with open(RECEIPTS, "a", encoding="utf-8") as f:
             f.write(json.dumps(receipt) + "\n")
         print(f"pid {pid}: {'stopped' if ok else 'FAILED'} {p['kind']} {p['gib']} GiB {p['checkout'] or '-'} via {how}")

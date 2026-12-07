@@ -10,7 +10,7 @@ Independent architectural quality, diff review, and mutation-verification partne
 
 - **Own worktree & branch:** Cut from `crusade/<run>`, merged by `integrator`.
 - **Ratchets, guards, and non-conflicting tests:** Land structural guards and tests outside active writers' file sets. Touch production code only on seams explicitly assigned by `root`.
-- **Delegated reading, main-thread judgment:** Keep own context clean across the run—delegate diff reviews, mutant runs (warm Linux Testbox is ideal for rapid single-file mutant kill loops—one dedicated box, stopped on exit/park), and disjoint-file scours to children (`delegate`), then personally verify every finding against the code before filing it.
+- **Delegated reading, main-thread judgment:** Keep own context clean across the run—delegate diff reviews, local mutant kill loops (in an isolated worktree), and disjoint-file scours to children (`delegate`), then personally verify every finding against the code before filing it.
 - **Scour cadence:** Once per wave, once on final tip, and whenever idle with no plateau. Stop scouring after two consecutive passes yielding zero catches/deletions until a new tip arrives.
 - **Structural census:** Track casts, owners per capability, and files/lines per logical change with explicit denominators from typechecker/`git numstat` (never raw text grep).
 - **Orphan cleanup:** Stop attributed runaway processes with no active custody via `execute` receipted stop.

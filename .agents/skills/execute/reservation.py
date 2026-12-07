@@ -10,7 +10,6 @@ memory limits; unmanaged work or a job exceeding its envelope can exhaust RAM.
 import argparse
 from contextlib import contextmanager
 import ctypes as c
-from ctypes import wintypes as w
 import json
 import math
 import os
@@ -30,62 +29,72 @@ BUDGETS = {"codegen": 4, "suite": 4, "browser": 4}
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
 LOCAL_MAX_WORKERS = 4  # CPU-safe cap for local desk Vitest runs (2026-12-03: 23-worker web run pinned CPU at 100%)
-K = c.WinDLL("kernel32", use_last_error=True)
-P = c.WinDLL("psapi", use_last_error=True)
+
+if os.name == "nt":
+    from ctypes import wintypes as w
+
+    K = c.WinDLL("kernel32", use_last_error=True)
+    P = c.WinDLL("psapi", use_last_error=True)
+
+    def api(dll, name, args, result=w.BOOL):
+        fn = getattr(dll, name)
+        fn.argtypes, fn.restype = args, result
+        return fn
+
+    close = api(K, "CloseHandle", [w.HANDLE])
+    open_process = api(K, "OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE)
+    current_process = api(K, "GetCurrentProcess", [], w.HANDLE)
+    times = api(K, "GetProcessTimes", [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4)
+    wait_process = api(K, "WaitForSingleObject", [w.HANDLE, w.DWORD], w.DWORD)
+    create_job = api(K, "CreateJobObjectW", [c.c_void_p, w.LPCWSTR], w.HANDLE)
+    open_job = api(K, "OpenJobObjectW", [w.DWORD, w.BOOL, w.LPCWSTR], w.HANDLE)
+    set_job = api(K, "SetInformationJobObject", [w.HANDLE, c.c_int, c.c_void_p, w.DWORD])
+    query_job = api(K, "QueryInformationJobObject", [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.c_void_p])
+    assign_job = api(K, "AssignProcessToJobObject", [w.HANDLE, w.HANDLE])
+    in_job = api(K, "IsProcessInJob", [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)])
+    process_image = api(K, "QueryFullProcessImageNameW", [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)])
+
+    def checked(ok):
+        if not ok:
+            raise c.WinError(c.get_last_error())
+        return ok
+
+    class Memory(c.Structure):
+        _fields_ = [("length", w.DWORD), ("load", w.DWORD)] + [
+            (n, c.c_ulonglong) for n in ("total", "free", "commit_limit", "commit_free", "virtual", "virtual_free", "extended")]
+
+    class Counters(c.Structure):
+        _fields_ = [("size", w.DWORD), ("faults", w.DWORD)] + [
+            (n, c.c_size_t) for n in ("peak_ws", "ws", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "commit", "peak_commit", "private", "private_ws")] + [("shared_commit", c.c_ulonglong)]
+
+    class Limits(c.Structure):
+        _fields_ = [("process_time", c.c_longlong), ("job_time", c.c_longlong), ("flags", w.DWORD),
+                    ("min_ws", c.c_size_t), ("max_ws", c.c_size_t), ("active", w.DWORD),
+                    ("affinity", c.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD)]
+
+    class ExtendedLimits(c.Structure):
+        _fields_ = [("basic", Limits), ("io", c.c_ulonglong * 6)] + [
+            (n, c.c_size_t) for n in ("process_limit", "job_limit", "peak_process", "peak_job")]
+
+    memory_status = api(K, "GlobalMemoryStatusEx", [c.POINTER(Memory)])
+    memory_info = api(P, "GetProcessMemoryInfo", [w.HANDLE, c.POINTER(Counters), w.DWORD])
 
 
-def api(dll, name, args, result=w.BOOL):
-    fn = getattr(dll, name)
-    fn.argtypes, fn.restype = args, result
-    return fn
-
-
-close = api(K, "CloseHandle", [w.HANDLE])
-open_process = api(K, "OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE)
-current_process = api(K, "GetCurrentProcess", [], w.HANDLE)
-times = api(K, "GetProcessTimes", [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4)
-wait_process = api(K, "WaitForSingleObject", [w.HANDLE, w.DWORD], w.DWORD)
-create_job = api(K, "CreateJobObjectW", [c.c_void_p, w.LPCWSTR], w.HANDLE)
-open_job = api(K, "OpenJobObjectW", [w.DWORD, w.BOOL, w.LPCWSTR], w.HANDLE)
-set_job = api(K, "SetInformationJobObject", [w.HANDLE, c.c_int, c.c_void_p, w.DWORD])
-query_job = api(K, "QueryInformationJobObject", [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.c_void_p])
-assign_job = api(K, "AssignProcessToJobObject", [w.HANDLE, w.HANDLE])
-in_job = api(K, "IsProcessInJob", [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)])
-process_image = api(K, "QueryFullProcessImageNameW", [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)])
-
-
-def checked(ok):
-    if not ok:
-        raise c.WinError(c.get_last_error())
-    return ok
-
-
-class Memory(c.Structure):
-    _fields_ = [("length", w.DWORD), ("load", w.DWORD)] + [
-        (n, c.c_ulonglong) for n in ("total", "free", "commit_limit", "commit_free", "virtual", "virtual_free", "extended")]
-
-
-class Counters(c.Structure):
-    _fields_ = [("size", w.DWORD), ("faults", w.DWORD)] + [
-        (n, c.c_size_t) for n in ("peak_ws", "ws", "peak_paged", "paged", "peak_nonpaged", "nonpaged", "commit", "peak_commit", "private", "private_ws")] + [("shared_commit", c.c_ulonglong)]
-
-
-class Limits(c.Structure):
-    _fields_ = [("process_time", c.c_longlong), ("job_time", c.c_longlong), ("flags", w.DWORD),
-                ("min_ws", c.c_size_t), ("max_ws", c.c_size_t), ("active", w.DWORD),
-                ("affinity", c.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD)]
-
-
-class ExtendedLimits(c.Structure):
-    _fields_ = [("basic", Limits), ("io", c.c_ulonglong * 6)] + [
-        (n, c.c_size_t) for n in ("process_limit", "job_limit", "peak_process", "peak_job")]
-
-
-memory_status = api(K, "GlobalMemoryStatusEx", [c.POINTER(Memory)])
-memory_info = api(P, "GetProcessMemoryInfo", [w.HANDLE, c.POINTER(Counters), w.DWORD])
+def posix_available_bytes():
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return None
 
 
 def capacity():
+    if os.name != "nt":
+        avail = posix_available_bytes()
+        if avail is None:
+            return 64 * GIB, 64 * GIB
+        return avail, avail
     m = Memory()
     m.length = c.sizeof(m)
     checked(memory_status(c.byref(m)))
@@ -180,6 +189,8 @@ def job_read(name):
 
 
 def own_job(name):
+    if os.name != "nt":
+        return None
     handle = checked(create_job(None, name))
     limits = ExtendedLimits()
     limits.basic.flags = 0x2000  # KILL_ON_JOB_CLOSE, no breakaway permitted
@@ -302,6 +313,9 @@ def run(argv):
     if options.kind == "suite" and not options.owns_suite and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:"):
         print("REFUSE suite: a delegated child runs a full suite only when its brief names it the owner, and then passes --owns-suite", file=sys.stderr)
         return 4
+    # Strip Windows .exe suffix on POSIX so cross-OS scripts (e.g. ts/package.json codegen) work unmodified.
+    if os.name != "nt" and command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
+        command[0] = command[0][:-4]
     # Executable argv only: list2cmdline cannot escape cmd.exe shell syntax.
     executable = shutil.which(command[0])
     if executable is None:
@@ -314,6 +328,8 @@ def run(argv):
     if options.kind == "light":
         capped, capped_env = cap_local_workers(command, os.environ)
         return subprocess.call(capped, env=capped_env)
+    if os.name != "nt":
+        return run_posix(options, command)
     inherited = os.environ.get("PE_MACHINE_RESERVATION_JOB")
     if inherited:
         inherited_home = os.environ.get("PE_MACHINE_RESERVATION_HOME")
@@ -424,6 +440,31 @@ def run(argv):
                 "execution_s": finished - admitted if admitted else 0, "cleanup_s": ended - finished,
                 "wall_s": ended - started, "peak_private_ws_bytes": peak_ws,
                 "peak_private_bytes": peak_commit}), encoding="utf-8")
+
+
+def run_posix(options, command):
+    """POSIX heavy-command runner: checks available RAM, caps local workers, and cleans up the child process group."""
+    deadline = time.monotonic() + options.wait
+    floor = HEADROOM
+    while True:
+        free, _ = capacity()
+        if free >= floor:
+            break
+        if time.monotonic() >= deadline:
+            print(f"HOLD: free memory {free / GIB:.1f} GiB under {floor / GIB:.1f} GiB headroom", file=sys.stderr)
+            return 3
+        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    capped, capped_env = cap_local_workers(command, os.environ)
+    child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
+    try:
+        return child.wait()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    finally:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
 
 
 if __name__ == "__main__":

@@ -78,6 +78,8 @@ Treat architecture and API decisions with deep attention to Agent Experience (AX
 
 `execute` holds the proof lanes, what each proves, and how code runs. `dotnet tool run pe-revit -- guide [session|test|install]` holds CLI verbs, flags, and exit codes. Every run claim names the lane that proves it, and Revit claims name session custody (ADR 0008). The SDK resolver enforces custody (SDK ADR 0012: checkouts never drive installed Revit or vice versa)—never re-implement that guard here.
 
+**Cross-OS split (Windows / Linux / WSL / macOS):** Run `mise run doctor` / `mise run setup` on any OS. TypeScript, Host, Web, headless browser, TLA+, guards, and portable `.NET` builds/tests run locally on Linux, WSL (`ext4`, never `/mnt/c`), macOS, or Windows. Revit tests, live drives (`tools/acceptance.py`), WPF, MSI packaging, and signing run on Windows—from Linux/WSL/macOS, push the branch and delegate to a linked Windows machine via T3 Linked Environments (`t3_environment_links` + `delegate_task` with `target.environmentId` and `isolation: "worktree"`, passing repo + branch/SHA, never local Linux paths).
+
 ### Session Discipline
 
 - Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
@@ -98,12 +100,12 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 
 ### Tooling Footguns
 
-- **PowerShell quoting & exit codes:** `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.
-- **Git Bash path rewriting:** Harness Bash rewrites arguments starting with `/` into Windows paths (`/fans/` → `C:/Program Files/Git/fans/`). Set `MSYS_NO_PATHCONV=1` when passing routes or `/regex/`.
-- **`pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
+- **Windows PowerShell quoting & exit codes:** `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.
+- **Windows Git Bash path rewriting:** Harness Bash rewrites arguments starting with `/` into Windows paths (`/fans/` → `C:/Program Files/Git/fans/`). Set `MSYS_NO_PATHCONV=1` when passing routes or `/regex/`.
+- **Windows `pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
 - **Minutes-scale commands:** Background and poll; read `status` before retrying.
 - **`preview_evaluate` 15 s limit:** Running past 15 s kills in-flight page JS (wedging React silently). Poll with short evaluates; never wait inside one.
-- **Never `git worktree remove` a worktree:** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Delete worktrees with `python tools/clean.py`, which unlinks junctions without following them.
+- **Never `git worktree remove` a worktree (critical on Windows):** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Always delete worktrees with `python tools/clean.py <path>` (works on Windows and POSIX, unlinks junctions without following them, and avoids inline delete approval prompts).
 - **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
 
 ## Shared Language

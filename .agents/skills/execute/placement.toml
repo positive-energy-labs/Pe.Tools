@@ -1,6 +1,7 @@
 # Machine needs by kind. `machine.py run <kind>` reads this (place.py).
-# needs, cheapest first: anywhere (any Linux box) < windows (Windows, no Revit) < revit (any Revit machine) < desk.
-# Override per call: `machine.py run <kind> --needs windows -- <command>`, or `--here` to stay on this desk.
+# Default is local (empty machine labels) so WSL and dedicated Linux boxes do not burn Blacksmith spend.
+# To opt back into Blacksmith offload, set a runner label here (e.g. "blacksmith-16vcpu-ubuntu-2404").
+# Windows/Revit proofs from Linux/WSL/macOS delegate to a Windows T3 Linked Environment instead.
 
 [kinds]
 light = "desk"         # too small to be worth shipping
@@ -11,6 +12,6 @@ revit-test = "revit"
 revit-drive = "revit"
 
 [machines]
-anywhere = "blacksmith-16vcpu-ubuntu-2404"
-windows = "blacksmith-16vcpu-windows-2025"
+anywhere = ""
+windows = ""
 revit = ""

@@ -88,8 +88,8 @@ def route(argv):
     kind = next((a for a in head if not a.startswith("-")), None)
     local = (None, head + ["--"] + command)
     kinds = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))["kinds"]
-    if kind not in kinds or (not options.plan and not command):
-        return local  # the local runner owns the usage error
+    if kind not in kinds or (not options.plan and (not command or kind in ("revit-test", "revit-drive"))):
+        return local  # the local runner owns the usage error and admit-only refusal
     needs = options.needs or kinds[kind]
     if kind.startswith("revit-"):
         needs = "revit"
@@ -612,11 +612,24 @@ def selftest():
     from unittest import TestCase
     from unittest.mock import Mock, patch
 
-    assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
-    assert decide("suite", "windows") == ("blacksmith-16vcpu-windows-2025", "needs windows")
+    # Default placement.toml stays local (opt-in Blacksmith).
+    assert decide("suite")[0] is None
+    assert decide("suite", "windows")[0] is None
     assert decide("revit-test")[0] is None
     assert decide("suite", here=True) == (None, "--here")
     assert decide("light") == (None, "needs this desk")
+
+    # Explicit Blacksmith runner config routes anywhere/windows remotely while keeping light/revit local.
+    configured = {
+        "kinds": {"light": "desk", "codegen": "anywhere", "suite": "anywhere", "browser": "anywhere", "revit-test": "revit"},
+        "machines": {"anywhere": "blacksmith-16vcpu-ubuntu-2404", "windows": "blacksmith-16vcpu-windows-2025", "revit": ""},
+    }
+    with patch.object(tomllib, "loads", return_value=configured):
+        assert decide("suite") == ("blacksmith-16vcpu-ubuntu-2404", "needs anywhere")
+        assert decide("suite", "windows") == ("blacksmith-16vcpu-windows-2025", "needs windows")
+        assert decide("revit-test")[0] is None
+        assert decide("suite", here=True) == (None, "--here")
+        assert decide("light") == (None, "needs this desk")
 
     with tempfile.TemporaryDirectory(prefix="pe-offload-test-") as scratch:
         root = Path(scratch).resolve() / "checkout"
@@ -667,7 +680,8 @@ def selftest():
             untracked.unlink()
 
             # Delegated child offloading a suite to Blacksmith does not need --owns-suite.
-            with (patch.dict(os.environ, T3CODE_THREAD_ID="thread:delegated-task:child"),
+            with (patch.object(tomllib, "loads", return_value=configured),
+                  patch.dict(os.environ, T3CODE_THREAD_ID="thread:delegated-task:child"),
                   patch.dict(globals(), offload=Mock(return_value=0)) as patched,
                   redirect_stderr(StringIO())):
                 assert route(["suite", "--", "pnpm", "test"]) == (0, None)

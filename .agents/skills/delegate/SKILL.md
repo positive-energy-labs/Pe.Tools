@@ -39,3 +39,4 @@ Lower reasoning on a strong model usually beats higher reasoning on a weaker mod
   - **Astra** is banned.
 - Resolve exact model IDs from the live tool catalog. Check usage before large fan-outs with `python .agents/skills/execute/meter.py`.
 - Dispatch subagents through T3 `delegate_task` (`mode: "async"` default; `mode: "wait"` only when blocking the current turn) and rely on completion wakes—never poll or post wait-log chatter (`execute`). For autonomous multi-role campaigns, use `crusade`.
+- **Cross-OS delegation (T3 Linked Environments):** When running on Linux/WSL/macOS and a task needs Windows (Revit tests, `tools/acceptance.py` drives, WPF, MSI packaging, Windows foreground/DPI), push the branch/commit first, discover the Windows machine via `t3_environment_links`, and launch `delegate_task` with `target.environmentId` + `isolation: "worktree"`. Pass the repo and branch/commit SHA—never a local Linux worktree path.
