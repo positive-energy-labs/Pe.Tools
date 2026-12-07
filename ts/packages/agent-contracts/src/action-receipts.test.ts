@@ -1,10 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import {
-  actionReceiptListDecoder,
-  actionStatusSchema,
-  nativeProgressSchema,
-} from "./action-receipts.ts";
+import { actionReceiptListDecoder, actionStatusSchema } from "./action-receipts.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { held } from "./guards.ts";
 
@@ -36,24 +32,6 @@ test.each([
 
 test("receipt projections remain representable as the public JSON schema", () => {
   expect(z.toJSONSchema(actionStatusSchema)).toBeDefined();
-});
-
-test("zones partition progress carries known counts through the action status", () => {
-  const progress = { phase: "Solve", zonesDone: 1, zonesTotal: 2 };
-  const row = actionStatusSchema.parse({
-    id: "one",
-    key: "zones.partition",
-    state: "running",
-    caller: { kind: "human", via: "local" },
-    basis: null,
-    target: { kind: "host" },
-    input: {},
-    startedAt: "now",
-    progress,
-  });
-  expect(row.progress).toEqual(progress);
-  expect(nativeProgressSchema.safeParse({ ...progress, zonesDone: 3 }).success).toBe(false);
-  expect(nativeProgressSchema.parse({ phase: "Prepare", zonesDone: 0 }).zonesTotal).toBeNull();
 });
 
 test.each([

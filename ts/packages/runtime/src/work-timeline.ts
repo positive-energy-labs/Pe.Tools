@@ -149,7 +149,6 @@ export function projectWorks(
       by: receipt.caller.kind === "pea" ? "pea" : "human",
       state:
         receipt.state === "running" && receipt.cancellationRequested ? "stopping" : receipt.state,
-      ...(receipt.progress ? { progress: receipt.progress } : {}),
       at: Date.parse(receipt.startedAt) || 0,
     });
   }

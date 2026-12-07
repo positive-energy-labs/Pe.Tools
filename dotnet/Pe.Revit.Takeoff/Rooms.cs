@@ -163,8 +163,6 @@ public static class RoomsMerge
     }
 }
 
-public sealed record RoomsPartitionProgress(string Phase, int ZonesDone, int? ZonesTotal);
-
 /// <summary>Bodies of the rooms.* ops. Partition opens its write transaction after all zones are solved.</summary>
 public static class Rooms
 {
@@ -275,7 +273,7 @@ public static class Rooms
     }
 
     public static RoomsPartitionResult Partition(Document doc, RoomsPartitionRequest request,
-        CancellationToken cancellationToken = default, Action<RoomsPartitionProgress>? report = null)
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -285,9 +283,6 @@ public static class Rooms
         int? zonesTotal = null;
         long? zoneId = null;
         Log.Information("Rooms partition {View} started {Phase}", request.View, phase);
-        Report();
-
-        void Report() => report?.Invoke(new RoomsPartitionProgress(phase, zonesDone, zonesTotal));
 
         void EndPhase() => Log.Information(
             "Rooms partition {View} finished {Phase} in {ElapsedMs:F3} ms, zone {ZoneId}, {ZonesDone}/{ZonesTotal} done",
@@ -300,7 +295,6 @@ public static class Rooms
             phaseStart = sw.Elapsed.TotalMilliseconds;
             Log.Information("Rooms partition {View} started {Phase}, zone {ZoneId}, {ZonesDone}/{ZonesTotal} done",
                 request.View, phase, zoneId, zonesDone, zonesTotal);
-            Report();
         }
 
         var view = LevelView(doc, request.View);
@@ -422,7 +416,6 @@ public static class Rooms
                 Log.Information(
                     "Rooms partition {View} finished zone {ZoneId} in {ElapsedMs:F3} ms including {HeightProbeMs:F3} ms of height probes, {ZonesDone}/{ZonesTotal} done",
                     request.View, zoneId, sw.Elapsed.TotalMilliseconds - zoneStart, probeMs, zonesDone, zonesTotal);
-                Report();
             }
             traces.Write(zone.UniqueId, Newtonsoft.Json.Linq.JObject.FromObject(
                 new { ZoneUniqueId = zone.UniqueId, zone.Label, answer.Trace, answer.Accounting }, Newtonsoft.Json.JsonSerializer.Create(TraceJson)));

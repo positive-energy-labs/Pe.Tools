@@ -178,15 +178,6 @@ export const timelineSnapshotSchema = z.strictObject({
 });
 export type TimelineSnapshot = z.infer<typeof timelineSnapshotSchema>;
 
-export const nativeProgressSchema = z
-  .strictObject({
-    phase: z.enum(["Prepare", "Capture", "Designation", "Solve", "Materialization", "Commit"]),
-    zonesDone: z.int().nonnegative(),
-    zonesTotal: z.int().nonnegative().nullable().default(null),
-  })
-  .refine(({ zonesDone, zonesTotal }) => zonesDone <= (zonesTotal ?? 0));
-export type NativeProgress = z.output<typeof nativeProgressSchema>;
-
 /** A capture an action produced, by the store that holds it: a picture, by its bytes. */
 const captureRefSchema = z.strictObject({
   store: z.literal("picture"),
@@ -220,7 +211,6 @@ const actionAttempt = z.object({
   claims: z.array(claimSchema).default([]),
   refusal: commandRefusalSchema.optional(),
   cancellationRequested: z.boolean().optional(),
-  progress: nativeProgressSchema.optional(),
   /** Why the crossing was admitted; null for a host leaf that crosses into no Revit document. */
   basis: basisSchema.nullable(),
   target: executionTargetSchema,

@@ -269,8 +269,7 @@ internal sealed class RevitDataRequestService {
     [Op("rooms.partition", OpSubject.View, OpTouches.Metadata | OpTouches.Geometry, Internal = true,Writes = ["regionRecord", "runTraces"], Does = "Partition each zone drawn on one plan view by view UniqueId into rooms, adopting role-less Filled Regions as zones or rooms by wall evidence and keeping locked and matched Room Regions, in one transaction. Stores region rows in the project Rooms record.", Title = "Partition Rooms", Finds = ["rooms", "partition", "level", "room-regions", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsPartitionResult PartitionRoomsCore(RoomsPartitionRequest request, ProjectDocument activeDocument,
         ModelWrite scope, CancellationToken cancellationToken) =>
-        RunTakeoff(activeDocument.Value, document => Rooms.Partition(document, request, cancellationToken,
-            report: null), opensOwnTransaction: true);
+        RunTakeoff(activeDocument.Value, document => Rooms.Partition(document, request, cancellationToken), opensOwnTransaction: true);
 
     [Op("rooms.draw", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord"], Does = "Draw one room or zone region from loops on a plan view by view UniqueId; a person's designation, so a room is locked.", Title = "Draw Room Region", Finds = ["rooms", "draw", "room-regions", "filled-regions", "loops"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsDrawResult DrawRoomCore(RoomsDrawRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
