@@ -79,7 +79,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "zod": "4.3.6"
   },
   "devDependencies": {

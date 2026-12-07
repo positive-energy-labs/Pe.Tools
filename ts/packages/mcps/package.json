@@ -56,7 +56,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "gunshi": "^0.29.5",
     "parse5": "^8.0.1",
     "pngjs": "catalog:",

@@ -32,7 +32,7 @@
     "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "zod": "4.3.6"
   },
   "devDependencies": {

@@ -6,7 +6,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { analyticsConfig as readAnalyticsConfig, readOrCreateInstallId } from "../src/analytics.ts";
 
 function analyticsConfig(lane: Parameters<typeof readAnalyticsConfig>[0]) {
-  const config = readAnalyticsConfig(lane);
+  const config = readAnalyticsConfig(lane, root);
   return config && { ...config, apiKey: reveal(config.apiKey) };
 }
 
@@ -66,14 +66,14 @@ test.each([
   ["an id that is not a UUID", `{"installId":"nope"}`],
 ])("an invalid install.json (%s) is replaced with a new id and one notice", (_name, bytes) => {
   const path = join(root, "state", "install.json");
-  const first = readOrCreateInstallId();
+  const first = readOrCreateInstallId(root);
   expect(first).toMatch(/^[0-9a-f-]{36}$/);
-  expect(readOrCreateInstallId()).toBe(first);
+  expect(readOrCreateInstallId(root)).toBe(first);
   expect(existsSync(join(root, "state", "stored-notices.jsonl"))).toBe(false);
   writeFileSync(path, bytes);
-  const replaced = readOrCreateInstallId();
+  const replaced = readOrCreateInstallId(root);
   expect(replaced).toMatch(/^[0-9a-f-]{36}$/);
   expect(replaced).not.toBe(first);
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ installId: replaced });
-  expect(readOrCreateInstallId()).toBe(replaced);
+  expect(readOrCreateInstallId(root)).toBe(replaced);
 });
