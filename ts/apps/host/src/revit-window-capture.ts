@@ -15,8 +15,9 @@ import {
   type VerbResults,
 } from "@pe/host-contracts/pe-revit-contract";
 import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
+import { RevitBridge } from "@pe/host-internal/bridge";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -61,7 +62,14 @@ export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function*
   const argv = sessionListArgv({ id });
   const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
   return yield* Effect.try(() => {
-    const { exitCode, result } = decodeVerbEnvelope("session list", JSON.parse(raw));
+    const { exitCode, result, diagnostics } = decodeVerbEnvelope("session list", JSON.parse(raw));
+    if (
+      exitCode !== 0 &&
+      diagnostics.some(
+        (item) => item.code === "session.no-match" || item.code === "session.no-sessions",
+      )
+    )
+      return [];
     if (
       exitCode !== 0 ||
       !result ||
@@ -153,9 +161,19 @@ const pngHeader = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   request: RevitWindowCaptureRequest,
   origin: "agent" | "human",
+  bridge?: RevitBridge["Service"],
 ) {
   const { see, list } = yield* RevitWindowSdk;
-  const { session, previous } = request;
+  const { previous } = request;
+  let session = request.session;
+  if (bridge) {
+    const sessions = yield* bridge.list;
+    const bridgeMatch = sessions.filter(
+      (item) => item.connected && item.sessionId === session && item.sdkSessionId,
+    );
+    if (bridgeMatch.length === 1 && bridgeMatch[0]?.sdkSessionId)
+      session = bridgeMatch[0].sdkSessionId;
+  }
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
   const rows = (yield* list(session).pipe(Effect.mapError(sdkUnavailable))).filter(
@@ -281,6 +299,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
 export const revitWindowCaptureRoute = Layer.unwrap(
   Effect.gen(function* () {
     const runs = yield* RunRegistry;
+    const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
     return HttpRouter.add(
       ...requireHostMount("POST", revitWindowCapturePath, "Reading").address,
       (req) =>
@@ -308,6 +327,7 @@ export const revitWindowCaptureRoute = Layer.unwrap(
           const capture = yield* captureWindow(
             input.data,
             caller.kind === "human" ? "human" : "agent",
+            bridge,
           );
           return Response.jsonUnsafe({ capture }, { headers: { "cache-control": "no-store" } });
         }).pipe(

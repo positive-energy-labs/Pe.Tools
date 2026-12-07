@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createCaptureViewTool } from "../../../packages/mcps/src/shared/capture-view.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { RevitBridge } from "@pe/host-internal/bridge";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   decodeVerbEnvelope,
@@ -265,6 +266,111 @@ test("Revit window capture keeps untouched bytes and gives Pea MCP image content
     expect((await web.handler(new Request(`${host}${first.url}`), context)).status).toBe(404);
   } finally {
     vi.unstubAllGlobals();
+    await web.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Revit window capture resolves a connected Host bridge sessionId to its SDK session ID", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-window-capture-bridge-"));
+  const store = pictureCaptures(join(dir, "store"));
+  const runs = testRegistry();
+  const bridgeStub = {
+    list: Effect.succeed([
+      {
+        sessionId: "session-61e033bcccfbd729",
+        sdkSessionId: "desk-smoke",
+        connected: true,
+      },
+    ]),
+  } as unknown as RevitBridge["Service"];
+  const web = HttpRouter.toWebHandler(
+    captureRoutes.pipe(
+      Layer.provide(Layer.succeed(RunRegistry, runs)),
+      Layer.provide(Layer.succeed(RevitBridge, bridgeStub)),
+    ),
+    { disableLogger: true },
+  );
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1uoAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const filePath = join(dir, "window.png");
+  await writeFile(filePath, png);
+  const process = {
+    executable: "Revit.exe",
+    pid: 502,
+    processStartUtc: "2026-12-07T16:53:13.000Z",
+  };
+  const list = vi.fn((id: string) =>
+    Effect.succeed(
+      id === "desk-smoke"
+        ? [
+            {
+              id: "desk-smoke",
+              process,
+              custody: "controlled" as const,
+              execution: { allowed: true, code: null, detail: null },
+              receipt: {
+                payload: "checkout" as const,
+                buildStamp: null,
+                generationId: "gen",
+                generationRoot: dir,
+                overridePath: dir,
+                receiptPath: join(dir, "descriptor.json"),
+              },
+            },
+          ]
+        : [],
+    ),
+  );
+  const see = vi.fn(() =>
+    Effect.succeed({
+      exitCode: 0,
+      diagnostics: [],
+      resolved: {
+        id: "desk-smoke",
+        pid: process.pid,
+        processStartUtc: process.processStartUtc,
+        sourceRoot: hostOwnership.sourceRoot,
+        installedRoot: null,
+        payload: "checkout",
+        buildStamp: null,
+        how: null,
+        observedAtUtc: null,
+        origin: null,
+      },
+      result: {
+        id: "desk-smoke",
+        phase: "captured",
+        state: "ok" as const,
+        kind: "untouched" as const,
+        requestId: null,
+        lifecycle: null,
+        observationId: "obs-bridge-1",
+        capturedAtUtc: "2026-12-07T16:54:00.0000000+00:00",
+        hwnd: 777,
+        processId: process.pid,
+        processStartUtc: process.processStartUtc,
+        dpi: 96,
+        width: 1,
+        height: 1,
+        resultsFile: filePath,
+      },
+    }),
+  );
+  const context = Context.empty().pipe(
+    Context.add(RequestIdentity, identity),
+    Context.add(PictureCaptureStore, store),
+    Context.add(RevitWindowSdk, { list, see }),
+  );
+  try {
+    const res = await web.handler(post({ session: "session-61e033bcccfbd729" }), context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { capture: { window: { sdkSession: { session: string } } } };
+    expect(body.capture.window.sdkSession.session).toBe("desk-smoke");
+    expect(list).toHaveBeenCalledWith("desk-smoke");
+  } finally {
     await web.dispose();
     await rm(dir, { recursive: true, force: true });
   }
