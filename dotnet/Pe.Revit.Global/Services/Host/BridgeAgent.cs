@@ -982,8 +982,7 @@ internal sealed class BridgeAgent : IDisposable {
 
     private static bool IsPeRuntimeAssemblyName(string? assemblyName) =>
         !string.IsNullOrWhiteSpace(assemblyName)
-        && (assemblyName.StartsWith("Pe.", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(assemblyName, "Toon", StringComparison.OrdinalIgnoreCase));
+        && assemblyName.StartsWith("Pe.", StringComparison.OrdinalIgnoreCase);
 
     private static HostRuntimeAssemblyData CreateRuntimeAssemblyData(Assembly assembly) {
         var assemblyName = assembly.GetName();

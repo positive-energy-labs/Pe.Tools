@@ -92,5 +92,4 @@
     <Project Path="dotnet/Pe.Shared.Scripting/Pe.Shared.Scripting.csproj" />
 
     <Project Path="dotnet/Pe.Shared.StorageRuntime/Pe.Shared.StorageRuntime.csproj" />
-    <Project Path="dotnet/Toon/Toon.csproj" />
 </Solution>

@@ -10,7 +10,6 @@ using Serilog;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using Toon;
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -98,11 +97,10 @@ public static class ParametersServiceCache {
         if (enrichedData.Count == 0)
             return [];
 
-        var writtenPaths = new List<string> { $"{basePath}.csv", $"{basePath}.toon", $"{basePath}.md" };
+        var writtenPaths = new List<string> { $"{basePath}.csv", $"{basePath}.md" };
 
         WriteCsv(enrichedData, writtenPaths[0]);
-        WriteToon(enrichedData, writtenPaths[1]);
-        WriteMarkdown(enrichedData, writtenPaths[2]);
+        WriteMarkdown(enrichedData, writtenPaths[1]);
         return writtenPaths;
     }
 
@@ -126,27 +124,6 @@ public static class ParametersServiceCache {
         }
 
         File.WriteAllText(filePath, string.Join(Environment.NewLine, lines));
-    }
-
-    private static void WriteToon(List<EnrichedParameterData> data, string filePath) {
-        if (data.Count == 0) return;
-
-        var abridgedData = data.Select(p => new {
-            p.Id,
-            p.Name,
-            p.Description,
-            p.IsInstance,
-            p.ValueTypeId,
-            p.SpecId,
-            p.SpecLabel,
-            p.GroupId,
-            p.GroupLabel,
-            p.CategoryIds
-        }).ToList();
-
-        var json = JsonConvert.SerializeObject(abridgedData, Formatting.Indented);
-        var toon = ToonTranspiler.EncodeJson(json, ToonOptions.Default);
-        File.WriteAllText(filePath, toon);
     }
 
     private static void WriteMarkdown(List<EnrichedParameterData> data, string filePath) {
