@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createCaptureViewTool } from "../../../packages/mcps/src/shared/capture-view.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   decodeVerbEnvelope,
@@ -19,6 +18,7 @@ import {
   type ControlledActive,
 } from "@pe/host-contracts/pe-revit-contract";
 import { capturesRoute, PictureCaptureStore } from "../src/captures-route.ts";
+import { RevitBridgeDetached } from "../src/bridge.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { RevitWindowSdk, revitWindowCaptureRoute } from "../src/revit-window-capture.ts";
 import { RunRegistry } from "../src/run-registry.ts";
@@ -275,7 +275,7 @@ test("Revit window capture resolves a connected Host bridge sessionId to its SDK
   const dir = await mkdtemp(join(tmpdir(), "pe-window-capture-bridge-"));
   const store = pictureCaptures(join(dir, "store"));
   const runs = testRegistry();
-  const bridgeStub = {
+  const bridge = RevitBridgeDetached({
     list: Effect.succeed([
       {
         sessionId: "session-61e033bcccfbd729",
@@ -283,12 +283,9 @@ test("Revit window capture resolves a connected Host bridge sessionId to its SDK
         connected: true,
       },
     ]),
-  } as unknown as RevitBridge["Service"];
+  });
   const web = HttpRouter.toWebHandler(
-    captureRoutes.pipe(
-      Layer.provide(Layer.succeed(RunRegistry, runs)),
-      Layer.provide(Layer.succeed(RevitBridge, bridgeStub)),
-    ),
+    captureRoutes.pipe(Layer.provide(Layer.succeed(RunRegistry, runs)), Layer.provide(bridge)),
     { disableLogger: true },
   );
   const png = Buffer.from(

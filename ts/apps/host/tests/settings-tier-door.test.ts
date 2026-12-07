@@ -1,4 +1,6 @@
 import { createServer, type Server } from "node:http";
+import { NodeServices } from "@effect/platform-node";
+import { Effect } from "effect";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -13,7 +15,9 @@ import { sha256Hex } from "@pe/host-contracts/kinds";
 import { buildRuns } from "../src/runs.ts";
 import { bootHost } from "./real-server.ts";
 import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
-import { hostOwnership, hostRevitState, hostState } from "../src/host-ownership.ts";
+import { hostOwnership, hostState } from "../src/host-ownership.ts";
+import { discoverSdkBridge } from "../src/sdk-bridge-discovery.ts";
+import { SdkDriverLive } from "../src/sdk-session.ts";
 import { homeWritesKind } from "../src/tiered-settings.ts";
 import { bindWork, workTimelineSchema } from "@pe/agent-contracts";
 
@@ -37,7 +41,7 @@ test.each(["firm", "project"] as const)(
     writeFileSync(path, prior);
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
     let sdkServer: Server | undefined;
-    let endpointFile: string | undefined;
+    const sessionsRoot = join(drive, "sdk-sessions");
     const openId = "target-open";
     const fence = fixtureFence({ openId });
     const documentKey = tier === "project" ? fixtureDocumentKey("project:unsaved:settings") : null;
@@ -122,14 +126,9 @@ test.each(["firm", "project"] as const)(
       });
       await new Promise<void>((resolve) => sdkServer!.listen(0, "127.0.0.1", resolve));
       const port = (sdkServer.address() as { port: number }).port;
-      const sessionsRoot =
-        hostRevitState.kind === "isolated"
-          ? hostRevitState.sessionFilesRoot
-          : join(drive, "sdk-sessions");
       mkdirSync(sessionsRoot, { recursive: true });
-      endpointFile = join(sessionsRoot, `${bridgeCensusIdentity.processId}.json`);
       writeFileSync(
-        endpointFile,
+        join(sessionsRoot, `${bridgeCensusIdentity.processId}.json`),
         JSON.stringify({
           pid: bridgeCensusIdentity.processId,
           processStartUtc: startUtc,
@@ -140,7 +139,12 @@ test.each(["firm", "project"] as const)(
         }),
       );
     }
-    const host = await bootHost();
+    const host = await bootHost({
+      sdkBridgeDiscovery: discoverSdkBridge(sessionsRoot).pipe(
+        Effect.provide(SdkDriverLive),
+        Effect.provide(NodeServices.layer),
+      ),
+    });
     try {
       const isolatedRoot = process.env.PE_TEST_HOME_ROOT;
       if (!isolatedRoot) throw Error("Expected isolated test state");
@@ -373,7 +377,6 @@ test.each(["firm", "project"] as const)(
       await host.close();
       sdkServer?.closeAllConnections();
       if (sdkServer) await new Promise<void>((resolve) => sdkServer!.close(() => resolve()));
-      if (endpointFile) rmSync(endpointFile, { force: true });
       vi.unstubAllEnvs();
       rmSync(drive, { recursive: true, force: true });
     }
