@@ -41,10 +41,7 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
           if (!scope.session && !scope.bridgeSessionId && !scope.documentKey && !sessionParam) {
             const bridge = yield* RevitBridge;
             const connected = (yield* bridge.list).filter((s) => s.connected);
-            if (connected.length === 0) {
-              const rejection = yield* bridge.lastRegistrationRefusal;
-              return yield* Effect.fail(rejection ? refused(rejection) : new NoRevitSession());
-            }
+            if (connected.length === 0) return yield* Effect.fail(new NoRevitSession());
             if (connected.length > 1)
               return yield* Effect.fail(
                 new BridgeError(

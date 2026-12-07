@@ -10,10 +10,10 @@ import type { HostOpResponse } from "@pe/host-contracts/operation-types";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { createFixtureHost } from "../../../packages/host-contracts/src/fixture-host.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
+import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
+import { TestSdkBridge, TestSdkBridgeLive, type TestSdkSessionHandle } from "./sdk-test-bridge.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { connectTestBridge, resolvedFixtureDocument } from "./bridge-fixture.ts";
+import { recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { settle, callRouteOver } from "./effect-test.ts";
 import type { makeCallRoute } from "../src/call-route.ts";
 import { gatewayNativeLeaves } from "../src/gateway-actions.ts";
@@ -75,13 +75,14 @@ export async function fixtureNative(
   const scope = Scope.makeUnsafe();
   const context = await settle(
     Layer.buildWithScope(
-      RevitBridgeLive.pipe(
+      TestSdkBridgeLive.pipe(
         Layer.provideMerge(ActionJournalService.live(stamp, stateFixture(directory))),
       ),
       scope,
     ),
   );
   const actualBridge = Context.get(context, RevitBridge);
+  const bridgeControl = Context.get(context, TestSdkBridge);
   let nextInventory: (() => Promise<void>) | undefined;
   const bridge = {
     ...actualBridge,
@@ -102,7 +103,10 @@ export async function fixtureNative(
     | {
         requestId: string;
         operation: string;
-        resolved: ReturnType<typeof resolvedFixtureDocument>;
+        resolved: {
+          key: import("@pe/agent-contracts").DocumentKey;
+          fence: import("@pe/agent-contracts").OpenFence;
+        } | null;
         value: unknown;
         touched?: Touched;
       }
@@ -154,32 +158,21 @@ export async function fixtureNative(
       if (!lostReply) throw Error("No lost recording reply");
       recoveryReplies.set(lostReply.requestId, lostReply);
     },
-    async deliverLostReply(socket: { incoming: Queue.Queue<string | readonly string[]> }) {
+    async deliverLostReply(socket: Pick<TestSdkSessionHandle, "complete">) {
       if (!lostReply) throw Error("No lost recording reply");
       const reply = lostReply;
       lostReply = undefined;
+      if (reply.touched)
+        await recordDecodedTerminal(reply.requestId, {
+          bridgeReply: "touched",
+          touched: reply.touched,
+        });
       await settle(
-        Queue.offer(
-          socket.incoming,
-          JSON.stringify({
-            kind: "Response",
-            response: {
-              requestId: reply.requestId,
-              ...reply.resolved,
-              ok: true,
-              statusCode: 200,
-              payloadJson: JSON.stringify(reply.value),
-              touched: reply.touched,
-              metrics: {
-                requestBytes: 0,
-                responseBytes: 0,
-                revitExecutionMs: 0,
-                roundTripMs: 0,
-                serializationMs: 0,
-              },
-            },
-          }),
-        ),
+        socket.complete(reply.requestId, {
+          kind: "ok",
+          value: reply.value,
+          ranOn: reply.resolved,
+        }),
       );
     },
     changeAfterPreparation(actionId: string, milliseconds: number) {
@@ -293,47 +286,34 @@ export async function fixtureNative(
     replyToCatalog(value: object) {
       catalogReply = value;
     },
-    async connect(state: Partial<BridgeStateSnapshot> = {}, pid = 42, registration = {}) {
-      const socket = await settle(
-        connectTestBridge(pid, registration, state).pipe(
-          Effect.provideService(RevitBridge, bridge),
-          Effect.provideService(Scope.Scope, scope),
-        ),
-      );
-      if (!socket.ack.registrationAck?.accepted) return socket;
+    async connect(state: Partial<BridgeStateSnapshot> = {}, pid = 42) {
+      const socket = await settle(bridgeControl.attach({ processId: pid, state }));
       emitDocumentChange = () =>
         settle(
-          Queue.offer(
-            socket.incoming,
-            JSON.stringify({
-              kind: "Event",
-              event: {
-                eventName: "document-changed",
-                payloadJson: JSON.stringify({ changedDocumentKeys: [socket.target.key] }),
-              },
-            }),
-          ).pipe(Effect.asVoid),
+          socket.emit({
+            sessionId: socket.sessionId,
+            kind: "event",
+            eventName: "document-changed",
+            changedDocuments: [socket.target.key],
+          }),
         );
       await settle(
         Effect.forkIn(
           Effect.gen(function* () {
             while (true) {
-              const frame = yield* Queue.take(socket.outgoing);
-              if (frame.kind !== "Request") continue;
-              const req = frame.request!;
-              const input: unknown = JSON.parse(req.payloadJson);
-              const takeoffReplacementRead = req.operationKey === "takeoffs.record-replacements";
+              const req = yield* Queue.take(socket.outgoing);
+              const input: unknown = req.body ?? {};
+              const takeoffReplacementRead = req.key === "takeoffs.record-replacements";
               const modeledRoster =
-                req.operationKey === "rooms.roster" &&
+                req.key === "rooms.roster" &&
                 (trackedRegionIds !== undefined || roomsPlans !== undefined);
               if (!takeoffReplacementRead && !modeledRoster)
-                calls.push({ key: req.operationKey, input, action: req.derivedCommand });
-              yield* Effect.promise(() => beforeReply(req.operationKey));
-              let response: object;
+                calls.push({ key: req.key, input, action: req.via });
+              yield* Effect.promise(() => beforeReply(req.key));
               try {
-                // Effect-owned preparation reads can lack the ALS-derived command on the frame.
+                // Effect-owned preparation reads can lack the ALS-derived command on the request.
                 // Use the real journal admission; refuse ambiguous concurrent command ownership.
-                const active = req.derivedCommand
+                const active = req.via
                   ? []
                   : (yield* Effect.promise(() => journal.list())).filter(
                       (row) => row.state === "running",
@@ -342,29 +322,27 @@ export async function fixtureNative(
                   ...new Set(
                     active
                       .map((row) => row.key)
-                      .filter(
-                        (key) => !modeledRoster || actionLeaves(key)?.includes(req.operationKey),
-                      ),
+                      .filter((key) => !modeledRoster || actionLeaves(key)?.includes(req.key)),
                   ),
                 ];
                 if (owners.length > 1)
                   throw Error("Fixture cannot attribute this native read to one admitted action");
-                const action = req.derivedCommand ?? owners[0] ?? `native:${req.operationKey}`;
+                const action = req.via ?? owners[0] ?? `native:${req.key}`;
                 // This read models fixture state rather than a replay of a native mutation.
-                const linkCapacity = req.operationKey === "takeoffs.rhvac-links.preflight";
+                const linkCapacity = req.key === "takeoffs.rhvac-links.preflight";
                 if (linkCapacity) {
-                  transport.admit(action, req.operationKey, input);
+                  transport.admit(action, req.key, input);
                   if (linkCapacityRefusal) throw Error(linkCapacityRefusal);
                 }
                 const value =
-                  req.operationKey === "host.ops.catalog" && catalogReply
+                  req.key === "host.ops.catalog" && catalogReply
                     ? catalogReply
                     : takeoffReplacementRead
                       ? nativeResponseSchema("takeoffs.record-replacements").parse(
                           replacementEvidence,
                         )
                       : modeledRoster
-                        ? (transport.admit(action, req.operationKey, input),
+                        ? (transport.admit(action, req.key, input),
                           nativeResponseSchema("rooms.roster").parse({
                             levels: [
                               {
@@ -385,8 +363,8 @@ export async function fixtureNative(
                           }))
                         : linkCapacity
                           ? { writes: [] }
-                          : transport.reply(action, req.operationKey, input);
-                if (loseReply === req.operationKey || refuseDeliveredReply === req.operationKey) {
+                          : transport.reply(action, req.key, input);
+                if (loseReply === req.key || refuseDeliveredReply === req.key) {
                   // Drop a validated recorded answer only after production persisted delivery evidence.
                   yield* Effect.promise(async () => {
                     const limit = Date.now() + 2_000;
@@ -400,85 +378,58 @@ export async function fixtureNative(
                       await new Promise<void>((resolve) => setImmediate(resolve));
                     }
                   });
-                  if (refuseDeliveredReply === req.operationKey) {
+                  if (refuseDeliveredReply === req.key) {
                     refuseDeliveredReply = undefined;
-                    // Root's E3 fault-injection ruling: a transport refusal after durable delivery,
-                    // not a hand-written Revit DTO or a claim that Revit refused this request.
-                    yield* Queue.offer(
-                      socket.incoming,
-                      JSON.stringify({
-                        kind: "Response",
-                        response: {
-                          resolvedDocumentKey: null,
-                          resolvedFence: null,
-                          requestId: req.requestId,
-                          ok: false,
-                          statusCode: 409,
-                          payloadJson: null,
-                          errorMessage: "Injected late transport refusal",
-                          touched: touched.get(req.operationKey),
-                          issues: touched.has(req.operationKey)
-                            ? []
-                            : [
-                                {
-                                  code: "RefusedQueueDisposed",
-                                  instancePath: "$",
-                                  message: "Injected late transport refusal",
-                                  schemaPath: null,
-                                  severity: "error",
-                                  suggestion: null,
-                                },
-                              ],
-                          metrics: {
-                            requestBytes: 0,
-                            responseBytes: 0,
-                            revitExecutionMs: 0,
-                            roundTripMs: 0,
-                            serializationMs: 0,
-                          },
-                        },
-                      }),
+                    const opTouched = touched.get(req.key);
+                    yield* Effect.promise(() =>
+                      recordDecodedTerminal(
+                        req.requestId,
+                        opTouched
+                          ? { bridgeReply: "touched", touched: opTouched }
+                          : { bridgeReply: "missing-touched" },
+                      ),
                     );
+                    yield* socket.complete(req.requestId, {
+                      kind: "failed",
+                      error: new BridgeError("Injected late transport refusal", 409, {
+                        ...(opTouched
+                          ? { dispatched: true as const }
+                          : { nativeOutcome: "RefusedQueueDisposed" }),
+                      }),
+                    });
                     continue;
                   }
                   loseReply = undefined;
                   lostReply = {
                     requestId: req.requestId,
-                    operation: req.operationKey,
-                    resolved: resolvedFixtureDocument(socket.openDocuments, req),
+                    operation: req.key,
+                    resolved: req.target,
                     value,
-                    touched: touched.get(req.operationKey),
+                    touched: touched.get(req.key),
                   };
-                  yield* Fiber.interrupt(socket.connection);
+                  yield* socket.end;
                   continue;
                 }
-                response = {
-                  ok: true,
-                  statusCode: 200,
-                  payloadJson: JSON.stringify(value),
-                  touched: touched.get(req.operationKey),
-                };
+                const opTouched = touched.get(req.key);
+                yield* Effect.promise(() =>
+                  recordDecodedTerminal(
+                    req.requestId,
+                    opTouched
+                      ? { bridgeReply: "touched", touched: opTouched }
+                      : { bridgeReply: "missing-touched" },
+                  ),
+                );
+                yield* socket.complete(req.requestId, {
+                  kind: "ok",
+                  value,
+                  ranOn: req.target,
+                });
               } catch (error) {
-                response = { ok: false, statusCode: 409, errorMessage: String(error) };
+                yield* socket.complete(req.requestId, {
+                  kind: "failed",
+                  error: new BridgeError(String(error), 409, { dispatched: true }),
+                });
               }
-              yield* Queue.offer(
-                socket.incoming,
-                JSON.stringify({
-                  kind: "Response",
-                  response: {
-                    requestId: req.requestId,
-                    ...resolvedFixtureDocument(socket.openDocuments, req),
-                    metrics: {
-                      requestBytes: 0,
-                      responseBytes: 0,
-                      revitExecutionMs: 0,
-                      roundTripMs: 0,
-                      serializationMs: 0,
-                    },
-                    ...response,
-                  },
-                }),
-              );
             }
           }),
           scope,

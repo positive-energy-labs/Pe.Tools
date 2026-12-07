@@ -1,8 +1,7 @@
 ﻿import { Effect, Queue } from "effect";
 import { expect, test } from "vite-plus/test";
 import { bindActionDispatch, type DispatchRefusal } from "../src/action-dispatch.ts";
-import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
-import { connectTestBridge } from "./bridge-fixture.ts";
+import { TestSdkBridge, TestSdkBridgeLive } from "./sdk-test-bridge.ts";
 
 for (const checkpoint of ["validate", "refusal"] as const) {
   test.each([
@@ -17,7 +16,7 @@ for (const checkpoint of ["validate", "refusal"] as const) {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { bridge, outgoing, target } = yield* connectTestBridge();
+          const { bridge, outgoing, target } = yield* (yield* TestSdkBridge).attach();
           const id = crypto.randomUUID();
           const refusal: DispatchRefusal = { kind, message };
           const release = bindActionDispatch(id, {
@@ -39,7 +38,7 @@ for (const checkpoint of ["validate", "refusal"] as const) {
             release();
           }
         }),
-      ).pipe(Effect.provide(RevitBridgeLive)),
+      ).pipe(Effect.provide(TestSdkBridgeLive)),
     ),
   );
 }

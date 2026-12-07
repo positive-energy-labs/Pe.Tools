@@ -115,7 +115,7 @@ test("the incoming Revit bridge client can disconnect before the host sends a ha
   });
   const handled = Deferred.makeUnsafe<void>();
   const routes = Layer.merge(
-    HttpRouter.add("GET", "/api/bridge", (req) =>
+    HttpRouter.add("GET", "/api/test-ws", (req) =>
       Effect.gen(function* () {
         const socket = yield* req.upgrade;
         yield* Deferred.succeed(handled, undefined);
@@ -144,7 +144,7 @@ test("the incoming Revit bridge client can disconnect before the host sends a ha
         const address = server.address();
         if (!address || typeof address === "string") throw Error("Missing loopback address");
         const origin = `http://127.0.0.1:${address.port}`;
-        const client = request(`${origin}/api/bridge`, {
+        const client = request(`${origin}/api/test-ws`, {
           headers: {
             connection: "Upgrade",
             upgrade: "websocket",

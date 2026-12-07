@@ -27,7 +27,6 @@ test("borrowed host mode changes only web identity and permits Ducts reads, neve
       ["POST", "/call", { key: "ducts.apply" }],
       ["POST", "/pe/route-state/duct-systems/apply", {}],
       ["POST", "/host/shutdown", {}],
-      ["GET", "/api/bridge", undefined],
     ] as const)
       expect(readHostRequest(method, path, body)).toBe(false);
     vi.stubEnv("PE_TOOLS_HOST_BASE_URL", "https://remote.example");
@@ -108,7 +107,6 @@ test("document requests reach the app before API routing, without turning API do
     "/call",
     "/host/shutdown",
     "/pages/probe/",
-    "/api/bridge",
     "/captures",
     "/captures/" + "a".repeat(64) + ".png",
   ])
@@ -191,7 +189,7 @@ test("borrowed frontend forwards reads with host origin and refuses mutations be
         },
       });
     }
-    for (const path of ["/admin/shutdown", "/pe/route-state/duct-systems/apply", "/api/bridge"])
+    for (const path of ["/admin/shutdown", "/pe/route-state/duct-systems/apply"])
       expect((await fetch(`${origin}${path}`, { method: "POST", headers })).status).toBe(403);
     expect(forwarded).toHaveLength(1);
     const body = JSON.stringify({ add: [{ kind: "inventory" }], remove: [] });

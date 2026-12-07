@@ -11,15 +11,14 @@ public abstract class ProductLaunchCommand : IExternalCommand {
 
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) {
         try {
-            var connection = HostBridgeConnector.EnsureConnected();
-            if (!connection.Success) {
-                message = connection.RuntimeActionResult.Message;
+            var launch = TsHostLauncher.EnsureRunning();
+            if (!launch.Success && !launch.WatcherOwnsStartup) {
+                message = launch.Message;
                 return Result.Failed;
             }
 
-            // The broker session id is private to HostRuntime. Never replace an exact target with a path or SDK selector.
             if (!PeToolsBrowser.TryLaunchRoute(this.Route)) {
-                message = "Could not open Pe.Tools in your browser. Use Connection / Setup to inspect the host connection.";
+                message = "Could not open Pe.Tools in your browser. Use Connection / Setup to inspect the host.";
                 return Result.Failed;
             }
 

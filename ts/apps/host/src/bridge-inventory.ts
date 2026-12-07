@@ -27,7 +27,6 @@ const document = Schema.Struct({
   isDetached: Schema.optional(Schema.NullOr(Schema.Boolean)),
   modelGuid: optionalText,
   projectGuid: optionalText,
-  projectHome: optionalText,
   changeRevision: Schema.Int,
   stamp: Schema.Struct({ isModified: Schema.Boolean }),
 });
@@ -49,9 +48,14 @@ export const sdkInventoryFrame = Schema.Struct({
   removedOpenIds: Schema.optional(Schema.Array(Schema.String)),
 });
 type InventoryFrame = typeof sdkInventoryFrame.Type;
+export type SdkInventoryDocument = typeof document.Type;
 export type SdkInventory = Pick<InventoryFrame, "incarnationId" | "seq" | "modal" | "lineage"> & {
-  readonly documents: ReadonlyMap<string, typeof document.Type>;
+  readonly documents: ReadonlyMap<string, SdkInventoryDocument>;
 };
+
+export function projectHomeCacheKey(incarnationId: string, openId: string) {
+  return `${incarnationId}:${openId}`;
+}
 
 export function applySdkInventory(
   previous: SdkInventory | undefined,
@@ -75,6 +79,7 @@ export function sdkInventoryState(
   inventory: SdkInventory,
   year: number,
   observedAt: number,
+  projectHomes?: ReadonlyMap<string, string | null>,
 ): BridgeStateSnapshot {
   const rows = [...inventory.documents.values()];
   const active = rows.find((row) => row.isActive);
@@ -108,7 +113,9 @@ export function sdkInventoryState(
       isActive: row.isActive,
       isModified: row.stamp.isModified,
       changeRevision: row.changeRevision,
-      projectHome: row.projectHome ?? null,
+      projectHome: row.isFamily
+        ? null
+        : (projectHomes?.get(projectHomeCacheKey(inventory.incarnationId, row.openId)) ?? null),
     })),
     revitVersion: String(year),
     runtimeAssemblies: [],
@@ -117,16 +124,9 @@ export function sdkInventoryState(
   };
 }
 
-/** Decode native inventory once: detached PathName values are labels, not file addresses. */
-export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSnapshot => ({
-  ...state,
-  openDocuments: state.openDocuments.map((document) => ({
-    ...document,
-    address: addressSchema.safeParse(document.address).data ?? null,
-  })),
-});
 export const rosterKeys = (state: Pick<BridgeStateSnapshot, "openDocuments">) =>
   state.openDocuments.flatMap((row) => documentKeySchema.safeParse(row.key).data ?? []);
+
 function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
   return rosterKeys({
     openDocuments: from.openDocuments.filter(
@@ -168,20 +168,4 @@ export function rosterChange(
       ? { docChanged: true, prevDocTitle: before.activeDocumentTitle ?? null }
       : {}),
   } satisfies HostBridgeEvent;
-}
-
-/**
- * An unreadable list means any document of the session may have changed.
- */
-export function changedDocuments(payloadJson: string | null | undefined) {
-  try {
-    return (
-      documentKeySchema
-        .array()
-        .transform((keys) => ({ changedDocuments: keys }))
-        .safeParse(JSON.parse(payloadJson ?? "{}")?.changedDocumentKeys).data ?? {}
-    );
-  } catch {
-    return {};
-  }
 }

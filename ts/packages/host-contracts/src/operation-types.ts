@@ -5,7 +5,7 @@ import {
 } from "./contracts/index.ts";
 import { hostOpKeys, type HostOps } from "./generated/host-ops.generated.ts";
 import { Schema } from "effect";
-import { bridgeDocumentLineageEventSchema } from "./contracts/bridge-protocol.ts";
+import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 
 /** Bridge op keys, sourced from the checked-in live-session typegen output. */
 export type HostOperationKey = keyof HostOps;
@@ -74,7 +74,7 @@ export {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
-} from "./contracts/bridge-protocol.ts";
+} from "./contracts/session-contracts.ts";
 
 export const hostSessionScopeSchema = Schema.Struct({
   session: Schema.optional(
@@ -530,9 +530,7 @@ export const hostProbeDataSchema = Schema.Struct({
     Schema.Literals(["verified", "disconnected", "unknown", "refused"]),
   ),
   runtimeRefusal: Schema.optional(Schema.NullOr(Schema.String)),
-  bridgeContractVersion: Schema.Number,
   bridgeIsConnected: Schema.Boolean,
-  bridgePath: Schema.String,
   capabilities: Schema.Struct({ revit: Schema.Boolean }),
   controllerId: Schema.String,
   disconnectReason: Schema.optional(Schema.NullOr(Schema.String)),

@@ -125,22 +125,6 @@ test("Vite owns HMR, proxies the claimed backend, and restarts without replacing
     const reader = events.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain('"kind":"gap"');
     await reader.cancel();
-    const bridge = new WebSocket(browser.replace("http:", "ws:") + "/api/bridge");
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        bridge.close();
-        reject(new Error("Bridge proxy timed out"));
-      }, 5_000);
-      bridge.addEventListener("open", () => {
-        clearTimeout(timer);
-        bridge.close();
-        resolve();
-      });
-      bridge.addEventListener("error", () => {
-        clearTimeout(timer);
-        reject(new Error("Bridge proxy failed"));
-      });
-    });
     await fetch(`${browser}/main.js`);
     await fetch(`${browser}/style.css`);
     const client = await fetch(`${browser}/@vite/client`).then((r) => r.text());

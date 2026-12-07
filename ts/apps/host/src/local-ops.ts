@@ -2,12 +2,7 @@ import { hostState } from "./host-ownership.ts";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { isAbsolute, join, normalize, resolve } from "node:path";
 import { Effect, FileSystem } from "effect";
-import {
-  BRIDGE_CONTRACT_VERSION,
-  BRIDGE_PATH,
-  HOST_CONTRACT_VERSION,
-  productPathNames,
-} from "@pe/host-contracts/contracts";
+import { HOST_CONTRACT_VERSION, productPathNames } from "@pe/host-contracts/contracts";
 import {
   HostLogTarget,
   type HostProbeData,
@@ -66,9 +61,7 @@ export function getHostStatus(
         ? "refused"
         : "disconnected",
     runtimeRefusal,
-    bridgeContractVersion: BRIDGE_CONTRACT_VERSION,
     bridgeIsConnected: bridge.connected,
-    bridgePath: BRIDGE_PATH,
     capabilities,
     controllerId: "pea",
     disconnectReason: null,

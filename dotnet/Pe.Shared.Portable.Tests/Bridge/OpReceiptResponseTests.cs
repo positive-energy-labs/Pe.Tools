@@ -93,8 +93,9 @@ public class OpReceiptResponseTests {
         });
     }
 
-    // A bridge frame carries `touched` back into C# (BridgeTransportSession.ReadAsync). Mutant: remove
-    // [JsonConverter(typeof(TouchedConverter))] and Newtonsoft cannot build the abstract record.
+    private sealed record TouchedEnvelope(Touched? Touched);
+
+    // Mutant: remove [JsonConverter(typeof(TouchedConverter))] and Newtonsoft cannot build the abstract record.
     [Test]
     public void Every_touched_the_fixture_names_reads_back_as_the_case_that_wrote_it() {
         var settings = new Newtonsoft.Json.JsonSerializerSettings {
@@ -102,10 +103,8 @@ public class OpReceiptResponseTests {
             NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore
         };
         foreach (var (name, response) in Cases) {
-            var frame = new BridgeFrame(BridgeFrameKind.Response,
-                Response: new BridgeResponse("r", true, null, null, null, null, null!, Touched: response.Touched));
-            var wire = Newtonsoft.Json.JsonConvert.SerializeObject(frame, settings);
-            var read = Newtonsoft.Json.JsonConvert.DeserializeObject<BridgeFrame>(wire, settings)!.Response!.Touched;
+            var wire = Newtonsoft.Json.JsonConvert.SerializeObject(new TouchedEnvelope(response.Touched), settings);
+            var read = Newtonsoft.Json.JsonConvert.DeserializeObject<TouchedEnvelope>(wire, settings)!.Touched;
             Assert.That(read, Is.InstanceOf(response.Touched.GetType()), name);
             Assert.That(JToken.DeepEquals(JToken.FromObject(read!, Newtonsoft.Json.JsonSerializer.Create(settings)),
                 Fixture()[name]!["touched"]), Is.True, $"{name}: {wire}");

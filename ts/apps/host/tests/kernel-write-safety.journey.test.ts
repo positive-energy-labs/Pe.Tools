@@ -1,5 +1,5 @@
 import { recordRead } from "../src/read-fences.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";

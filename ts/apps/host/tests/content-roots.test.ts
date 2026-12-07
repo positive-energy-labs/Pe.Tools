@@ -1,4 +1,3 @@
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as filesystem from "node:fs";
@@ -21,13 +20,6 @@ import { productPagesRoots } from "../src/page-libraries.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { createPackageLifecycle } from "../src/package-lifecycle.ts";
 import { serveRoutes, bootHost } from "./real-server.ts";
-import { ownedSession } from "./callers.ts";
-import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
-import {
-  BRIDGE_CONTRACT_VERSION,
-  BRIDGE_PATH,
-  HOST_RUNTIME_SERVICE_QUERY,
-} from "@pe/host-contracts/contracts";
 import { hostOwnership, hostState } from "../src/host-ownership.ts";
 import { settle, detachedBridge } from "./effect-test.ts";
 import { Layer } from "effect";
@@ -87,45 +79,9 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
     .mockResolvedValue(snapshot(root));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const host = await bootHost({ productHome: null });
-  let socket: WebSocket | undefined;
   try {
     expect((await fetch(`${host.base}/host/status`)).status).toBe(200);
     expect((await fetch(`${host.base}/host/install`)).status).toBe(200);
-    socket = new WebSocket(
-      `${host.base.replace("http:", "ws:")}${BRIDGE_PATH}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
-    );
-    await new Promise<void>((resolve, reject) => {
-      socket?.addEventListener("open", () => resolve(), { once: true });
-      socket?.addEventListener("error", reject, { once: true });
-    });
-    const ack = new Promise<unknown>((resolve) =>
-      socket?.addEventListener("message", (event) => resolve(JSON.parse(String(event.data))), {
-        once: true,
-      }),
-    );
-    socket.send(
-      JSON.stringify({
-        kind: "Registration",
-        registration: {
-          contractVersion: BRIDGE_CONTRACT_VERSION,
-          hostContractVersion: HOST_CONTRACT_VERSION,
-          ...bridgeCensusIdentity,
-          ...ownedSession,
-          state: {
-            activeDocumentIsFamilyDocument: false,
-            activeDocumentIsModelInCloud: false,
-            activeDocumentIsWorkshared: false,
-            activeDocumentObservedAtUnixMs: 1,
-            hasActiveDocument: false,
-            revitVersion: "controlled transport",
-            runtimeFramework: "test",
-            runtimeAssemblies: [],
-            openDocuments: [],
-          },
-        },
-      }),
-    );
-    expect(await ack).toMatchObject({ registrationAck: { accepted: true } });
     expect(paths.resolveHomes).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(contentRootsResolveTimeoutMs);
@@ -143,7 +99,6 @@ test("an unanswered Documents lookup keeps health and bridge up, refuses Pages, 
     await vi.advanceTimersByTimeAsync(contentRootsRefreshMs);
     expect((await fetch(`${host.base}/pages`)).status).toBe(200);
   } finally {
-    socket?.close();
     await host.close();
   }
 });

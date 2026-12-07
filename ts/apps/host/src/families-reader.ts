@@ -28,7 +28,6 @@ import {
   type DocOpResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import { adaptiveWork, type WorkExecutor } from "./adaptive-work.ts";
-import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import { assertFresh, HostDocumentMarks, type DocumentMarks } from "./document-marks.ts";
 import { hostOwnership } from "./host-ownership.ts";
@@ -111,7 +110,7 @@ async function readFamiliesProgressively(
         [...active].map(([requestId, target]) =>
           runEffect(
             bridge.invoke(
-              CANCEL_OPERATION_KEY,
+              "op.cancel",
               { requestId },
               null,
               target.session,

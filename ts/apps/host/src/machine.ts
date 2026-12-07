@@ -1141,7 +1141,7 @@ export function machineSources(
       if (!file || file.pid !== process.pid)
         return yield* unreadable("This host has no matching SDK service identity.");
       const attachments = bridge ? yield* bridge.list : [];
-      const runtimeRefusal = bridge ? yield* bridge.lastRegistrationRefusal : null;
+      const runtimeRefusal = null;
       return {
         runtimeMatch: attachments.length
           ? attachments.every((attachment) => attachment.runtimeMatch === "verified")

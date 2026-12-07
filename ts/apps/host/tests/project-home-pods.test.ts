@@ -140,6 +140,7 @@ test("the pointer a call reads is its target document's, from the bridge's open-
   const decode = Schema.decodeUnknownSync(bridgeDocumentSnapshotSchema);
   const snapshot = {
     openId: "three",
+    fence: null,
     title: "Model",
     address: null,
     isFamilyDocument: false,

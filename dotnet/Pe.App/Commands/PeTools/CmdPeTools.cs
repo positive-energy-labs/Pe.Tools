@@ -5,12 +5,11 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Context;
 using Pe.Revit.Scripting.References;
-using Pe.Shared.HostContracts;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.RevitVersions;
 using Pe.Shared.StorageRuntime;
 using Serilog;
-using System.Diagnostics;
 using System.IO;
 using System.Text;
 
@@ -23,35 +22,33 @@ public class CmdPeTools : IExternalCommand {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) {
         try {
             var status = HostRuntime.GetStatus();
-            var connectAttempt = EnsureConnectedForButtonOpen(status);
-            status = HostRuntime.GetStatus();
+            var (hostUrl, hostError) = EnsureHostReady();
+            var isHostReady = hostUrl is not null;
             Log.Information(
-                "Pe Tools command opened: IsConnected={IsConnected}, BridgeUri={BridgeUri}, Modules={ModuleCount}, ActiveDocument={ActiveDocumentTitle}, ConnectAttempted={ConnectAttempted}, ConnectSuccess={ConnectSuccess}, ConnectMessage={ConnectMessage}",
-                status.IsConnected,
-                status.BridgeUri,
+                "Pe Tools command opened: HostReady={HostReady}, HostUrl={HostUrl}, Modules={ModuleCount}, ActiveDocument={ActiveDocumentTitle}, Error={HostError}",
+                isHostReady,
+                hostUrl,
                 status.AvailableModuleCount,
                 status.ActiveDocumentTitle,
-                connectAttempt != null,
-                connectAttempt?.Success,
-                connectAttempt?.RuntimeActionResult.Message
+                hostError
             );
             var dialog = new TaskDialog("Pe Tools Launcher") {
-                MainInstruction = status.IsConnected
-                    ? "Pe Tools Bridge: Connected"
-                    : "Pe Tools Bridge: Connection Failed",
-                MainContent = BuildStatusSummary(status, connectAttempt?.RuntimeActionResult),
+                MainInstruction = isHostReady
+                    ? "Pe Tools Host: Ready"
+                    : "Pe Tools Host: Unavailable",
+                MainContent = BuildStatusSummary(status, hostUrl, hostError),
                 CommonButtons = TaskDialogCommonButtons.Close,
-                FooterText = status.IsConnected
-                    ? "The bridge is maintained automatically while Revit is running."
-                    : "Opening Pe Tools attempts to start the TS host and reconnect the bridge automatically."
+                FooterText = isHostReady
+                    ? "Operations run through the SDK bridge while Revit is running."
+                    : "Opening Pe Tools attempts to start the local host automatically."
             };
 
-            if (status.IsConnected) {
-                dialog.AddCommandLink(
-                    TaskDialogCommandLinkId.CommandLink1,
-                    "Open Scripting Workspace",
-                    "Bootstrap the default Revit scripting workspace and open it in your default IDE."
-                );
+            dialog.AddCommandLink(
+                TaskDialogCommandLinkId.CommandLink1,
+                "Open Scripting Workspace",
+                "Bootstrap the default Revit scripting workspace and open it in your default IDE."
+            );
+            if (isHostReady) {
                 dialog.AddCommandLink(
                     TaskDialogCommandLinkId.CommandLink2,
                     "Open Pe Tools Web UI",
@@ -60,9 +57,6 @@ public class CmdPeTools : IExternalCommand {
             }
 
             var result = dialog.Show();
-            if (!status.IsConnected)
-                return Result.Succeeded;
-
             switch (result) {
             case TaskDialogResult.CommandLink1:
                 ShowActionResult("Scripting Workspace", OpenScriptingWorkspace(commandData.Application));
@@ -80,25 +74,16 @@ public class CmdPeTools : IExternalCommand {
         }
     }
 
-    private static HostBridgeConnectResult? EnsureConnectedForButtonOpen(RuntimeStatus status) {
-        if (status.IsConnected)
-            return null;
-
-        var actionStopwatch = Stopwatch.StartNew();
-        Log.Information("Pe Tools command attempting host bridge connect on open.");
-        var connectResult = HostBridgeConnector.EnsureConnected();
-        Log.Information(
-            "Pe Tools command host bridge connect on open completed: Success={Success}, AlreadyConnected={AlreadyConnected}, ElapsedMs={ElapsedMs}, Message={Message}",
-            connectResult.Success,
-            connectResult.AlreadyConnected,
-            actionStopwatch.ElapsedMilliseconds,
-            connectResult.RuntimeActionResult.Message
-        );
-        return connectResult;
+    private static (string? HostUrl, string? Error) EnsureHostReady() {
+        var launch = TsHostLauncher.EnsureRunning();
+        try {
+            return (HostEndpoint.ResolveHostBaseUrl(), null);
+        } catch (Exception ex) {
+            return (null, launch.Success || launch.WatcherOwnsStartup ? ex.Message : $"{ex.Message} ({launch.Message})");
+        }
     }
 
     internal static RuntimeActionResult OpenScriptingWorkspace(UIApplication uiApplication) {
-        EnsureBridgeConnected();
         var bootstrapResult = BootstrapWorkspace(uiApplication);
         var openPath = ResolveOpenPath(bootstrapResult);
         if (!FileUtils.OpenInDefaultApp(openPath)) {
@@ -113,20 +98,6 @@ public class CmdPeTools : IExternalCommand {
             openPath
         );
         return new RuntimeActionResult(true, "Opened the default scripting workspace.");
-    }
-
-    private static void EnsureBridgeConnected() {
-        var connectResult = HostBridgeConnector.EnsureConnected();
-        if (connectResult.Success) {
-            Log.Information(
-                "Revit scripting workspace ensured host bridge connection: AlreadyConnected={AlreadyConnected}, Message={Message}",
-                connectResult.AlreadyConnected,
-                connectResult.RuntimeActionResult.Message
-            );
-            return;
-        }
-
-        throw new InvalidOperationException(connectResult.RuntimeActionResult.Message);
     }
 
     private static ScriptWorkspaceBootstrapData BootstrapWorkspace(UIApplication uiApplication) {
@@ -155,9 +126,9 @@ public class CmdPeTools : IExternalCommand {
 
     private static RuntimeActionResult OpenPeToolsBrowser() {
         Log.Information("Pe Tools command selected action: Open Pe Tools Web");
-        var connectResult = HostBridgeConnector.EnsureConnected();
-        if (!connectResult.Success)
-            return connectResult.RuntimeActionResult;
+        var (hostUrl, error) = EnsureHostReady();
+        if (hostUrl is null)
+            return new RuntimeActionResult(false, error ?? "Could not reach the Pe Tools host.");
 
         var launched = PeToolsBrowser.TryLaunch();
         Log.Information("Pe Tools web launch result: Success={Success}", launched);
@@ -179,32 +150,20 @@ public class CmdPeTools : IExternalCommand {
         _ = TaskDialog.Show("Pe Tools", result.Message);
     }
 
-    private static string BuildStatusSummary(RuntimeStatus status, RuntimeActionResult? connectAttempt) {
+    private static string BuildStatusSummary(RuntimeStatus status, string? hostUrl, string? hostError) {
         var sb = new StringBuilder();
-        if (!status.IsConnected)
-            _ = sb.AppendLine($"Status: {connectAttempt?.Message ?? status.LastError ?? "Connection attempt is pending."}");
+        if (hostUrl is null)
+            _ = sb.AppendLine($"Status: {hostError ?? "The local host is not reachable."}");
 
         // Which Pe.App this Revit session loaded (dev = self-hosted checkout; installed = loader shim).
         // Fixed at add-in startup, so it also tells you which host lane the launcher resolves.
         _ = sb.AppendLine($"Lane: {TsHostLauncher.Lane}");
-        _ = sb.AppendLine($"Bridge: {status.BridgeUri}");
+        _ = sb.AppendLine($"Host: {hostUrl ?? "Unavailable"}");
         _ = sb.AppendLine($"Process: {status.ProcessId}");
         _ = sb.AppendLine($"Modules: {status.AvailableModuleCount}");
         _ = sb.AppendLine($"Revit: {status.RevitVersion ?? "Unknown"}");
         _ = sb.AppendLine($"Runtime: {status.RuntimeFramework ?? "Unknown"}");
         _ = sb.AppendLine($"Active document: {status.ActiveDocumentTitle ?? "None"}");
-        if (!status.IsConnected) {
-            _ = sb.AppendLine();
-            _ = sb.AppendLine("Unavailable until connected:");
-            _ = sb.AppendLine("- Open Scripting Workspace");
-            _ = sb.AppendLine("- Open Pe Tools Web");
-        }
-
-        if (!string.IsNullOrWhiteSpace(status.LastError)) {
-            _ = sb.AppendLine();
-            _ = sb.AppendLine($"Last error: {status.LastError}");
-        }
-
         return sb.ToString();
     }
 }

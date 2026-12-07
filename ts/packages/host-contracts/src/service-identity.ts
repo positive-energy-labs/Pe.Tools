@@ -310,6 +310,9 @@ export function checkoutRootFrom(start: string): string | null {
   }
 }
 
+/** Windows per-user local application data directory, when set in the process environment. */
+export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
+
 /** Spawn plumbing: a supervisor tells the host it just spawned which checkout it serves. */
 export const sourceRootVariable = "PE_TOOLS_SOURCE_ROOT";
 

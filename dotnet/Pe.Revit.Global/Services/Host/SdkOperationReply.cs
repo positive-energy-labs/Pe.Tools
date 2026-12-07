@@ -33,17 +33,20 @@ internal sealed record SdkOperationReply(
             OperationCanceledException => BridgeWire.Verdicts.Cancelled,
             BridgeOperationException { StatusCode: BridgeOperationExceptions.CancelledStatusCode } => BridgeWire.Verdicts.Cancelled,
             BridgeOperationException { StatusCode: >= 400 and < 500 }
-                when touched is null || touched is Touched.None && IsRefusal(code) => BridgeWire.Verdicts.Refused,
+                when touched is null || (touched is Touched.None && IsRefusal(code)) => BridgeWire.Verdicts.Refused,
             _ => BridgeWire.Verdicts.Failed
         };
         return new(verdict, code ?? (verdict == BridgeWire.Verdicts.Refused ? "OperationRefused" : error.GetType().Name),
             error.Message, null, JsonConvert.SerializeObject(touched ?? new Touched.None(), SdkOperations.Json), evidence);
     }
 
-    private static bool IsRefusal(string? code) => code is
-        "stale-fence" or "not-found" or "document-closed" or "ambiguous" or "linked-read-only" or "AttemptConflict" or
-        BridgeWire.Codes.StaleFence or BridgeWire.Codes.DocumentClosed or BridgeWire.Codes.NoMatch or
-        BridgeWire.Codes.Ambiguous or BridgeWire.Codes.LinkedReadOnly or BridgeWire.Codes.BadBody or BridgeWire.Codes.AttemptConflict;
+    // PeDocumentIdentity.ResolveActTarget and SdkOperationTarget emit unprefixed refusal codes
+    // ("stale-fence", "document-closed", ...), while BridgeWire.Codes prefixes them with "doc.".
+    private static bool IsRefusal(string? code) => code is not null && (
+        code is BridgeWire.Codes.NoMatch or BridgeWire.Codes.BadBody or BridgeWire.Codes.AttemptConflict
+            or "AttemptConflict" or "not-found" ||
+        (code.StartsWith("doc.", StringComparison.Ordinal) ? code.Substring(4) : code) is
+            "stale-fence" or "document-closed" or "ambiguous" or "linked-read-only");
 
     internal static async Task<SdkOperationReply> FromQueueAsync(RevitTaskResult<Task<SdkOperationReply>> queue) {
         if (queue.Ok)
@@ -52,12 +55,13 @@ internal sealed record SdkOperationReply(
             return FromError(error);
 
         var (verdict, code, touched) = queue.Outcome switch {
-            // The dispatcher captures exceptions from an entered body together with its touched data.
-            // A timeout returned by the queue therefore expired before the body ran.
-            RevitTaskOutcome.TimedOut => (BridgeWire.Verdicts.TimedOut, "TimedOutBeforeDispatch", (Touched)new Touched.None()),
+            // RevitTaskOutcome.TimedOut can also mean "yielded during execution", so this mapping is
+            // pre-dispatch only because ProductOpDispatcher sets no RevitRunOptions.Timeout and
+            // ExecuteAsync catches every exception inside the API turn.
+            RevitTaskOutcome.TimedOut => (BridgeWire.Verdicts.TimedOut, BridgeWire.Codes.TimedOutBeforeDispatch, (Touched)new Touched.None()),
             RevitTaskOutcome.AbandonedStillRunning => (BridgeWire.Verdicts.Abandoned, nameof(RevitTaskOutcome.AbandonedStillRunning),
                 new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)),
-            RevitTaskOutcome.CancelledBeforeDispatch => (BridgeWire.Verdicts.Cancelled, nameof(RevitTaskOutcome.CancelledBeforeDispatch), new Touched.None()),
+            RevitTaskOutcome.CancelledBeforeDispatch => (BridgeWire.Verdicts.Cancelled, BridgeWire.Codes.CancelledBeforeDispatch, new Touched.None()),
             RevitTaskOutcome.CancelledCooperatively => (BridgeWire.Verdicts.Cancelled, nameof(RevitTaskOutcome.CancelledCooperatively),
                 new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)),
             RevitTaskOutcome.RefusedQueueUnresponsive => (BridgeWire.Verdicts.Refused, BridgeWire.Codes.QueueUnresponsive, new Touched.None()),

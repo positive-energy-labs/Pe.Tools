@@ -1,5 +1,4 @@
 import { Context, type Effect, type PubSub } from "effect";
-import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
 import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
 import type { DocumentActTarget } from "@pe/agent-contracts";
@@ -168,10 +167,6 @@ export class RevitBridge extends Context.Service<
     ) => Effect.Effect<void, BridgeError>;
     readonly snapshot: (bridgeSessionId?: string) => Effect.Effect<BridgeSessionView>;
     readonly list: Effect.Effect<readonly BridgeSessionView[]>;
-    readonly lastRegistrationRefusal: Effect.Effect<string | null>;
-    readonly handleConnection: (
-      req: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<HttpServerResponse.HttpServerResponse>;
     readonly events: PubSub.PubSub<HostBridgeEvent>;
     /** Synchronous public observation tap; a slow network reader never backpressures the bridge. */
     readonly subscribe: (listener: (event: HostBridgeEvent) => void) => () => void;

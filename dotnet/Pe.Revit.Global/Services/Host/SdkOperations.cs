@@ -32,8 +32,9 @@ public static class SdkOperations {
     };
 
     /// <summary>
-    ///     Binds product operations while the WebSocket bridge is being retired. Each transport still
-    ///     owns its handler instances and throttle. The payload owns this scripting handler's lifetime.
+    ///     Binds every product operation into the SDK catalog under one shared
+    ///     <see cref="RequestService" />, <see cref="ThrottleGate" />, and scripting handler.
+    ///     The payload owns the returned scripting handler's lifetime.
     /// </summary>
     public static IDisposable Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
         var modules = HostRuntime.RequireModuleRegistry();
@@ -48,8 +49,8 @@ public static class SdkOperations {
             _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
             var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
             foreach (var op in operations)
-                catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, lateSettle, ct) =>
-                    ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, lateSettle, ct, queue, scripting));
+                catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, via, lateSettle, ct) =>
+                    ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, via, lateSettle, ct, queue, scripting));
             Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
             return scripting;
         } catch {
@@ -57,6 +58,16 @@ public static class SdkOperations {
             throw;
         }
     }
+
+    // Public Host catalog declaration for cancellation; Pe.Host routes op.cancel to SDK POST /op/{id}/cancel.
+    [Op("op.cancel", OpSubject.None, OpTouches.Metadata,
+        Does = "Signal cooperative cancellation to one in-flight bridge request, named by the requestId it was sent under. The operation stops at its next checkpoint and answers with a cancelled outcome; work already committed inside Revit is not undone, and an operation that never checks its token cannot be interrupted.",
+        Title = "Cancel Bridge Request",
+        Actor = OpActor.Any,
+        Finds = ["cancel", "stop", "abort", "request", "timeout"],
+        Tier = OpTier.Expert)]
+    private static Task<OpCancelData> CancelAsync(OpCancelRequest request, SessionWrite scope, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("op.cancel is routed by Pe.Host to the SDK /op/{id}/cancel endpoint.");
 
     /// <summary>The wrapper an op's <see cref="OpNeeds" /> asks for, refused when the document cannot serve it.</summary>
     internal static object? Wrap(OpNeeds needs, DbDocument? document) {

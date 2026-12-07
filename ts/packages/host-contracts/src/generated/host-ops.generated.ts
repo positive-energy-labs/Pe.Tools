@@ -3624,7 +3624,7 @@ export namespace MepSystemMembers {
 export namespace OpCancel {
   export namespace Req {
     /**
-     * Cancel one in-flight bridge request by the id the caller sent it under.
+     * Cancel one in-flight operation by the request id the caller sent it under.
      */
     export interface Request {
       requestId: string;
@@ -3692,6 +3692,21 @@ export namespace PodMemberCompose {
       path: string;
       sha256: string;
       bytesBase64: string;
+    }
+  }
+}
+
+/** Read the stored shared-drive project home pointer from Project Information. */
+export namespace ProjectHomeGet {
+  export namespace Req {
+    export interface Request {}
+  }
+  export namespace Res {
+    /**
+     * The stored pointer read from Project Information, or null when unbound.
+     */
+    export interface Response {
+      path?: null | string;
     }
   }
 }
@@ -12620,6 +12635,7 @@ export interface HostOps {
   "mep.system.members": { request: MepSystemMembers.Req.Request; response: MepSystemMembers.Res.Response };
   "op.cancel": { request: OpCancel.Req.Request; response: OpCancel.Res.Response };
   "pod.member.compose": { request: PodMemberCompose.Req.Request; response: PodMemberCompose.Res.Response };
+  "project.home.get": { request: ProjectHomeGet.Req.Request; response: ProjectHomeGet.Res.Response };
   "project.home.set": { request: ProjectHomeSet.Req.Request; response: ProjectHomeSet.Res.Response };
   "revit.apply.command.execute": { request: RevitApplyCommandExecute.Req.Request; response: RevitApplyCommandExecute.Res.Response };
   "revit.apply.parameter-links": { request: RevitApplyParameterLinks.Req.Request; response: RevitApplyParameterLinks.Res.Response };
@@ -12729,6 +12745,7 @@ export const hostOpKeys = [
   "mep.system.members",
   "op.cancel",
   "pod.member.compose",
+  "project.home.get",
   "project.home.set",
   "revit.apply.command.execute",
   "revit.apply.parameter-links",
@@ -12838,6 +12855,7 @@ export const hostOpSafety = {
   "mep.system.members": {"costTier":"Bounded","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "op.cancel": {"costTier":"Mutation","subject":"None","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "pod.member.compose": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "project.home.get": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "project.home.set": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":false},
   "revit.apply.command.execute": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"ModelWrite","cardinality":"One","internal":true},

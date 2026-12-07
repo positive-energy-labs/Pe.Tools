@@ -18,7 +18,6 @@ import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { RevitBridge, type BridgeDocument } from "@pe/host-internal/bridge";
 import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
-import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 
 import { InvalidRead, ReadBusy, ReadRetiring } from "@pe/host-internal/read-errors";
 
@@ -302,7 +301,7 @@ export class NativeReads extends Context.Service<
                       acquired && !joined.terminal
                         ? bridge
                             .invoke(
-                              CANCEL_OPERATION_KEY,
+                              "op.cancel",
                               { requestId: joined.requestId },
                               null,
                               session,

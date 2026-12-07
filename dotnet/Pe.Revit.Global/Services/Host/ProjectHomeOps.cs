@@ -11,6 +11,12 @@ internal static class ProjectHomeOps {
     [NativeHome("projectHome")]
     private static readonly OwnerDescriptor Owner = ProjectHomePointer.Owner;
 
+    [Op("project.home.get", OpSubject.Document, OpTouches.Metadata,
+        Does = "Read the stored shared-drive project home pointer from Project Information.",
+        Title = "Get Project Home", Finds = ["project", "home", "folder"], Cost = OpCost.Bounded)]
+    private static ProjectHomeGetData Get(NoRequest _, ProjectDocument project) =>
+        new(ProjectHomePointer.Read(OwnerBlobStore.Read(project.Value, Owner)).Value?.Path);
+
     [Op("project.home.set", OpSubject.Document, OpTouches.Metadata, Writes = ["projectHome"],
         Does = "Assign the selected shared-drive project folder to the exact open project model. Returns the stored path from Project Information.",
         Title = "Set Project Home", Finds = ["project", "home", "folder", "toolbar"], Actor = OpActor.Any, Cost = OpCost.Mutation)]

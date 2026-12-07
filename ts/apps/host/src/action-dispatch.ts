@@ -1,8 +1,6 @@
 /** Transient routing to the journal that owns a wire request. No execution or writable state lives here. */
 import {
   nativeProgressSchema,
-  observedSchema,
-  touchedSchema,
   type NativeProgress,
   type Observed,
   type Touched,
@@ -10,7 +8,7 @@ import {
 import { z } from "zod";
 
 /** A native operation reports progress on the event `<operationKey>.progress`. */
-export const PROGRESS_EVENT = ".progress";
+const PROGRESS_EVENT = ".progress";
 const progressFrame = z.strictObject({
   requestId: z.string().min(1),
   progress: nativeProgressSchema,
@@ -46,22 +44,6 @@ export const markDispatched = (id: string, transport: "bridge" | "sdk") =>
   owners.get(id)?.dispatched(transport) ?? Promise.resolve();
 export const recordDecodedTerminal = (id: string, receipt: NativeTerminal) =>
   owners.get(id)?.terminal?.(receipt) ?? Promise.resolve();
-
-export function recordNativeTerminal(id: string, touched: unknown, evidenceJson?: string | null) {
-  const decoded = touchedSchema.safeParse(touched);
-  let nativeEvidence: Observed | undefined;
-  try {
-    nativeEvidence = observedSchema.safeParse(JSON.parse(evidenceJson ?? "null")).data;
-  } catch {
-    // A malformed legacy observation supplies no evidence.
-  }
-  return recordDecodedTerminal(id, {
-    ...(decoded.success
-      ? { bridgeReply: "touched", touched: decoded.data }
-      : { bridgeReply: touched == null ? "missing-touched" : "invalid-touched" }),
-    ...(nativeEvidence ? { nativeEvidence } : {}),
-  });
-}
 export async function recordNativeProgress(
   eventName: string,
   payload: string | null | undefined,

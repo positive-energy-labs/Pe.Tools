@@ -15,7 +15,7 @@
     <ItemGroup>
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3"/>
         <PackageReference Include="NJsonSchema.NewtonsoftJson" Version="11.5.2"/>
-        <PackageReference Include="Pe.Revit.Client" Version="0.1.0-beta.239"/>
+        <PackageReference Include="Pe.Revit.Client" Version="0.1.0-beta.240"/>
     </ItemGroup>
 
     <ItemGroup>

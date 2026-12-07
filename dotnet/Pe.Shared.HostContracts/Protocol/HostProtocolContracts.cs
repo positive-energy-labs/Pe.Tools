@@ -1,15 +1,4 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
-
 namespace Pe.Shared.HostContracts.Protocol;
-
-public static class SettingsHostEventNames {
-    public const string DocumentChanged = "document-changed";
-}
-
-public static class HttpRoutes {
-    public const string Bridge = "/api/bridge";
-}
 
 public static class HostProtocol {
     // 36: loaded-families matrix reshaped to FamilySnapshotRecord (canonical family record language)
@@ -42,51 +31,3 @@ public static class HostProtocol {
     // 58: host.ops.catalog answers { hostContractVersion, keys }; the host's generated catalog owns every row.
     public const int ContractVersion = 58;
 }
-
-[JsonConverter(typeof(StringEnumConverter))]
-public enum DocumentInvalidationReason {
-    Opened,
-    Closed,
-    Changed
-}
-
-[JsonConverter(typeof(StringEnumConverter))]
-public record HostProbeData(
-    string RuntimeIdentity,
-    int HostContractVersion,
-    int BridgeContractVersion,
-    string BridgePath,
-    bool BridgeIsConnected,
-    string? DisconnectReason
-);
-
-public record HostRuntimeAssemblyData(
-    string Name,
-    string? Version,
-    string? InformationalVersion,
-    string? Location,
-    string ModuleVersionId
-);
-
-public record DocumentInvalidationEvent(
-    DocumentInvalidationReason Reason,
-    string? DocumentTitle,
-    string? DocumentKey,
-    string? DocumentPath,
-    bool DocumentIsFamilyDocument,
-    bool DocumentIsWorkshared,
-    bool DocumentIsModelInCloud,
-    string? DocumentCloudProjectGuid,
-    string? DocumentCloudModelGuid,
-    string? DocumentCloudModelUrn,
-    bool HasActiveDocument,
-    int OpenDocumentCount,
-    long DocumentObservedAtUnixMs,
-    /// <summary>
-    ///     The documents that changed since the last publish, by open id (the same id a
-    ///     <c>BridgeDocumentSnapshot.OpenId</c> carries). Empty for Opened/Closed and for a
-    ///     republish that no edit caused.
-    /// </summary>
-    IReadOnlyList<string> ChangedDocumentKeys,
-    string? RevitVersion = null
-);

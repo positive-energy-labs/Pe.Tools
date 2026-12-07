@@ -34,7 +34,6 @@ namespace Pe.App;
 /// </summary>
 public sealed class AppCore : IPePayload {
     private RevitTaskQueue? _revitTaskQueue;
-    private BridgeConnectionSupervisor? _bridgeConnectionSupervisor;
     private IDisposable? _sdkOperations;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
@@ -56,7 +55,7 @@ public sealed class AppCore : IPePayload {
         var app = context.Application;
 
         // The SDK document tracker is the app's single document-event surface: identity, MRU,
-        // caches, AutoTag, and the bridge notifier all subscribe here instead of raw Revit events.
+        // caches, and AutoTag all subscribe here instead of raw Revit events.
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
@@ -97,13 +96,10 @@ public sealed class AppCore : IPePayload {
                 registry.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);
                 registry.RegisterModules(FamilyModelSettingsRegistration.StructuralModules);
                 registry.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
-            },
-            reason => this._bridgeConnectionSupervisor?.RequestReconnect(reason)
+            }
         );
-        // Before the host connects, and independent of it: `pe-revit op run` reaches these with Pe.Host down.
+        // The SDK HTTP/SSE bridge is the single native door: `pe-revit op run` and Pe.Host both enter here.
         this._sdkOperations = SdkOperations.Bind(context.Operations, revitTaskQueue);
-        this._bridgeConnectionSupervisor = new BridgeConnectionSupervisor(revitTaskQueue);
-        this._bridgeConnectionSupervisor.Start();
 
         const string ribbonTab = "PE TOOLS";
         ButtonRegistry.BuildRibbon(context, ribbonTab);
@@ -145,8 +141,6 @@ public sealed class AppCore : IPePayload {
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
         DocumentTrackerAccessor.Current = null;
 
-        this._bridgeConnectionSupervisor?.Dispose();
-        this._bridgeConnectionSupervisor = null;
         RevitReceipts.Stop();
 
         AutoTagService.Instance.Shutdown();

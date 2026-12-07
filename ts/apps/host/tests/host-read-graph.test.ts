@@ -63,6 +63,7 @@ test("the HTTP read graph resolves a browser document key and refuses duplicate 
   const row = {
     openId: "model",
     key,
+    fence: null,
     address: path,
     title: "Chadds",
     isFamilyDocument: false,

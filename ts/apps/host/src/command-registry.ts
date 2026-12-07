@@ -1,5 +1,5 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
-import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import type { HostRouteModule } from "@pe/agent-contracts";
 import {
@@ -46,7 +46,7 @@ import { productPagesRoots } from "./page-libraries.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
 import { Effect } from "effect";
 import type { HttpRouter } from "effect/http";
-import { CANCEL_OPERATION_KEY, commandLeafRefusal } from "./bridge.ts";
+import { commandLeafRefusal } from "./bridge.ts";
 import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
 import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
@@ -124,14 +124,12 @@ function localMounts() {
     { method: "GET", path: "/pe/pod-icons/*", kind: "File" },
     { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File" },
     { method: "GET", path: "/instances/readings", kind: "Reading" },
-    { method: "GET", path: BRIDGE_PATH, kind: "Act" },
     { method: "GET", path: "/schemas/settings/*", kind: "Reading" },
     { method: "GET", path: hostProcessIdentity.healthPath, kind: "Reading" },
     { method: "GET", path: "/host/install", kind: "Reading" },
     { method: "GET", path: "/*", kind: "Reading" },
     { method: "*", path: "/*", kind: "Reading" },
     { method: "*", path: "/*", kind: "File", surface: "recorded-spa" },
-    { method: "*", path: BRIDGE_PATH, kind: "Reading" },
     { method: "*", path: "/schemas/settings/*", kind: "Reading" },
     { method: "*", path: "/host/install", kind: "Reading" },
     { method: "GET", path: "/host/update", kind: "Reading" },
@@ -321,14 +319,7 @@ export function commandRegistry(
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
   const cancel = (requestId: string) =>
     Effect.map(
-      bridge.invoke(
-        CANCEL_OPERATION_KEY,
-        { requestId },
-        null,
-        undefined,
-        { kind: "none" },
-        undefined,
-      ),
+      bridge.invoke("op.cancel", { requestId }, null, undefined, { kind: "none" }, undefined),
       ({ value }) => value,
     );
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {

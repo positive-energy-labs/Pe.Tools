@@ -41,8 +41,6 @@
     "ts/packages/agent-contracts/src/instances.ts | /** Open a file saved by an older Revit in this newer one; nothing is saved. */",
     "ts/packages/agent-contracts/src/route-module.ts | // Kernel admission is prepared independently of the legacy directory above. S2 removes",
     "ts/packages/agent-contracts/src/subject-ref.ts | * observation basis and never part of it. No migration: stored Work in an older spelling is",
-    "ts/packages/host-contracts/src/contracts/bridge-protocol.ts | fence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),",
-    "ts/packages/host-contracts/src/contracts/bridge-protocol.ts | targetDocumentFence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),",
     "ts/packages/host-contracts/src/operation-types.ts | documentKey: Schema.optional(Schema.NonEmptyString),",
     "ts/packages/host-contracts/src/operation-types.ts | documentFence: Schema.optional(",
     "ts/packages/host-internal/src/input-occurrence.ts | * (a caller outside any consumer, served by the legacy exact-binding path).",
@@ -135,10 +133,6 @@
     {
       "hit": "ts/packages/agent-contracts/src/receipt-evidence.ts | documentRequestSchema.extend({ fence: openFenceSchema.optional() }),",
       "reason": "Historical receipts preserve the target identity that was actually recorded."
-    },
-    {
-      "hit": "ts/packages/host-contracts/src/contracts/bridge-protocol.ts | // Missing on older registration frames; admission returns a named refusal.",
-      "reason": "Decoding admits an incomplete frame to the registration check so it can report a refusal."
     },
     {
       "hit": "ts/packages/host-internal/src/bridge.ts | fence?: OpenFence,",

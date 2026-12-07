@@ -1028,7 +1028,10 @@ internal sealed class RevitDataRequestService {
         var expected = request.ExpectedFence;
         if (expected?.Fence is not { } fence)
             throw ProductOpDispatcher.DocumentActRefused("stale-fence");
-        var row = ProductOpDispatcher.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents, missing: "not-found");
+        var matches = PeDocumentIdentity.ReadSnapshot().Documents.Where(item => item.Key.Value == expected.Key).Take(2).ToArray();
+        if (matches.Length != 1)
+            throw ProductOpDispatcher.DocumentActRefused(matches.Length == 0 ? "not-found" : "ambiguous");
+        var row = matches[0];
         if (ProductOpDispatcher.ProjectFence(row.Fence) != fence ||
             AcquiredAct(request.AcquisitionId, fence.OpenId) != expected)
             throw ProductOpDispatcher.DocumentActRefused("stale-fence");

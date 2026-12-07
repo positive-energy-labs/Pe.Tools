@@ -1,11 +1,15 @@
-import { documentActTargetSchema, documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
-import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import { randomUUID } from "node:crypto";
+import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import {
+  BridgeWireCodes,
+  BridgeWireFields,
+  BridgeWireRoutes,
+} from "@pe/host-contracts/pe-revit-contract";
 import { BridgeError, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import {
-  CANCEL_OPERATION_KEY,
-  completeBridgeRequest,
-  type Connection,
+  completeSdkOp,
   type makeDispatcher,
+  type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
 import { Clock, Deferred, Effect, FiberMap, Ref, Stream } from "effect";
@@ -13,10 +17,12 @@ import { z } from "zod";
 import { dispatchRefusal, markDispatched, recordDecodedTerminal } from "./action-dispatch.ts";
 import {
   applySdkInventory,
+  projectHomeCacheKey,
   rosterChange,
   rosterKeys,
   sdkInventoryState,
   type SdkInventory,
+  type SdkInventoryDocument,
 } from "./bridge-inventory.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { SdkBridgeDiscovery, type SdkBridgeSession } from "./sdk-bridge-discovery.ts";
@@ -34,7 +40,6 @@ import {
 } from "./sdk-bridge-transport.ts";
 import { recordRevitConnection } from "./update-startup.ts";
 
-const CANCEL_TARGET = z.object({ requestId: z.string().min(1) });
 const EVENT_NAMES = new Set([
   "snapshot",
   "Opened",
@@ -46,15 +51,10 @@ const EVENT_NAMES = new Set([
   "ModalChanged",
   "RosterChanged",
 ]);
-const NO_METRICS = {
-  requestBytes: 0,
-  responseBytes: 0,
-  revitExecutionMs: 0,
-  roundTripMs: 0,
-  serializationMs: 0,
-};
+const projectHomeGetResult = z.object({ path: z.string().nullable() });
+const projectHomeSetResult = z.object({ path: z.string() });
 
-/** Retain the Host's admission/queue and translate its native request at the SDK boundary. */
+/** Attach discovered SDK HTTP/SSE bridges to the Host's SDK-native dispatcher. */
 export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function* (
   dispatcher: Effect.Success<ReturnType<typeof makeDispatcher>>,
   emit: (event: HostBridgeEvent) => Effect.Effect<void>,
@@ -68,109 +68,110 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
     let inventory: SdkInventory | undefined;
     let session: Session | undefined;
     const ops = yield* FiberMap.make<string>();
+    const homeReads = yield* FiberMap.make<string>();
     const ready = new Map<string, Deferred.Deferred<SdkOpAvailability>>();
-    const connection: Connection = {
-      epoch: 0,
+    // Per-(incarnationId, openId) cache of Project Information's project home pointer (W1-3C-P1).
+    const projectHomes = new Map<string, string | null>();
+    const projectHomeFetched = new Set<string>();
+
+    const publishProjectHome = Effect.fn("RevitBridge.publishProjectHome")(function* (
+      incarnationId: string,
+      openId: string,
+      path: string | null,
+    ) {
+      const cacheKey = projectHomeCacheKey(incarnationId, openId);
+      const previous = projectHomes.get(cacheKey);
+      projectHomes.set(cacheKey, path);
+      projectHomeFetched.add(cacheKey);
+      if (previous === path || !session || !inventory || inventory.incarnationId !== incarnationId)
+        return;
+      if (!inventory.documents.has(openId)) return;
+      const before = yield* Ref.get(session.state);
+      const now = yield* Clock.currentTimeMillis;
+      const state = sdkInventoryState(inventory, endpoint.year, now, projectHomes);
+      yield* Ref.set(session.state, state);
+      yield* dispatcher.notifyFleetChange;
+      yield* emit(rosterChange(sessionId, before, state));
+    });
+
+    const scheduleProjectHomeRead = (row: SdkInventoryDocument, force = false) => {
+      if (row.isFamily) return Effect.void;
+      const cacheKey = projectHomeCacheKey(row.fence.incarnationId, row.openId);
+      if (!force && projectHomeFetched.has(cacheKey)) return Effect.void;
+      projectHomeFetched.add(cacheKey);
+      return FiberMap.run(
+        homeReads,
+        cacheKey,
+        Effect.gen(function* () {
+          const body = JSON.stringify({
+            requestId: randomUUID(),
+            key: "project.home.get",
+            body: {},
+            target: { key: row.key, fence: row.fence },
+          });
+          const response = yield* Effect.result(
+            sdkBridgeOp(endpoint, BridgeWireRoutes.OpRun, "POST", body),
+          );
+          if (response._tag !== "Success" || response.success.verdict !== "ok") return;
+          const parsed = projectHomeGetResult.safeParse(response.success.result);
+          if (!parsed.success) return;
+          yield* publishProjectHome(row.fence.incarnationId, row.openId, parsed.data.path);
+        }).pipe(Effect.ignore),
+      );
+    };
+
+    const transport: SdkSessionTransport = {
       lane: hostOwnership.lane,
       sourceRoot: hostOwnership.sourceRoot,
       installedRoot: hostOwnership.installedRoot,
       serviceName: hostOwnership.serviceName,
       sdkSessionId,
       buildStamp: null,
-      send: Effect.fn("RevitBridge.sendSdkOp")(function* (frame, beforeWrite) {
-        const request = frame.request;
+      cancelOp: Effect.fn("RevitBridge.cancelSdkOp")(function* (id: string) {
+        // A cancel racing the first POST waits until the SDK can name the original request,
+        // then calls its out-of-band cancel endpoint.
+        const posting = ready.get(id);
+        if (posting) {
+          const state = yield* Deferred.await(posting);
+          if (state === "not-sent")
+            return {
+              requestId: id,
+              cancelled: false,
+              message: "The request did not reach Revit.",
+            };
+          if (state === "uncertain")
+            return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+        }
+        const result = yield* Effect.result(
+          sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
+        );
+        if (result._tag === "Failure" || result.success.requestId !== id)
+          return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+        const cancelled =
+          result.success.verdict === "cancelled" ||
+          result.success.code === BridgeWireCodes.StillRunning;
+        return {
+          requestId: id,
+          cancelled,
+          message:
+            result.success.detail ??
+            (cancelled ? "Revit accepted cancellation." : "The request is no longer cancellable."),
+        };
+      }),
+      sendOp: Effect.fn("RevitBridge.sendSdkOp")(function* (request, beforeWrite) {
         const live = session;
-        if (!request || !live) return;
-        const { requestId, payloadJson, operationKey, targetDocumentKey, targetDocumentFence } =
-          request;
+        if (!live) return;
+        const { requestId, key: operationKey, body: payload, target, via } = request;
         const mailbox = (yield* Ref.get(live.requests)).get(requestId);
         if (!mailbox) return;
         const refuse = (message: string, status = 409) =>
           new BridgeError(message, status, { notDispatched: true });
         const fail = (error: BridgeError) =>
-          Effect.andThen(
-            mailbox.terminal
-              ? Deferred.succeed(
-                  mailbox.terminal,
-                  error.nativeOutcome ?? "unknown-until-reconciled",
-                )
-              : Effect.void,
-            Deferred.fail(mailbox.reply, error),
-          );
-        const complete = (
-          value: unknown,
-          act: ReturnType<typeof documentActTargetSchema.parse> | null,
-        ) =>
-          completeBridgeRequest(
-            live.requests,
-            {
-              ok: true,
-              requestId,
-              payloadJson: JSON.stringify(value),
-              resolvedDocumentKey: act?.key ?? null,
-              resolvedFence: act?.fence ?? null,
-              metrics: NO_METRICS,
-            },
-            connection.epoch,
-          );
-        const payload: unknown = JSON.parse(payloadJson ?? "{}");
-        if (operationKey === CANCEL_OPERATION_KEY) {
-          const cancel = CANCEL_TARGET.safeParse(payload);
-          if (!cancel.success) {
-            yield* fail(refuse("Cancellation requires the original request ID", 400));
-            return;
-          }
-          const id = cancel.data.requestId;
-          // A host-queued cancel remains local. A cancel racing the first POST waits until
-          // the SDK can name the original request, then uses its out-of-band endpoint.
-          const posting = ready.get(id);
-          if (posting) {
-            const state = yield* Deferred.await(posting);
-            if (state === "not-sent") {
-              yield* complete(
-                { requestId: id, cancelled: false, message: "The request did not reach Revit." },
-                null,
-              );
-              return;
-            }
-            if (state === "uncertain") {
-              yield* fail(new BridgeError("Revit did not confirm cancellation", 503));
-              return;
-            }
-          }
-          const result = yield* Effect.result(
-            sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
-          );
-          if (result._tag === "Failure" || result.success.requestId !== id) {
-            yield* fail(new BridgeError("Revit did not confirm cancellation", 503));
-            return;
-          }
-          const cancelled =
-            result.success.verdict === "cancelled" ||
-            result.success.code === BridgeWireCodes.StillRunning;
-          yield* complete(
-            {
-              requestId: id,
-              cancelled,
-              message:
-                result.success.detail ??
-                (cancelled
-                  ? "Revit accepted cancellation."
-                  : "The request is no longer cancellable."),
-            },
-            null,
-          );
-          return;
-        }
+          completeSdkOp(live.requests, requestId, { kind: "failed", error });
 
         // A duplicate waiter joins the same mailbox. The SDK also deduplicates across lost replies.
         if (ready.has(requestId)) return;
-        const fence =
-          targetDocumentFence ??
-          inventory?.documents.values().find((row) => row.key === targetDocumentKey)?.fence;
-        const target =
-          documentActTargetSchema.safeParse({ key: targetDocumentKey, fence }).data ?? null;
-        if (!online.has(sessionId) || (targetDocumentKey && !target)) {
+        if (!online.has(sessionId)) {
           yield* fail(
             refuse("The SDK document inventory is unavailable or the opening has changed"),
           );
@@ -181,6 +182,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
           key: operationKey,
           body: payload,
           ...(target ? { target } : {}),
+          ...(via ? { [BridgeWireFields.Via]: via } : {}),
         });
         if (Buffer.byteLength(body) > SDK_OP_BODY_LIMIT) {
           yield* fail(refuse("Native dispatch exceeds the SDK's 16 MiB body limit", 413));
@@ -221,13 +223,15 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               );
               return;
             }
-            if (
-              !online.has(sessionId) ||
-              (target &&
-                !inventory?.documents
-                  .values()
-                  .some((row) => row.key === target.key && sameOpenFence(row.fence, target.fence)))
-            ) {
+            let targetMatched = !target;
+            if (target && inventory) {
+              for (const row of inventory.documents.values())
+                if (row.key === target.key && sameOpenFence(row.fence, target.fence)) {
+                  targetMatched = true;
+                  break;
+                }
+            }
+            if (!online.has(sessionId) || !targetMatched) {
               yield* fail(refuse("The SDK document inventory changed before dispatch"));
               return;
             }
@@ -248,28 +252,13 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                     yield* Effect.tryPromise(() => recordDecodedTerminal(requestId, evidence)).pipe(
                       Effect.ignore,
                     );
-                  yield* completeBridgeRequest(
-                    live.requests,
-                    {
-                      requestId,
-                      ok: false,
-                      statusCode: 504,
-                      errorMessage: message,
-                      resolvedDocumentKey: null,
-                      resolvedFence: null,
-                      metrics: NO_METRICS,
-                      issues: [
-                        {
-                          instancePath: "$",
-                          code:
-                            frame.verdict === "timed-out" ? "TimedOut" : "AbandonedStillRunning",
-                          message,
-                          severity: "error",
-                        },
-                      ],
-                    },
-                    connection.epoch,
-                  );
+                  yield* completeSdkOp(live.requests, requestId, {
+                    kind: "unsettled",
+                    message,
+                    code:
+                      frame.code ??
+                      (frame.verdict === "timed-out" ? "TimedOut" : "AbandonedStillRunning"),
+                  });
                 }),
             );
             if (isUnresolvedSdkFrame(answer)) {
@@ -297,19 +286,21 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                   }),
               }),
             );
+            if (operationKey === "scripting.execute" && target) {
+              const current = inventory?.documents.get(target.fence.openId);
+              if (current && current.fence.incarnationId === target.fence.incarnationId)
+                yield* scheduleProjectHomeRead(current, true);
+            }
             if (reconciling) {
-              const now = yield* Clock.currentTimeMillis;
-              yield* dispatcher.settleTerminal(live, {
+              yield* dispatcher.settleTerminal(
+                live,
                 requestId,
-                outcome:
-                  answer.verdict === "cancelled"
-                    ? "Cancelled"
-                    : answer.verdict === "ok"
-                      ? "Succeeded"
-                      : "Failed",
-                startedAtUnixMs: now,
-                completedAtUnixMs: now,
-              });
+                answer.verdict === "cancelled"
+                  ? "Cancelled"
+                  : answer.verdict === "ok"
+                    ? "Succeeded"
+                    : "Failed",
+              );
               return;
             }
             if (recorded._tag === "Failure") {
@@ -323,7 +314,20 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 }),
               );
             } else if (answer.verdict === "ok") {
-              yield* complete(answer.result, target);
+              if (operationKey === "project.home.set" && target) {
+                const updated = projectHomeSetResult.safeParse(answer.result);
+                if (updated.success)
+                  yield* publishProjectHome(
+                    target.fence.incarnationId,
+                    target.fence.openId,
+                    updated.data.path,
+                  );
+              }
+              yield* completeSdkOp(live.requests, requestId, {
+                kind: "ok",
+                value: answer.result,
+                ranOn: target,
+              });
             } else {
               const notDispatched = sdkNotDispatched(answer);
               yield* fail(
@@ -375,6 +379,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
         documents: rosterKeys(state),
       });
     });
+
     yield* Effect.forever(
       Effect.suspend(() =>
         sdkBridgeEvents(endpoint, inventory, connected()).pipe(
@@ -396,21 +401,34 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 return yield* Effect.fail("SDK event does not match the inventory cursor");
               const before = session ? yield* Ref.get(session.state) : undefined;
               const now = yield* Clock.currentTimeMillis;
+              if (event === "snapshot" && inventory?.incarnationId !== data.incarnationId) {
+                projectHomes.clear();
+                projectHomeFetched.clear();
+              } else {
+                for (const removedId of data.removedOpenIds ?? []) {
+                  const cacheKey = projectHomeCacheKey(data.incarnationId, removedId);
+                  projectHomes.delete(cacheKey);
+                  projectHomeFetched.delete(cacheKey);
+                }
+              }
               inventory = applySdkInventory(inventory, event, data);
-              const state = sdkInventoryState(inventory, endpoint.year, now);
+              const state = sdkInventoryState(inventory, endpoint.year, now, projectHomes);
               if (session) yield* Ref.set(session.state, state);
               else
                 session = yield* dispatcher.register({
                   sessionId,
                   processId,
                   processStartUtcUnixMs,
-                  connection,
+                  transport,
                   state,
                 });
               yield* connected();
               online.set(sessionId, inventory);
               yield* dispatcher.notifyFleetChange;
               if (before) yield* emit(rosterChange(sessionId, before, state));
+              if (event === "snapshot" || event === "Opened" || event === "RosterChanged") {
+                for (const row of data.documents) yield* scheduleProjectHomeRead(row);
+              }
               if (event === "DocumentChanged")
                 yield* emit({
                   sessionId,

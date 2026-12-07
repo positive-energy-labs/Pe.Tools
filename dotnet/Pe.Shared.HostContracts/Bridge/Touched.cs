@@ -86,8 +86,8 @@ public abstract record Touched {
 }
 
 /// <summary>
-///     The one object <c>BridgeAgent</c> writes to an op receipt's response file, which <c>pe-revit op result</c>
-///     returns as <c>response</c> and the host's <c>native-receipts.ts</c> reads after a lost socket. It replaces
+///     The one object <c>SdkOperationReply</c> writes to an op receipt's response file, which <c>pe-revit op result</c>
+///     returns as <c>response</c> and the host's <c>native-receipts.ts</c> reads after a lost HTTP response. It replaces
 ///     the bare payload (success) and the bare <c>{error, statusCode, outcome}</c> (failure).
 ///     A success has <c>Payload</c> and no <c>Error</c>; a failure has <c>Error</c> and no <c>Payload</c>. Both carry
 ///     <c>Touched</c>: a failed or cancelled call may still have written. <c>Evidence</c> is the response's
