@@ -51,7 +51,7 @@
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "jsdom": "^28.1.0",
-    "playwright-core": "1.60.0",
+    "playwright-core": "catalog:",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
     "ws": "catalog:"

@@ -1278,27 +1278,51 @@ test("A7 native full-page journey: trusted input, frames, dialogs, files, networ
     const frames = await page.send("Page.getFrameTree");
     const frame = frames.frameTree.childFrames![0]!.frame.id;
     const world = await page.send("Page.createIsolatedWorld", { frameId: frame });
-    const frameBox = await point(page, "iframe");
-    await page.send("Input.dispatchMouseEvent", {
-      type: "mousePressed",
-      x: frameBox.x - 240,
-      y: frameBox.y - 40,
-      button: "left",
-      clickCount: 1,
-    });
-    await page.send("Input.dispatchMouseEvent", {
-      type: "mouseReleased",
-      x: frameBox.x - 240,
-      y: frameBox.y - 40,
-      button: "left",
-      clickCount: 1,
-    });
-    const frameRead = await page.send("Runtime.evaluate", {
-      expression: "document.body.innerText",
-      contextId: world.executionContextId,
-      returnByValue: true,
-    });
-    expect(frameRead.result.value).toContain("Frame trusted");
+    const frameSelector = JSON.stringify('iframe[title="Native frame"]');
+    const scroll = await evaluate<{ left: number; top: number }>(
+      page,
+      "({ left: scrollX, top: scrollY })",
+    );
+    try {
+      await evaluate(
+        page,
+        `document.querySelector(${frameSelector}).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })`,
+      );
+      const button = await page.send("Runtime.evaluate", {
+        expression: `(() => {
+          const button = document.querySelector('#frame-button');
+          const { x, y, width, height } = button.getBoundingClientRect();
+          const center = { x: x + width / 2, y: y + height / 2 };
+          return { ...center, hit: document.elementFromPoint(center.x, center.y) === button };
+        })()`,
+        contextId: world.executionContextId,
+        returnByValue: true,
+      });
+      expect(button.result.value.hit).toBe(true);
+      const press = await evaluate<{ x: number; y: number; hit: boolean }>(
+        page,
+        `(() => {
+          const frame = document.querySelector(${frameSelector});
+          const rect = frame.getBoundingClientRect();
+          const center = ${JSON.stringify(button.result.value)};
+          const x = rect.left + frame.clientLeft + center.x;
+          const y = rect.top + frame.clientTop + center.y;
+          return { x, y, hit: document.elementFromPoint(x, y) === frame };
+        })()`,
+      );
+      expect(press.hit, "the main viewport press point must hit the iframe").toBe(true);
+      const pointer = { x: press.x, y: press.y, button: "left", clickCount: 1 } as const;
+      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...pointer });
+      await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...pointer });
+      const frameRead = await page.send("Runtime.evaluate", {
+        expression: "document.querySelector('#frame-button').textContent",
+        contextId: world.executionContextId,
+        returnByValue: true,
+      });
+      expect(frameRead.result.value).toBe("Frame trusted");
+    } finally {
+      await evaluate(page, `scrollTo(${JSON.stringify({ ...scroll, behavior: "instant" })})`);
+    }
     await trace.phase("file-download");
     const downloads = join(home, "downloads");
     await mkdir(downloads);
@@ -1691,6 +1715,9 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
     profile,
     "--viewport",
     `${viewport.width}x${viewport.height}`,
+    "--",
+    // Chrome for Testing's branding infobar suppresses the window controls overlay.
+    "--disable-infobars",
   );
   const browser = await connectBrowser(info.id, { home });
   sessions.add(browser);

@@ -79,7 +79,7 @@
     "@types/three": "catalog:",
     "@vitejs/plugin-react": "^6.0.1",
     "jsdom": "^28.1.0",
-    "playwright-core": "1.60.0",
+    "playwright-core": "catalog:",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:"
   },
