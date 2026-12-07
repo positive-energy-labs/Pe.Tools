@@ -21,7 +21,8 @@ export const ANALYTICS_PAYLOAD_BUDGET = 256 * 1024;
  * installed lane's key and host ship in its manifest and are never a firm setting. Nothing here
  * reads a person's own file: no home holds an analytics setting.
  */
-export function analyticsConfig(lane: "dev" | "installed", root: string): AnalyticsConfig | null {
+export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | null {
+  const root = runtimeRoot();
   const config =
     lane === "dev"
       ? undefined
@@ -73,9 +74,9 @@ const installKind = stateKind({
  * both then read the file back, so they agree unless the reads straddle the second rename. Publish
  * by exclusive hard link if two hosts ever start on one fresh root together.
  */
-export function readOrCreateInstallId(root: string): string | null {
+export function readOrCreateInstallId(): string | null {
   try {
-    const file = installKind.in(stateTree(root));
+    const file = installKind.in(stateTree(runtimeRoot()));
     const read = () => readFile(file);
     const existing = read();
     if (existing.kind === "unavailable") return null;

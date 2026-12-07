@@ -82,7 +82,7 @@ test("a firm PostHog key exports receipts yet never lands in a receipt file or a
     JSON.stringify({ "posthog.api-key": "phc_SHARED_LEAK_PROBE" }),
   );
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", mkdtempSync(join(tmpdir(), "pe-user-")));
-  const config = analyticsConfig("dev", hostOwnership.rootPath);
+  const config = analyticsConfig("dev");
   if (!config) throw new Error("Expected fixture analytics configuration");
   expect(reveal(config.apiKey)).toBe("phc_SHARED_LEAK_PROBE");
   const logs: unknown[] = [];
@@ -136,10 +136,10 @@ test("the dev PostHog key is the firm's alone: the user home's preferences.json 
     JSON.stringify({ posthog: { apiKey: "phc_user" } }),
   );
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", user);
-  const config = analyticsConfig("dev", hostOwnership.rootPath);
+  const config = analyticsConfig("dev");
   expect(config && reveal(config.apiKey)).toBe("phc_shared");
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
-  expect(analyticsConfig("dev", hostOwnership.rootPath)).toBeNull();
+  expect(analyticsConfig("dev")).toBeNull();
 });
 
 test("W3e outside rewrite of the user tier fires exactly one change", async () => {
