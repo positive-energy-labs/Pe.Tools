@@ -382,7 +382,7 @@ function liveHttpLive(options: HttpLiveOptions) {
 
   const webRoot = options.webRoot;
   const spa: SpaFallback = webUrl
-    ? (req) => Effect.map(Deferred.await(webUrl), (url) => Response.redirect(url + req.originalUrl))
+    ? (req) => Effect.map(Deferred.await(webUrl), (url) => Response.redirect(url + req.url))
     : webRoot
       ? () => Effect.sync(() => Response.html(readFileSync(join(webRoot, "index.html"), "utf8")))
       : () => emptyNotFound;

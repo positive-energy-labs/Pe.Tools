@@ -31,6 +31,8 @@ catalog:
   three: ^0.186.1
   "@types/three": ^0.186.0
   "@types/node": ^25.9.2
+  "@types/ws": 8.18.2
+  ws: 8.23.1
   typescript: ^6.0.3
   # Exact: a beta compiler. The editor and vite still use typescript above.
   tsrs: 7.1.0-beta.tsrs8

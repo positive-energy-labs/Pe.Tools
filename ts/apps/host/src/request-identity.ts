@@ -434,11 +434,9 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           request.headers["access-control-request-method"]
         )
           return HttpServerResponse.empty({ status: 204, headers: pagePreflight });
+        const path = request.url.split("?", 1)[0]!;
         let serviceAuthorized = false;
-        if (
-          request.method === "POST" &&
-          ["/admin/shutdown", "/admin/window"].includes(request.url.split("?")[0]!)
-        ) {
+        if (request.method === "POST" && ["/admin/shutdown", "/admin/window"].includes(path)) {
           const lifecycle = yield* Effect.serviceOption(HostLifecycle);
           if (lifecycle._tag === "Some") {
             const handle = yield* Deferred.await(lifecycle.value.handle);
@@ -468,7 +466,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
             },
           });
         }
-        if (request.method === "POST" && request.originalUrl.split("?")[0] === T3_CONTEXT_PATH) {
+        if (request.method === "POST" && path === T3_CONTEXT_PATH) {
           const body = yield* request.json.pipe(
             Effect.flatMap(
               Schema.decodeUnknownEffect(T3ContextRequest, { onExcessProperty: "error" }),
@@ -519,7 +517,6 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         if (admission._tag === "Failure")
           return HttpServerResponse.jsonUnsafe({ message: admission.failure }, { status: 400 });
         const admitted = admission.success;
-        const path = request.url.split("?")[0];
         const door = matchPeRoute(request.method, path)?.id;
         const fiberOwned =
           path === nativeReadResolveEndpoint.path ||
