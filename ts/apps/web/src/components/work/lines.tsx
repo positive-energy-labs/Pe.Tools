@@ -46,7 +46,7 @@ interface WorkLine {
 }
 
 /** Group cells into lines: one per column and tab (ruling 60), in first-seen order. */
-export function workLines(cells: readonly WorkCell[]): WorkLine[] {
+function workLines(cells: readonly WorkCell[]): WorkLine[] {
   const lines = new Map<string, WorkLine>();
   for (const cell of cells) {
     const tab = tabOf(cell.look);

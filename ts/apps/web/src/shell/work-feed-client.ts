@@ -96,7 +96,7 @@ export function createTimelineClient(
 
 type DirectAnswer = { state: "answered"; result: unknown };
 /** One send door: only the minted handle selects a transport. */
-export async function sendCommand(
+async function sendCommand(
   command: CommandHandle,
   admission: ActionAdmission,
   ports = {

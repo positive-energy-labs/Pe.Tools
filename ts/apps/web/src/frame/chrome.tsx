@@ -279,7 +279,7 @@ type BandMount = Pick<
 };
 
 /** Place Work failures and core refusals on the first visible core pane, with the band as fallback. */
-export function bandStatus(mount: BandMount, folded: readonly string[]) {
+function bandStatus(mount: BandMount, folded: readonly string[]) {
   const { spec } = mount;
   const page = mount.page.read();
   const readiness = mount.readiness();
@@ -406,7 +406,7 @@ function bandVerbs(mount: TypedMount): ReactNode[] {
 /** The layout's `subject` gate: open when the Page holds a subject. */
 const subjectActive = (mount: TypedMount, when: string | import("@pe/agent-contracts").GateWhen) =>
   gateActive(when, mount.page.read(), mount.spec.subject?.field);
-export function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
+function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
   const handle = mount.verb(id);
   // Review follows the plan: a handle with one is planned and applied, any other is one press.
   if ("run" in handle)
@@ -460,7 +460,7 @@ const paneBusy = (mount: TypedMount, pane: TypedMount["spec"]["panes"][string]) 
   );
 
 /** One pane as the shell draws it: the route's bindings as its attention scope, then the kernel's slot pane or the route's body. */
-export function TypedPane({
+function TypedPane({
   mount,
   id,
   ctx,
@@ -558,7 +558,7 @@ function contributionSlot(
 }
 
 /** ADR 0035 rules 1 and 5: `title(ctx)` rides the head of the first pane, in layout order, that is not the subject list. */
-export const titlePane = (spec: TypedMount["spec"]) =>
+const titlePane = (spec: TypedMount["spec"]) =>
   spec.title
     ? (orderedPanes(spec.panes).find(([id]) => !spec.panes[id]?.subjectList)?.[0] ?? null)
     : null;

@@ -25,7 +25,7 @@ import {
 
 const keyName = { claude: "ANTHROPIC_API_KEY", codex: "OPENAI_API_KEY" } as const;
 /** The act's words, as the picker and the chat say them. */
-export const actWords: Record<LaneAct, string> = {
+const actWords: Record<LaneAct, string> = {
   install: "Install",
   "sign-in": "Sign in",
   "add-key": "Add key",

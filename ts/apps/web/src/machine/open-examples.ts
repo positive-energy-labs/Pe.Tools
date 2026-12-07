@@ -501,7 +501,7 @@ const SD_DIFFUSER = "C:\\Families\\SD-Diffuser-24x24.rfa";
 const HCB = "C:\\Families\\HCB-48.rfa";
 
 /** The person's own Revit 2025, started from its icon: Hospital-MEP unsaved, a family beside it. */
-export const BAY_YOURS_25: MachineSession = {
+const BAY_YOURS_25: MachineSession = {
   whose: "you",
   row: {
     case: "observed-active",

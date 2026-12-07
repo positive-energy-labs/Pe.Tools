@@ -583,7 +583,7 @@ function succeededDiagram(call: ToolCall): DiagramSpec | undefined {
 
 /** Everything a closed tool row shows, capped: its props take only `Shown` text, so a raw title,
  *  path or command cannot reach the row. Full values stay in the opened call's escaped I/O. */
-export type ClosedFace = {
+type ClosedFace = {
   label: Shown;
   detail?: { text: Shown; mono: boolean };
   note?: Shown;
@@ -591,7 +591,7 @@ export type ClosedFace = {
   target?: Shown;
 };
 
-export function closedCallFace(call: ToolCall): ClosedFace {
+function closedCallFace(call: ToolCall): ClosedFace {
   const detail = toolDetail(call);
   // The result names the resolved session and document. Older tool results carry their revision.
   const ran = readRecord(call.result);

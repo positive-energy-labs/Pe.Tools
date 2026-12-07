@@ -223,7 +223,7 @@ export function actionCall(toolName: string, args: unknown, result: unknown): Ac
 /**
  * A command opens its Work owner's registered Page. A Page-less owner keeps its receipt link.
  */
-export const actionRoute = (key: string): ChatPluginRoute | null => publicRoutes.actionRoute(key);
+const actionRoute = (key: string): ChatPluginRoute | null => publicRoutes.actionRoute(key);
 /**
  * The route a receipt ran in: the route whose Work it consumed,
  * else the one route that declares the action. Work no route draws (the findings Work) names none.

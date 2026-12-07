@@ -4,7 +4,6 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -25,10 +24,6 @@ type Slot = {
 };
 const Context = createContext<Slot | null>(null);
 export const BandDestination = createContext<{ node: HTMLElement | null } | null>(null);
-/** The shell owns the band outlet. Routes cannot claim or replace the Situation slot. */
-export function BandOutlet({ className }: { className?: string }) {
-  return <div ref={useContext(Context)?.setBand} className={className} />;
-}
 export function RouteBand({ route, children }: { route: string; children: ReactNode }) {
   const shell = useContext(Context),
     dock = useContext(BandDestination);
@@ -120,53 +115,4 @@ export function RouteControlsOutlet({
   ) : (
     <span ref={ref} className={className} />
   );
-}
-/** A hidden Activity suspends this claim's effect; hosted routes keep their own local controls. */
-export function PrimaryRouteControls({
-  route,
-  slot: name = "controls",
-  children,
-}: {
-  route: string;
-  slot?: RouteControlName;
-  children: ReactNode;
-}) {
-  const slot = useContext(Context);
-  const hosted = useContext(BandDestination);
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const token = useRef(Symbol(route)).current;
-  const [portalHost] = useState(() => {
-    if (!browserHasDocument()) return null;
-    const element = document.createElement("div");
-    element.className = "contents";
-    return element;
-  });
-  const primary = hosted == null && pathname === routePath(route);
-  const present = children != null && children !== false;
-  const claim = slot?.claim;
-  const release = slot?.release;
-  const element = slot?.elements[name];
-  const owns = slot?.owners[name] === token;
-  useLayoutEffect(() => {
-    if (!primary || !present || !claim || !release) return;
-    // Lease gate FIRST: attach before claiming, so a bound route whose
-    // lease has retired publishes no claim; while active, retire releases
-    // the claim even if the Activity never unmounts cleanly.
-    const detach = attachLeaseChild(route, `control:${name}`, () => release(name, token));
-    if (detach === null) return;
-    claim(name, token);
-    return () => {
-      detach?.();
-      release(name, token);
-    };
-  }, [primary, present, claim, release, token, name, route]);
-  useLayoutEffect(() => {
-    if (!primary || !owns || !element || !portalHost) return;
-    // Hidden Activities defer renders, including removal of their old portal children. Detach
-    // this owner's host at the layout boundary so two bands can never share the shell's space.
-    element.replaceChildren(portalHost);
-    return () => portalHost.remove();
-  }, [primary, owns, element, portalHost]);
-  if (!slot || !primary) return <>{children}</>;
-  return portalHost ? createPortal(children, portalHost) : null;
 }

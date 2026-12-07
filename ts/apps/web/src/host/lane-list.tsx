@@ -123,7 +123,7 @@ export function laneHits(
 
 /** The fold that keeps the new-chats model in view: a section folds after `fold` rows, or after
  *  that model's row when it sits lower. The marker is never inside "N more". */
-export function laneFold(
+function laneFold(
   hits: readonly LaneHit[],
   fold: number | undefined,
   startsHere: LaneChoice | undefined,

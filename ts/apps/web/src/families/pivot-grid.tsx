@@ -26,8 +26,8 @@ import type { MeasuredAnswer } from "#/host/measured-parse";
 import { familyCellKey, type MeasuredDisplayUnit } from "@pe/agent-contracts";
 import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
 
-export const GRID = { identity: 336, type: 112, row: 24, header: 52 } as const;
-export const identityWidth = GRID.identity;
+const GRID = { identity: 336, type: 112, row: 24, header: 52 } as const;
+const identityWidth = GRID.identity;
 const OVERSCAN = 3;
 
 import { ParameterMetadata, type ParameterMetadataRecord } from "./parameter-metadata";

@@ -12,7 +12,7 @@ export const isClick = (down: { x: number; y: number }, up: { clientX: number; c
 /** The renderer's unindexed batch shares primitive geometry through instance transforms. Unlike the general
  * BatchedMesh raycast, this needs no normals, UVs, all-hit array or sort: only the nearest kept hit.
  * Read its packed geometry so origin rebasing has exactly the same float32 rounding as drawing. */
-export function createMeshPicker(
+function createMeshPicker(
   batch: THREE.BatchedMesh,
   byId: readonly SceneInstance[],
   priority: (instance: SceneInstance) => number = () => 0,

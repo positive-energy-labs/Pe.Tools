@@ -22,11 +22,7 @@ const pointers = z.object({
 type Fields = Readonly<Record<string, { role: string; schema: z.ZodType }>>;
 
 /** A place is decoded by the declared subject fields, never by a route-specific snapshot. */
-export function pointerRefs(
-  target: Pointer["target"],
-  fields: Fields,
-  doc: string,
-): SubjectReference[] {
+function pointerRefs(target: Pointer["target"], fields: Fields, doc: string): SubjectReference[] {
   const codes =
     typeof target === "string"
       ? [subjectRefCodeSchema.parse(target)]

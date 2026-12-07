@@ -77,7 +77,7 @@ const isFast = (trait: ModelTrait) =>
     trait.choices.some(({ id, label }) => /^fast$/i.test(id) || /^fast$/i.test(label)));
 
 /** A trait's choices in the words the picker shows: on/off and fast pairs read as "fast"/"not fast". */
-export function choicesOf(trait: ModelTrait): readonly { id: string | boolean; label: string }[] {
+function choicesOf(trait: ModelTrait): readonly { id: string | boolean; label: string }[] {
   const word = trait.label.replace(/ mode$/i, "").toLowerCase();
   if (trait.kind === "boolean")
     return [

@@ -43,7 +43,7 @@ const GROUP = { composer: "Composer", command: "Engine commands", skill: "Skills
 
 /** One list: the composer's commands first, then the engine's; a composer word shadows an engine
  *  command of the same name, because the word already names a control here. */
-export function commandRows(
+function commandRows(
   refusals: Partial<Record<ComposerCommand, string>>,
   engine: ComposerCommands,
 ): CommandRow[] {
@@ -60,7 +60,7 @@ export function commandRows(
 }
 
 /** A typed composer command: "/model sonnet" is the model rung opened with "sonnet" as its query. */
-export function parseCommand(text: string) {
+function parseCommand(text: string) {
   const match = /^\/([\w-]+)(?:\s+(.*))?$/.exec(text.trim());
   const name = COMPOSER_COMMANDS.find(([word]) => word === match?.[1])?.[0];
   return name ? { name, query: match?.[2]?.trim() || undefined } : undefined;

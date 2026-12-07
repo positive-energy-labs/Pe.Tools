@@ -13,7 +13,7 @@ interface SubjectMount {
   page: { read(): Readonly<Record<string, unknown>> };
   controls: { subject(value: any): unknown };
 }
-export function subjectOf(mount: SubjectMount, data: RouteGraphJson) {
+function subjectOf(mount: SubjectMount, data: RouteGraphJson) {
   const field = data.fields[data.subject!.field];
   if (field?.role !== "subject") return null;
   const options = rosterSchema.parse(mount.picker(data.subject!.field) ?? []);

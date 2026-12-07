@@ -3,19 +3,7 @@
  * captured live on 2026-08-17 (`seed-schedule-*.ts`); the pod, its folder, hashes, the receipt
  * and the Pea suggestion lane on the schedule member are fixture, on real pointers of those bytes.
  */
-import type { CallerWorkValue, SettingsFieldState } from "@pe/agent-contracts";
-
-import { SCHEDULE_SEED_BYTES } from "./seed-schedule-content";
-import { SCHEDULE_SEED_CAPTURED_SCHEMA } from "./seed-schedule-schema";
-
 import type { PodRow } from "./pods";
-
-/** Saved member bytes, their schema, and optional proposal cells for a read-only fixture. */
-export interface DemoSpec {
-  content: string;
-  schema: string;
-  fields?: Record<string, CallerWorkValue<SettingsFieldState>>;
-}
 
 const SCHEDULE_SCHEMA = "/schemas/settings/CmdScheduleManager/schedules.json";
 const FAMILIES_SCHEMA = "/schemas/settings/FamilyFoundry/patches.json";
@@ -81,34 +69,3 @@ export const DEMO_PODS: readonly PodRow[] = [
     ],
   },
 ];
-
-/** The captured schema names a fragment no demo pod holds; the seed drops that one example. */
-const SCHEDULE_SEED_SCHEMA = SCHEDULE_SEED_CAPTURED_SCHEMA.replace(
-  ',\r\n                  "@global/_fields/my-fragment"',
-  "",
-);
-const SCHEDULE_SEED_RAW = SCHEDULE_SEED_BYTES;
-
-/**
- * One of each thing a reviewer must see on the schedule member: an open Pea suggestion (note and
- * confidence), a edit value, and a edit value long enough to trip the column-header budget.
- */
-const SCHEDULE_SEED_FIELDS: Record<string, CallerWorkValue<SettingsFieldState>> = {
-  "/ViewTemplateName": {
-    edit: {
-      value: "Schedule - PE Standard v2",
-      note: "office template register lists v2 as current for performance schedules",
-      confidence: "high",
-    },
-  },
-  "/IsItemized": { edit: { value: false } },
-  "/Fields/1/ColumnHeaderOverride": {
-    edit: { value: "REFRIGERANT TYPE (FULL DESIGNATION)" },
-  },
-};
-
-export const DEMO_SPEC: DemoSpec = {
-  content: SCHEDULE_SEED_RAW,
-  schema: SCHEDULE_SEED_SCHEMA,
-  fields: SCHEDULE_SEED_FIELDS,
-};

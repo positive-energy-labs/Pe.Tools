@@ -192,7 +192,7 @@ function sectionHandles(section: Section, subject: Bounds): Handle[] {
   });
 }
 
-export function moveSectionFace(
+function moveSectionFace(
   section: Section,
   handle: Pick<Handle, "axis" | "side">,
   offset: number,

@@ -18,12 +18,12 @@ import { useAction } from "#/actions/use-action";
 import { useMachine } from "./use-machine";
 import { UpdateResultLine } from "./update";
 
-export const SUCCESSOR_POLL_MS = 2_000;
-export const SUCCESSOR_WAIT_MS = 15 * 60_000;
+const SUCCESSOR_POLL_MS = 2_000;
+const SUCCESSOR_WAIT_MS = 15 * 60_000;
 const recoveryWords =
   "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.";
 
-export function InstallGate({
+function InstallGate({
   reading,
   fixture,
   probe = probeSuccessor,

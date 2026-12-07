@@ -21,7 +21,7 @@ type Point = readonly number[];
 /** Structurally the picture's `PictureStrand`; kept here so the core needs no picture import. */
 export type Strand = { key: SubjectKey; path: readonly SubjectKey[]; heavy?: boolean };
 /** One element of a strand, its points oriented in flow order. */
-export type Link = { element: SubjectKey; points: readonly Point[]; reversed: boolean };
+type Link = { element: SubjectKey; points: readonly Point[]; reversed: boolean };
 /** A drawn piece of a strand: one element's, with its lane offset (px) at each end. */
 type Segment = {
   from: Point;
@@ -42,7 +42,7 @@ const dist = (a: Point, b: Point) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[
 
 /** A path's elements with points, each oriented to continue the previous one (path order is
  * flow). An element without a centreline is skipped; the chain bridges the gap. */
-export function chain(
+function chain(
   path: readonly SubjectKey[],
   pointsOf: (key: SubjectKey) => readonly Point[] | undefined,
 ): Link[] {
@@ -71,7 +71,7 @@ export function chain(
  * side. The bundle is centred on the centreline and the heavy lane is wider.
  * ponytail: strand order can cross two strands where they split to opposite sides; ordering lanes
  * by branch side at each split is the upgrade. */
-export function lanes(
+function lanes(
   strands: readonly Pick<Strand, "heavy">[],
   chains: readonly (readonly Link[])[],
 ): Map<SubjectKey, number>[] {
@@ -99,7 +99,7 @@ export function lanes(
 
 /** A chain as drawn segments in flow order. A gap between elements (a fitting's one point) splits
  * at its midpoint, each half its element's, with the lane ramping across it. */
-export function segments(links: readonly Link[], laneOf: ReadonlyMap<SubjectKey, number>) {
+function segments(links: readonly Link[], laneOf: ReadonlyMap<SubjectKey, number>) {
   const out: Segment[] = [];
   const push = (from: Point, to: Point, element: SubjectKey, a: number, b: number) => {
     if (dist(from, to) > 1e-9) out.push({ from, to, element, lane: [a, b] });

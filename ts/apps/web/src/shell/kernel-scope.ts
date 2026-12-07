@@ -38,7 +38,7 @@ export function useKernelFrame() {
 }
 
 /** The frame reads the same target projection as a detached drawing, with its version fence. */
-export function useTargetReader() {
+function useTargetReader() {
   const shell = useKernelFrame();
   return {
     target: (input: Parameters<ShellKernel["frame"]["target"]>[1]) =>

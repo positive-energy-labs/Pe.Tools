@@ -65,7 +65,7 @@ export function isProviderUpdating(provider: ProviderReading): boolean {
   return provider.updateStatus === "queued" || provider.updateStatus === "running";
 }
 
-export function laneBadge(lane: Lane | undefined): ProviderStateBadge {
+function laneBadge(lane: Lane | undefined): ProviderStateBadge {
   switch (lane?.state.is) {
     case "ready":
       return { text: "ready", tone: "done" };

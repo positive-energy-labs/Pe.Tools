@@ -1,5 +1,5 @@
 /** One policy for scene ownership. The admission proxy is not a browser/driver memory limit. */
-export const SCENE_ADMISSION_BYTES = 512 * 1024 * 1024;
+const SCENE_ADMISSION_BYTES = 512 * 1024 * 1024;
 const PREPARED_RETENTION_BYTES = 32 * 1024 * 1024;
 
 export type ScenePhase = "decoded" | "prepared" | "staging" | "uploaded";

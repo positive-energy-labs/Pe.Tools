@@ -2,7 +2,7 @@ import type { LayoutNode } from "@pe/agent-contracts";
 import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
 
 /** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
-export const COMPACT_WIDTH = 700;
+const COMPACT_WIDTH = 700;
 
 export type Extent = Readonly<{ width: number; height: number }>;
 export type Rect = Readonly<{ x: number; y: number; width: number; height: number }>;
@@ -134,7 +134,7 @@ function fits(input: FrameInput, open: ReadonlySet<string>, room = input.measure
 /** Whether a root split's child can draw its floor with every sibling at its rail. ponytail: the
  *  viewport is the root's extent; a nested split of rails would need its parent's solved extent,
  *  so it keeps the preference alone. */
-export function holdsBeside(split: Split, index: number, measured: Measured) {
+function holdsBeside(split: Split, index: number, measured: Measured) {
   const axis = along(split);
   const child = split.children[index];
   const id = child && child.kind !== "gate" ? child.id : "";

@@ -117,7 +117,7 @@ export function liveCatalog(
 }
 
 /** Every row a query finds, grouped in menu order; the list caps each group on screen. */
-export function mentionRows(catalog: CapabilityCatalog, query: string): Capability[] {
+function mentionRows(catalog: CapabilityCatalog, query: string): Capability[] {
   return (Object.keys(MENTION_KINDS) as CapabilityKind[]).flatMap((kind) =>
     findCapabilities(catalog.capabilities, { query, kind, limit: Infinity }),
   );

@@ -325,7 +325,7 @@ export function useLensModel(messages: ChatMessage[]) {
  * the turn at its height (peek.tsx). The funnel of an open peek is part of the press area; it exists
  * only while a peek is open, so the transcript never loses a press.
  */
-export function scrubRail(
+function scrubRail(
   dial: HTMLElement,
   scroller: HTMLElement,
   thumbRef: { current: HTMLElement | null },
