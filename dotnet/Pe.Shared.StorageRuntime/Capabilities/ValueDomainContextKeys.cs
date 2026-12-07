@@ -1,4 +1,4 @@
-namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
+namespace Pe.Shared.StorageRuntime.Capabilities;
 
 public static class ValueDomainContextKeys {
     public const string SelectedFamilyNames = "SelectedFamilyNames";

@@ -1,7 +1,6 @@
-using Pe.Shared.RevitData;
 using System.Runtime.Serialization;
 
-namespace Pe.Revit.Space;
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>Overview acquires no native geometry. Every other choice is detailed and may retain substantial native memory.</summary>
 public enum SceneContextRepresentation {
@@ -102,14 +101,7 @@ public sealed record SceneWork(int BroadCandidates, int ExtractedElements, int E
 public sealed record SceneReceipt(string Format, string Frame, string HostDocumentKey, long? Revision, DateTime ObservedAt,
     Aabb Bounds, int Triangles, int Elements, int FocusElements, int ContextElements, int RequestedElements,
     int OmittedElements, int UnavailableElements, int Sources, int UnreadSources, int DetachedElements, string Phase,
-    SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels) {
-    public static SceneReceipt From(SceneMetadata scene) => new(scene.Format, scene.Evidence.Frame,
-        scene.Evidence.DocumentKey, scene.Evidence.Revision, scene.Evidence.ObservedAt, scene.Bounds, scene.Triangles,
-        scene.Elements.Count, scene.Elements.Count(element => element.Focus), scene.Elements.Count(element => !element.Focus),
-        scene.RequestedElementIds.Count, scene.OmittedElements, scene.UnavailableElements.Count, scene.Sources.Count,
-        scene.Sources.Count(source => source.State != SceneSourceState.Loaded), scene.DetachedElementIds.Count,
-        scene.Phase, scene.Work, scene.Completeness, SceneLevelReceipt.From(scene.Levels));
-}
+    SceneWork Work, SceneCompleteness Completeness, SceneLevelReceipt Levels);
 public sealed record SceneArtifact(SceneReceipt Scene, SceneEvidence Evidence) : IEvidenced<SceneEvidence> {
     public string Id => this.Evidence.Artifact.Id;
     public string Url => this.Evidence.Artifact.Url;

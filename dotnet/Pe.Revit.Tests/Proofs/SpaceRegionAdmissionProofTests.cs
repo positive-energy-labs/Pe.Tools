@@ -1,4 +1,5 @@
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using System.IO;
 using Pe.Revit.Loader.Documents;
 

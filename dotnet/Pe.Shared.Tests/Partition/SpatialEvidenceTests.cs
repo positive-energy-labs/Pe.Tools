@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
 

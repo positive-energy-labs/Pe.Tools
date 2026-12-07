@@ -2,23 +2,6 @@ using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 internal sealed record TessellatedElement(string DocumentKey, long Epoch, long ElementId);
-public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost) {
-    /// <summary>What this source's geometry pack served; null when the source read no pack.</summary>
-    public GeometryReuse? Reuse { get; init; }
-}
-/// <summary>One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
-///     (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
-///     hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-///     Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
-///     the pack, so this operation read nothing from it and wrote nothing to it.</summary>
-public sealed record GeometryReuse(int Hits, int Misses, int Appended, int Volatile, int Sampled, int Dead, int Mismatched, bool Discarded, bool Full, bool Held) {
-    public double TripwireMilliseconds { get; init; }
-}
-/// <summary>Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.</summary>
-public sealed record GeometryCost(int PlannedCount, double PlannedCost, IReadOnlyList<GeometrySourceCost> PerSource,
-    int NewlyTessellatedCount, int CumulativeTessellatedCount);
-// ponytail: counts, not ids - a detailed SA 7 read touches ~56k elements, several MiB past the 2 MiB Readings frame cap.
-
 internal static class GeometryLedger {
     private static readonly Dictionary<string, HashSet<TessellatedElement>> Retained = new();
     private static readonly object Sync = new();

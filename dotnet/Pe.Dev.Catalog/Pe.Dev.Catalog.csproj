@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="System.Reflection.MetadataLoadContext" Version="8.0.0" />
+        <ProjectReference Include="../Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
+        <!-- This edge orders the native build and provides its metadata inputs. -->
+        <ProjectReference Include="../Pe.App/Pe.App.csproj"
+                          ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true"
+                          PrivateAssets="all" Targets="GetCatalogMetadataInputs" OutputItemType="CatalogMetadataInput" />
+    </ItemGroup>
+
+    <Target Name="WriteCatalogMetadataInputs" BeforeTargets="IncrementalClean">
+        <WriteLinesToFile File="$(TargetDir)catalog-metadata-inputs.txt" Lines="@(CatalogMetadataInput)"
+                          Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <FileWrites Include="$(TargetDir)catalog-metadata-inputs.txt" />
+        </ItemGroup>
+    </Target>
+</Project>

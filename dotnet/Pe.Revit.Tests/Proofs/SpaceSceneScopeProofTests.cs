@@ -1,4 +1,5 @@
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using System.IO;
 
 namespace Pe.Revit.Tests;
@@ -33,7 +34,7 @@ public sealed class SpaceSceneScopeProofTests {
                 transaction.Commit();
             }
             var captures = 0;
-            LinkedGeometryStore.Geometry Empty() => new([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
+            LinkedGeometryStore.Geometry Empty() => new([], [], new Acquisition(new Pe.Shared.RevitData.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
             LinkedGeometryStore.Geometry Capture() { captures++; return Empty(); }
             var key = $"identity-proof-{Guid.NewGuid():N}"; // one shared pack per Revit build: a fixed key would hit an earlier run
             // A link pack reads only through its tripwire; this one samples only this proof's own record, never the real pack's others.

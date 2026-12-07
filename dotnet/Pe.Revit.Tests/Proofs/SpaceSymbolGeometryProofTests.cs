@@ -1,4 +1,5 @@
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using System.Globalization;
 using Vector3 = System.Numerics.Vector3;
 

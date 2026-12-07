@@ -150,19 +150,19 @@ public static class OpRegistry {
     public static bool TryGet(string key, out Op op) => Registered.TryGetValue(key, out op!);
 
     public static int RegisterFromLoadedPeAssemblies() => RegisterFrom(
-        AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => !assembly.IsDynamic)
-            .Where(assembly => assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) == true)
-            // A type can only declare [Op] methods when its assembly directly references this
-            // contract assembly. Avoid reflecting across unrelated feature assemblies: optional
-            // feature dependencies need not load merely because the host bridge reconnects.
-            .Where(assembly => ReferenceEquals(assembly, typeof(OpRegistry).Assembly)
-                || assembly.GetReferencedAssemblies().Any(reference =>
-                    string.Equals(reference.Name,
-                        typeof(OpRegistry).Assembly.GetName().Name,
-                        StringComparison.Ordinal)))
-            .ToArray()
+        AppDomain.CurrentDomain.GetAssemblies().Where(CanDeclareOperations).ToArray()
     );
+
+    /// <summary>Whether a product assembly can declare operations, including when read as metadata.</summary>
+    public static bool CanDeclareOperations(Assembly assembly) {
+        if (assembly.IsDynamic || assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) != true)
+            return false;
+
+        // Avoid reflecting across optional feature dependencies on every bridge reconnect.
+        var contractsName = typeof(OpRegistry).Assembly.GetName().Name;
+        return assembly.GetName().Name == contractsName
+               || assembly.GetReferencedAssemblies().Any(reference => reference.Name == contractsName);
+    }
 
     public static int RegisterFrom(params Assembly[] assemblies) {
         var discovered = Discover(assemblies, null);
@@ -438,7 +438,7 @@ public sealed record HostOpsCatalogEntry(
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
     string Cardinality = "One", bool Internal = false, bool RollsBack = false
 ) {
-    /// <summary>The offline catalog row (`pe-dev ops-catalog`); a live session reports keys only.</summary>
+    /// <summary>The offline catalog row projected by Pe.Dev.Catalog. A live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
         var metadata = definition.AgentMetadata;
         return new HostOpsCatalogEntry(
@@ -479,7 +479,7 @@ public sealed record HostOpsCatalogData(
 ) {
     /// <summary>
     ///     Public const fields of each contract-constants class, keyed by camel-cased class and field name,
-    ///     for the offline `pe-dev ops-catalog` that typegen emits as `export const`s.
+    ///     for the offline catalog that typegen emits as `export const`s.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> ReadConstants() {
         var result =

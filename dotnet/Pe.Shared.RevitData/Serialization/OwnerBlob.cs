@@ -164,8 +164,11 @@ public sealed record OwnerValue<T>(T? Value, string? Refusal) where T : class {
 ///     to the shared drive root, with no drive letter. Pe's files sit in <c>&lt;path&gt;/Pe.Tools</c>. Nothing writes it yet.
 /// </summary>
 public sealed record ProjectHomePointer {
+    [Pe.Shared.Product.NativeHome("projectHome")]
+    private const string OwnerId = "3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11";
+
     public static readonly OwnerDescriptor Owner = new("project-home", 1,
-        new Guid("3c1f6f0e-7d0b-4a53-9a55-6f2f0f1c7a11"), "_PE_ProjectHome", "Pe.Tools project home pointer.",
+        new Guid(OwnerId), "_PE_ProjectHome", "Pe.Tools project home pointer.",
         static read => Read(read).Refusal);
 
     private ProjectHomePointer(string path) => this.Path = path;

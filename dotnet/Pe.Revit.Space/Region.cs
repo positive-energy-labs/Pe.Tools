@@ -1,8 +1,5 @@
 namespace Pe.Revit.Space;
 
-/// <summary>A room or space UniqueId, or a box in host internal feet.</summary>
-public sealed record Region(string Kind, string? UniqueId = null, double[]? Box = null);
-
 public static class RegionBounds {
     /// <summary>
     ///     A region is admission for the verbs whose question has its own reach (Sweep, Probe, scene focus): the verb prepares

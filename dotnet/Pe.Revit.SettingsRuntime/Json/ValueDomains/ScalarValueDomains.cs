@@ -7,24 +7,8 @@ using Pe.Shared.StorageRuntime.Capabilities;
 
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
-public abstract class SettingsValueDomainBase : ISettingsValueDomain {
-    protected SettingsValueDomainBase(
-        string key,
-        SettingsRuntimeMode requiredRuntimeMode,
-        IReadOnlyList<SettingsOptionsDependency>? dependsOn = null,
-        SettingsOptionsMode mode = SettingsOptionsMode.Suggestion,
-        bool allowsCustomValue = true
-    ) {
-        this.Descriptor = new SettingsValueDomainDescriptor(
-            key,
-            mode,
-            allowsCustomValue,
-            dependsOn ?? [],
-            requiredRuntimeMode
-        );
-    }
-
-    protected SettingsValueDomainDescriptor Descriptor { get; }
+public abstract class SettingsValueDomainBase(string key) : ISettingsValueDomain {
+    protected SettingsValueDomainDescriptor Descriptor { get; } = SettingsValueDomainDescriptors.Get(key);
 
     public SettingsValueDomainDescriptor Describe() => this.Descriptor;
 
@@ -41,7 +25,7 @@ public abstract class SettingsValueDomainBase : ISettingsValueDomain {
 }
 
 public sealed class CategoryNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.CategoryNames, SettingsRuntimeMode.HostOnly) {
+    : SettingsValueDomainBase(ValueDomainKeys.CategoryNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -61,7 +45,7 @@ public sealed class CategoryNamesValueDomain()
 }
 
 public sealed class SpecNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.SpecNames, SettingsRuntimeMode.HostOnly) {
+    : SettingsValueDomainBase(ValueDomainKeys.SpecNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -78,7 +62,7 @@ public sealed class SpecNamesValueDomain()
 }
 
 public sealed class PropertyGroupNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.PropertyGroupNames, SettingsRuntimeMode.HostOnly) {
+    : SettingsValueDomainBase(ValueDomainKeys.PropertyGroupNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -95,7 +79,7 @@ public sealed class PropertyGroupNamesValueDomain()
 }
 
 public sealed class FamilyNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.FamilyNames, SettingsRuntimeMode.LiveDocument) {
+    : SettingsValueDomainBase(ValueDomainKeys.FamilyNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -118,11 +102,7 @@ public sealed class FamilyNamesValueDomain()
 }
 
 public sealed class SharedParameterNamesValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.SharedParameterNames,
-        SettingsRuntimeMode.LiveDocument,
-        [new SettingsOptionsDependency(ValueDomainContextKeys.SelectedFamilyNames, SettingsOptionsDependencyScope.Context)]
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.SharedParameterNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -171,11 +151,7 @@ public sealed class SharedParameterNamesValueDomain()
 }
 
 public sealed class ScheduleFieldNamesValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.ScheduleFieldNames,
-        SettingsRuntimeMode.LiveDocument,
-        [new SettingsOptionsDependency(ValueDomainContextKeys.CategoryName, SettingsOptionsDependencyScope.Sibling)]
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.ScheduleFieldNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -201,7 +177,7 @@ public sealed class ScheduleFieldNamesValueDomain()
 }
 
 public sealed class ScheduleViewTemplateNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.ScheduleViewTemplateNames, SettingsRuntimeMode.LiveDocument) {
+    : SettingsValueDomainBase(ValueDomainKeys.ScheduleViewTemplateNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -215,7 +191,7 @@ public sealed class ScheduleViewTemplateNamesValueDomain()
 }
 
 public sealed class LineStyleNamesValueDomain()
-    : SettingsValueDomainBase(ValueDomainKeys.LineStyleNames, SettingsRuntimeMode.LiveDocument) {
+    : SettingsValueDomainBase(ValueDomainKeys.LineStyleNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default

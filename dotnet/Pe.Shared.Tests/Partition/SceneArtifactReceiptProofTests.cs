@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using Pe.Shared.RevitData;
 using Pe.Shared.HostContracts.Bridge;
 using System.IO;
@@ -14,7 +15,7 @@ namespace Pe.Revit.Tests;
 public sealed class SceneArtifactReceiptProofTests {
     [Test]
     public void Summary_keeps_unread_sources_and_each_acquisition_and_gap_outcome() {
-        var placement = new Pe.Revit.Space.Placement("host", null);
+        var placement = new Pe.Shared.RevitData.Space.Placement("host", null);
         var source = new SourceObservation(placement, "host", new(RevisionKind.Observed, 0, null, null), [], SceneSourceState.Loaded);
         var evidence = new SpatialEvidence("host", null, DateTime.UnixEpoch, SpatialEvidence.HostInternalFt,
             new Resolved([], [], [], [], [], Representation: "overview", AcquisitionRequested: false),
@@ -42,7 +43,7 @@ public sealed class SceneArtifactReceiptProofTests {
             id == 1 ? 0 : 3, id == 1 ? 3 : 0, bounds, id <= 2, null,
             id == 1 ? SceneRepresentation.Mesh : SceneRepresentation.Run,
             id == 1 ? null : new SceneRun([0, 0, 0], [10, 0, 0], SceneRunShape.Rectangular, 2, 1, null, [0, 1, 0]))).ToArray();
-        var placement = new Pe.Revit.Space.Placement("host-document", null);
+        var placement = new Pe.Shared.RevitData.Space.Placement("host-document", null);
         double[] transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
         var evidence = new SpatialEvidence("host-document", 7, DateTime.UnixEpoch, SpatialEvidence.HostInternalFt,
             new Resolved([SourceKind.Host], ["Ducts"], [PrimKind.Solid, PrimKind.Mesh], [], [], bounds,
@@ -117,7 +118,7 @@ public sealed class SceneArtifactReceiptProofTests {
             Assert.That(JObject.Parse(evidenceJson)["summary"]!["acquisition"]!["approximate"]!.Value<int>(), Is.EqualTo(count - 1));
             Assert.That(((JObject)JObject.Parse(rpc)["scene"]!).DescendantsAndSelf().OfType<JArray>(), Is.Empty,
                 "The count receipt stays bounded; concrete evidence is the separate native evidence member.");
-            var small = SceneReceipt.From(metadata with { Elements = rows.Take(1).ToArray() });
+            var small = (metadata with { Elements = rows.Take(1).ToArray() }).ToReceipt();
             Assert.That(Math.Abs(JsonConvert.SerializeObject(small, settings).Length
                 - JsonConvert.SerializeObject(receipt.Scene, settings).Length), Is.LessThan(32));
             var fixture = JsonConvert.SerializeObject(new {

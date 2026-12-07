@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.Product;
 using System.Security.Cryptography;
@@ -51,7 +52,7 @@ internal static class SpaceSceneOps {
             var path = Path.Combine(root, id + ".bin");
             if (!File.Exists(path)) File.Move(temp, path);
             var reference = new SceneArtifactReference(id, $"/pe/space/scenes/{id}/artifact", new FileInfo(path).Length);
-            return new SceneArtifact(SceneReceipt.From(metadata), SceneEvidence.From(metadata.Evidence, reference));
+            return new SceneArtifact(metadata.ToReceipt(), SceneEvidence.From(metadata.Evidence, reference));
         } finally {
             if (File.Exists(temp)) File.Delete(temp);
         }

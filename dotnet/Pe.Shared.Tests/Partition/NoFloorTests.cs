@@ -1,6 +1,7 @@
 using System.Numerics;
 using Autodesk.Revit.DB;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Partition.Tests;
 

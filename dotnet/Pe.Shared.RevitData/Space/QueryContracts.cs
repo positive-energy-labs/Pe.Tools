@@ -1,0 +1,176 @@
+namespace Pe.Shared.RevitData.Space;
+
+/// <summary>One segment of a swept profile and what it found.</summary>
+public sealed record SweepSegment(
+    int Index,
+    string Verdict,
+    double? MinGapFt,
+    Handle? Nearest,
+    double[]? ClosestPoint,
+    string SurfaceObservation,
+    string ClearanceReason
+);
+
+/// <summary>Stamped clearance verdicts for each consecutive polyline segment, with search accounting and elapsed milliseconds.</summary>
+public sealed record SweepAnswer(SpatialEvidence Evidence, Searched Searched, IReadOnlyList<SweepSegment> Segments, double Ms) : IEvidenced<SpatialEvidence>;
+
+/// <summary>One census row. <see cref="Layer" /> is the DWG layer on a Curve2D bucket, null otherwise.</summary>
+/// <summary>
+///     One element's 2D footprint inside a slab: its Handle once, and its convex pieces, each a flat
+///     <c>x0, y0, x1, y1, ...</c> ring of 3 to 5 points. One Handle per element rather than per piece,
+///     because a knee band on project-a is 164 k pieces over 6.6 k elements.
+/// </summary>
+public sealed record SliceElement(Handle Handle, IReadOnlyList<double[]> Pieces);
+
+public sealed record SliceAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<SliceElement> Elements,
+    int Pieces,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>What a vertical probe met, and how far away it was.</summary>
+public sealed record ProbeHit(Handle Handle, double DistanceFt, double Z);
+
+/// <summary>
+///     What is under and over one point. <see cref="Floor" /> and <see cref="Ceiling" /> are null when
+///     nothing was hit inside the search distance, which is the honest answer for a point outside the
+///     building rather than a fabricated elevation.
+/// </summary>
+public sealed record ProbeAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    ProbeHit? Floor,
+    ProbeHit? Ceiling,
+    double MaxDistanceFt,
+    double Ms,
+    ProbePurpose Purpose = ProbePurpose.Obstructions
+) : IEvidenced<SpatialEvidence>;
+
+public sealed record CensusBucket(
+    SourceKind Source,
+    string Category,
+    PrimKind Kind,
+    int Elements,
+    int Triangles,
+    string? Layer = null
+);
+
+public sealed record CensusTop(Handle Handle, int Triangles);
+
+/// <summary>Stamped counts of matching rows by source kind, category, primitive kind and layer, plus the ten largest rows.</summary>
+public sealed record CensusAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<CensusBucket> Buckets,
+    IReadOnlyList<CensusTop> Top,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>A room or space UniqueId, or a box in host internal feet.</summary>
+public sealed record Region(string Kind, string? UniqueId = null, double[]? Box = null);
+
+/// <summary>Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.</summary>
+public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
+
+/// <summary>Read Source's BVH through MaxDepth inclusive. Source defaults to host (0), depth to 8.</summary>
+public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null);
+
+/// <summary>Count rows overlapping Box, six ordered host-internal-feet bounds, under Filter.</summary>
+public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
+
+/// <summary>
+/// Slice z0..z1 inside the declared Region in host internal feet.
+/// MaxPieces defaults to 50000 and retains whole elements in source order; zero emits none.
+/// </summary>
+public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterRequest? Filter = null, int? MaxPieces = null);
+
+/// <summary>
+/// Probe At (three host-internal-feet coordinates). MaxDistanceFt defaults to 200.
+/// Purpose defaults to Obstructions; RoomHeights applies architectural height-role predicates.
+/// </summary>
+public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
+
+/// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.</summary>
+public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
+
+/// <summary>The filter as the wire spells it: enum names as strings, every axis optional.</summary>
+public sealed record FilterRequest(
+    IReadOnlyList<string>? Sources = null,
+    IReadOnlyList<string>? Categories = null,
+    IReadOnlyList<string>? Kinds = null,
+    IReadOnlyList<string>? Layers = null,
+    IReadOnlyList<SubjectExclusion>? Exclusions = null
+) {
+    public Filter ToFilter() => new(
+        this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),
+        this.Categories,
+        this.Kinds?.Select(k => (PrimKind)Enum.Parse(typeof(PrimKind), k, true)).ToList(),
+        this.Layers,
+        this.Exclusions);
+}
+
+/// <summary>One host level and its project elevation in host internal feet.</summary>
+public sealed record LevelRow(string Name, double ElevationFt);
+
+/// <summary>One partition's categories, so a filter can be built without a rows read.</summary>
+public sealed record SourceCategories(int Source, IReadOnlyList<string> Categories);
+
+/// <summary>
+///     Summary of the operation's capture. Status alone reports Built false because it does not
+///     capture geometry. Other query operations prepare their own World. Bounds union captured row boxes.
+/// </summary>
+public sealed record StatusAnswer(
+    SpatialEvidence Evidence,
+    bool Built,
+    int PendingIds,
+    IReadOnlyList<SourceCategories> Categories,
+    IReadOnlyList<LevelRow> Levels,
+    Aabb? Bounds,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>
+///     Every row that passes the filter, as parallel arrays: index i across every array is one
+///     <see cref="PrimRow" />. Category, kind, layer and height role are indexes into the legend
+///     lists, so a category name travels once. Box is six doubles per row; -1 means no layer.
+/// </summary>
+public sealed record RowsAnswer(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<string> Categories,
+    IReadOnlyList<string> Kinds,
+    IReadOnlyList<string> Layers,
+    IReadOnlyList<string> HeightRoles,
+    int[] Source,
+    long[] ElementId,
+    int[] Category,
+    int[] Kind,
+    int[] Layer,
+    int[] HeightRole,
+    int[] Triangles,
+    double[] ExtrusionFt,
+    double[] Box,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>
+///     A <see cref="SliceAnswer" /> cut to a piece budget, whole elements or nothing, for the
+///     browser frame budget: a knee band across a whole storey is 164 k pieces. <see cref="Total" /> is what the slice found regardless.
+/// </summary>
+public sealed record SliceCapped(
+    SpatialEvidence Evidence,
+    Searched Searched,
+    IReadOnlyList<SliceElement> Elements,
+    int Pieces,
+    int Total,
+    bool Truncated,
+    double Ms
+) : IEvidenced<SpatialEvidence>;
+
+/// <summary>One source BVH, through MaxDepth inclusive, in post-order with the root last.</summary>
+public sealed record TreeAnswer(SpatialEvidence Evidence, int Source, int MaxDepth, IReadOnlyList<BvhNode> Nodes, double Ms) : IEvidenced<SpatialEvidence>;
+
+/// <summary>One BVH node: its index, depth, leaf flag, subtree triangle count, and six host-feet bounds.</summary>
+public readonly record struct BvhNode(int Index, int Depth, bool Leaf, int Triangles, float[] Box);

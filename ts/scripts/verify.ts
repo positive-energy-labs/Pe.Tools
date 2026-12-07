@@ -67,11 +67,7 @@ const steps: Step[] = [
       ],
     ],
   ),
-  [
-    "native catalog projection",
-    resolve(TS, "packages/host-contracts"),
-    [...sdkSource, "pnpm", "codegen:check"],
-  ],
+  ["native catalog projection", TS, ["pnpm", "codegen:check"]],
   ["browser", TS, ["pnpm", "test:browser:product"]],
   [
     "r24",

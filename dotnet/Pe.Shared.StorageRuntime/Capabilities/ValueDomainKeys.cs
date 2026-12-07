@@ -1,4 +1,4 @@
-namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
+namespace Pe.Shared.StorageRuntime.Capabilities;
 
 public static class ValueDomainKeys {
     public const string AnnotationTagFamilyNames = "annotation-tag-family-names";

@@ -3,18 +3,34 @@ using System.Reflection;
 
 namespace Pe.Shared.Product;
 
-/// <summary>Expose an owning static field to the offline operation catalog.</summary>
+/// <summary>Declare a home on the string constant that supplies its storage identity.</summary>
 [AttributeUsage(AttributeTargets.Field)]
 public sealed class NativeHomeAttribute(string name, string kind = "owner-blob") : Attribute {
+    private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+
     public string Name { get; } = name;
     public string Kind { get; } = kind;
+
+    /// <summary>Read declarations from either loaded types or compiled metadata.</summary>
+    public static IEnumerable<(string Name, string Kind, string Key)> ReadDeclarations(IEnumerable<Type> types) {
+        foreach (var field in types.SelectMany(type => type.GetFields(HomeFields))) {
+            var attribute = field.GetCustomAttributesData()
+                .SingleOrDefault(data => data.AttributeType.FullName == typeof(NativeHomeAttribute).FullName);
+            if (attribute is null)
+                continue;
+            var name = (string)attribute.ConstructorArguments[0].Value!;
+            var kind = (string)attribute.ConstructorArguments[1].Value!;
+            if (!field.IsLiteral || field.GetRawConstantValue() is not string id)
+                throw new InvalidOperationException($"[NativeHome(\"{name}\")] on '{field.DeclaringType?.FullName}.{field.Name}' requires a string constant.");
+            yield return (name, kind, Key(kind, id));
+        }
+    }
 
     /// <summary>The home's identity, the same text the generated TS table holds: the kind, then a GUID or a folder name.</summary>
     public static string Key(string kind, object? id) => kind + ":" + ((kind, id) switch {
         ("machine-file", string folder) => folder,
         ("owner-blob" or "entity", Guid guid) => guid.ToString("D"),
-        // An OwnerDescriptor, read by its property because this assembly sits below the one that defines it.
-        ("owner-blob" or "entity", { } owner) when owner.GetType().GetProperty("Guid")?.GetValue(owner) is Guid guid => guid.ToString("D"),
+        ("owner-blob" or "entity", string text) when Guid.TryParseExact(text, "D", out var guid) => guid.ToString("D"),
         _ => throw new InvalidOperationException($"Invalid native home id '{id}' for kind '{kind}'.")
     });
 }
@@ -28,7 +44,6 @@ public sealed class NativeHomeAttribute(string name, string kind = "owner-blob")
 /// </summary>
 public static class HomeDoor {
     private const string ScriptOperation = "scripting.execute";
-    private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
     // The running operation travels on the call's own context. Op.ExecuteAsync is the one place a handler is
     // invoked, and a delegate handed to another thread takes the declaration with it through Carry.
     private static readonly AsyncLocal<(string Operation, IReadOnlyCollection<string> Writes)?> Running = new();
@@ -93,10 +108,8 @@ public static class HomeDoor {
         Type?[] types;
         try { types = assembly.GetTypes(); }
         catch (ReflectionTypeLoadException exception) { types = exception.Types; }
-        return types.Where(type => type is not null)
-            .SelectMany(type => type!.GetFields(HomeFields))
-            .SelectMany(field => field.GetCustomAttributes<NativeHomeAttribute>()
-                .Select(home => (home.Name, NativeHomeAttribute.Key(home.Kind, field.IsLiteral ? field.GetRawConstantValue() : field.GetValue(null)))))
+        return NativeHomeAttribute.ReadDeclarations(types.OfType<Type>())
+            .Select(home => (home.Name, home.Key))
             .ToArray();
     }
 
