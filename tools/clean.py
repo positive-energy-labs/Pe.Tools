@@ -11,7 +11,8 @@ A tree a process still holds open cannot be renamed and is deleted in place. A g
 it has uncommitted or untracked files, detached commits nothing else points to, a lock, or a
 state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
-or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
+or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed.
+Prints one JSON line per path; exit 1 if any refused, otherwise 2 if an emptied folder is still held.
 """
 
 import json, os, re, shutil, stat, subprocess, sys, tempfile, uuid
@@ -90,25 +91,54 @@ def checkouts_in(path):
     return sorted(found)
 
 
+def is_empty_dir(path):
+    try:
+        with os.scandir(long(path)) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return False
+
+
+def empty_registered_head(tree):
+    """An empty worktree can lose its .git file before Windows releases the folder."""
+    if not is_empty_dir(tree):
+        return None
+    registered = git('worktree', 'list', '--porcelain', '-z')
+    if registered.returncode:
+        return None
+    for record in registered.stdout.split('\0\0'):
+        fields = {name: value for name, _, value in (field.partition(' ') for field in record.split('\0'))}
+        if 'worktree' in fields and Path(fields['worktree']).resolve() == tree:
+            if 'locked' not in fields or fields['locked'] == STORE_LOCK:
+                return fields.get('HEAD')
+            return None
+    return None
+
+
 def at_risk(tree):
     """What removing this checkout would lose, or None. Anything git cannot answer counts as a risk."""
     unreadable = 'git cannot read its state'
+    lock = None
     top = git('rev-parse', '--show-toplevel', at=tree)
     if top.returncode or Path(top.stdout.strip()).resolve() != tree:  # git walked up into another checkout
-        return unreadable
-    status = git('status', '--porcelain', '--untracked-files=all', at=tree)
-    if status.returncode:
-        return unreadable
-    changed = status.stdout.splitlines()
-    if changed:
-        return f'{len(changed)} uncommitted or untracked files'
-    held = git('for-each-ref', '--count=1', '--contains', 'HEAD', at=tree)
+        head = empty_registered_head(tree)
+        if not head:
+            return unreadable
+        held = git('for-each-ref', '--count=1', '--contains', head)
+    else:
+        status = git('status', '--porcelain', '--untracked-files=all', at=tree)
+        if status.returncode:
+            return unreadable
+        changed = status.stdout.splitlines()
+        if changed:
+            return f'{len(changed)} uncommitted or untracked files'
+        lock = Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked'
+        held = git('for-each-ref', '--count=1', '--contains', 'HEAD', at=tree)
     if held.returncode:
         return unreadable
     if not held.stdout.strip():
         return 'detached commits no branch or tag points to'
-    lock = Path(git('rev-parse', '--absolute-git-dir', at=tree).stdout.strip()) / 'locked'
-    if lock.exists() and lock.read_text(errors='replace').strip() != STORE_LOCK:
+    if lock and lock.exists() and lock.read_text(errors='replace').strip() != STORE_LOCK:
         return 'a locked worktree'
     return None
 
@@ -150,7 +180,7 @@ def clean(raw, allowed, force=False):
     # Each tree's owning repo, read before the tree moves, so the registration can be dropped after.
     # A half-deleted worktree has lost its .git file; it was found in this repo's list, so this repo owns it.
     common = lambda at=None: git('rev-parse', '--path-format=absolute', '--git-common-dir', at=at).stdout.strip()
-    owners = {t: common(t) or common() for t in trees}
+    owners = {t: (common(t) if (t / '.git').exists() else '') or common() for t in trees}
     registered = path in worktrees()
     deleting = 'nothing'
     if path.exists():
@@ -160,7 +190,12 @@ def clean(raw, allowed, force=False):
         except FileNotFoundError:
             pass  # a concurrent call took it
         except OSError:  # a process still holds the tree open
-            purge(path)
+            try:
+                purge(path)
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) != 32 or not is_empty_dir(path):
+                    raise
+                return dict(path=str(path), removed=False, worktree=registered, emptied=True, held=True)
             deleting = 'in place'
         else:
             if purge_detached(trash):
@@ -203,7 +238,9 @@ def main(argv):
     results = [clean(a, allowed, force) for a in argv]
     for r in results:
         print(json.dumps(r))
-    return 1 if any(not r['removed'] for r in results) else 0
+    if any(not r['removed'] and not r.get('held') for r in results):
+        return 1
+    return 2 if any(r.get('held') for r in results) else 0
 
 
 if __name__ == '__main__':

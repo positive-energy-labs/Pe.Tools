@@ -18,6 +18,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
+WORKSPACE_INSTALL = ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
 FEED = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
 FEED_NAME = "PeRevitSdkGitHub"
 CREDENTIAL_ENV = f"NuGetPackageSourceCredentials_{FEED_NAME}"
@@ -450,7 +451,7 @@ def setup():
         print(f"Setup: {' '.join(args[:4])}", flush=True)
         return run_command(*args, cwd=cwd, env=env)
 
-    failed = run("pnpm", "install", "--frozen-lockfile", "--prefer-offline", cwd=ROOT / "ts")
+    failed = run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
     if BROWSER.is_dir() and not chromium_launches():
         failed |= run("node", str(BROWSER / "cli.js"), "install", "chromium")
     elif not BROWSER.is_dir():

@@ -1,4 +1,5 @@
-import os, stat, subprocess, tempfile, time, unittest
+import io, json, os, stat, subprocess, sys, tempfile, time, unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import clean
@@ -91,10 +92,32 @@ class CleanTests(unittest.TestCase):
         git(repo, 'config', 'core.hooksPath', str(clean.CHECKOUT / 'tools' / 'git-hooks'))
         tree = self.base / 'hooked'
         git(repo, 'worktree', 'add', '-q', str(tree), '-b', 'hooked')
-        gone = subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', str(tree)], capture_output=True)
-        self.assertNotEqual(gone.returncode, 0, 'plain git must refuse the locked worktree')
+        lock = repo / '.git' / 'worktrees' / tree.name / 'locked'
+        self.assertEqual(lock.read_text().strip(), clean.STORE_LOCK)
         allowed = self.as_checkout(repo)
         self.assertTrue(clean.clean(str(tree), allowed)['removed'])
+        self.assertNotIn(tree, clean.worktrees())
+
+    @unittest.skipUnless(os.name == 'nt', 'an open file blocks deletion only on Windows')
+    def test_retry_an_emptied_worktree_after_its_folder_is_released(self):
+        repo, tree = self.repo()
+        git(repo, 'worktree', 'lock', '--reason', clean.STORE_LOCK, str(tree))
+        self.as_checkout(repo)
+        with subprocess.Popen(
+            [sys.executable, '-u', '-c', 'print("ready"); input()'], cwd=tree,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as holder:
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), b'ready')
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(clean.main([str(tree)]), 2)
+                result = json.loads(output.getvalue())
+                self.assertEqual((result['removed'], result['emptied'], result['held']), (False, True, True))
+                self.assertEqual(list(tree.iterdir()), [])
+                self.assertIn(tree, clean.worktrees())
+            finally:
+                holder.communicate(b'\n', timeout=10)
+        self.assertTrue(clean.clean(str(tree), clean.roots())['removed'])
         self.assertNotIn(tree, clean.worktrees())
 
     @unittest.skipUnless(os.name == 'nt', 'an open file blocks deletion only on Windows')

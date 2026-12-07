@@ -90,6 +90,18 @@ def route(argv):
     kinds = tomllib.loads((HERE / "placement.toml").read_text("utf-8"))["kinds"]
     if kind not in kinds or (not options.plan and (not command or kind in ("revit-test", "revit-drive"))):
         return local  # the local runner owns the usage error and admit-only refusal
+    workbench = os.environ.get("PE_WORKBENCH")
+    if sys.platform == "win32" and workbench and kinds[kind] == "anywhere" and not options.here:
+        message = (
+            f"REFUSE {kind}: this machine is the Revit desk and {json.dumps(workbench)} is the workbench "
+            'for portable work. Run it from the Linux checkout (execute skill, "Crossing machines"). '
+            "Pass --here only when the check is about Windows itself."
+        )
+        if options.plan:
+            print(message)
+            return 0, None
+        print(message, file=sys.stderr)
+        return 4, None
     needs = options.needs or kinds[kind]
     if kind.startswith("revit-"):
         needs = "revit"
@@ -607,7 +619,7 @@ def selftest_collect_failures(root, outside, built, reports):
 
 
 def selftest():
-    from contextlib import chdir, redirect_stderr
+    from contextlib import chdir, redirect_stderr, redirect_stdout
     from io import StringIO
     from unittest import TestCase
     from unittest.mock import Mock, patch
@@ -618,6 +630,15 @@ def selftest():
     assert decide("revit-test")[0] is None
     assert decide("suite", here=True) == (None, "--here")
     assert decide("light") == (None, "needs this desk")
+
+    with (patch.object(sys, "platform", "win32"), patch.dict(os.environ, PE_WORKBENCH="Ubuntu"),
+          redirect_stdout(StringIO()) as plan, redirect_stderr(StringIO()) as refusal):
+        command = ["suite", "--", "pnpm", "test"]
+        assert route(command) == (4, None)
+        assert route(["--plan", *command]) == (0, None)
+        assert plan.getvalue() == refusal.getvalue()
+        assert refusal.getvalue().startswith('REFUSE suite: this machine is the Revit desk and "Ubuntu"')
+        assert route(["--here", *command]) == (None, command)
 
     # Explicit Blacksmith runner config routes anywhere/windows remotely while keeping light/revit local.
     configured = {
