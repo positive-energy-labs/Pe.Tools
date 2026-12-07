@@ -15,6 +15,8 @@ using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
 using Pe.Revit.SettingsRuntime.Modules;
 using Pe.Revit.Ui.Core;
+using Pe.Shared.HostContracts.Transport;
+using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using Serilog.Core;
@@ -35,6 +37,7 @@ namespace Pe.App;
 public sealed class AppCore : IPePayload {
     private RevitTaskQueue? _revitTaskQueue;
     private IDisposable? _sdkOperations;
+    private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
 #endif
@@ -100,6 +103,7 @@ public sealed class AppCore : IPePayload {
         );
         // The SDK HTTP/SSE bridge is the single native door: `pe-revit op run` and Pe.Host both enter here.
         this._sdkOperations = SdkOperations.Bind(context.Operations, revitTaskQueue);
+        this.StartHostReadiness();
 
         const string ribbonTab = "PE TOOLS";
         ButtonRegistry.BuildRibbon(context, ribbonTab);
@@ -131,6 +135,33 @@ public sealed class AppCore : IPePayload {
         ParameterLinksService.Instance.Initialize(app.ActiveAddInId, documents);
     }
 
+    private void StartHostReadiness() {
+        var runtime = ProductRuntimeLayout.Current;
+        if (runtime.Lane == ProductLane.Installed) {
+            // Installed host lifetime belongs to login/tray and explicit open, never respawned behind Quit.
+            _ = Task.Run(() => {
+                RevitReceipts.ReportHostVersion();
+                RevitReceipts.FlushPending();
+            });
+            return;
+        }
+
+        var startup = new HostStartupReadiness(runtime, TsHostLauncher.DevStartupTimeout);
+        this._devHostStartup = startup;
+        HostEndpoint.DevHostStartup = startup;
+        _ = Task.Run(() => {
+            var launch = TsHostLauncher.EnsureRunning();
+            if (launch.Success || launch.WatcherOwnsStartup) {
+                startup.Succeed();
+                Log.Information("Dev host startup ready: {Message}", launch.Message);
+            } else {
+                startup.Fail(launch.Message);
+                Log.Warning("Could not start local dev host on startup: {Message}", launch.Message);
+            }
+            RevitReceipts.FlushPending();
+        });
+    }
+
     public void Shutdown() {
 #if REVIT2025_OR_GREATER
         Toolbar?.Dispose();
@@ -142,6 +173,10 @@ public sealed class AppCore : IPePayload {
         DocumentTrackerAccessor.Current = null;
 
         RevitReceipts.Stop();
+        this._devHostStartup?.Fail("Revit shut down before the local dev host finished starting.");
+        if (ReferenceEquals(HostEndpoint.DevHostStartup, this._devHostStartup))
+            HostEndpoint.DevHostStartup = null;
+        this._devHostStartup = null;
 
         AutoTagService.Instance.Shutdown();
         ParameterLinksService.Instance.Shutdown();

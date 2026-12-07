@@ -420,6 +420,25 @@ namespace Pe.Revit.Tests {
             }
         }
 
+        [Test]
+        public void Dev_host_launcher_resolves_workspace_local_cmd_shims() {
+            var dir = Path.Combine(Path.GetTempPath(), $"pe-dev-shim-{Guid.NewGuid():N}");
+            var bin = Path.Combine(dir, "node_modules", ".bin");
+            Directory.CreateDirectory(bin);
+            try {
+                var vpCmd = Path.Combine(bin, "vp.cmd");
+                File.WriteAllText(vpCmd, "@echo off\r\n");
+
+                var start = TsHostLauncher.CreateDevStartInfo("vp run @pe/host#attach", dir);
+                Assert.That(start.FileName, Is.EqualTo("cmd.exe"));
+                Assert.That(start.Arguments, Is.EqualTo($"/d /s /c \"\"{vpCmd}\" run @pe/host#attach\""));
+                Assert.That(start.WorkingDirectory, Is.EqualTo(dir));
+                Assert.That(start.UseShellExecute, Is.False);
+            } finally {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
         // A fresh load context has fresh statics: an unconfigured process reads nothing, it refuses.
         [Test]
         public void An_unconfigured_process_refuses_instead_of_guessing() {

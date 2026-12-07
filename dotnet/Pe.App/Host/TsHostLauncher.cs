@@ -117,12 +117,7 @@ internal static class TsHostLauncher {
             ?? throw new InvalidOperationException("The checkout manifest declares no host service block.");
         var command = manifest.DevCommand(HostEndpoint.ServiceName, sourceRoot)
             ?? throw new InvalidOperationException("The checkout manifest declares no host dev command.");
-        var split = command.IndexOf(' ');
-        var start = new ProcessStartInfo(split < 0 ? command : command.Substring(0, split), split < 0 ? "" : command.Substring(split + 1)) {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+        var start = CreateDevStartInfo(command, workingDirectory);
         start.EnvironmentVariables[HostEndpoint.ServiceNameVariable] = ServiceName;
         start.EnvironmentVariables[SourceRootEnvironmentVariable] = sourceRoot;
 
@@ -131,6 +126,50 @@ internal static class TsHostLauncher {
             ServiceAppBase, ServiceName, spec, start, Lane, null,
             file => file.Lane == "dev" && PathsEqual(file.SourceRoot, sourceRoot),
             DevStartupTimeout);
+    }
+
+    /// <summary>
+    ///     Resolves workspace-local <c>node_modules\.bin</c> executables and Windows <c>.cmd</c> shims
+    ///     (such as <c>vp</c>) so <c>UseShellExecute = false</c> never depends on a global shim on PATH.
+    /// </summary>
+    internal static ProcessStartInfo CreateDevStartInfo(string command, string workingDirectory) {
+        var split = command.IndexOf(' ');
+        var fileName = split < 0 ? command : command.Substring(0, split);
+        var arguments = split < 0 ? "" : command.Substring(split + 1);
+
+        var resolved = ResolveLocalBin(fileName, workingDirectory) ?? fileName;
+        var isBatchShim = resolved.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            || resolved.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+        if (isBatchShim) {
+            var cmdLine = string.IsNullOrEmpty(arguments)
+                ? $"\"\"{resolved}\"\""
+                : $"\"\"{resolved}\" {arguments}\"";
+            return new ProcessStartInfo("cmd.exe", $"/d /s /c {cmdLine}") {
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+        }
+
+        return new ProcessStartInfo(resolved, arguments) {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+    }
+
+    private static string? ResolveLocalBin(string fileName, string workingDirectory) {
+        if (string.IsNullOrWhiteSpace(fileName)
+            || fileName.IndexOfAny(['\\', '/']) >= 0
+            || Path.HasExtension(fileName))
+            return null;
+
+        var binDir = Path.Combine(workingDirectory, "node_modules", ".bin");
+        var exe = Path.Combine(binDir, $"{fileName}.exe");
+        if (File.Exists(exe)) return exe;
+        var cmd = Path.Combine(binDir, $"{fileName}.cmd");
+        return File.Exists(cmd) ? cmd : null;
     }
 
     private static string Describe(ServiceFile file) =>
