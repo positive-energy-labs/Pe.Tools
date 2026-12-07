@@ -997,7 +997,7 @@ internal sealed class RevitDataRequestService {
                     var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
                     if (row is not null)
                         tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
-                            new(row.Key.Value, BridgeAgent.ProjectFence(row.Fence)!);
+                            new(row.Key.Value, ProductOpDispatcher.ProjectFence(row.Fence)!);
                     return editor;
                 }), diagnostics);
         return TemporaryResult(receipt);
@@ -1027,15 +1027,15 @@ internal sealed class RevitDataRequestService {
     internal static TemporaryDocumentRef ResolveTemporaryRelease(TemporaryDocumentReleaseRequest request) {
         var expected = request.ExpectedFence;
         if (expected?.Fence is not { } fence)
-            throw BridgeAgent.DocumentActRefused("stale-fence");
-        var row = BridgeAgent.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents, missing: "not-found");
-        if (BridgeAgent.ProjectFence(row.Fence) != fence ||
+            throw ProductOpDispatcher.DocumentActRefused("stale-fence");
+        var row = ProductOpDispatcher.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents, missing: "not-found");
+        if (ProductOpDispatcher.ProjectFence(row.Fence) != fence ||
             AcquiredAct(request.AcquisitionId, fence.OpenId) != expected)
-            throw BridgeAgent.DocumentActRefused("stale-fence");
+            throw ProductOpDispatcher.DocumentActRefused("stale-fence");
         var (document, refusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
             new DocumentActTarget(row.Key, row.Fence));
         if (document is null)
-            throw BridgeAgent.DocumentActRefused(refusal ?? "document-closed");
+            throw ProductOpDispatcher.DocumentActRefused(refusal ?? "document-closed");
         return expected;
     }
 
@@ -1050,7 +1050,7 @@ internal sealed class RevitDataRequestService {
         var act = receipt.OpenId is { } openId ? AcquiredAct(receipt.AcquisitionId, openId) : null;
         if (act is not null) {
             var rows = PeDocumentIdentity.ReadSnapshot().Documents.Where(row => row.Key.Value == act.Key).Take(2).ToArray();
-            if (rows.Length != 1 || BridgeAgent.ProjectFence(rows[0].Fence) != act.Fence)
+            if (rows.Length != 1 || ProductOpDispatcher.ProjectFence(rows[0].Fence) != act.Fence)
                 act = null;
         }
         return new(receipt.AcquisitionId, receipt.Status,

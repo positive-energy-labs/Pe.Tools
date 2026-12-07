@@ -14,9 +14,7 @@ namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>
 ///     Binds product ops into the SDK op catalog (ADR 0009 law 11) so <c>pe-revit op run &lt;key&gt;</c>
-///     runs them on the SDK queue under the SDK receipt. Bound at payload startup from handlers this
-///     class owns, so they answer whether or not Pe.Host is running; the WebSocket path to Pe.Host
-///     keeps its own handlers and is unaffected.
+///     runs them on the SDK queue under the SDK receipt, even when Pe.Host is down.
 /// </summary>
 public static class SdkOperations {
     internal static readonly JsonSerializerSettings Json = new() {
@@ -34,7 +32,8 @@ public static class SdkOperations {
         Converters = [new StringEnumConverter()]
     };
 
-    /// <summary>Read-only ops whose handlers complete synchronously on the API thread.</summary>
+    // The SDK's synchronous callback holds the Revit API turn. Bind handlers that complete in that
+    // turn until the SDK can await a handler outside the queue and carry its Product call context.
     private static readonly string[] ReadOnlyKeys = [
         "host.ops.catalog",
         "revit.context.document-session",
@@ -55,16 +54,8 @@ public static class SdkOperations {
         foreach (var key in ReadOnlyKeys) {
             if (!OpRegistry.TryGet(key, out var op))
                 throw new InvalidOperationException($"Product op '{key}' is not registered.");
-            // Through the runner, so `family.look` and `family.loadTest` get their TransactRead scope here too and a
-            // commit outside it fails the call. The SDK stores the bare payload: `touched` rides only in the
-            // response file BridgeAgent writes, until the SDK receipt has a field for it.
-            catalog.Bind(key, (document, body, ct) => {
-                var ran = OpRunner.RunAsync(op, Body(body), Wrap(op.Definition.Needs, document as DbDocument), ct)
-                    .GetAwaiter().GetResult();
-                if (ran.Error is not null)
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ran.Error).Throw();
-                return JsonConvert.SerializeObject(ran.Response, Json);
-            });
+            catalog.BindWithEvidence(key, (document, body, ct) =>
+                ProductOpDispatcher.RunSdk(op, body, document as DbDocument, ct));
         }
 
         // scripting.execute's op method waits for an external event, which cannot fire while the SDK
@@ -74,17 +65,20 @@ public static class SdkOperations {
             () => RevitUiSession.CurrentUIApplication,
             message => Log.Information("Revit scripting notification: {Message}", message)
         );
-        catalog.Bind("scripting.execute", (document, body, ct) => {
-            var result = scripting.ExecuteOnApiThread(
-                JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(Body(body), Json)
-                ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
-                (RevitDocument)Wrap(OpNeeds.Document, document as DbDocument)!,
-                ct);
-            // The script service reports a yield as a Cancelled result; the SDK verdict is `cancelled`.
-            if (result.Status == ScriptExecutionStatus.Cancelled)
-                ct.ThrowIfCancellationRequested();
-            return JsonConvert.SerializeObject(result, Json);
-        });
+        _ = OpRegistry.Bind(scripting);
+        if (!OpRegistry.TryGet("scripting.execute", out var scriptOp))
+            throw new InvalidOperationException("Product op 'scripting.execute' is not registered.");
+        catalog.BindWithEvidence(scriptOp.Key, (document, body, ct) =>
+            ProductOpDispatcher.RunSdk(scriptOp, body, document as DbDocument, ct, (payload, wrapped, scope) => {
+                var result = scripting.ExecuteOnApiThread(
+                    JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(payload, Json)
+                    ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
+                    (RevitDocument)wrapped!, ct, scope);
+                // The script service reports a yield as a Cancelled result.
+                if (result.Status == ScriptExecutionStatus.Cancelled)
+                    ct.ThrowIfCancellationRequested();
+                return result;
+            }));
         Log.Information("SDK op catalog bound {Count} product operations.", ReadOnlyKeys.Length + 1);
         return scripting;
     }
@@ -101,8 +95,4 @@ public static class SdkOperations {
             _ => null
         };
     }
-
-    /// <summary>`op run` with no `--body` still names a request; a request-less op reads it as empty.</summary>
-    private static string Body(string body) =>
-        string.IsNullOrWhiteSpace(body) || body.Trim() == "null" ? "{}" : body;
 }

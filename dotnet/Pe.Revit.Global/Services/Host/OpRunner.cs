@@ -23,7 +23,10 @@ internal static class OpRunner {
     ///     Call on the thread the op needs. The scope and the watch open before the handler's first await, and the
     ///     watch closes when the handler's task does, on whatever thread that is. Never throws for a handler failure.
     /// </summary>
-    public static async Task<OpRun> RunAsync(Op op, string payloadJson, object? document, CancellationToken cancellationToken, string? derivedCommand = null) {
+    public static Task<OpRun> RunAsync(Op op, string payloadJson, object? document, CancellationToken cancellationToken, string? derivedCommand = null) =>
+        RunAsync(op, document, scope => op.ExecuteAsync(payloadJson, document, scope, cancellationToken, derivedCommand));
+
+    internal static async Task<OpRun> RunAsync(Op op, object? document, Func<OperationScope?, Task<object?>> execute) {
         var scope = Scope(op.Definition.Effect, document switch {
             RevitDocument wrapped => wrapped.Value,
             ProjectDocument wrapped => wrapped.Value,
@@ -35,7 +38,7 @@ internal static class OpRunner {
         object? response = null;
         Exception? error = null;
         try {
-            response = await op.ExecuteAsync(payloadJson, document, scope, cancellationToken, derivedCommand).ConfigureAwait(false);
+            response = await execute(scope).ConfigureAwait(false);
         } catch (Exception exception) {
             error = exception;
         }

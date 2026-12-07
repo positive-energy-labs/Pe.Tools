@@ -1,7 +1,6 @@
 {
   "sites": {
     "build/ProductLayoutAuthority.cs": 1,
-    "dotnet/Pe.App/Analytics/PostHogAnalytics.cs": 1,
     "dotnet/Pe.App/Benchmarks/PalettePerformanceProbe.cs": 1,
     "dotnet/Pe.App/Host/CapabilityCatalogClient.cs": 2,
     "dotnet/Pe.Host.Tray/TrayContext.cs": 1,
@@ -9,10 +8,9 @@
     "dotnet/Pe.Revit.Global/Services/Host/BridgeAgent.cs": 1,
     "dotnet/Pe.Revit.Global/Services/Host/BridgeSessionIdentity.cs": 5,
     "dotnet/Pe.Shared.HostContracts/Bridge/BridgeSessionDescriptor.cs": 8,
-    "dotnet/Pe.Shared.HostContracts/Transport/HostEndpoint.cs": 1,
     "dotnet/Pe.Shared.Portable.Tests/Operations/BridgeSessionDescriptorTests.cs": 7,
     "dotnet/Pe.Shared.Product/ProductPathNames.cs": 1,
-    "dotnet/Pe.Shared.Tests/Product/DeploymentRuntimeContractTests.cs": 4,
+    "dotnet/Pe.Shared.Tests/Product/DeploymentRuntimeContractTests.cs": 3,
     "dotnet/Pe.Shared.Tests/Product/RuntimeOwnershipTests.cs": 1,
     "tools/acceptance.py": 8,
     "tools/crossing-kit.ps1": 1,
@@ -61,13 +59,11 @@
   },
   "categories": {
     "update-receipts": 46,
-    "vendored-client-calls": 3,
     "session-descriptor": 35,
     "service-files": 78,
     "receipt-roots": 10
   },
   "vendor": {
-    "dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs": 184,
     "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 80,
     "ts/packages/host-contracts/src/vendor/generated/product.g.ts": 96
   }

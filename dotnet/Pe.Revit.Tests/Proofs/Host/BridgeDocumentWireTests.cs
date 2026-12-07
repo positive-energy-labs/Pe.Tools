@@ -33,7 +33,7 @@ public sealed class BridgeDocumentWireTests {
     [Test]
     public void A_queue_outcome_replays_the_resolved_lifetime() {
         var fence = new DocumentOpenFence("process", "open", 2);
-        var resolved = new BridgeAgent.ResolvedDocumentAct("project:file:c:/test.rvt", fence);
+        var resolved = new ResolvedDocumentAct("project:file:c:/test.rvt", fence);
         var response = BridgeAgent.QueueOutcomeResponse("abandoned", 423, RevitTaskOutcome.AbandonedStillRunning,
             "Abandoned", 0, 0, new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect), resolved);
         var bytes = JsonConvert.SerializeObject(response, SdkOperations.Json);
@@ -83,7 +83,7 @@ public sealed class BridgeDocumentWireTests {
                 var rows = PeDocumentIdentity.ReadSnapshot().Documents
                     .Where(row => row.Key.Value == request.TargetDocumentKey).ToArray();
                 Assert.That(rows, Has.Length.EqualTo(2));
-                Assert.That(rows.Select(row => BridgeAgent.ProjectFence(row.Fence)),
+                Assert.That(rows.Select(row => ProductOpDispatcher.ProjectFence(row.Fence)),
                     Does.Contain(request.TargetDocumentFence));
                 AssertRefusal(() => Begin(request), "ambiguous");
                 Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
@@ -188,7 +188,7 @@ public sealed class BridgeDocumentWireTests {
             request = RequestFor(document);
             var hostCut = PeDocumentIdentity.ReadSnapshot().Documents
                 .Single(row => row.Key.Value == request.TargetDocumentKey);
-            Assert.That(BridgeAgent.ProjectFence(hostCut.Fence), Is.EqualTo(request.TargetDocumentFence));
+            Assert.That(ProductOpDispatcher.ProjectFence(hostCut.Fence), Is.EqualTo(request.TargetDocumentFence));
             document.Close(false);
             document = ui.Application.OpenDocumentFile(path);
             var replacement = RequestFor(document);
@@ -264,12 +264,12 @@ public sealed class BridgeDocumentWireTests {
         var key = PeDocumentIdentity.KeyOf(document);
         var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == key);
         return new(Guid.NewGuid().ToString(), "family.temporary.acquire", "{}", TargetDocumentKey: row.Key.Value,
-            TargetDocumentFence: BridgeAgent.ProjectFence(row.Fence));
+            TargetDocumentFence: ProductOpDispatcher.ProjectFence(row.Fence));
     }
 
     private static OpAttempt.Result Begin(BridgeRequest request) {
         Assert.That(OpRegistry.TryGet(request.OperationKey, out var op), Is.True);
-        return BridgeAgent.BeginAttempt(op, request, true, CancellationToken.None, out _, out _);
+        return ProductOpDispatcher.BeginAttempt(op, request, true, CancellationToken.None, out _, out _);
     }
 
     private static void Settle(BridgeRequest request, string verdict) =>
@@ -281,7 +281,7 @@ public sealed class BridgeDocumentWireTests {
         try {
             var key = PeDocumentIdentity.KeyOf(document);
             var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == key);
-            var stale = BridgeAgent.ProjectFence(row.Fence)! with { KeyEpoch = row.Fence.KeyEpoch + 1 };
+            var stale = ProductOpDispatcher.ProjectFence(row.Fence)! with { KeyEpoch = row.Fence.KeyEpoch + 1 };
             var request = new BridgeRequest("stale-read", "revit.detail.elements", "{}", TargetDocumentKey: key.Value,
                 TargetDocumentFence: stale);
             AssertRefusal(() => Resolve(request, mutation: false), "stale-fence");
@@ -346,7 +346,7 @@ public sealed class BridgeDocumentWireTests {
             Assert.That(recovered.Document, Is.Null);
             var successor = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == successorKey);
             AssertRefusal(() => RevitDataRequestService.ReleaseTemporaryDocument(
-                release with { ExpectedFence = new(successorKey.Value, BridgeAgent.ProjectFence(successor.Fence)!) }, null!), "stale-fence");
+                release with { ExpectedFence = new(successorKey.Value, ProductOpDispatcher.ProjectFence(successor.Fence)!) }, null!), "stale-fence");
             Assert.That(editor.IsValidObject, Is.True);
         } finally {
             if (editor is { IsValidObject: true }) editor.Close(false);
@@ -357,7 +357,7 @@ public sealed class BridgeDocumentWireTests {
 
     private static (object? Wrapper, (string Key, DocumentOpenFence Fence)? Lifetime) Resolve(BridgeRequest request, bool mutation) {
         Assert.That(OpRegistry.TryGet(request.OperationKey, out var op), Is.True);
-        var wrapper = BridgeAgent.ResolveDocument(op, request, mutation, CancellationToken.None, out var lifetime);
+        var wrapper = ProductOpDispatcher.ResolveDocument(op, request, mutation, CancellationToken.None, out var lifetime);
         return (wrapper, lifetime is null ? null : (lifetime.Key, lifetime.Fence));
     }
 
