@@ -12,7 +12,7 @@ using System.Reflection;
 namespace Pe.Shared.HostContracts.Operations;
 
 /// <summary>
-///     JSON Schema generation for the offline op catalog (`pe-dev ops-catalog`). Camel-cased, enums as
+///     JSON Schema generation for the offline operation catalog. Camel-cased, enums as
 ///     strings. Direction matters for required-ness:
 ///     responses — the serializer uses NullValueHandling.Ignore, which only ever omits
 ///     nulls, so every non-nullable property is marked <c>required</c> (always present);
@@ -22,9 +22,6 @@ namespace Pe.Shared.HostContracts.Operations;
 /// </summary>
 public static class BridgeOpSchemaGenerator {
     private static readonly ConcurrentDictionary<(Type, bool), string> SchemaJsonByType = new();
-
-    /// <summary>Resolves a [FieldOptions] key to its registered value-domain descriptor; set when SettingsRuntime registers its domains.</summary>
-    public static Func<string, SettingsValueDomainDescriptor>? DescribeFieldOptions { get; set; }
 
     private static readonly NewtonsoftJsonSchemaGeneratorSettings GeneratorSettings = new() {
         FlattenInheritanceHierarchy = true,
@@ -73,7 +70,7 @@ public static class BridgeOpSchemaGenerator {
             static key => {
                 var (schema, resolver) = GenerateSchema(key.Item1);
                 MarkRequiredRequestProperties(key.Item1, schema, resolver, []);
-                return schema.ToJson();
+                return SerializeSchema(schema);
             }
         );
 
@@ -83,9 +80,11 @@ public static class BridgeOpSchemaGenerator {
             static key => {
                 var (schema, _) = GenerateSchema(key.Item1);
                 MarkNonNullablePropertiesRequired(schema, []);
-                return schema.ToJson();
+                return SerializeSchema(schema);
             }
         );
+
+    private static string SerializeSchema(JsonSchema schema) => schema.ToJson().Replace("\r\n", "\n");
 
     private static (JsonSchema Schema, JsonSchemaResolver Resolver) GenerateSchema(Type type) {
         var schema = new JsonSchema();
@@ -132,10 +131,8 @@ public static class BridgeOpSchemaGenerator {
         var attribute = property.GetCustomAttribute<FieldOptionsAttribute>();
         if (attribute == null)
             return;
-        var describe = DescribeFieldOptions
-                       ?? throw new InvalidOperationException($"[FieldOptions(\"{attribute.SourceKey}\")] needs value domains registered before schema generation.");
         schema.ExtensionData ??= new Dictionary<string, object?>();
-        schema.ExtensionData["x-options"] = describe(attribute.SourceKey).ToOptionsPayload();
+        schema.ExtensionData["x-options"] = SettingsValueDomainDescriptors.Get(attribute.SourceKey).ToOptionsPayload();
     }
 
     private static Dictionary<string, ParameterInfo> LargestConstructorParameters(Type type) {

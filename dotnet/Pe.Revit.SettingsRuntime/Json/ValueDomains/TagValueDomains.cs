@@ -5,11 +5,7 @@ using Pe.Shared.StorageRuntime.Capabilities;
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
 public sealed class AnnotationTagFamilyNamesValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.AnnotationTagFamilyNames,
-        SettingsRuntimeMode.LiveDocument,
-        [new SettingsOptionsDependency(ValueDomainContextKeys.CategoryName, SettingsOptionsDependencyScope.Sibling)]
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.AnnotationTagFamilyNames) {
     public static readonly BuiltInCategory[] TagCategories = [
         BuiltInCategory.OST_CaseworkTags,
         BuiltInCategory.OST_CeilingTags,
@@ -126,11 +122,7 @@ public sealed class AnnotationTagFamilyNamesValueDomain()
 }
 
 public sealed class AnnotationTagTypeNamesValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.AnnotationTagTypeNames,
-        SettingsRuntimeMode.LiveDocument,
-        [new SettingsOptionsDependency(ValueDomainContextKeys.TagFamilyName, SettingsOptionsDependencyScope.Sibling)]
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.AnnotationTagTypeNames) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default

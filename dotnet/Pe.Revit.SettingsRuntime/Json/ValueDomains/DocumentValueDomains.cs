@@ -7,11 +7,7 @@ using Pe.Shared.StorageRuntime.Capabilities;
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
 public sealed class CategoryIdsValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.CategoryIds,
-        SettingsRuntimeMode.LiveDocument,
-        mode: SettingsOptionsMode.Constraint,
-        allowsCustomValue: false) {
+    : SettingsValueDomainBase(ValueDomainKeys.CategoryIds) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -32,12 +28,7 @@ public sealed class CategoryIdsValueDomain()
 }
 
 public sealed class ElementUniqueIdsValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.ElementUniqueIds,
-        SettingsRuntimeMode.LiveDocument,
-        DocumentValueDomainContext.Context(ValueDomainContextKeys.CategoryId),
-        mode: SettingsOptionsMode.Constraint,
-        allowsCustomValue: false) {
+    : SettingsValueDomainBase(ValueDomainKeys.ElementUniqueIds) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -63,18 +54,7 @@ public sealed class ElementUniqueIdsValueDomain()
 }
 
 public sealed class ParameterIdentitiesValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.ParameterIdentities,
-        SettingsRuntimeMode.LiveDocument,
-        DocumentValueDomainContext.Context(
-            ValueDomainContextKeys.CategoryId,
-            ValueDomainContextKeys.ElementUniqueIds,
-            ValueDomainContextKeys.ParameterScope,
-            ValueDomainContextKeys.WritableOnly,
-            ValueDomainContextKeys.StorageType,
-            ValueDomainContextKeys.DataTypeId),
-        mode: SettingsOptionsMode.Constraint,
-        allowsCustomValue: false) {
+    : SettingsValueDomainBase(ValueDomainKeys.ParameterIdentities) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -165,9 +145,6 @@ public sealed class ParameterIdentitiesValueDomain()
 }
 
 file static class DocumentValueDomainContext {
-    public static IReadOnlyList<SettingsOptionsDependency> Context(params string[] keys) =>
-        keys.Select(key => new SettingsOptionsDependency(key, SettingsOptionsDependencyScope.Context)).ToList();
-
     public static bool TryCategoryId(ValueDomainExecutionContext context, out long categoryId) =>
         long.TryParse(Read(context, ValueDomainContextKeys.CategoryId), out categoryId) && categoryId != 0;
 

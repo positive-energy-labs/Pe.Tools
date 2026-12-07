@@ -69,10 +69,10 @@ public sealed class SpaceViewTests {
         var solid = new PrimRow(0, 10, "solid", "Walls", PrimKind.Solid, new Aabb(), 1);
         var curve = solid with { Kind = PrimKind.Curve2D, Layer = "A-WALL", ElementId = 20 };
         var host = new Placement("doc", null);
-        var defaults = new SpaceView.FilterRequest().ToFilter();
+        var defaults = new FilterRequest().ToFilter();
         Assert.That(defaults.Wants(solid, "doc", host), Is.True);
         Assert.That(defaults.Wants(curve, "doc", host), Is.False);
-        var filter = new SpaceView.FilterRequest(Sources: ["revitlink"], Kinds: ["curve2d"],
+        var filter = new FilterRequest(Sources: ["revitlink"], Kinds: ["curve2d"],
             Categories: ["walls"], Layers: ["a-w*"], Exclusions: [new("doc", host, "solid")]).ToFilter();
         Assert.Multiple(() => {
             Assert.That(filter.Wants(SourceKind.Host), Is.False);

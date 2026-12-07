@@ -438,7 +438,7 @@ public sealed record HostOpsCatalogEntry(
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
     string Cardinality = "One", bool Internal = false, bool RollsBack = false
 ) {
-    /// <summary>The offline catalog row (`pe-dev ops-catalog`); a live session reports keys only.</summary>
+    /// <summary>The offline catalog row projected by Pe.Dev.Catalog. A live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
         var metadata = definition.AgentMetadata;
         return new HostOpsCatalogEntry(
@@ -479,7 +479,7 @@ public sealed record HostOpsCatalogData(
 ) {
     /// <summary>
     ///     Public const fields of each contract-constants class, keyed by camel-cased class and field name,
-    ///     for the offline `pe-dev ops-catalog` that typegen emits as `export const`s.
+    ///     for the offline catalog that typegen emits as `export const`s.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, object>> ReadConstants() {
         var result =

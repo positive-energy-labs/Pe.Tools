@@ -41,6 +41,11 @@
     <PropertyGroup Condition="'$(Configuration)' != '' and $(Configuration.Contains('Release'))">
         <IsRepackable>true</IsRepackable>
     </PropertyGroup>
+    <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
+        <ItemGroup>
+            <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
+        </ItemGroup>
+    </Target>
     <!-- The embedded Pages use Revit 2025+ WebView2. Older Revit uses the native Do palette and external browser. -->
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
         <Compile Remove="Toolbar/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />

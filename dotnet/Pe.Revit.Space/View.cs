@@ -1,4 +1,3 @@
-using Pe.Shared.RevitData;
 namespace Pe.Revit.Space;
 
 /// <summary>
@@ -7,80 +6,6 @@ namespace Pe.Revit.Space;
 /// </summary>
 public static class SpaceView {
     private static readonly Filter AllKinds = new(Kinds: [PrimKind.Solid, PrimKind.Mesh, PrimKind.Curve2D]);
-
-    /// <summary>The filter as the wire spells it: enum names as strings, every axis optional.</summary>
-    public sealed record FilterRequest(
-        IReadOnlyList<string>? Sources = null,
-        IReadOnlyList<string>? Categories = null,
-        IReadOnlyList<string>? Kinds = null,
-        IReadOnlyList<string>? Layers = null,
-        IReadOnlyList<SubjectExclusion>? Exclusions = null
-    ) {
-        public Filter ToFilter() => new(
-            this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),
-            this.Categories,
-            this.Kinds?.Select(k => (PrimKind)Enum.Parse(typeof(PrimKind), k, true)).ToList(),
-            this.Layers,
-            this.Exclusions);
-    }
-
-    /// <summary>One host level and its project elevation in host internal feet.</summary>
-    public sealed record LevelRow(string Name, double ElevationFt);
-
-    /// <summary>One partition's categories, so a filter can be built without a rows read.</summary>
-    public sealed record SourceCategories(int Source, IReadOnlyList<string> Categories);
-
-    /// <summary>
-    ///     Summary of the operation's capture. Status alone reports Built false because it does not
-    ///     capture geometry. Other query operations prepare their own World. Bounds union captured row boxes.
-    /// </summary>
-    public sealed record StatusAnswer(
-        SpatialEvidence Evidence,
-        bool Built,
-        int PendingIds,
-        IReadOnlyList<SourceCategories> Categories,
-        IReadOnlyList<LevelRow> Levels,
-        Aabb? Bounds,
-        double Ms
-    ) : IEvidenced<SpatialEvidence>;
-
-    /// <summary>
-    ///     Every row that passes the filter, as parallel arrays: index i across every array is one
-    ///     <see cref="PrimRow" />. Category, kind, layer and height role are indexes into the legend
-    ///     lists, so a category name travels once. Box is six doubles per row; -1 means no layer.
-    /// </summary>
-    public sealed record RowsAnswer(
-        SpatialEvidence Evidence,
-        Searched Searched,
-        IReadOnlyList<string> Categories,
-        IReadOnlyList<string> Kinds,
-        IReadOnlyList<string> Layers,
-        IReadOnlyList<string> HeightRoles,
-        int[] Source,
-        long[] ElementId,
-        int[] Category,
-        int[] Kind,
-        int[] Layer,
-        int[] HeightRole,
-        int[] Triangles,
-        double[] ExtrusionFt,
-        double[] Box,
-        double Ms
-    ) : IEvidenced<SpatialEvidence>;
-
-    /// <summary>
-    ///     A <see cref="SliceAnswer" /> cut to a piece budget, whole elements or nothing, for the
-    ///     browser frame budget: a knee band across a whole storey is 164 k pieces. <see cref="Total" /> is what the slice found regardless.
-    /// </summary>
-    public sealed record SliceCapped(
-        SpatialEvidence Evidence,
-        Searched Searched,
-        IReadOnlyList<SliceElement> Elements,
-        int Pieces,
-        int Total,
-        bool Truncated,
-        double Ms
-    ) : IEvidenced<SpatialEvidence>;
 
     public static SliceCapped Slice(Document document, double z0, double z1, Filter filter, Aabb? xyClip, int maxPieces) {
         if (maxPieces < 0) throw new ArgumentOutOfRangeException(nameof(maxPieces));
@@ -98,9 +23,6 @@ public static class SpaceView {
         }
         return new SliceCapped(full.Evidence, full.Searched, kept, pieces, full.Pieces, truncated, full.Ms);
     }
-
-    /// <summary>One source BVH, through MaxDepth inclusive, in post-order with the root last.</summary>
-    public sealed record TreeAnswer(SpatialEvidence Evidence, int Source, int MaxDepth, IReadOnlyList<BvhNode> Nodes, double Ms) : IEvidenced<SpatialEvidence>;
 
     public static StatusAnswer Status(Document document) => Status(document, SpaceWorld.SceneSources(document));
 

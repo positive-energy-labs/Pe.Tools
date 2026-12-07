@@ -15,12 +15,14 @@ using static Pe.Revit.Global.Lib.Mep.DuctLossEntities;
 
 namespace Pe.Revit.Global.Lib.Mep;
 
-// These read and write identifiers can be inspected without initializing Revit API state.
 internal static class DuctLossEntities {
     [NativeHome("specificCoefficient", "entity")]
-    internal static readonly Guid SpecificCoefficient = new("5a598293-1504-46cc-a9c0-de55c82848b9");
+    private const string SpecificCoefficientId = "5a598293-1504-46cc-a9c0-de55c82848b9";
     [NativeHome("specificLoss", "entity")]
-    internal static readonly Guid SpecificLoss = new("46245996-eebb-4536-ac17-9c1cd917d8cf");
+    private const string SpecificLossId = "46245996-eebb-4536-ac17-9c1cd917d8cf";
+
+    internal static readonly Guid SpecificCoefficient = new(SpecificCoefficientId);
+    internal static readonly Guid SpecificLoss = new(SpecificLossId);
 }
 
 /// <summary>

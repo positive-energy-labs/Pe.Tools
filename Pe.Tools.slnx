@@ -40,6 +40,7 @@
          ONE identity per solution restore — whichever loses has no assets file (NETSDK1004,
          CI 2026-07-06). -->
     <Project Path="dotnet/Pe.Dev.RevitAutomation/Pe.Dev.RevitAutomation.csproj" />
+    <Project Path="dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj" />
     <Project Path="dotnet/Pe.Dev.RevitAutomation.Worker/Pe.Dev.RevitAutomation.Worker.csproj">
         <Build Solution="Debug.R23|*" Project="false" />
         <Build Solution="Release.R23|*" Project="false" />

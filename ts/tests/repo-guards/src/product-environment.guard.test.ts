@@ -81,12 +81,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Edge owns its standard profile; Pe.Tools app profiles use ProductRuntimeLayout.",
     },
   ],
-  "dotnet/Pe.Dev.Cli/Commands/OpsCatalogCommand.cs": [
-    {
-      line: '?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");',
-      reason: "Reads the NuGet package cache.",
-    },
-  ],
   "dotnet/Pe.Revit.Scripting/References/ScriptReferenceResolver.cs": [
     {
       line: "Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),",

@@ -1,37 +1,12 @@
 using Autodesk.Revit.DB;
 using Pe.Revit.Space;
 using Pe.Shared.HostContracts.Operations;
-using static Pe.Revit.Space.SpaceView;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>Document-owned reads over the operation-owned spatial world. Each operation captures only its own question's scope.</summary>
 internal static class SpaceOps {
-    /// <summary>Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.</summary>
-    public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
-
-    /// <summary>Read Source's BVH through MaxDepth inclusive. Source defaults to host (0), depth to 8.</summary>
-    public sealed record TreeRequest(Region Region, int? Source = null, int? MaxDepth = null);
-
-    /// <summary>Count rows overlapping Box, six ordered host-internal-feet bounds, under Filter.</summary>
-    public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
-
-    /// <summary>
-    /// Slice z0..z1 inside the declared Region in host internal feet.
-    /// MaxPieces defaults to 50000 and retains whole elements in source order; zero emits none.
-    /// </summary>
-    public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterRequest? Filter = null, int? MaxPieces = null);
-
-    /// <summary>
-    /// Probe At (three host-internal-feet coordinates). MaxDistanceFt defaults to 200.
-    /// Purpose defaults to Obstructions; RoomHeights applies architectural height-role predicates.
-    /// </summary>
-    public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
-
-    /// <summary>Sweep a positive width/height profile in feet along at least two host-coordinate triples, with nonnegative clearance.</summary>
-    public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
-
     [Op("revit.detail.space-status", OpSubject.Document, OpTouches.Metadata, Does = "Read the current change epoch and level elevations without capturing geometry. Geometry is operation-owned; status reports no retained world.", Title = "Get Space World Status", Finds = ["space", "world", "status", "stamp", "sources", "levels"], Cost = OpCost.Cheap)]
     private static StatusAnswer Status(NoRequest _, ProjectDocument document) => SpaceView.Status(document.Value);
 

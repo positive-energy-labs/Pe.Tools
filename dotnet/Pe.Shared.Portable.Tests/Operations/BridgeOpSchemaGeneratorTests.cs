@@ -1,4 +1,3 @@
-using Pe.Shared.StorageRuntime.Capabilities;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
@@ -32,8 +31,6 @@ public sealed class BridgeOpSchemaGeneratorTests {
 
     [Test]
     public void Request_schema_carries_x_options_and_descriptions_for_annotated_properties() {
-        BridgeOpSchemaGenerator.DescribeFieldOptions = key =>
-            new SettingsValueDomainDescriptor(key, SettingsOptionsMode.Suggestion, true, [], SettingsRuntimeMode.HostOnly);
         var schema = JObject.Parse(BridgeOpSchemaGenerator.GetRequestSchemaJson(typeof(LoadedFamiliesCatalogRequest)));
 
         var contains = schema.SelectToken("$.definitions.LoadedFamiliesFilter.properties.categoryNameContains") as JObject;
@@ -43,6 +40,9 @@ public sealed class BridgeOpSchemaGeneratorTests {
         Assert.That((string?)options!["key"], Is.EqualTo("category-names"));
         Assert.That((string?)options["mode"], Is.EqualTo("Suggestion"));
         Assert.That((bool?)options["allowsCustomValue"], Is.True);
+        Assert.That((string?)options["requiredRuntimeMode"], Is.EqualTo("HostOnly"));
+        Assert.That((string?)schema.SelectToken("$.definitions.LoadedFamiliesFilter.properties.familyNameContains.x-options.requiredRuntimeMode"),
+            Is.EqualTo("LiveDocument"));
         Assert.That((string?)contains["description"], Does.Contain("substring"), "XML doc summary missing");
     }
 

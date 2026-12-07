@@ -14,8 +14,10 @@ namespace Pe.Revit.Partition;
 public static class EnclosureDeclaration {
     /// <summary>Stable carrier identity. Changing the GUID orphans deployed models — never reuse.</summary>
     [Pe.Shared.Product.NativeHome("partitionEnclosure")]
+    private const string OwnerId = "b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9006";
+
     public static readonly OwnerDescriptor Owner = new("partition-enclosure", 1,
-        new Guid("b7e0c1d4-51aa-4a01-9f4e-2f6f1a0c9006"), "_PE_PartitionEnclosure",
+        new Guid(OwnerId), "_PE_PartitionEnclosure",
         "Pe partition enclosure declaration (which categories and DWG layers draw enclosure).",
         static read => Parse(read).Refusal);
 

@@ -49,8 +49,10 @@ public sealed record DuctLossResult(
     ///     schema's; the schema's one text field holds the envelope.
     /// </summary>
     [Pe.Shared.Product.NativeHome("ductLossResults", "entity")]
+    private const string OwnerId = "5e1f0c0e-7e10-4c0e-9e1f-0000c0ef0003";
+
     public static readonly OwnerDescriptor Owner = new("duct-loss-results", 1,
-        new Guid("5e1f0c0e-7e10-4c0e-9e1f-0000c0ef0003"), "PeDuctLossResults",
+        new Guid(OwnerId), "PeDuctLossResults",
         "Host-priced coefficients and velocity-pressure bases. Reapply from Pe when the basis changes.",
         static read => Read(read).Refusal);
 
@@ -144,8 +146,10 @@ public sealed record DuctLossStore {
     public const int CurrentVersion = 3;
 
     [Pe.Shared.Product.NativeHome("ductLosses")]
+    private const string OwnerId = "91e80aa7-f842-43ac-adbe-9b1f6a40c2d2";
+
     public static readonly OwnerDescriptor Owner = new("duct-losses", CurrentVersion,
-        new Guid("91e80aa7-f842-43ac-adbe-9b1f6a40c2d2"), "_PE_DuctLosses", "Versioned Pe.Tools duct loss provenance (ducts.apply).",
+        new Guid(OwnerId), "_PE_DuctLosses", "Versioned Pe.Tools duct loss provenance (ducts.apply).",
         static read => Read(read).Refusal);
 
     /// <summary>On the wire only. In the model the version is the envelope's, so the stored data holds none.</summary>
