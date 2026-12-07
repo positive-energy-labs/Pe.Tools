@@ -44,7 +44,7 @@
     "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

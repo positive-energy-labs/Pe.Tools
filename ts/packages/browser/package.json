@@ -26,7 +26,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/runtime": "workspace:*",
     "devtools-protocol": "0.0.1724436",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -8,7 +8,6 @@ import { testDuctFiles } from "../effect-test.ts";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { NodeCrypto } from "@effect/platform-node";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 
 import { TestClock } from "effect/testing";
@@ -60,13 +59,7 @@ export async function nativeFixture(
     store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
   });
   const context = await settle(
-    Layer.buildWithScope(
-      Layer.mergeAll(
-        admittedBuiltinsLayer(saved),
-        RunRegistry.layer.pipe(Layer.provide(NodeCrypto.layer)),
-      ),
-      scope,
-    ),
+    Layer.buildWithScope(Layer.mergeAll(admittedBuiltinsLayer(saved), RunRegistry.layer), scope),
   );
   const clock =
     clockMode === "test"

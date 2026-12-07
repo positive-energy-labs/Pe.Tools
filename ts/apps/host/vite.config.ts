@@ -110,14 +110,6 @@ export default defineConfig(({ mode }) => ({
     plugins: [
       browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
       liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-      {
-        name: "preserve-node-socket-context",
-        transform: {
-          filter: { id: /@effect\/platform-node-shared\/dist\/NodeSocket\.js$/ },
-          // Rolldown drops Context while retaining the unused NetSocket superclass call.
-          handler: () => ({ moduleSideEffects: "no-treeshake" }),
-        },
-      },
     ],
     deps: {
       alwaysBundle: [/./],

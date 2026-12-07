@@ -19,7 +19,7 @@
     "check": "vp check"
   },
   "dependencies": {
-    "@effect/platform-node": "4.0.2",
+    "@effect/platform-node": "catalog:",
     "@lucide/icons": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
@@ -40,7 +40,7 @@
     "@pe/web": "workspace:*",
     "@posthog/mcp": "0.22.3",
     "ajv": "catalog:",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "jiti": "^2.7.0",
     "parse5": "^8.0.1",
     "posthog-node": "5.55.2",
@@ -50,11 +50,13 @@
     "@modelcontextprotocol/client": "catalog:",
     "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.236.tgz",
     "@types/node": "^25.6.2",
+    "@types/ws": "8.18.2",
     "gunshi": "^0.29.5",
     "jsdom": "^28.1.0",
     "playwright-core": "1.60.0",
     "typescript": "^6.0.3",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "ws": "8.23.1"
   },
   "config": {
     "windowsBinaries": {

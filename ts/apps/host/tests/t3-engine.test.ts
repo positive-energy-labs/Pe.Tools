@@ -2168,7 +2168,7 @@ effectTest(
 const versionProbePath = (command: ChildProcess.StandardCommand) =>
   command.args[0] === "--version"
     ? command.command
-    : command.args[0] === "--run-job"
+    : command.args[0] === "--run-job" && typeof command.args[1] === "string"
       ? command.args[1]
       : undefined;
 
@@ -2583,7 +2583,7 @@ windowsTest(
               return yield* actual.spawn(command);
             }
             const stage = command.options.env?.PE_CODEX_STAGE;
-            if (stage) {
+            if (typeof stage === "string") {
               const target = join(stage, "package", "bin");
               yield* fs.makeDirectory(target, { recursive: true });
               const provider = yield* Effect.promise(() => fixtureProvider(target, "codex"));
@@ -2777,13 +2777,13 @@ windowsTest(
         let installExit = 0;
         const bindingsFile = join(machine.state, "agent-programs.json");
         let bindingAtRepair: unknown;
-        const commands: { command: string; args: readonly string[] }[] = [];
+        const commands: Pick<ChildProcess.StandardCommand, "command" | "args">[] = [];
         const fake = ChildProcessSpawner.make((cmd) =>
           Effect.gen(function* () {
             if (cmd._tag !== "StandardCommand") throw Error("Unexpected command in fixture");
             if (versionProbePath(cmd)) return yield* actual.spawn(cmd);
             const stage = cmd.options.env?.PE_CODEX_STAGE;
-            if (!stage) {
+            if (typeof stage !== "string") {
               const child = yield* actual.spawn(cmd);
               commands.push({ command: cmd.command, args: cmd.args });
               return child;

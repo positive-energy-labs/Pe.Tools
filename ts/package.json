@@ -36,7 +36,7 @@
   "devDependencies": {
     "@pe/browser": "workspace:*",
     "@types/node": "catalog:",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "jiti": "^2.7.0",
     "knip": "catalog:",
     "tsrs": "catalog:",

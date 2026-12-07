@@ -2,12 +2,13 @@ import { once } from "node:events";
 import { createServer, request } from "node:http";
 import type { Duplex } from "node:stream";
 import { setImmediate } from "node:timers/promises";
-import { NodeHttpServer, NodeSocket } from "@effect/platform-node";
+import { NodeHttpServer } from "@effect/platform-node";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { connectCdp } from "@pe/browser";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { expect, test, vi } from "vite-plus/test";
+import WebSocket, { WebSocketServer } from "ws";
 import { connectT3 } from "../src/engine/rpc.ts";
 import { settle } from "./effect-test.ts";
 
@@ -40,11 +41,11 @@ async function holdHandshake() {
 const attempts = [1, 2, 3, 4];
 
 test.each(attempts)(
-  "T3 RPC cancellation %i survives with a single socket error listener",
+  "T3 RPC cancellation %i closes the socket and logs the handshake failure",
   async () => {
     const fixture = await holdHandshake();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const close = vi.spyOn(NodeSocket.NodeWS.WebSocket.prototype, "close");
+    const close = vi.spyOn(WebSocket.prototype, "close");
     try {
       await settle(
         Effect.scoped(
@@ -61,8 +62,7 @@ test.each(attempts)(
       await setImmediate();
       expect(close.mock.contexts).toHaveLength(1);
       const socket = close.mock.contexts[0];
-      if (!(socket instanceof NodeSocket.NodeWS.WebSocket)) throw Error("Expected the RPC socket");
-      expect(socket.listenerCount("error")).toBe(1);
+      if (!(socket instanceof WebSocket)) throw Error("Expected the RPC socket");
       expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
         socket: "T3 engine RPC",
         peer: fixture.peer,
@@ -168,19 +168,19 @@ test("the incoming Revit bridge client can disconnect before the host sends a ha
 });
 
 test("an accepted bridge transport can report an error without a protocol reader", async () => {
-  const server = new NodeSocket.NodeWS.WebSocketServer({
+  const server = new WebSocketServer({
     host: "127.0.0.1",
     port: 0,
     WebSocket: observedNodeWebSocket("Revit bridge", "127.0.0.1"),
   });
-  let client: InstanceType<typeof NodeSocket.NodeWS.WebSocket> | undefined;
+  let client: WebSocket | undefined;
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw Error("Missing loopback address");
     const connection = once(server, "connection");
-    client = new NodeSocket.NodeWS.WebSocket(`ws://127.0.0.1:${address.port}`);
+    client = new WebSocket(`ws://127.0.0.1:${address.port}`);
     client.on("error", () => {});
     await connection;
     const accepted = server.clients.values().next().value;

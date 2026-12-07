@@ -758,7 +758,7 @@ export function admitBuild(
   return result.success ? result.data : null;
 }
 export function admittedReceiptStamps() {
-  const install = readOrCreateInstallId();
+  const install = readOrCreateInstallId(hostOwnership.rootPath);
   const processSessionId = randomUUID();
   return {
     host: admitBuild(
@@ -797,7 +797,9 @@ export class ReceiptExport extends Context.Service<ReceiptExport, ReceiptExporte
       Effect.acquireRelease(
         Effect.gen(function* () {
           const journal = yield* ActionJournalService;
-          const config = stamps.host ? analyticsConfig(hostOwnership.lane) : null;
+          const config = stamps.host
+            ? analyticsConfig(hostOwnership.lane, hostOwnership.rootPath)
+            : null;
           const client = config
             ? new PostHog(reveal(config.apiKey), {
                 host: config.host,

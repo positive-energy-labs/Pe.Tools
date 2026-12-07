@@ -11,7 +11,7 @@ import { testDuctFiles } from "../effect-test.ts";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { NodeCrypto, NodeServices, NodeHttpClient } from "@effect/platform-node";
+import { NodeServices, NodeHttpClient } from "@effect/platform-node";
 import { Context, Effect, Exit, Layer, Queue, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -87,7 +87,7 @@ export async function nativeFixture(
       Layer.buildWithScope(
         Layer.mergeAll(
           admittedBuiltinsLayer(saved),
-          RunRegistry.layer.pipe(Layer.provide(NodeCrypto.layer)),
+          RunRegistry.layer,
           RevitBridgeLive.pipe(
             Layer.provide(
               ActionJournalService.live(null, stateFixture(join(dir, "bridge-receipts"))),

@@ -21,12 +21,12 @@ export const ANALYTICS_PAYLOAD_BUDGET = 256 * 1024;
  * installed lane's key and host ship in its manifest and are never a firm setting. Nothing here
  * reads a person's own file: no home holds an analytics setting.
  */
-export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | null {
+export function analyticsConfig(lane: "dev" | "installed", root: string): AnalyticsConfig | null {
   const config =
     lane === "dev"
       ? undefined
       : (
-          readJson(join(runtimeRoot(), "product.payloads.json")) as
+          readJson(join(root, "product.payloads.json")) as
             | { telemetry?: { posthog?: { apiKey: string; host: string } } }
             | undefined
         )?.telemetry?.posthog;
@@ -35,7 +35,7 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
   );
   const key =
     lane === "dev"
-      ? resolveKey(null, "posthog.api-key", stateTree(runtimeRoot()))
+      ? resolveKey(null, "posthog.api-key", stateTree(root))
       : installedKey
         ? { value: installedKey }
         : { refused: "no-key" as const };
@@ -73,9 +73,9 @@ const installKind = stateKind({
  * both then read the file back, so they agree unless the reads straddle the second rename. Publish
  * by exclusive hard link if two hosts ever start on one fresh root together.
  */
-export function readOrCreateInstallId(): string | null {
+export function readOrCreateInstallId(root: string): string | null {
   try {
-    const file = installKind.in(stateTree(runtimeRoot()));
+    const file = installKind.in(stateTree(root));
     const read = () => readFile(file);
     const existing = read();
     if (existing.kind === "unavailable") return null;

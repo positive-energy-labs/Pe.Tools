@@ -1,4 +1,4 @@
-import { JsonSchema, SchemaRepresentation as Rep } from "effect";
+import { Codegen, JsonSchema, SchemaRepresentation as Rep } from "effect";
 
 type Node = JsonSchema.JsonSchema;
 const isNode = (value: unknown): value is Node =>
@@ -168,26 +168,8 @@ function effectiveDefault(
   return node._tag === "Suspend" ? effectiveDefault(node.thunk, references, seen) : undefined;
 }
 
-function augment(
-  node: Rep.Representation,
-  references: Rep.References,
-  decoderReferences = false,
-): Rep.Representation {
-  const recur = (node: Rep.Representation) => augment(node, references, decoderReferences);
-  // Upstream recursive code assumes Codec<T,T>; decoding defaults change Encoded.
-  // A Reference's emitted Type is its emitter-owned identifier, also the value name.
-  if (decoderReferences && node._tag === "Reference")
-    return {
-      _tag: "Declaration",
-      typeParameters: [node],
-      checks: [],
-      annotations: {
-        toCode: ({ typeParameters: [ref] }: Rep.Generation.DeclarationInput) => ({
-          runtime: `Schema.suspend((): Schema.Decoder<${ref.Type}> => ${ref.Type})`,
-          Type: ref.Type,
-        }),
-      },
-    };
+function augment(node: Rep.Representation, references: Rep.References): Rep.Representation {
+  const recur = (node: Rep.Representation) => augment(node, references);
   let result = node;
   switch (node._tag) {
     case "Objects":
@@ -223,34 +205,12 @@ function augment(
       result = { ...node, types: node.types.map(recur) };
       break;
     case "Suspend":
-      result = decoderReferences
-        ? {
-            _tag: "Declaration",
-            typeParameters: [recur(node.thunk)],
-            checks: [],
-            annotations: {
-              toCode: ({ typeParameters: [thunk] }: Rep.Generation.DeclarationInput) => ({
-                runtime: `Schema.suspend((): Schema.Decoder<${thunk.Type}> => ${thunk.runtime})`,
-                Type: thunk.Type,
-              }),
-            },
-          }
-        : { ...node, thunk: recur(node.thunk) };
+      result = { ...node, thunk: recur(node.thunk) };
       break;
   }
   const format = "annotations" in node ? node.annotations?.format : undefined;
-  if (format === "date-time")
-    result = wrap(
-      result,
-      (code) =>
-        `${code}.check(Schema.makeFilter((value) => typeof value !== "string" || validDateTime(value)))`,
-    );
-  if (format === "guid")
-    result = wrap(
-      result,
-      (code) =>
-        `${code}.check(Schema.makeFilter((value) => typeof value !== "string" || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)))`,
-    );
+  if (format === "date-time") result = wrap(result, (code) => `${code}.check(dateTimeFilter)`);
+  if (format === "guid") result = wrap(result, (code) => `${code}.check(guidFilter)`);
   return result;
 }
 
@@ -286,34 +246,70 @@ function compileSchemas(input: Node, includeDefinitions: boolean) {
     roots[0].ast,
     ...(includeDefinitions ? roots.slice(1).map((schema) => schema.ast) : []),
   ]);
-  const project = (decoderReferences: boolean): Rep.MultiDocument => ({
-    ...representation,
-    representations: [
-      augment(representation.representations[0], representation.references, decoderReferences),
-      ...representation.representations
-        .slice(1)
-        .map((node) => augment(node, representation.references, decoderReferences)),
-    ],
+  const decoded = {
+    representations: representation.representations.map((node) =>
+      augment(node, representation.references),
+    ),
     references: Object.fromEntries(
       Object.entries(representation.references).map(([key, value]) => [
         key,
-        augment(value, representation.references, decoderReferences),
+        augment(value, representation.references),
       ]),
     ),
-  });
-  let code = Rep.toCodeDocument(project(false));
-  // Use the upstream recursive partition, not a second dependency graph or name match.
-  if (Object.keys(code.references.recursives).length) code = Rep.toCodeDocument(project(true));
-  return {
-    code,
-    wire: Rep.toCodeDocument(representation),
-    representation,
-    definitionKeys: includeDefinitions ? keys : [],
   };
+  return { decoded, representation, definitionKeys: includeDefinitions ? keys : [] };
 }
 
-export function schemaCode(input: Node): Rep.CodeDocument {
-  return compileSchemas(input, false).code;
+export function schemaCode(input: Node): string {
+  return emitSchema(input, "Root");
+}
+
+function renderSchemas(
+  document: { representations: readonly Rep.Representation[]; references: Rep.References },
+  typeOnly: boolean,
+) {
+  const module = new Codegen.Module([
+    "Effect",
+    "SchemaParser",
+    "Struct",
+    "strictCodec",
+    "strictDecoder",
+    "dateTimeFilter",
+    "guidFilter",
+  ]);
+  module.provideImport({
+    kind: "Namespace",
+    module: "effect/Schema",
+    imported: "*",
+    local: "Schema",
+    typeOnly: false,
+    attributes: "",
+  });
+  const roots = module.addSchemas(
+    Object.fromEntries(document.representations.map((schema, i) => [`root${i}`, schema])),
+    { references: document.references, typeOnly },
+  );
+  const output = module.finalize();
+  if (output.imports.length)
+    throw Error("Catalog projection does not support imported code artifacts");
+  const rootBindings = new Set<Codegen.Binding>(roots.values());
+  const declarations = output.declarations.flatMap(({ binding, fragments: [type, value] }) => {
+    if (typeOnly) return [type];
+    if (rootBindings.has(binding)) return [value.replace(/^export /, "")];
+    // Suspended references need an explicit type. The declaration decodes the original
+    // input even when defaults make its wire shape differ from its decoded type.
+    const name = output.names.get(binding);
+    const prefix = `export const ${name} = `;
+    if (!value.startsWith(prefix)) throw Error(`Unexpected schema declaration for ${name}`);
+    return [
+      type,
+      `const ${name}: Schema.Codec<${name}> = strictCodec(${value.slice(prefix.length)});`,
+    ];
+  });
+  return {
+    declarations: declarations.join("\n"),
+    roots: [...roots.values()].map((binding) => binding.name),
+  };
 }
 
 export function emitSchema(
@@ -322,38 +318,13 @@ export function emitSchema(
   includeDefinitions = false,
   delivery = false,
 ): string {
-  const {
-    code: doc,
-    wire,
-    representation,
-    definitionKeys,
-  } = compileSchemas(input, includeDefinitions);
-  const recursive = Object.keys(doc.references.recursives).length > 0;
-  const declarations = doc.references.nonRecursives.map(
-    (ref) =>
-      `${recursive ? `type ${ref.$ref} = ${ref.code.Type};\n` : ""}const ${ref.$ref}${recursive ? `: Schema.Decoder<${ref.$ref}>` : ""} = ${ref.code.runtime};`,
+  const { decoded, representation, definitionKeys } = compileSchemas(input, includeDefinitions);
+  const doc = renderSchemas(decoded, false);
+  const wire = renderSchemas(
+    { ...representation, representations: [representation.representations[0]] },
+    true,
   );
-  for (const [name, code] of Object.entries(doc.references.recursives))
-    declarations.push(
-      `type ${name} = ${code.Type};\nconst ${name}: Schema.Decoder<${name}> = ${code.runtime};`,
-    );
-  if (doc.artifacts.length || wire.artifacts.length)
-    throw Error("Catalog projection does not support imported code artifacts");
-  // Upstream owns type syntax and recursive references. The pre-augmentation
-  // graph retains optional wire keys that decoding defaults populate in Value.
-  const wireReferences = [
-    ...wire.references.nonRecursives.map((ref) => [ref.$ref, ref.code] as const),
-    ...Object.entries(wire.references.recursives),
-  ];
-  const unique = (base: string, used: readonly string[]) => {
-    while (used.includes(base)) base += "_";
-    return base;
-  };
-  const wireRoot = unique(
-    "Root",
-    wireReferences.map(([key]) => key),
-  );
-  const wireTypes = `namespace WireTypes {\n${wireReferences.map(([key, code]) => `type ${key} = ${code.Type};`).join("\n")}\nexport type ${wireRoot} = ${wire.codes[0].Type};\n}\nexport type Wire = WireTypes.${wireRoot};\nexport type Value = typeof decoder.Type;\n`;
+  const wireTypes = `namespace WireTypes {\n${wire.declarations}\n}\nexport type Wire = WireTypes.${wire.roots[0]};\nexport type Value = typeof decoder.Type;\n`;
   if (delivery) {
     const root = representation.representations[0];
     // mapFields drops object checks. Refuse a changed source shape rather than
@@ -382,18 +353,19 @@ export function emitSchema(
     ? `export function delivery<S extends Schema.ConstraintDecoder<unknown, never>>(receipt: S) {\nreturn strictDecoder(codec.mapFields(fields => ({ ...Struct.omit(fields, ["filePath", "imageUrl"]), capture: Schema.NullOr(receipt), imageUrl: Schema.NullOr(Schema.String) })));\n}\n`
     : "";
   const definitions = includeDefinitions
-    ? `export const definitions = {\n${definitionKeys.map((key, i) => `  [${JSON.stringify(key)}]: strictDecoder(${doc.codes[i + 1].runtime}),`).join("\n")}\n} as const;\n`
+    ? `export const definitions = {\n${definitionKeys.map((key, i) => `  [${JSON.stringify(key)}]: strictDecoder(${doc.roots[i + 1]}),`).join("\n")}\n} as const;\n`
     : "";
   // The upstream allocator owns names inside each graph, not our public aliases.
   // A private structural scope prevents Wire/Value references from merging with them.
-  return `export namespace ${name} {\nnamespace Decoded {\n${doc.artifacts.map((a) => (a._tag === "Import" ? a.importDeclaration : "")).join("\n")}\n${declarations.join("\n")}\nconst codec = ${doc.codes[0].runtime};\nexport const decoder = strictDecoder(codec);\n${deliveryFactory}${definitions}}\nexport const decoder = Decoded.decoder;\n${includeDefinitions ? "export const definitions = Decoded.definitions;\n" : ""}${delivery ? "export const delivery = Decoded.delivery;\n" : ""}${wireTypes}}\n`;
+  return `export namespace ${name} {\nnamespace Decoded {\n${doc.declarations}\nconst codec = ${doc.roots[0]};\nexport const decoder = strictDecoder(codec);\n${deliveryFactory}${definitions}}\nexport const decoder = Decoded.decoder;\n${includeDefinitions ? "export const definitions = Decoded.definitions;\n" : ""}${delivery ? "export const delivery = Decoded.delivery;\n" : ""}${wireTypes}}\n`;
 }
 
 export const nativeEffectPrelude = `// Generated by host-typegen from C# JSON Schema. Do not edit.
 import { Effect, Schema, SchemaParser, Struct } from "effect";
-function strictDecoder<S extends Schema.ConstraintDecoder<unknown, never>>(codec: S): Schema.Decoder<S["Type"]> {
+function strictCodec<S extends Schema.ConstraintDecoder<unknown, never>>(codec: S): Schema.Codec<S["Type"]> {
   return Schema.declareConstructor<S["Type"]>()([], () => (input, _ast, options) => SchemaParser.decodeUnknownEffect(codec)(input, { ...options, onExcessProperty: "error" }));
 }
+const strictDecoder: <S extends Schema.ConstraintDecoder<unknown, never>>(codec: S) => Schema.Decoder<S["Type"]> = strictCodec;
 // RFC3339 calendar and offset validation; Date.parse alone normalizes bad days.
 function validDateTime(value: string): boolean {
   const match = /^(\\d{4})-(\\d{2})-(\\d{2})[tT](\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(?:[zZ]|([+-])(\\d{2}):(\\d{2}))$/.exec(value);
@@ -404,6 +376,8 @@ function validDateTime(value: string): boolean {
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] && Number(h) < 24 && Number(min) < 60 && Number(s) < 60 && (!oh || Number(oh) < 24 && Number(om) < 60);
 }
+const dateTimeFilter = Schema.makeFilter((value) => typeof value !== "string" || validDateTime(value));
+const guidFilter = Schema.makeFilter((value) => typeof value !== "string" || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value));
 `;
 
 export function generateNativeEffect(operations: readonly Operation[]): string {
