@@ -20,6 +20,8 @@ catalog:
   json-schema-to-typescript: ^15.0.4
   vite: npm:@voidzero-dev/vite-plus-core@0.2.1
   vite-plus: 0.2.1
+  # Setup provisions one Chromium revision for all checkout browser tests.
+  playwright-core: 1.65.2
   knip: ^6.37.0
   zod: 4.3.6
   "@modelcontextprotocol/client": 2.4.0

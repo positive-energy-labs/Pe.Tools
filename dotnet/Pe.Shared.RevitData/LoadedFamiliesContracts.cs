@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
+using Pe.Shared.StorageRuntime.Capabilities;
 
 namespace Pe.Shared.RevitData;
 
@@ -75,19 +76,19 @@ public record LoadedFamiliesReadSource(
 
 public record LoadedFamiliesFilter {
     /// <summary>Exact family names to include; empty means all families.</summary>
-    [FieldOptions("family-names")]
+    [FieldOptions(ValueDomainKeys.FamilyNames)]
     public List<string> FamilyNames { get; init; } = [];
 
     /// <summary>Case-insensitive substring match against family names.</summary>
-    [FieldOptions("family-names")]
+    [FieldOptions(ValueDomainKeys.FamilyNames)]
     public string? FamilyNameContains { get; init; }
 
     /// <summary>Exact category names to include; empty means all categories.</summary>
-    [FieldOptions("category-names")]
+    [FieldOptions(ValueDomainKeys.CategoryNames)]
     public List<string> CategoryNames { get; init; } = [];
 
     /// <summary>Case-insensitive substring match against category names.</summary>
-    [FieldOptions("category-names")]
+    [FieldOptions(ValueDomainKeys.CategoryNames)]
     public string? CategoryNameContains { get; init; }
 
     /// <summary>Restrict to families with (or without) placed instances in the document.</summary>

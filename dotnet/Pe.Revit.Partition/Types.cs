@@ -2,6 +2,7 @@ using System.ComponentModel;
 using NetTopologySuite.Geometries;
 using Newtonsoft.Json;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Partition;
 

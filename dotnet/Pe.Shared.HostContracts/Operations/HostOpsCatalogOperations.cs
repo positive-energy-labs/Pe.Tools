@@ -5,7 +5,7 @@ namespace Pe.Shared.HostContracts.Operations;
 /// <summary>
 ///     The runtime operation catalog op: which bridge ops this session binds, by key, and the host
 ///     contract it speaks. Schemas and metadata are the host's generated catalog (offline
-///     `pe-dev ops-catalog`, the public-contract authority); the host joins these keys to it and
+///     Pe.Dev.Catalog, the public-contract authority); the host joins these keys to it and
 ///     refuses a key it does not know. Generating schemas here cost a cold session about 3 s (P057).
 /// </summary>
 internal static class HostOpsCatalogOperations {

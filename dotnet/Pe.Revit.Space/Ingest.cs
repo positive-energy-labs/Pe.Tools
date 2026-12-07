@@ -351,7 +351,7 @@ internal static class Ingest {
 
             rows.Add(new PrimRow(
                 source, ii.Id.Value(), ii.UniqueId, ii.Category?.Name ?? "<none>",
-                PrimKind.Curve2D, TriangleBounds(sink, start), count, pair.Key, new Extrusion(tallest, reasons)));
+                PrimKind.Curve2D, TriangleBounds(sink, start), count, pair.Key, new(tallest, reasons)));
             added++;
         }
 

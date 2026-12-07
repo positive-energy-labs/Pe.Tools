@@ -5,12 +5,7 @@ using Pe.Shared.StorageRuntime.Capabilities;
 namespace Pe.Revit.SettingsRuntime.Json.ValueDomains;
 
 public sealed class UnitTypeIdValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.UnitTypeIds,
-        SettingsRuntimeMode.HostOnly,
-        mode: SettingsOptionsMode.Constraint,
-        allowsCustomValue: false
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.UnitTypeIds) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default
@@ -20,13 +15,7 @@ public sealed class UnitTypeIdValueDomain()
 }
 
 public sealed class SymbolTypeIdValueDomain()
-    : SettingsValueDomainBase(
-        ValueDomainKeys.SymbolTypeIds,
-        SettingsRuntimeMode.HostOnly,
-        [new SettingsOptionsDependency(ValueDomainContextKeys.UnitTypeId, SettingsOptionsDependencyScope.Sibling)],
-        SettingsOptionsMode.Constraint,
-        false
-    ) {
+    : SettingsValueDomainBase(ValueDomainKeys.SymbolTypeIds) {
     public override ValueTask<IReadOnlyList<FieldOptionItem>> GetOptionsAsync(
         ValueDomainExecutionContext context,
         CancellationToken cancellationToken = default

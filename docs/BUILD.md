@@ -542,9 +542,9 @@ installer/package lane or `pea --installed ...`.
 C# operation metadata owns the contract. `GET /ops` serves the selected bridge catalog, including request/response JSON Schemas. If bridge acquisition fails, it serves the generated `hostOpCatalog` and reports availability separately in `bridgeCatalogError`; it does not claim a selected `bridgeSessionId`. Host-local operations take precedence in both cases. Typegen runs two lanes (`7af1eba`):
 
 ```powershell
-# offline lane (deterministic; catalog projected from C# source via pe-dev ops-catalog)
-pnpm --filter @pe/host-contracts codegen
-pnpm --filter @pe/host-contracts codegen:check
+# Offline projection, from ts/
+pnpm codegen
+pnpm codegen:check
 # live lane: session-targeted parity check against a running host
 pnpm --filter @pe/host-contracts codegen:verify-live -- --host <loopbackOrigin> --session <bridgeSessionId> --context-file <service.context>
 ```
@@ -552,6 +552,8 @@ pnpm --filter @pe/host-contracts codegen:verify-live -- --host <loopbackOrigin> 
 The live check compares the selected Revit session's `nativeBoundKeys` with the generated catalog.
 Use the operator `.context` file beside the running Host's service receipt. The verifier reads
 the credential from the file and sends it only to a loopback address.
+
+The offline exporter, `dotnet/Pe.Dev.Catalog`, runs on the .NET runtime. The codegen scripts build `Pe.App` for Revit 2025 and supply the compiled add-in and its resolved references, including the Windows Desktop reference assemblies, as metadata inputs. Request, response and artifact schemas use portable DTOs and shared field-option descriptors. Embedded schema text uses LF on both systems.
 
 The generator is `packages/host-contracts/scripts/host-typegen.ts`; `pnpm verify` guards drift through `src/generated/ops-catalog.sha`, a hash of every non-test C# source that `pnpm codegen` records; a dotnet edit without a regen reddens the ops-catalog guard in milliseconds. Regenerate after changing a C# request/response DTO or adding an op, and commit the result like a lockfile. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
 

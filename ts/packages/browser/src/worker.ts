@@ -2,11 +2,10 @@ import { isSea } from "node:sea";
 import { fileURLToPath } from "node:url";
 import { BrowserError } from "./errors.ts";
 
-type BrowserWorker = "keeper" | "attached-guardian";
+type BrowserWorker = "keeper" | "attached-guardian" | "posix-guardian";
 const workerFlag = "--pe-browser-worker";
 
 function requirePackagedWorkerPlatform() {
-  // The non-Windows owned guardian is a generated Node script, not an embedded executable mode.
   if (isSea() && process.platform !== "win32")
     throw new BrowserError(
       "UnsupportedRuntime",
@@ -38,11 +37,17 @@ export async function dispatchBrowserWorker(args: readonly string[] = process.ar
   if (args[0] !== workerFlag) return false;
   requirePackagedWorkerPlatform();
   const [, worker, configFile] = args;
-  if (args.length !== 3 || !configFile || (worker !== "keeper" && worker !== "attached-guardian"))
+  if (
+    args.length !== 3 ||
+    !configFile ||
+    (worker !== "keeper" && worker !== "attached-guardian" && worker !== "posix-guardian")
+  )
     throw new BrowserError("InvalidOptions", "Browser worker requires a mode and one config file", {
       outcome: "not-sent",
     });
   if (worker === "keeper") await (await import("./keeper.ts")).runBrowserKeeper(configFile);
-  else await (await import("./attached-guardian.ts")).runAttachedGuardian(configFile);
+  else if (worker === "attached-guardian")
+    await (await import("./attached-guardian.ts")).runAttachedGuardian(configFile);
+  else await (await import("./posix-guardian.ts")).runPosixGuardian(configFile);
   return true;
 }

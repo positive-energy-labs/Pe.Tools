@@ -488,7 +488,13 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             await holdViewport(cdp, info.targetId, viewport, true);
             await cdp.send("Target.closeTarget", { targetId: source.targetId });
           } else {
-            for (const target of pages) await holdViewport(cdp, target.targetId, viewport);
+            for (const target of pages) {
+              // A restored headless tab may start hidden. Chromium defers the renderer's resize
+              // until that tab is selected, even though its browser window bounds have changed.
+              if (info.mode === "headless")
+                await cdp.send("Target.activateTarget", { targetId: target.targetId });
+              await holdViewport(cdp, target.targetId, viewport);
+            }
           }
         }
       });

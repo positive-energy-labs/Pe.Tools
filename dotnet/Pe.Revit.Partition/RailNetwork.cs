@@ -3,6 +3,7 @@ using NetTopologySuite.Index.Strtree;
 using NetTopologySuite.Operation.OverlayNG;
 using NetTopologySuite.Operation.Polygonize;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Partition;
 

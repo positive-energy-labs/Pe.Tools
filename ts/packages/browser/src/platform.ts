@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { BrowserError } from "./errors.ts";
+import { access, mkdir, readFile, readdir, readlink, realpath, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir, hostname } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { BrowserError, errnoCode } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
 import { isSea } from "node:sea";
 import { Readable, Writable } from "node:stream";
@@ -10,6 +11,8 @@ import { CLOSE_BUDGET_MS } from "./receipts.ts";
 import type { PipeEndpoint } from "./cdp.ts";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { logChildStreamErrors } from "@pe/runtime/node-child-streams";
+import { browserWorkerCommand } from "./worker.ts";
+import type { GuardianConfig } from "./posix-guardian.ts";
 
 import { stateTree } from "@pe/host-contracts/service-identity";
 export const browserHome = (home?: string) => stateTree(home ?? runtimeRoot()).directory("browser");
@@ -44,7 +47,7 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
             "/usr/bin/google-chrome",
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
-            ...(process.platform === "linux" && !isSea() ? [await checkoutChromium()] : []),
+            ...(process.platform === "linux" && !isSea() ? [checkoutChromium()] : []),
           ];
   for (const candidate of candidates) {
     try {
@@ -61,11 +64,10 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
   );
 }
 
-async function checkoutChromium(): Promise<string> {
-  // Playwright resolves its own cache and browser revision. Installed SEA bundles use system Chrome.
-  const playwright: typeof import("playwright-core") = await import(
-    import.meta.resolve("playwright-core")
-  );
+function checkoutChromium(): string {
+  // Resolve the checkout's Playwright cache through Node's loader. Installed bundles use system Chrome.
+  const require = createRequire(import.meta.url);
+  const playwright: typeof import("playwright-core") = require("playwright-core");
   return playwright.chromium.executablePath();
 }
 
@@ -85,15 +87,96 @@ export async function activeEndpoint(profile: string): Promise<string> {
   return `ws://127.0.0.1:${port}${path}`;
 }
 
+const linuxBrowserImages = new Set([
+  "chrome",
+  "chromium",
+  "chromium-browser",
+  "chrome-headless-shell",
+  "headless_shell",
+  "msedge",
+]);
+
+async function isLinuxBrowser(processDir: string): Promise<boolean> {
+  const image = await readlink(join(processDir, "exe"));
+  return linuxBrowserImages.has(basename(image).replace(/ \(deleted\)$/, ""));
+}
+
+function vanishedOrProtected(code: string | undefined): boolean {
+  return code === "ENOENT" || code === "ESRCH" || code === "EACCES" || code === "EPERM";
+}
+
+async function linuxSingletonInUse(profile: string): Promise<boolean> {
+  // Chromium can rewrite argv as one process-title string. Its singleton gives us an exact
+  // profile identity even then. Check the listener as well, since a stale lock can name a reused PID.
+  try {
+    const lock = await readlink(join(profile, "SingletonLock"));
+    const owner = /^(.*)-([1-9]\d*)$/.exec(lock);
+    if (!owner || owner[1] !== hostname()) return false;
+    const processDir = `/proc/${owner[2]}`;
+    if (!(await isLinuxBrowser(processDir))) return false;
+    const socket = await realpath(join(profile, "SingletonSocket"));
+    const listeners = (await readFile(join(processDir, "net", "unix"), "utf8")).split("\n");
+    const inode = listeners
+      .map((row) => /^\S+\s+\S+\s+\S+\s+00010000\s+0001\s+01\s+(\d+)\s+(.*)$/.exec(row))
+      .find((row) => row?.[2] === socket)?.[1];
+    if (!inode) return false;
+    const descriptors = join(processDir, "fd");
+    for (const fd of await readdir(descriptors)) {
+      try {
+        if ((await readlink(join(descriptors, fd))) === `socket:[${inode}]`) return true;
+      } catch (error) {
+        if (!vanishedOrProtected(errnoCode(error))) throw error;
+      }
+    }
+    return false;
+  } catch (error) {
+    const code = errnoCode(error);
+    if (vanishedOrProtected(code) || code === "EINVAL") return false;
+    throw error;
+  }
+}
+
+async function linuxProfileInUse(profile: string): Promise<boolean> {
+  // An absent directory cannot be the active browser's canonical profile.
+  const canonical = await realpath(profile).catch((error) => {
+    if (errnoCode(error) === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!canonical) return false;
+  if (await linuxSingletonInUse(canonical)) return true;
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    const processDir = `/proc/${pid}`;
+    try {
+      const argv = (await readFile(join(processDir, "cmdline"), "utf8")).split("\0");
+      const endOfSwitches = argv.indexOf("--");
+      const switches = argv.slice(1, endOfSwitches === -1 ? undefined : endOfSwitches);
+      const argument = switches.findLast((arg) => /^--?user-data-dir(?:=|$)/.test(arg));
+      const equals = argument?.indexOf("=") ?? -1;
+      if (argument === undefined || equals === -1 || equals === argument.length - 1) continue;
+      if (!(await isLinuxBrowser(processDir))) continue;
+      const value = argument.slice(equals + 1);
+      const path = isAbsolute(value)
+        ? value
+        : `${await readlink(join(processDir, "cwd"))}/${value}`;
+      if ((await realpath(path)) === canonical) return true;
+    } catch (error) {
+      // Processes can exit during the census, and other users' executable links are protected.
+      if (!vanishedOrProtected(errnoCode(error))) throw error;
+    }
+  }
+  return false;
+}
+
 export async function assertProfileAvailable(profile: string): Promise<void> {
   if (isSea() && process.platform === "win32") {
     await assertPackagedProfileAvailable(profile);
     return;
   }
-  let commands: string[] = [];
+  let busy = false;
   if (process.platform === "win32") {
     const source = `[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" | Select-Object -ExpandProperty CommandLine)`;
-    commands = await new Promise<string[]>((done, reject) => {
+    const commands = await new Promise<string[]>((done, reject) => {
       const census = spawn(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", source],
@@ -123,15 +206,12 @@ export async function assertProfileAvailable(profile: string): Promise<void> {
         }
       });
     });
+    const normalized = resolve(profile).replaceAll("\\", "/").toLowerCase();
+    busy = commands.some(
+      (command) => command && command.replaceAll("\\", "/").toLowerCase().includes(normalized),
+    );
   } else if (process.platform === "linux") {
-    for (const pid of await readdir("/proc"))
-      if (/^\d+$/.test(pid)) {
-        try {
-          commands.push((await readFile(`/proc/${pid}/cmdline`, "utf8")).replaceAll("\0", " "));
-        } catch (error) {
-          console.error("platform: asynchronous operation failed", error);
-        }
-      }
+    busy = await linuxProfileInUse(profile);
   } else {
     try {
       await access(join(profile, "SingletonLock"));
@@ -139,15 +219,10 @@ export async function assertProfileAvailable(profile: string): Promise<void> {
         outcome: "not-sent",
       });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (errnoCode(error) !== "ENOENT") throw error;
     }
   }
-  const normalized = resolve(profile).replaceAll("\\", "/").toLowerCase();
-  if (
-    commands.some(
-      (command) => command && command.replaceAll("\\", "/").toLowerCase().includes(normalized),
-    )
-  )
+  if (busy)
     throw new BrowserError("ProfileBusy", "Chrome already uses the requested profile; use attach", {
       outcome: "not-sent",
     });
@@ -195,17 +270,9 @@ export interface Guardian {
   debugging?: PipeEndpoint;
   stop(timeoutMs?: number): Promise<void>;
 }
-export async function launchGuarded(config: {
-  id: string;
-  directory: string;
-  executable: string;
-  args: string[];
-  profile: string;
-  temporary: boolean;
-  lock: string;
-  debuggingPipe?: boolean;
-}): Promise<Guardian> {
+export async function launchGuarded(config: GuardianConfig): Promise<Guardian> {
   await mkdir(config.directory, { recursive: true });
+  const certificate = join(config.directory, "guardian-cleanup.txt");
   const stdio: "pipe"[] = config.debuggingPipe
     ? ["pipe", "pipe", "pipe", "pipe", "pipe"]
     : ["pipe", "pipe", "pipe"];
@@ -222,23 +289,22 @@ export async function launchGuarded(config: {
         config.profile,
         String(config.temporary),
         config.lock,
-        join(config.directory, "guardian-cleanup.txt"),
+        certificate,
         String(CLOSE_BUDGET_MS),
         ...(config.debuggingPipe ? ["--debugging-pipe"] : []),
       ],
       { detached: true, windowsHide: true, stdio },
     );
   } else {
-    const script = join(config.directory, "guardian.mjs");
-    await writeFile(
-      script,
-      `import {spawn} from 'node:child_process';import fs from 'node:fs';const c=JSON.parse(process.argv[2]);const p=spawn(c.executable,c.args,{detached:true,stdio:c.debuggingPipe?['ignore','ignore','ignore',3,4]:'ignore'});console.log(p.pid);let stopped=false;function stop(){if(stopped)return;stopped=true;try{process.kill(-p.pid,'SIGKILL')}catch (error) { console.error("platform: asynchronous operation failed", error); };if(c.temporary&&fs.readFileSync(c.profile+'/.pe-browser-owner','utf8')===c.id)fs.rmSync(c.profile,{recursive:true,force:true});try{if(fs.readFileSync(c.lock,'utf8')===c.id)fs.unlinkSync(c.lock)}catch (error) { console.error("platform: asynchronous operation failed", error); };process.exit()}process.stdin.resume();process.stdin.on('end',stop);process.on('SIGTERM',stop);`,
-    );
-    child = spawn(process.execPath, [script, JSON.stringify(config)], {
+    const file = join(config.directory, "posix-guardian.json");
+    await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+    const worker = browserWorkerCommand("posix-guardian", file);
+    child = spawn(worker.command, worker.args, {
       detached: true,
       stdio,
     });
   }
+  logChildStreamErrors("Browser guardian", child);
   let stderr = "";
   child.stderr?.on("data", (data) => {
     stderr = (stderr + String(data)).slice(-8000);
@@ -276,8 +342,8 @@ export async function launchGuarded(config: {
     pid,
     debugging,
     stop: async (timeoutMs = CLOSE_BUDGET_MS) => {
-      child.stdin?.end(`C${Math.max(1, Math.ceil(timeoutMs))}\n`);
-      if (child.exitCode === null)
+      if (child.exitCode === null && child.signalCode === null) {
+        child.stdin?.end(`C${Math.max(1, Math.ceil(timeoutMs))}\n`);
         await new Promise<void>((accept, reject) => {
           const timer = setTimeout(
             () =>
@@ -295,20 +361,19 @@ export async function launchGuarded(config: {
             accept();
           });
         });
-      if (process.platform === "win32") {
-        let result: string;
-        try {
-          result = await readFile(join(config.directory, "guardian-cleanup.txt"), "utf8");
-        } catch (cause) {
-          throw new BrowserError(
-            "CleanupFailed",
-            `Native guardian exited without a cleanup certificate: ${stderr}`,
-            { outcome: "unknown", cause },
-          );
-        }
-        if (result !== "clean")
-          throw new BrowserError("CleanupFailed", result, { outcome: "unknown" });
       }
+      let result: string;
+      try {
+        result = await readFile(certificate, "utf8");
+      } catch (cause) {
+        throw new BrowserError(
+          "CleanupFailed",
+          `Native guardian exited without a cleanup certificate: ${stderr}`,
+          { outcome: "unknown", cause },
+        );
+      }
+      if (result !== "clean")
+        throw new BrowserError("CleanupFailed", result, { outcome: "unknown" });
     },
   };
 }
