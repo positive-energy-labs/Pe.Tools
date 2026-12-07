@@ -50,13 +50,13 @@
     "@modelcontextprotocol/client": "catalog:",
     "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.236.tgz",
     "@types/node": "^25.6.2",
-    "@types/ws": "8.18.2",
+    "@types/ws": "catalog:",
     "gunshi": "^0.29.5",
     "jsdom": "^28.1.0",
     "playwright-core": "1.60.0",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
-    "ws": "8.23.1"
+    "ws": "catalog:"
   },
   "config": {
     "windowsBinaries": {
