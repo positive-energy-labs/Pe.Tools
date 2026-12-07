@@ -18,6 +18,7 @@ export type SdkBridgeSession = SdkEndpoint & {
   readonly sessionId: string;
   readonly sdkSessionId: string | null;
   readonly processId: number;
+  readonly processStartUtc: string;
   readonly processStartUtcUnixMs: number;
   readonly year: number;
   readonly instanceId: string;
@@ -143,6 +144,7 @@ export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(func
       sessionId,
       sdkSessionId: row.id ?? active.sessionId ?? null,
       processId: pid,
+      processStartUtc,
       processStartUtcUnixMs: start,
       year: row.year,
       instanceId: active.instanceId,

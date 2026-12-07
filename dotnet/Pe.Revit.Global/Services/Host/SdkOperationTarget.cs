@@ -1,0 +1,35 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Families;
+
+namespace Pe.Revit.Global.Services.Host;
+
+internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
+    internal static SdkOperationTarget? Parse(string? json, bool required) {
+        if (json is null && !required)
+            return null;
+        try {
+            if (json is not null &&
+                JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error })
+                    is { } target &&
+                ReadId(target["key"]) is { } key && target["fence"] is JObject fence &&
+                ReadId(fence["incarnationId"]) is { } incarnationId && ReadId(fence["openId"]) is { } openId &&
+                fence["keyEpoch"] is { Type: JTokenType.Integer } epoch &&
+                int.TryParse(epoch.ToString(Formatting.None), out var keyEpoch) && keyEpoch >= 0)
+                return new(key, new(incarnationId, openId, keyEpoch));
+        } catch (JsonException) {
+            // A malformed target has no usable execution fence.
+        }
+        throw ProductOpDispatcher.DocumentActRefused("stale-fence");
+    }
+
+    internal void RequireMatch(TemporaryDocumentRef? expected) {
+        if (expected is null || this.Key != expected.Key || this.Fence != expected.Fence)
+            throw ProductOpDispatcher.DocumentActRefused("stale-fence");
+    }
+
+    private static string? ReadId(JToken? token) =>
+        token is { Type: JTokenType.String } && (string?)token is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value : null;
+}

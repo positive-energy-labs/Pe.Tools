@@ -2088,8 +2088,17 @@ export class ActionJournal implements ReceiptReader {
                       : returned
                         ? checkFailure(error, result)
                         : failure(error);
-                    // A domain refusal cannot erase the journal's durable dispatch evidence.
-                    if (held.dispatchedAt && "notDispatched" in outcome && outcome.notDispatched) {
+                    // A verified native refusal can confirm the work never ran after the host sent it.
+                    const nativeDidNotTouch =
+                      held.transport === "bridge" &&
+                      held.bridgeReply === "touched" &&
+                      held.touched?.kind === "none";
+                    if (
+                      held.dispatchedAt &&
+                      "notDispatched" in outcome &&
+                      outcome.notDispatched &&
+                      !nativeDidNotTouch
+                    ) {
                       const { notDispatched: _, ...uncertain } = outcome;
                       return { ...held, ...uncertain, state: "unknown" };
                     }

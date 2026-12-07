@@ -42,6 +42,8 @@ public static class HostRuntime {
     private static RevitTaskQueue? _revitTaskQueue;
     private static Action<string?>? _onDisconnected;
     private static string? _lastError;
+    internal static SettingsRuntimeRegistry RequireModuleRegistry() => _moduleRegistry
+        ?? throw new InvalidOperationException("HostRuntime.Initialize must run before binding product operations.");
 
     public static void Initialize(
         RevitTaskQueue revitTaskQueue,
