@@ -1,5 +1,5 @@
-# Tool pins for machines that are not the owner's desk: cloud boxes and Revit VMs.
-# The desk keeps its own tooling until the substrate rulings land (docs/features/substrate/LEDGER.md).
+# Cross-OS tool pins and setup tasks for Windows, Linux, WSL, macOS, and CI.
+# Personal CLI tools and machine preferences live outside this repo; repo pins win inside the checkout.
 [tools]
 node = "24"
 pnpm = "11.13.1"   # ts/package.json packageManager
@@ -7,6 +7,17 @@ java = "temurin-21"
 python = "3.13"
 dotnet = ["10.0", "8.0"]   # global.json pins the 10 SDK; 8 is the runtime the net8 tests run on
 
+[env]
+EnableWindowsTargeting = "true"
+
+# Setup owns installation, and doctor should report missing tools instead of auto-installing them.
+[settings.task]
+run_auto_install = false
+
 [tasks.setup]
-description = "Restore the pinned pe-revit tool and solution packages from the SDK feed"
-run = "python .agents/skills/execute/place.py setup"
+description = "Install pinned tools and restore development dependencies"
+run = ["mise install --jobs 1", "mise exec -- python tools/workstation.py setup"]
+
+[tasks.doctor]
+description = "Check checkout placement, pinned tools, SDK access, and proof prerequisites"
+run = "python tools/workstation.py doctor"

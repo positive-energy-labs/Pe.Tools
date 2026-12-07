@@ -3,6 +3,7 @@ import argparse
 import collections
 import datetime as dt
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -11,7 +12,7 @@ import sys
 
 from retro import ts
 
-DB = Path('C:/Users/kaitp/.t3/userdata/statev2.sqlite')
+DB = Path(os.environ.get('PE_T3_STATE_DB', Path.home() / '.t3/userdata/statev2.sqlite')).expanduser()
 ROLES = re.compile(r'\b(implementor|driver|purger|integrator)\b', re.I)
 STATES = ('open', 'fixing', 'fixed', 'owed?', 'owed')
 STAMPS = ('PROVEN', 'FALSIFIED', 'UNPROVEN')

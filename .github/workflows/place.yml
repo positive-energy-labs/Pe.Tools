@@ -65,7 +65,7 @@ jobs:
       - name: Restore SDK
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-        run: mise run setup
+        run: mise exec -- python .agents/skills/execute/place.py setup
 
       - name: Install Node dependencies and stage pinned T3
         run: |
