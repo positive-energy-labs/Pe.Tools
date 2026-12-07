@@ -47,10 +47,11 @@ test("the Desk's SDK reading and the HTTP relay only see the isolated home's rec
   try {
     expect(await deskReading()).toMatchObject({ value: { result: { recents: [] } } });
     expect((await http("read=doctor")).status).toBe(503);
+    const fixtureDir = join(dirname(hostRevitState.recentsFile), "Fixture");
     const row = {
       year: 2025,
       title: "Fixture Coordination",
-      path: "C:/Fixture/Coordination.rvt",
+      path: join(fixtureDir, "Coordination.rvt"),
       rank: 1,
       savedYear: 2025,
       isCloud: false,
@@ -60,7 +61,7 @@ test("the Desk's SDK reading and the HTTP relay only see the isolated home's rec
     };
     const recents = [
       row,
-      { ...row, year: 2026, title: "Fixture Mechanical", path: "C:/Fixture/Mechanical.rvt" },
+      { ...row, year: 2026, title: "Fixture Mechanical", path: join(fixtureDir, "Mechanical.rvt") },
     ];
     await mkdir(dirname(hostRevitState.recentsFile), { recursive: true });
     await writeFile(hostRevitState.recentsFile, JSON.stringify(recents));

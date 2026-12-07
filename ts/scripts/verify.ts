@@ -10,7 +10,15 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(TS, "..");
 const shell = process.platform === "win32";
+const noRestore = process.argv.includes("--no-restore");
+const sdkSource: [string, ...string[]] = [
+  "python",
+  resolve(ROOT, "tools/workstation.py"),
+  "with-sdk-source",
+  "--",
+];
 
 // One `vp run` per package: a single run over `@pe/*` schedules no further package after a red one.
 const listed = spawnSync("pnpm", ["-r", "list", "--depth", "-1", "--json"], {
@@ -59,18 +67,23 @@ const steps: Step[] = [
       ],
     ],
   ),
-  ["native catalog projection", resolve(TS, "packages/host-contracts"), ["pnpm", "codegen:check"]],
+  [
+    "native catalog projection",
+    resolve(TS, "packages/host-contracts"),
+    [...sdkSource, "pnpm", "codegen:check"],
+  ],
   ["browser", TS, ["pnpm", "test:browser:product"]],
   [
     "r24",
-    resolve(TS, ".."),
+    ROOT,
     [
+      ...(noRestore ? [] : sdkSource),
       "dotnet",
       "build",
       "dotnet/Pe.App/Pe.App.csproj",
       "-c",
       "Debug.R24",
-      ...(process.argv.includes("--no-restore") ? ["--no-restore"] : []),
+      ...(noRestore ? ["--no-restore"] : []),
       "-v:q",
       "-nologo",
     ],
@@ -81,7 +94,7 @@ const failures: string[] = [];
 for (const [name, cwd, [bin, ...args]] of steps) {
   const started = Date.now();
   console.log(`\n== verify: ${name}  (${[bin, ...args].join(" ")})`);
-  const r = spawnSync(bin, args, { cwd, stdio: "inherit", shell });
+  const r = spawnSync(bin, args, { cwd, stdio: "inherit", shell: shell && bin !== "python" });
   if (r.error) console.error(r.error);
   const seconds = ((Date.now() - started) / 1000).toFixed(0);
   if (r.status !== 0) failures.push(name);

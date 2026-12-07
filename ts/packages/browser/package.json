@@ -27,6 +27,7 @@
     "@pe/runtime": "workspace:*",
     "devtools-protocol": "0.0.1724436",
     "effect": "catalog:",
+    "playwright-core": "1.60.0",
     "zod": "catalog:"
   },
   "devDependencies": {

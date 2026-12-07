@@ -40,7 +40,12 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
         ]
       : process.platform === "darwin"
         ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-        : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            ...(process.platform === "linux" && !isSea() ? [await checkoutChromium()] : []),
+          ];
   for (const candidate of candidates) {
     try {
       await access(candidate);
@@ -54,6 +59,14 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
     "Chrome executable not found; supply executablePath",
     { outcome: "not-sent" },
   );
+}
+
+async function checkoutChromium(): Promise<string> {
+  // Playwright resolves its own cache and browser revision. Installed SEA bundles use system Chrome.
+  const playwright: typeof import("playwright-core") = await import(
+    import.meta.resolve("playwright-core")
+  );
+  return playwright.chromium.executablePath();
 }
 
 export async function activeEndpoint(profile: string): Promise<string> {
