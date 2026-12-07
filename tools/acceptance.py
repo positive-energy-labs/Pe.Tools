@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import acceptance_seat as seat
 from clean import writable
+from workstation import WORKSPACE_INSTALL, run_command
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 # Local fixture in the main checkout's ignored artifacts; never searched for. Without it, --model is required.
@@ -674,10 +675,9 @@ def setup(run: str, args: list[str]) -> None:
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
         # A pinned checkout can still have workspace links from the previous tip.
-        install = [shutil.which("vp") or "vp", "i", "--frozen-lockfile", "--prefer-offline"]
-        result = subprocess.run(install, cwd=CHECKOUT / "ts")
-        if result.returncode:
-            sys.exit(f"Frozen workspace install failed with exit {result.returncode}; setup did not acquire resources.")
+        code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
+        if code:
+            sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
     models = [] if host_only else pick_models(args, main_checkout() / DEFAULT_MODEL)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
