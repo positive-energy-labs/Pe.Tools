@@ -45,7 +45,7 @@ describe("SDK private state and vendored copies", () => {
     ]);
   });
 
-  it("is red when a vendored copy moves out of vendor/ or a retired TS client returns", () => {
+  it("is red when a vendored copy moves or a retired client returns", () => {
     expect(violations(censusOf({}), base, ["ts/packages/x.ts", "ts/vendor/x.ts"])).toEqual([
       "vendored SDK file outside vendor/: ts/packages/x.ts",
     ]);
@@ -53,11 +53,15 @@ describe("SDK private state and vendored copies", () => {
       violations(
         censusOf({ "ts/packages/host-contracts/src/vendor/pe-service.ts": "1\n2" }),
         base,
-        ["ts/packages/host-contracts/src/pe-service-host.ts"],
+        [
+          "ts/packages/host-contracts/src/pe-service-host.ts",
+          "dotnet/Example/Vendor/PeServiceDiscovery.cs",
+        ],
       ),
     ).toEqual([
       "vendor lines in ts/packages/host-contracts/src/vendor/pe-service.ts: 0 -> 2",
-      "vendored SDK file outside vendor/: ts/packages/host-contracts/src/pe-service-host.ts",
+      "retired vendored SDK file: ts/packages/host-contracts/src/pe-service-host.ts",
+      "retired vendored SDK file: dotnet/Example/Vendor/PeServiceDiscovery.cs",
     ]);
   });
 
@@ -92,9 +96,6 @@ describe("SDK private state and vendored copies", () => {
       "receipt-roots": [
         "foreach (var dir in SessionFiles.ReceiptDirectories())",
         "Copy-Evidence (Join-Path $sdkRoot 'sessions\\services') 'sdk\\sessions\\services'",
-      ],
-      "vendored-client-calls": [
-        "if (!PeServiceDiscovery.TryDiscover(root, out var found)) return null;",
       ],
     };
     for (const [category, lines] of Object.entries(cases))

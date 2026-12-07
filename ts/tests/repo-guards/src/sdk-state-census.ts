@@ -43,9 +43,6 @@ export const CATEGORIES = {
   // SDK receipt and session roots on disk (receipts, update plans, services)
   "receipt-roots":
     /Pe\.Revit\.Sdk[/\\]sessions|sessions[/\\](receipts|updates|services)|ReceiptDirectories\(\)/,
-  // reads through the remaining hand-copied vendored C# client (TS service client calls moved to
-  // packaged @pe/revit-client in Wave 0 w0-b2; C# PeServiceDiscovery.TryDiscover retires in w1-3a)
-  "vendored-client-calls": /TryDiscover\(/,
 } as const;
 
 const ANY = new RegExp(
@@ -56,7 +53,11 @@ const ANY = new RegExp(
 );
 const VENDOR = /(^|\/)[Vv]endor\//;
 /** Retired vendored SDK client files that may not be reintroduced anywhere in the repo. */
-export const RETIRED_VENDOR_FILES = new Set(["pe-service.ts", "pe-service-host.ts"]);
+const RETIRED_VENDOR_FILES = new Set([
+  "pe-service.ts",
+  "pe-service-host.ts",
+  "peservicediscovery.cs",
+]);
 const SELF = new Set([
   "ts/tests/repo-guards/src/sdk-state-census.ts",
   "ts/tests/repo-guards/src/sdk-state.guard.test.ts",
@@ -127,10 +128,7 @@ const rises = (what: string, actual: Count, baseline: Count) =>
  * baseline vendor file (a copy moved out of the inventory instead of deleted).
  */
 export const violations = (actual: SdkState, baseline: SdkState, files: string[]): string[] => {
-  const vendored = new Set([
-    ...Object.keys(baseline.vendor).map((file) => basename(file)),
-    ...RETIRED_VENDOR_FILES,
-  ]);
+  const vendored = new Set([...Object.keys(baseline.vendor).map((file) => basename(file))]);
   return [
     ...rises("sites in", actual.sites, baseline.sites),
     ...rises("category", actual.categories, baseline.categories),
@@ -142,6 +140,9 @@ export const violations = (actual: SdkState, baseline: SdkState, files: string[]
     ...files
       .filter((file) => !VENDOR.test(file) && vendored.has(basename(file)))
       .map((file) => `vendored SDK file outside vendor/: ${file}`),
+    ...files
+      .filter((file) => RETIRED_VENDOR_FILES.has(basename(file).toLowerCase()))
+      .map((file) => `retired vendored SDK file: ${file}`),
   ];
 };
 

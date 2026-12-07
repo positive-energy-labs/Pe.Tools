@@ -5,7 +5,8 @@
   "version": "0.7.40",
   "sdk": {
     "feed": null,
-    "tsPackage": "ts/packages/host-contracts/package.json"
+    "tsPackage": "ts/packages/host-contracts/package.json",
+    "csharpProject": "dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj"
   },
   "telemetry": {
     "posthog": {
