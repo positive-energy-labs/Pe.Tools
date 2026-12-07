@@ -29,7 +29,8 @@ const opFrame = z.object({
   touched: z.unknown(),
   evidence: z.unknown(),
 });
-export const sdkOpFrame = opFrame.extend({ late: opFrame.optional() });
+const lateFrame = opFrame.extend({ settledUtc: z.iso.datetime() });
+export const sdkOpFrame = opFrame.extend({ late: z.unknown().optional() });
 export type SdkOpFrame = z.infer<typeof sdkOpFrame>;
 
 /** Project a validated SDK receipt into the product journal's existing terminal facts. */
@@ -102,16 +103,42 @@ export const sdkBridgeOp = Effect.fn("RevitBridge.op")(function* (
   return parsed.data;
 });
 
-export const isUnresolvedSdkFrame = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
+const timedOutBeforeDispatch = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
+  frame.verdict === "timed-out" && frame.code === "TimedOutBeforeDispatch";
+
+const awaitsSdkSettlement = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
   frame.verdict === "started" ||
   frame.verdict === "abandoned" ||
-  frame.verdict === "timed-out" ||
+  (frame.verdict === "timed-out" && !timedOutBeforeDispatch(frame));
+
+export const isUnresolvedSdkFrame = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
+  awaitsSdkSettlement(frame) ||
   frame.code === BridgeWireCodes.AttemptOutcomeUnknown ||
   frame.code === BridgeWireCodes.AttemptConflict ||
   frame.code === BridgeWireCodes.AttemptUnreceipted ||
   frame.code === BridgeWireCodes.AttemptResponseUnavailable ||
   frame.code === BridgeWireCodes.AttemptAnsweredElsewhere ||
   frame.code === BridgeWireCodes.AttemptEnded;
+
+export const sdkNotDispatched = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
+  (frame.verdict === "refused" && !isUnresolvedSdkFrame(frame)) ||
+  timedOutBeforeDispatch(frame) ||
+  (frame.verdict === "cancelled" && frame.code === "CancelledBeforeDispatch");
+
+export const sdkFailureStatus = (verdict: SdkOpFrame["verdict"]) =>
+  verdict === "cancelled" ? 499 : verdict === "refused" ? 409 : verdict === "timed-out" ? 504 : 502;
+
+/** An eventual result belongs to the receipt only when both frames identify the same attempt. */
+export function matchingSdkFrame(frame: SdkOpFrame, requestId: string, key: string) {
+  if (frame.requestId !== requestId || frame.key !== key) return undefined;
+  const late = lateFrame.safeParse(frame.late).data;
+  return late?.requestId === requestId &&
+    late.key === key &&
+    awaitsSdkSettlement(frame) &&
+    !isUnresolvedSdkFrame(late)
+    ? late
+    : frame;
+}
 
 /** An HTTP failure proves nothing about admission. Read the same id before resending the same body. */
 export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
@@ -136,15 +163,10 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
       if (frame.requestId === requestId && frame.code === BridgeWireCodes.UnknownRequest) {
         post = !admitted;
       } else {
-        const terminal = frame.late ?? frame;
-        if (terminal.requestId === requestId && terminal.key === key) {
-          yield* Deferred.succeed(available, "reached");
-          if (
-            terminal.verdict !== "started" &&
-            terminal.verdict !== "abandoned" &&
-            terminal.verdict !== "timed-out"
-          )
-            return terminal;
+        const terminal = matchingSdkFrame(frame, requestId, key);
+        if (terminal) {
+          yield* Deferred.succeed(available, sdkNotDispatched(terminal) ? "not-sent" : "reached");
+          if (!awaitsSdkSettlement(terminal)) return terminal;
           admitted = true;
           if (!reportedWait && terminal.verdict !== "started") {
             reportedWait = true;

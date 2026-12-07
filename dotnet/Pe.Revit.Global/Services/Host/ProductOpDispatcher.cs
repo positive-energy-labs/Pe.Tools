@@ -1,14 +1,16 @@
+using Autodesk.Revit.UI;
 using Newtonsoft.Json;
 using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
+using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
-using System.Runtime.ExceptionServices;
-using DbDocument = Autodesk.Revit.DB.Document;
+using SdkWireReply = (string Verdict, string? Code, string? Message, string? ResultJson, string? TouchedJson, string? EvidenceJson);
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -52,27 +54,98 @@ internal static class ProductOpDispatcher {
             .ConfigureAwait(false);
     }
 
-    internal static (string ResultJson, string? TouchedJson, string? EvidenceJson) RunSdk(
-        Op op, string body, DbDocument? document, CancellationToken cancellationToken,
-        Func<string, object?, OperationScope?, object?>? runOnApiThread = null) {
+    internal static async Task<SdkWireReply> RunSdkAsync(Op op, object? uiApp, string requestId, string body,
+        string? targetJson, Action<string, string?, string?, string?, string?, string?> lateSettle,
+        CancellationToken cancellationToken, RevitTaskQueue queue, ScriptingBridgeMessageHandler scripting) {
         body = string.IsNullOrWhiteSpace(body) || body.Trim() == "null" ? "{}" : body;
-        cancellationToken.ThrowIfCancellationRequested();
-        OpCallGate.Require(op.Definition, null, body);
-        // The SDK validates any target and admits the attempt before calling the product body.
-        var wrapped = SdkOperations.Wrap(op.Definition.Needs, document);
-        var running = runOnApiThread is null
-            ? OpRunner.RunAsync(op, body, wrapped, cancellationToken)
-            : OpRunner.RunAsync(op, wrapped, scope => Task.FromResult(runOnApiThread(body, wrapped, scope)));
-        if (!running.IsCompleted)
-            throw new InvalidOperationException($"SDK operation '{op.Key}' must complete in its API turn.");
-        return SdkResult(running.GetAwaiter().GetResult());
+        var evidenceStarted = false;
+        var settlingLate = false;
+        try {
+            cancellationToken.ThrowIfCancellationRequested();
+            OpCallGate.Require(op.Definition, null, body);
+            // Family build and workspace bootstrap can write, but neither acts on an existing document.
+            var target = SdkOperationTarget.Parse(targetJson,
+                required: op.Definition.Needs != OpNeeds.Nothing || op.Key == "document.temporary.release");
+            RequestEvidence.Begin(requestId);
+            evidenceStarted = true;
+
+            async Task<SdkOperationReply> ExecuteAsync(UIApplication? app, CancellationToken beforeDispatch) {
+                try {
+                    beforeDispatch.ThrowIfCancellationRequested();
+                    var document = target is null ? null : ResolveSdkDocument(op, target, body,
+                        app ?? throw new InvalidOperationException("The Revit API context is unavailable."));
+                    using var scope = RevitReceiptTransport.EnterRequest(requestId);
+                    // Keep script execution in this API turn so the queue can track a stuck script.
+                    // Other handlers use their normal entry point, including those that return an incomplete Task.
+                    var running = op.Key == "scripting.execute"
+                        ? OpRunner.RunAsync(op, document, scope => Task.FromResult<object?>(scripting.ExecuteOnApiThread(
+                            JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(body, SdkOperations.Json)
+                            ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
+                            (RevitDocument)document!, beforeDispatch, scope)))
+                        : OpRunner.RunAsync(op, body, document, cancellationToken);
+                    return SdkOperationReply.FromRun(await running.ConfigureAwait(false));
+                } catch (Exception error) {
+                    return SdkOperationReply.FromError(error);
+                }
+            }
+
+            Task<SdkOperationReply> execution;
+            if (op.Thread == OpThread.Revit || target is not null) {
+                var late = new TaskCompletionSource<RevitTaskResult<Task<SdkOperationReply>>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var queued = await queue.RunForResult(
+                    context => ExecuteAsync(context.Application ?? uiApp as UIApplication, context.Cancellation),
+                    new RevitRunOptions { Label = op.Key }, cancellationToken,
+                    onLateCompletion: result => late.TrySetResult(result)).ConfigureAwait(false);
+                execution = SdkOperationReply.FromQueueAsync(queued);
+                if (queued.Outcome == RevitTaskOutcome.AbandonedStillRunning) {
+                    settlingLate = true;
+                    _ = SdkOperationReply.SettleLateAsync(RequestEvidence, requestId,
+                        AwaitLateQueueAsync(late.Task), lateSettle);
+                    return (await execution.ConfigureAwait(false)).ToWire();
+                }
+            } else {
+                execution = ExecuteAsync(null, cancellationToken);
+            }
+
+            // The API queue only knows when a handler returns its Task. A handler that has yielded
+            // can still be writing in a subsequent API turn, so use its eventual result for settlement.
+            if (!execution.IsCompleted && !await CompletesWithinCancellationGrace(execution, cancellationToken).ConfigureAwait(false)) {
+                settlingLate = true;
+                _ = SdkOperationReply.SettleLateAsync(RequestEvidence, requestId, execution, lateSettle);
+                return (await SdkOperationReply.FromQueueAsync(new(RevitTaskOutcome.AbandonedStillRunning,
+                    null, null, $"'{op.Key}' did not settle after cancellation.")).ConfigureAwait(false)).ToWire();
+            }
+            return (await execution.ConfigureAwait(false)).ToWire();
+        } catch (Exception error) {
+            return SdkOperationReply.FromError(error).ToWire();
+        } finally {
+            if (evidenceStarted && !settlingLate)
+                RequestEvidence.Forget(requestId);
+        }
     }
 
-    internal static (string ResultJson, string? TouchedJson, string? EvidenceJson) SdkResult(OpRun ran) {
-        if (ran.Error is not null)
-            ExceptionDispatchInfo.Capture(ran.Error).Throw();
-        return (JsonConvert.SerializeObject(ran.Response, SdkOperations.Json),
-            JsonConvert.SerializeObject(ran.Touched, SdkOperations.Json), ran.EvidenceJson);
+    private static async Task<SdkOperationReply> AwaitLateQueueAsync(Task<RevitTaskResult<Task<SdkOperationReply>>> late) =>
+        await SdkOperationReply.FromQueueAsync(await late.ConfigureAwait(false)).ConfigureAwait(false);
+
+    private static async Task<bool> CompletesWithinCancellationGrace(Task execution, CancellationToken ct) {
+        var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = ct.Register(() => cancelled.TrySetResult(true));
+        if (await Task.WhenAny(execution, cancelled.Task).ConfigureAwait(false) == execution)
+            return true;
+        return await Task.WhenAny(execution, Task.Delay(new RevitTaskQueueOptions().AbandonGrace)).ConfigureAwait(false) == execution;
+    }
+
+    private static object? ResolveSdkDocument(Op op, SdkOperationTarget target, string body, UIApplication app) {
+        var fence = target.Fence;
+        var (document, refusal) = PeDocumentIdentity.ResolveActTarget(app,
+            new DocumentActTarget(new DocumentKey(target.Key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
+        if (document is null)
+            throw DocumentActRefused(refusal ?? "stale-fence");
+        if (op.Key == "document.temporary.release") {
+            var release = JsonConvert.DeserializeObject<TemporaryDocumentReleaseRequest>(body, SdkOperations.Json);
+            target.RequireMatch(release?.ExpectedFence);
+        }
+        return SdkOperations.Wrap(op.Definition.Needs, document);
     }
 
     /// <summary>Look up the request before resolving its target. Only an absent attempt may enter the native gate.</summary>

@@ -12,7 +12,7 @@ export interface SelectedSdkTypes {
   readonly UpdateRevit: SDK.UpdateRevit;
   readonly UpdateReceipt: SDK.UpdateReceipt;
 }
-export const contractSha256 = "4fdd0c379a9825736fea234656d94fc832e1e244df94b970b225eec9c4381200";
+export const contractSha256 = "365195d9149b6d049cecbf23be70beba8131d56847c94ab52e24b24438f0307f";
 export const wire = {
   "ControlledPending": {"fields":{"case":{"literal":"controlled-pending"},"attempt":{"union":["AwaitingLaunch","LaunchedPending",{"fields":{"attempt":{"literal":"unrecognised"},"raw":"unknown"}}]},"desktop":{"optional":"string"},"detail":"string","devtoolsPort":{"optional":"number"},"execution":{"union":["null","SessionExecution"]},"facts":{"optional":"ProcessFactsView"},"id":"string","observedAtUtc":"string","origin":"string","project":{"union":["null","string"]},"receipt":{"union":["CheckoutReceipt","InstalledReceipt",{"fields":{"payload":{"literal":"unrecognised"},"raw":"unknown"}}]},"shape":"SessionShape","worktree":"string","year":"number"}},
   "AwaitingLaunch": {"fields":{"attempt":{"literal":"awaiting-launch"}}},

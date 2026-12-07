@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Effect } from "effect";
 import {
   nativeProcessSchema,
   nativeReceiptSchema as receiptSchema,
@@ -16,9 +17,19 @@ import {
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { ActionStep } from "@pe/agent-contracts";
-import { readSdk } from "./sdk-session.ts";
+import { readSdk, runSdkBoundary } from "./sdk-session.ts";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
-import { decodeSdkTerminal, isUnresolvedSdkFrame, sdkOpFrame } from "./sdk-bridge-transport.ts";
+import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
+import {
+  decodeSdkTerminal,
+  isUnresolvedSdkFrame,
+  matchingSdkFrame,
+  sdkBridgeOp,
+  sdkFailureStatus,
+  sdkNotDispatched,
+  sdkOpFrame,
+  sdkOpPath,
+} from "./sdk-bridge-transport.ts";
 
 export type { NativeProcess } from "@pe/agent-contracts";
 export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
@@ -45,7 +56,7 @@ const nativeObservation = z.object({
 });
 
 /** An original attempt from the SDK's durable authority can answer a lost Host process. */
-function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw: unknown) {
+async function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw: unknown) {
   const decoded = nativeObservation.safeParse(raw);
   if (!decoded.success) return null;
   const { requestId, observation: saved } = decoded.data;
@@ -71,17 +82,40 @@ function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw
     );
   if (saved.terminal !== "recorded") return unresolved("The SDK still owes a terminal receipt");
   const response = sdkOpFrame.safeParse(saved.response.value).data;
-  const frame = response?.late ?? response;
+  let frame = response && matchingSdkFrame(response, step.id, step.key);
+  // beta.239 op result reads the immutable original attempt. Its live GET attaches the eventual
+  // receipt. Re-resolve only the exact original process, with the SDK's full-precision start time.
   if (
-    !frame ||
-    frame.requestId !== step.id ||
-    frame.key !== step.key ||
-    isUnresolvedSdkFrame(frame)
-  )
-    return unresolved("The SDK has no matching terminal response");
+    frame &&
+    isUnresolvedSdkFrame(frame) &&
+    (frame.verdict === "abandoned" || frame.verdict === "timed-out")
+  ) {
+    const live = await runSdkBoundary(
+      Effect.gen(function* () {
+        const discover = yield* SdkBridgeDiscovery;
+        const { sessions } = yield* discover;
+        const endpoint = sessions.find(
+          (session) =>
+            session.processId === original.pid &&
+            session.processStartUtc === original.processStartUtc,
+        );
+        if (!endpoint) return undefined;
+        return yield* sdkBridgeOp(endpoint, sdkOpPath(step.id));
+      }).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+    if (live?.verdict === frame.verdict && live.code === frame.code)
+      frame = matchingSdkFrame(live, step.id, step.key) ?? frame;
+  }
+  if (!frame) return unresolved("The SDK has no matching terminal response");
   const terminal = decodeSdkTerminal(frame);
   if (!terminal) return unresolved("The SDK receipt has invalid touched or evidence data");
-  const evidence = { requestId, door: saved.door, verdict: frame.verdict, code: frame.code };
+  const evidence = {
+    requestId,
+    door: saved.door,
+    verdict: frame.verdict,
+    code: frame.code,
+    ...("settledUtc" in frame ? { settledUtc: frame.settledUtc } : {}),
+  };
   const fact = {
     ...observation,
     verdict: sdkVerdictSchema.safeParse(frame.verdict).data ?? "unknown",
@@ -97,6 +131,12 @@ function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw
     transport: "bridge" as const,
     ...terminal,
   };
+  if (isUnresolvedSdkFrame(frame))
+    return {
+      step: terminal.bridgeReply === "touched" ? { ...step, ...terminal } : step,
+      evidence,
+      observation: fact,
+    };
   if (frame.verdict === "ok")
     return {
       step: { ...intent, state: "succeeded" as const, result: frame.result ?? null },
@@ -106,7 +146,13 @@ function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw
   const error = frame.detail ?? `Revit answered ${frame.verdict}`;
   if (frame.verdict === "cancelled")
     return {
-      step: { ...intent, state: "cancelled" as const, error, status: 499 },
+      step: {
+        ...intent,
+        state: "cancelled" as const,
+        error,
+        status: 499,
+        ...(sdkNotDispatched(frame) ? { notDispatched: true as const } : {}),
+      },
       evidence,
       observation: fact,
     };
@@ -115,9 +161,9 @@ function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw
       ...intent,
       state: "failed" as const,
       error,
-      status: frame.verdict === "refused" ? 409 : 502,
+      status: sdkFailureStatus(frame.verdict),
       ...(frame.code ? { nativeOutcome: frame.code } : {}),
-      ...(frame.verdict === "refused" ? { notDispatched: true as const } : {}),
+      ...(sdkNotDispatched(frame) ? { notDispatched: true as const } : {}),
     },
     evidence,
     observation: fact,
@@ -190,7 +236,7 @@ export async function readNativeReceipt(
     read,
   );
   const result = evidence.result;
-  const originalAttempt = recoverBridgeObservation(step, original, result);
+  const originalAttempt = await recoverBridgeObservation(step, original, result);
   if (originalAttempt) return originalAttempt;
   const receipt = receiptSchema.safeParse("receipt" in result ? result.receipt : undefined);
   const matches =

@@ -4,10 +4,9 @@ using Newtonsoft.Json.Serialization;
 using Pe.Revit.Loader;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Transport;
+using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
-using Pe.Shared.HostContracts.Scripting;
 using Serilog;
-using System.Threading;
 using DbDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -32,55 +31,31 @@ public static class SdkOperations {
         Converters = [new StringEnumConverter()]
     };
 
-    // The SDK's synchronous callback holds the Revit API turn. Bind handlers that complete in that
-    // turn until the SDK can await a handler outside the queue and carry its Product call context.
-    private static readonly string[] ReadOnlyKeys = [
-        "host.ops.catalog",
-        "revit.context.document-session",
-        "revit.context.summary",
-        "family.look",
-        "family.loadTest"
-    ];
-
     /// <summary>
-    ///     Binds the read-only ops and <c>scripting.execute</c>. The returned handle owns the scripting
-    ///     handler's external event; dispose it at payload shutdown (the SDK disposes the catalog).
+    ///     Binds product operations while the WebSocket bridge is being retired. Each transport still
+    ///     owns its handler instances and throttle. The payload owns this scripting handler's lifetime.
     /// </summary>
-    public static IDisposable Bind(PeOperationCatalog catalog) {
+    public static IDisposable Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
+        var modules = HostRuntime.RequireModuleRegistry();
         Pe.Revit.SettingsRuntime.Json.ValueDomains.SettingsValueDomainBootstrap.RegisterDefaults();
         OperationMonitor.Attach(RevitUiSession.CurrentUIApplication.Application);
         _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-        _ = OpRegistry.Bind(new RevitDataRequestService());
-        foreach (var key in ReadOnlyKeys) {
-            if (!OpRegistry.TryGet(key, out var op))
-                throw new InvalidOperationException($"Product op '{key}' is not registered.");
-            catalog.BindWithEvidence(key, (document, body, ct) =>
-                ProductOpDispatcher.RunSdk(op, body, document as DbDocument, ct));
-        }
-
-        // scripting.execute's op method waits for an external event, which cannot fire while the SDK
-        // queue holds the API thread; the SDK body runs the script in place instead. The SDK token
-        // links into the script's `ct`, so a script that checks it yields to `op cancel`.
         var scripting = new ScriptingBridgeMessageHandler(
             () => RevitUiSession.CurrentUIApplication,
             message => Log.Information("Revit scripting notification: {Message}", message)
         );
-        _ = OpRegistry.Bind(scripting);
-        if (!OpRegistry.TryGet("scripting.execute", out var scriptOp))
-            throw new InvalidOperationException("Product op 'scripting.execute' is not registered.");
-        catalog.BindWithEvidence(scriptOp.Key, (document, body, ct) =>
-            ProductOpDispatcher.RunSdk(scriptOp, body, document as DbDocument, ct, (payload, wrapped, scope) => {
-                var result = scripting.ExecuteOnApiThread(
-                    JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>(payload, Json)
-                    ?? throw BridgeOperationExceptions.BadRequest("scripting.execute needs a request body."),
-                    (RevitDocument)wrapped!, ct, scope);
-                // The script service reports a yield as a Cancelled result.
-                if (result.Status == ScriptExecutionStatus.Cancelled)
-                    ct.ThrowIfCancellationRequested();
-                return result;
-            }));
-        Log.Information("SDK op catalog bound {Count} product operations.", ReadOnlyKeys.Length + 1);
-        return scripting;
+        try {
+            _ = OpRegistry.Bind(new RequestService(queue, modules, new ThrottleGate()), new RevitDataRequestService(), scripting);
+            var operations = OpRegistry.All.Where(op => op.Key != "op.cancel").ToArray();
+            foreach (var op in operations)
+                catalog.BindAsyncWithEvidence(op.Key, (uiApp, requestId, body, target, lateSettle, ct) =>
+                    ProductOpDispatcher.RunSdkAsync(op, uiApp, requestId, body, target, lateSettle, ct, queue, scripting));
+            Log.Information("SDK op catalog bound {Count} product operations.", operations.Length);
+            return scripting;
+        } catch {
+            scripting.Dispose();
+            throw;
+        }
     }
 
     /// <summary>The wrapper an op's <see cref="OpNeeds" /> asks for, refused when the document cannot serve it.</summary>

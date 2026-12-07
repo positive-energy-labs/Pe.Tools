@@ -7,6 +7,7 @@ import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
+import { documentActTargetSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { command } from "@pe/host-internal/command-executor";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
@@ -17,7 +18,9 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { discoverSdkBridge, SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
+import { readNativeReceipt } from "../src/native-receipts.ts";
 import { settle } from "./effect-test.ts";
+import { sdkEnvelope } from "./native-receipt-fixture.ts";
 
 const caller = { kind: "human", via: "local" } as const;
 const token = "sdk-test-session-token";
@@ -34,6 +37,7 @@ const endpointIdentity = {
 };
 const touched = { kind: "none" };
 const observation = { documentKey: "project:old", revision: 2 };
+const wrote = { kind: "wrote", transactions: ["Apply"], added: 0, modified: 1, deleted: 0 };
 
 function snapshot(incarnationId: string, seq: number, title: string, withHistory: boolean) {
   const openId = `${incarnationId}-open`;
@@ -87,11 +91,15 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
   const scope = Scope.makeUnsafe();
   const originalPost = Promise.withResolvers<string>();
   const runningPost = Promise.withResolvers<string>();
+  const abandonedPost = Promise.withResolvers<string>();
+  const allowLate = Promise.withResolvers<void>();
   const secondStream = Promise.withResolvers<string>();
   const streamClosed = Promise.withResolvers<void>();
   const requests: string[] = [];
   const posts: string[] = [];
   const attempts = new Map<string, Record<string, unknown>>();
+  const opening = snapshot("first", 8, "old", true).documents[0]!;
+  const target = documentActTargetSchema.parse({ key: opening.key, fence: opening.fence });
   let firstStream: ServerResponse | undefined;
   let executions = 0;
   let persistedBeforePost: unknown;
@@ -133,8 +141,18 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
       if (path === "/op/run") {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk);
-        const { requestId, key, body } = z
-          .object({ requestId: z.uuid(), key: z.string(), body: z.object({ mode: z.string() }) })
+        const {
+          requestId,
+          key,
+          body,
+          target: sentTarget,
+        } = z
+          .object({
+            requestId: z.uuid(),
+            key: z.string(),
+            body: z.object({ mode: z.string().optional() }),
+            target: documentActTargetSchema.optional(),
+          })
           .parse(JSON.parse(Buffer.concat(chunks).toString()));
         posts.push(requestId);
         if (attempts.has(requestId)) return send(attempts.get(requestId));
@@ -164,6 +182,45 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
           attempts.set(requestId, started);
           send(started);
           runningPost.resolve(requestId);
+        } else if (key === "revit.context.summary") {
+          expect(sentTarget).toEqual(target);
+          send({
+            requestId,
+            key,
+            verdict: "refused",
+            code: "stale-fence",
+            detail: "Opening changed",
+            touched,
+          });
+        } else if (body.mode === "timeout") {
+          send({ requestId, key, verdict: "timed-out", code: "TimedOutBeforeDispatch", touched });
+        } else if (body.mode === "failed") {
+          send({
+            requestId,
+            key,
+            verdict: "failed",
+            code: "CommitReadbackFailed",
+            touched: wrote,
+            evidence: observation,
+          });
+        } else if (body.mode === "abandoned") {
+          const abandoned = {
+            requestId,
+            key,
+            verdict: "abandoned",
+            code: "AbandonedStillRunning",
+            touched: { kind: "unknown", reason: "cancelled-mid-effect" },
+            evidence: observation,
+          };
+          attempts.set(requestId, abandoned);
+          void allowLate.promise.then(() =>
+            attempts.set(requestId, {
+              ...abandoned,
+              late: { ...answer, touched: wrote, settledUtc: "2026-12-07T01:23:45.0000000Z" },
+            }),
+          );
+          send(abandoned);
+          abandonedPost.resolve(requestId);
         } else {
           send({ ...answer, touched: { kind: "wrote", untrusted: true } });
         }
@@ -181,6 +238,7 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
     void handle().catch((error) => {
       originalPost.reject(error);
       runningPost.reject(error);
+      abandonedPost.reject(error);
       response.destroy();
     });
   });
@@ -262,16 +320,22 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
           z.null(),
           {
             bind: async () => ({ effects: [] }),
-            run: ({ admission }, execution) =>
-              execution.step("native", "test.sdk.http", admission.input, (id) =>
+            run: ({ admission }, execution) => {
+              const key =
+                admission.input.mode === "refused" ? "revit.context.summary" : "test.sdk.http";
+              const input = admission.input.mode === "refused" ? {} : admission.input;
+              return execution.step("native", key, input, (id) =>
                 readBridge(
                   bridge,
-                  { session: sessionId, key: null },
-                  "test.sdk.http",
-                  admission.input,
+                  admission.input.mode === "refused"
+                    ? { session: sessionId, ...target }
+                    : { session: sessionId, key: null },
+                  key,
+                  input,
                   id,
                 ),
-              ),
+              );
+            },
           },
         ),
     });
@@ -331,6 +395,77 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
       id: runningId,
       state: "cancelled",
     });
+
+    await invoke("refused");
+    expect((await journal.wait("refused")).steps[0]).toMatchObject({
+      state: "failed",
+      notDispatched: true,
+      nativeOutcome: "stale-fence",
+      error: "Opening changed",
+      touched,
+    });
+    await invoke("timeout");
+    expect((await journal.wait("timeout")).steps[0]).toMatchObject({
+      state: "failed",
+      status: 504,
+      notDispatched: true,
+      nativeOutcome: "TimedOutBeforeDispatch",
+      touched,
+    });
+    await invoke("failed");
+    expect((await journal.wait("failed")).steps[0]).toMatchObject({
+      state: "failed",
+      nativeOutcome: "CommitReadbackFailed",
+      touched: wrote,
+      nativeEvidence: observation,
+    });
+    await invoke("abandoned");
+    const abandonedId = await abandonedPost.promise;
+    const abandoned = (await journal.wait("abandoned")).steps[0]!;
+    expect(abandoned).toMatchObject({
+      id: abandonedId,
+      state: "unknown",
+      nativeOutcome: "AbandonedStillRunning",
+      touched: { kind: "unknown", reason: "cancelled-mid-effect" },
+      nativeEvidence: observation,
+    });
+    allowLate.resolve();
+    // A new invocation cannot reach the SDK until the abandoned attempt's GET settles the line.
+    await journal.invoke(
+      { id: "after-late", key: "wire", target: { kind: "host" }, input: { mode: "failed" } },
+      { caller, basis: null },
+    );
+    expect((await journal.wait("after-late")).steps[0]).toMatchObject({
+      state: "failed",
+      touched: wrote,
+    });
+    expect(requests).toContain(`GET /op/${abandonedId}`);
+    const settled: unknown = await (
+      await fetch(`http://127.0.0.1:${address.port}/op/${abandonedId}`, {
+        headers: { "x-pe-revit-token": token },
+      })
+    ).json();
+    const recovered = await readNativeReceipt(abandoned, nativeProcess, async () =>
+      sdkEnvelope({
+        requestId: abandonedId,
+        observation: {
+          read: "observed",
+          requestId: abandonedId,
+          key: abandoned.key,
+          door: "pe-revit/op-run",
+          originalProcess: nativeProcess,
+          terminal: "recorded",
+          response: { state: "decoded", value: settled },
+        },
+      }),
+    );
+    expect(recovered.step).toMatchObject({
+      state: "succeeded",
+      result: { value: 42 },
+      touched: wrote,
+      nativeEvidence: observation,
+    });
+    expect(recovered.evidence).toMatchObject({ settledUtc: "2026-12-07T01:23:45.0000000Z" });
 
     firstStream!.end();
     expect(await secondStream.promise).toBe("/events?incarnation=first&afterSeq=8");

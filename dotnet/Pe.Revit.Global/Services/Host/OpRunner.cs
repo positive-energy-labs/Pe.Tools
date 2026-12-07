@@ -44,18 +44,21 @@ internal static class OpRunner {
         }
 
         var touched = Touch(op.Definition.Effect, scope?.Facts() ?? ScopeFacts.None, window?.Changes ?? [], window?.Overlapped ?? false);
+        // Evidence crosses by interface, never by a field name; a response type without it sends none.
+        string? evidence = null;
+        try {
+            if (response is IEvidenced<IObserved> evidenced)
+                evidence = JsonConvert.SerializeObject(evidenced.Evidence, SdkOperations.Json);
+        } catch (Exception exception) {
+            error ??= exception;
+        }
         if (touched is Touched.Unauthorized unauthorized) {
             // The runner detects; it does not roll back (sight plan 4.4). The call fails and says what changed.
             var message = $"'{op.Key}' is a {op.Definition.Effect} and committed {string.Join(", ", unauthorized.Transactions.Select(name => $"'{name}'"))} "
                           + $"(added {unauthorized.Added}, modified {unauthorized.Modified}, deleted {unauthorized.Deleted}). The change was not rolled back.";
-            return new OpRun(null, touched, null, BridgeOperationExceptions.Unexpected("UnauthorizedCommit",
+            return new OpRun(null, touched, evidence, BridgeOperationExceptions.Unexpected("UnauthorizedCommit",
                 new InvalidOperationException(message, error), "Undo the change in Revit, and report the operation: it wrote outside its scope."));
         }
-
-        // Evidence crosses by interface, never by a field name; a response type without it sends none.
-        var evidence = response is IEvidenced<IObserved> evidenced
-            ? JsonConvert.SerializeObject(evidenced.Evidence, SdkOperations.Json)
-            : null;
         return new OpRun(response, touched, evidence, error);
     }
 

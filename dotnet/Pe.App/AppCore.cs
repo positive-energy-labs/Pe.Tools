@@ -101,7 +101,7 @@ public sealed class AppCore : IPePayload {
             reason => this._bridgeConnectionSupervisor?.RequestReconnect(reason)
         );
         // Before the host connects, and independent of it: `pe-revit op run` reaches these with Pe.Host down.
-        this._sdkOperations = SdkOperations.Bind(context.Operations);
+        this._sdkOperations = SdkOperations.Bind(context.Operations, revitTaskQueue);
         this._bridgeConnectionSupervisor = new BridgeConnectionSupervisor(revitTaskQueue);
         this._bridgeConnectionSupervisor.Start();
 

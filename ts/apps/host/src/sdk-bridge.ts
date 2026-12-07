@@ -26,6 +26,8 @@ import {
   isUnresolvedSdkFrame,
   sdkBridgeEvents,
   sdkBridgeOp,
+  sdkFailureStatus,
+  sdkNotDispatched,
   sdkOpPath,
   SDK_OP_BODY_LIMIT,
   type SdkOpAvailability,
@@ -241,6 +243,11 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                 Effect.gen(function* () {
                   reconciling = true;
                   const message = frame.detail ?? "The SDK still owes the final native outcome";
+                  const evidence = decodeSdkTerminal(frame);
+                  if (evidence)
+                    yield* Effect.tryPromise(() => recordDecodedTerminal(requestId, evidence)).pipe(
+                      Effect.ignore,
+                    );
                   yield* completeBridgeRequest(
                     live.requests,
                     {
@@ -318,13 +325,11 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             } else if (answer.verdict === "ok") {
               yield* complete(answer.result, target);
             } else {
-              const notDispatched =
-                answer.verdict === "refused" && answer.code !== BridgeWireCodes.AttemptConflict;
-              if (notDispatched) yield* Deferred.succeed(available, "not-sent");
+              const notDispatched = sdkNotDispatched(answer);
               yield* fail(
                 new BridgeError(
                   answer.detail ?? `Revit answered ${answer.verdict}`,
-                  answer.verdict === "cancelled" ? 499 : answer.verdict === "refused" ? 409 : 502,
+                  sdkFailureStatus(answer.verdict),
                   {
                     nativeOutcome: answer.code,
                     ...(notDispatched ? { notDispatched: true } : { dispatched: true }),
