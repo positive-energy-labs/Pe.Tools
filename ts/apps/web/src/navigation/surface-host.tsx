@@ -68,7 +68,7 @@ function surfaceDestination(
 }
 
 /** Presentation state never changes the resource address handed to another surface. */
-export function fullWindowDestination(destination: string, origin: string): string | null {
+function fullWindowDestination(destination: string, origin: string): string | null {
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;
   const url = new URL(admitted, origin);

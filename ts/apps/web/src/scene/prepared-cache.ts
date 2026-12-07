@@ -24,7 +24,7 @@ export function preparedFootprint(data: PreparedGeometry): SceneFootprint {
 }
 
 /** A specialised identity/value store; SceneMemory owns every retention/admission decision. */
-export class PreparedCache {
+class PreparedCache {
   #ids = new WeakMap<SceneMeshes, number>();
   #sequence = 0;
   #entries = new Map<string, { data: PreparedGeometry; retention: SceneMemoryRetention }>();

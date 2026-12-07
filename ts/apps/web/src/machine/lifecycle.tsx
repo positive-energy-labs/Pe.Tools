@@ -16,9 +16,7 @@ import { ArmingStrip } from "@pe/kit/lang/arming-strip";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine, type OutcomeKind } from "@pe/kit/lang/outcome";
 import { PidChip } from "../components/lang/process";
-import type { SessionFacts } from "../components/lang/session";
 import {
-  custodyOf,
   executionRefusal,
   nameOf,
   phaseOf,
@@ -27,24 +25,8 @@ import {
   selectionOf,
   selectorWords,
   unsavedOf,
-  PHASE_TONE,
 } from "./session";
 import { outcomeOf, useOpenOwner } from "./context";
-
-/** The kit's reading of one census row, derived here once for both densities. */
-export const factsOf = (session: MachineSession): SessionFacts => {
-  const row = session.row;
-  const phase = phaseOf(row);
-  return {
-    year: row.year,
-    name: row.case === "observed-active" ? null : nameOf(row),
-    pid: pidOf(row),
-    phase,
-    phaseTone: PHASE_TONE[phase],
-    custody: custodyOf(row),
-    dialog: row.case === "controlled-active" && Boolean(row.dialogs),
-  };
-};
 
 type Command = "restart" | "stop";
 

@@ -35,7 +35,7 @@ import { placeOf, PublishedPlace, readHostPlaceTicket, sendHostPlace } from "./p
 import { reachedRouterEntry, routerEntryToken } from "@pe/web-kernel/shell/browser-address";
 import type { AdmittedAddressPort } from "./typed-address";
 
-export { useKernelFrame, useKernelRouteTarget, useTargetReader } from "./kernel-scope";
+export { useKernelFrame, useKernelRouteTarget } from "./kernel-scope";
 export { ShellNavigation, useShellNavigation } from "./places-navigation";
 
 /** A `?fixture=` window is isolated from the host: it keeps its own Places (`localPlaces`). */

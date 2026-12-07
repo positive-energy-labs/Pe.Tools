@@ -19,14 +19,14 @@ interface WriteHistory {
 type DescribeWrite = (request: WorkWrite, label: string) => WriteHistory | undefined;
 
 /** What History and Inputs may call a Work path: route-declared, never the raw path. */
-export type WorkNames<W = unknown> = Pick<RouteGraph<unknown, W>, "cells" | "workFields">;
+type WorkNames<W = unknown> = Pick<RouteGraph<unknown, W>, "cells" | "workFields">;
 /** Kernel Work fields every route schema may carry; declared once here, not per route. */
 const KERNEL_FIELDS: Readonly<Record<string, WorkFieldDecl>> = {
   writeIntent: { label: "write scope", internal: true },
 };
 
 /** A Work path's declared name, or null when no route or kernel declaration names it. */
-export function workPathName<W>(
+function workPathName<W>(
   names: WorkNames<W>,
   path: RouteStatePatch["path"],
 ): { label: string; internal: boolean } | null {
@@ -39,7 +39,7 @@ export function workPathName<W>(
 }
 
 /** One press's History name; `internal` when every path is staging the person never edits. */
-export function writeLabel<W>(
+function writeLabel<W>(
   patches: readonly RouteStatePatch[],
   names: WorkNames<W>,
 ): JournalDetail & { internal?: true } {

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { CONTEXT_OPACITY_LIMIT, DEFAULT_CONTEXT_INK } from "@pe/web-kernel/scene/grounds";
 import { VEIL_REACH_FT, type VeilField } from "./veil-field";
-export { bakeVeil, falloff, veilDistance, VEIL_REACH_FT, type VeilField } from "./veil-field";
+export { veilDistance, type VeilField } from "./veil-field";
 
 /** The reach when no page supplies a Nearby radius; shared by the veil's far edge and the stub fade. */
 const VEIL_DEFAULT_REACH_FT = 10;

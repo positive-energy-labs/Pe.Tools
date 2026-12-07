@@ -124,7 +124,7 @@ const STUB_LAYER = 7;
 const STUB_SEAM_LAYER = 8;
 /** Every layer `drawScene` renders Lambert faces on alone (`shown.layers.set`): three only lights a
  * pass with the lights whose layers meet the camera's, so each one needs the lights. */
-export const LIT_FACE_LAYERS = {
+const LIT_FACE_LAYERS = {
   subject: 0,
   context: CONTEXT_LAYER,
   shell: SHELL_LAYER,
@@ -132,7 +132,7 @@ export const LIT_FACE_LAYERS = {
 } as const;
 
 /** The scene's two lights, on every face-pass layer. */
-export function sceneLights() {
+function sceneLights() {
   const hemisphere = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
   sun.position.set(1, -1, 3);
@@ -141,7 +141,7 @@ export function sceneLights() {
   return { hemisphere, sun };
 }
 /** Points per axis polygon the shader reads; `space/state.ts` packs its cuts against it. */
-export const CLIP_POINTS = 64;
+const CLIP_POINTS = 64;
 
 const clipping = `
 varying vec3 vClipPosition;

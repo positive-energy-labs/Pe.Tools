@@ -219,16 +219,6 @@ function subscribeStore(listener: () => void) {
 
 const getStoreSnapshot = () => current;
 
-/** Reset shared state between isolated jsdom tests. */
-export function resetAgentSettingsStoreForTests() {
-  detachSharedTransport();
-  current = { snapshot: undefined, error: false, stale: false };
-  revision = 0;
-  inFlightSaves = 0;
-  hadConcurrentSaves = false;
-  subscribers = 0;
-}
-
 /**
  * Shared agent-settings reading for the Settings page.
  * Event-driven via the `agent-lanes` SSE stream plus window focus; polls at 1.5 s only while an

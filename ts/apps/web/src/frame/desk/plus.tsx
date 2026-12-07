@@ -11,7 +11,7 @@ import { toolRefusal, type DeskDoc } from "./model";
 /** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
 type Tool = ReturnType<typeof useShellLine>["allTools"][number] & { page?: string };
 /** The plus's first rung: the app bar's tools, then each Pod Page as a tool of its own. */
-export const plusTools = (builtins: readonly Tool[], catalog: PageCatalog | undefined): Tool[] => [
+const plusTools = (builtins: readonly Tool[], catalog: PageCatalog | undefined): Tool[] => [
   ...builtins,
   ...pagesOf(catalog).map((page) => ({
     route: "page" as const,
@@ -23,7 +23,7 @@ export const plusTools = (builtins: readonly Tool[], catalog: PageCatalog | unde
 ];
 /** A tool asks for a document only when its own declaration needs one (`needs`); a host or
  *  session tool, or a Page that declares no need, opens at once, on no document. */
-export const needsDocument = (tool: Pick<Tool, "needs">) =>
+const needsDocument = (tool: Pick<Tool, "needs">) =>
   tool.needs === "document" || tool.needs === "project" || tool.needs === "family";
 const toolKey = (tool: Tool) => (tool.page ? `page:${tool.page}` : tool.route);
 type Row = { kind: "tool"; tool: Tool } | { kind: "doc"; tool: Tool; doc: DeskDoc };

@@ -133,7 +133,7 @@ export function ActionLine({
  * Text Pea or a Page supplied, without the characters that hide or reorder what it shows: format
  * and direction controls, other control characters (line breaks stay) and default-ignorables.
  */
-export const visibleText = (text: string) =>
+const visibleText = (text: string) =>
   text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 
 /** Where a refused publication stopped. Each happens before this attempt writes anything. */

@@ -25,7 +25,7 @@ const liveRoutes = new Map<string, { lease: ContributionLease; row: RouteContrib
  * lease: the publicRoutes registration is the lease's published effect and
  * its withdrawal is owned by the lease, never discarded by the caller.
  */
-export function acquireRouteContribution(row: RouteContribution): ContributionLease {
+function acquireRouteContribution(row: RouteContribution): ContributionLease {
   const typed = row.module;
   const key = typed.data.key;
   const lease = contributionLeases.acquire(key, row);
@@ -54,11 +54,6 @@ export function acquireRouteContribution(row: RouteContribution): ContributionLe
   liveRoutes.set(key, { lease, row });
   bindRouteLease(key, lease);
   return lease;
-}
-
-/** Retire one route's lease; its discovery registration withdraws with it. */
-export function retireRouteContribution(key: string): void {
-  liveRoutes.get(key)?.lease.retire();
 }
 
 /** Register every builtin declaration; one refused builtin is logged and the rest still boot. */

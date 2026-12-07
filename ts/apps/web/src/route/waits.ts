@@ -4,5 +4,3 @@
  */
 /** A host read (a catalog, a snapshot): an answer this late means something is stuck. */
 export const HOST_READ_WAIT_S = 15;
-/** A plan, a capture or a matrix: a native read of a document, bounded but slower. */
-export const NATIVE_READ_WAIT_S = 120;

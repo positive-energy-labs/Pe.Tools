@@ -87,7 +87,7 @@ async function openNotice(visit: Visit, { notice, see }: Due) {
 }
 
 /** On a person's gesture: ask the browser, and keep the answer only if it was yes. */
-export async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied" | "unsupported"> {
+async function setOsNotices(on: boolean): Promise<"on" | "off" | "denied" | "unsupported"> {
   if (!supported()) return "unsupported";
   let answer: "on" | "off" | "denied" = on ? "on" : "off";
   if (on && Notification.permission !== "granted")

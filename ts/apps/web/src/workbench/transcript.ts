@@ -29,7 +29,7 @@ const cap = (text: string, max: number): Shown => {
   if (!within(shown)) throw Error(`Tool text over its ${max}-character cap`);
   return shown;
 };
-export const toolLabel = (text: string) => cap(text, 60);
+const toolLabel = (text: string) => cap(text, 60);
 export const toolCaption = (text: string) => cap(text, 120);
 
 export type ToolCall = {

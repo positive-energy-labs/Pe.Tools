@@ -81,7 +81,7 @@ export interface ContributionRegistry {
   executable(key: string): ContributionLease | null;
 }
 
-export function createContributionRegistry(): ContributionRegistry {
+function createContributionRegistry(): ContributionRegistry {
   const identity = {};
   const outlets = new Map<string, Outlets>();
 

@@ -11,11 +11,11 @@ import { useShellNavigation } from "./places-navigation";
 export type Face = "tool" | RouteFacing;
 const FACING = "facing";
 
-export const faceOf = (search: URLSearchParams): Face =>
+const faceOf = (search: URLSearchParams): Face =>
   routeFacingSchema.safeParse(search.get(FACING)).data ?? "tool";
 
 /** The address with `face` shown; pressing the shown face returns to the tool. */
-export function faced(search: URLSearchParams, face: RouteFacing) {
+function faced(search: URLSearchParams, face: RouteFacing) {
   const next = new URLSearchParams(search);
   if (faceOf(search) === face) next.delete(FACING);
   else next.set(FACING, face);
@@ -43,10 +43,10 @@ export type Reach = "rail" | "sidebar" | "whole";
  *  still names it, so a reload keeps the tool to pick up. */
 const DESK = "desk";
 
-export const isDown = (search: URLSearchParams) => search.get(DESK) === "whole";
+const isDown = (search: URLSearchParams) => search.get(DESK) === "whole";
 
 /** The address with the up tool put down, or picked back up. */
-export function putDown(search: URLSearchParams, down: boolean) {
+function putDown(search: URLSearchParams, down: boolean) {
   const next = new URLSearchParams(search);
   if (down) next.set(DESK, "whole");
   else next.delete(DESK);

@@ -42,7 +42,7 @@ export interface DiagnosticsState {
   readonly recent: readonly Pending[];
 }
 
-export const DIAGNOSTICS_MAX_PENDING = 64;
+const DIAGNOSTICS_MAX_PENDING = 64;
 const RECENT = 8;
 const SEND_DEADLINE_MS = 3_000;
 const RETRY_MS = [2_000, 5_000, 15_000, 30_000] as const;

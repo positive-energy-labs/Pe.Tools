@@ -1,14 +1,14 @@
 export const FOCAL = 0.5;
 /** Slot height follows turn height to this power: 1 is the plain share, above 1 a long turn outgrows
  *  its share and a short one sinks to the floor. kaitpw's pick (2026-10-24); tune it here only. */
-export const SLOT_POWER = 1.5;
+const SLOT_POWER = 1.5;
 /** The readable, pressable slot: `--gutter` (8px) from the space ladder, which is the bar's 2px gap
  *  plus 6px of ink, the peek's tick hit (peek.tsx HIT) inside one slot. */
-export const SLOT_FLOOR = 8;
+const SLOT_FLOOR = 8;
 /** The tallest slot: `--rail-h` (40px), the ladder's rung above the old 24px (`--control-h`) cap.
  *  It caps the scale, not each slot, so a short thread is a short stack still in proportion, and a
  *  long one fills the rail with every slot under it. */
-export const SLOT_CAP = 40;
+const SLOT_CAP = 40;
 /** Px between notches below which they thin out: a 1px notch and two of bar. */
 const NOTCH_SPACING = 3;
 
@@ -50,7 +50,7 @@ export interface RailLayout {
  * but never past the point where the tallest slot reaches `SLOT_CAP`. The sum never exceeds `rail`;
  * more slots than the floor allows get `rail / n` each.
  */
-export function slotHeights(px: readonly number[], rail: number): number[] {
+function slotHeights(px: readonly number[], rail: number): number[] {
   if (px.length === 0) return [];
   const w = px.map((p) => Math.max(0, p) ** SLOT_POWER);
   const floor = Math.min(SLOT_FLOOR, rail / px.length);
@@ -71,7 +71,7 @@ export function slotHeights(px: readonly number[], rail: number): number[] {
 /** Notch offsets inside one band: every block top after the first, in order, dropping any that would
  *  sit closer than `NOTCH_SPACING` to the one kept before it, or on the slot's edge. A kept notch
  *  then stands for itself and the crowded blocks right behind it, never for nothing. */
-export function notchesFor(ys: readonly number[], height: number): number[] {
+function notchesFor(ys: readonly number[], height: number): number[] {
   const out: number[] = [];
   let last = -Infinity;
   for (const raw of ys) {

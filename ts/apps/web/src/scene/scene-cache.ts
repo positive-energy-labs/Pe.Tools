@@ -25,7 +25,7 @@ export function sceneFootprint(data: SceneData): SceneFootprint {
   return footprint;
 }
 /** Preserve the existing admission ceiling and its scope, independently of measured ownership. */
-export const sceneAdmissionBytes = (data: SceneData) =>
+const sceneAdmissionBytes = (data: SceneData) =>
   data.positions.buffer.byteLength +
   data.positions.byteLength * 4 +
   sceneFootprint(data).heapBytes!;

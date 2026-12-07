@@ -105,9 +105,6 @@ export function useTurnSubjects(
     thread && turnId ? turns.get(`${thread}\u0000${turnId}`)?.value : undefined;
 }
 
-/** Forget every frozen turn: tests only, so each case starts from an empty session. */
-export const forgetTurnNames = () => turns.clear();
-
 /** One linked id: a numbered Subject token scoped to the document it resolved in. */
 export function TurnSubjectText({
   subject,

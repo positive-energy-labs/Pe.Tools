@@ -45,7 +45,7 @@ const VISIBLE_RECONNECT_CEILING_MS = 2_000;
  * The one retry rule for a host that does not answer: retry `attempt` (from 1) waits `baseMs`
  * doubled each time up to the ceiling, drawn from the upper half so tabs do not retry in step.
  */
-export const retryDelayMs = (
+const retryDelayMs = (
   attempt: number,
   baseMs = 1000,
   ceilingMs = 30_000,
@@ -56,7 +56,7 @@ export const retryDelayMs = (
 };
 
 /** One browser connection. This map owns subscriptions and retained evidence, never owner truth. */
-export class PeReadings {
+class PeReadings {
   private readonly entries = new Map<
     string,
     {

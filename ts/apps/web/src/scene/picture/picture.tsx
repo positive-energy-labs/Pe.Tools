@@ -21,7 +21,7 @@ import {
 import { ButtonGroup } from "@pe/kit/lang/button-group";
 import { land } from "@pe/kit/lang/land";
 import { useLiveOrbit } from "@pe/kit/lang/live-orbit";
-import { Pane, PaneOverlay } from "@pe/kit/lang/pane";
+import { PaneOverlay } from "@pe/kit/lang/pane";
 import { PictureReadout } from "@pe/kit/lang/readout";
 import { nameOrFallback } from "@pe/kit/lang/subject-text";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
@@ -52,13 +52,6 @@ import {
 } from "@pe/web-kernel/scene/picture/content";
 import { useCapture, usePictureRead } from "./read";
 import { strandFixture, strandFixtureOn } from "./strand-fixture";
-
-/** Preserve the picture's complete furniture when hosted by a kernel pane. */
-export const renderPicturePane: TeachingPaneRender = (body, furniture) => (
-  <Pane picture scroll="clip" flush {...furniture} legend={furniture?.legend}>
-    {body}
-  </Pane>
-);
 
 /** How context is drawn; `none` is the focus read's own and never a choice here. */
 export type PictureContext = Extract<ContextRepresentation, "overview" | "meshes">;
@@ -99,7 +92,7 @@ function leavesOf(members: Members, key: SubjectKey, seen = new Set<SubjectKey>(
 }
 
 /** Each element's smallest admitted group's leaves, from the declared members. */
-export function hoverGroupsOf(members: Members, admits: (group: SubjectKey) => boolean) {
+function hoverGroupsOf(members: Members, admits: (group: SubjectKey) => boolean) {
   const best = new Map<SubjectKey, readonly SubjectKey[]>();
   for (const group of members.keys()) {
     if (!admits(group)) continue;
@@ -111,7 +104,7 @@ export function hoverGroupsOf(members: Members, admits: (group: SubjectKey) => b
 }
 
 /** The declared members plus each strand's path, unless the surface already declared the strand. */
-export function membersWithStrands(members: Members, strands: readonly PictureStrand[]): Members {
+function membersWithStrands(members: Members, strands: readonly PictureStrand[]): Members {
   const missing = strands.filter((strand) => !members.has(strand.key));
   return missing.length
     ? new Map([...members, ...missing.map((strand) => [strand.key, strand.path] as const)])
@@ -120,7 +113,7 @@ export function membersWithStrands(members: Members, strands: readonly PictureSt
 
 /** What a mark pick writes to the page: a subject mark (a strand) selects its own key; an issue
  * mark selects its element's SubjectRef and the issue. The selection holds SubjectRefs, never an ElementId. */
-export const markPick = (target: IssueTarget, elements: ElementIndex) =>
+const markPick = (target: IssueTarget, elements: ElementIndex) =>
   target.subject
     ? { selected: target.key, issue: "" }
     : { selected: elements.keyOf(target.elementId) ?? "", issue: target.key };
@@ -128,7 +121,7 @@ export const markPick = (target: IssueTarget, elements: ElementIndex) =>
 /** What a jump to `key` selects and frames. An element frames itself, not the section a pick
  * widens it to (a footnote names the element); a group (a run, an issue, a path) selects itself
  * and frames its element leaves. */
-export function jumpSubject(key: SubjectKey, members: Members, elements: ElementIndex) {
+function jumpSubject(key: SubjectKey, members: Members, elements: ElementIndex) {
   const id = elements.idOf(key);
   if (Number.isFinite(id) && id > 0) return { selected: key as string, ids: new Set([id]) };
   const ids = leavesOf(members, key).map(elements.idOf);

@@ -37,9 +37,9 @@ const WAYS: Record<Way, Pick<Lane, "pays" | "via">> = {
   "gw-key": { pays: "gateway-key", via: { kind: "gateway", name: GATEWAY } },
 };
 
-export const ready = { is: "ready" } as const;
-export const off = { is: "off" } as const;
-export const checking = { is: "checking" } as const;
+const ready = { is: "ready" } as const;
+const off = { is: "off" } as const;
+const checking = { is: "checking" } as const;
 export const needs = (why: LaneNeed) => ({ is: "needs", why }) as const;
 type Shape = typeof ready | typeof off | typeof checking | ReturnType<typeof needs>;
 
@@ -53,7 +53,7 @@ export function sampleLane(engine: Lane["engine"], way: Way, shape: Shape): Lane
 }
 
 /** `firm` is the gateway the firm's settings offer; `mine` is one set on this machine. */
-export function sampleSnapshot(
+function sampleSnapshot(
   lanes: readonly Lane[],
   gateway: { firm?: string; mine?: string } = {},
 ): AgentSettingsSnapshot {

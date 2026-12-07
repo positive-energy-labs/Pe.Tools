@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-import { publicRoutes } from "../route/route-discovery";
 import { patched, withView, type AdmittedAddressPort } from "../shell/typed-address";
 import { subjectCode } from "@pe/agent-contracts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
@@ -70,9 +68,4 @@ export function hostedRouteAddress(
       };
     },
   };
-}
-/** The workbench consumes the same registration as chat summaries and recorded exits. */
-export function HostedRoute({ route, ...props }: HostedRouteProps & { route: string }) {
-  useSyncExternalStore(publicRoutes.subscribe, publicRoutes.revision, publicRoutes.revision);
-  return publicRoutes.get(route)?.hosted(props) ?? null;
 }
