@@ -16,6 +16,7 @@ import { nativeReadRoot, makeHttpLive } from "../src/app.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
+import { SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import type { Caller } from "@pe/agent-contracts";
 import { TestClock } from "effect/testing";
@@ -98,7 +99,11 @@ export async function bootHost(
     | "revitCompositionFactory"
     | "capabilities"
     | "routeRegistrations"
-  > & { clock?: number; productHome?: null } = {},
+  > & {
+    clock?: number;
+    productHome?: null;
+    sdkBridgeDiscovery?: typeof SdkBridgeDiscovery.Service;
+  } = {},
 ) {
   const base = process.env.PE_TEST_HOME_ROOT ?? tmpdir();
   const localAppData = mkdtempSync(join(base, "pe-host-real-"));
@@ -135,6 +140,11 @@ export async function bootHost(
           webRoot: options.webRoot === undefined ? webDir : options.webRoot,
         }).pipe(
           Layer.provide(ActionJournalService.live(null)),
+          Layer.provide(
+            options.sdkBridgeDiscovery === undefined
+              ? Layer.empty
+              : Layer.succeed(SdkBridgeDiscovery, options.sdkBridgeDiscovery),
+          ),
           Layer.provide(
             options.clock === undefined
               ? Layer.empty
