@@ -11,6 +11,7 @@ import { sdkInventoryFrame, type SdkInventory } from "./bridge-inventory.ts";
 import type { NativeTerminal } from "./action-dispatch.ts";
 
 export type SdkEndpoint = { readonly port: number; readonly token: string };
+export type SdkOpAvailability = "reached" | "not-sent" | "uncertain";
 export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
 
 class SdkBridgeExchange extends Schema.TaggedError<SdkBridgeExchange>()("SdkBridgeExchange", {
@@ -118,7 +119,7 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
   requestId: string,
   key: string,
   body: string,
-  available: Deferred.Deferred<boolean>,
+  available: Deferred.Deferred<SdkOpAvailability>,
   unsettled: (frame: SdkOpFrame) => Effect.Effect<void>,
 ) {
   let post = true;
@@ -137,7 +138,7 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
       } else {
         const terminal = frame.late ?? frame;
         if (terminal.requestId === requestId && terminal.key === key) {
-          yield* Deferred.succeed(available, true);
+          yield* Deferred.succeed(available, "reached");
           if (
             terminal.verdict !== "started" &&
             terminal.verdict !== "abandoned" &&

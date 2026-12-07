@@ -28,6 +28,7 @@ import {
   sdkBridgeOp,
   sdkOpPath,
   SDK_OP_BODY_LIMIT,
+  type SdkOpAvailability,
 } from "./sdk-bridge-transport.ts";
 import { recordRevitConnection } from "./update-startup.ts";
 
@@ -65,7 +66,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
     let inventory: SdkInventory | undefined;
     let session: Session | undefined;
     const ops = yield* FiberMap.make<string>();
-    const ready = new Map<string, Deferred.Deferred<boolean>>();
+    const ready = new Map<string, Deferred.Deferred<SdkOpAvailability>>();
     const connection: Connection = {
       epoch: 0,
       lane: hostOwnership.lane,
@@ -121,12 +122,19 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
           // A host-queued cancel remains local. A cancel racing the first POST waits until
           // the SDK can name the original request, then uses its out-of-band endpoint.
           const posting = ready.get(id);
-          if (posting && !(yield* Deferred.await(posting))) {
-            yield* complete(
-              { requestId: id, cancelled: false, message: "The request did not reach Revit." },
-              null,
-            );
-            return;
+          if (posting) {
+            const state = yield* Deferred.await(posting);
+            if (state === "not-sent") {
+              yield* complete(
+                { requestId: id, cancelled: false, message: "The request did not reach Revit." },
+                null,
+              );
+              return;
+            }
+            if (state === "uncertain") {
+              yield* fail(new BridgeError("Revit did not confirm cancellation", 503));
+              return;
+            }
           }
           const result = yield* Effect.result(
             sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
@@ -178,8 +186,9 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
         }
         const invalid = beforeWrite?.();
         if (invalid) return yield* invalid;
-        const available = yield* Deferred.make<boolean>();
+        const available = yield* Deferred.make<SdkOpAvailability>();
         ready.set(requestId, available);
+        let sent = false;
         yield* FiberMap.run(
           ops,
           requestId,
@@ -220,6 +229,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               yield* fail(refuse("The SDK document inventory changed before dispatch"));
               return;
             }
+            sent = true;
             let reconciling = false;
             const answer = yield* followSdkOp(
               endpoint,
@@ -308,27 +318,29 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             } else if (answer.verdict === "ok") {
               yield* complete(answer.result, target);
             } else {
+              const notDispatched =
+                answer.verdict === "refused" && answer.code !== BridgeWireCodes.AttemptConflict;
+              if (notDispatched) yield* Deferred.succeed(available, "not-sent");
               yield* fail(
                 new BridgeError(
                   answer.detail ?? `Revit answered ${answer.verdict}`,
                   answer.verdict === "cancelled" ? 499 : answer.verdict === "refused" ? 409 : 502,
                   {
                     nativeOutcome: answer.code,
-                    ...(answer.verdict === "refused" &&
-                    answer.code !== BridgeWireCodes.AttemptConflict
-                      ? { notDispatched: true }
-                      : { dispatched: true }),
+                    ...(notDispatched ? { notDispatched: true } : { dispatched: true }),
                   },
                 ),
               );
             }
           }).pipe(
             Effect.ensuring(
-              Effect.andThen(
-                Deferred.succeed(available, false),
-                Effect.sync(() => {
-                  ready.delete(requestId);
-                }),
+              Effect.suspend(() =>
+                Effect.andThen(
+                  Deferred.succeed(available, sent ? "uncertain" : "not-sent"),
+                  Effect.sync(() => {
+                    ready.delete(requestId);
+                  }),
+                ),
               ),
             ),
           ),
@@ -419,12 +431,11 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
         ),
       ),
     ).pipe(
-      Effect.scoped,
       Effect.ensuring(
         Effect.suspend(() => (session ? dispatcher.endIncarnation(session) : Effect.void)),
       ),
     );
-  });
+  }, Effect.scoped);
 
   const watched = new Map<string, SdkBridgeSession>();
   yield* Effect.forever(

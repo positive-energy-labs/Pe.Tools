@@ -353,3 +353,204 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
     );
   }
 });
+
+test("watcher removal mid-op stops polling dead port and keeps dispatched op and racing cancel honestly uncertain", async () => {
+  const emptyRoot = await mkdtemp(join(tmpdir(), "pe-sdk-empty-root-"));
+  const dir = await mkdtemp(join(tmpdir(), "pe-sdk-teardown-"));
+  const scope = Scope.makeUnsafe();
+  const dispatched = Promise.withResolvers<string>();
+  const requests: string[] = [];
+  let visible = true;
+  let heldOpResponse: ServerResponse | undefined;
+  const server = createServer((request, response) => {
+    const handle = async () => {
+      expect(request.headers["x-pe-revit-token"]).toBe(token);
+      const path = request.url!;
+      requests.push(`${request.method} ${path}`);
+      if (path.startsWith("/events")) {
+        response.writeHead(200, { "Content-Type": "text/event-stream" });
+        sendSnapshot(response, snapshot("first", 0, "work", false));
+        return;
+      }
+      if (path === "/status") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            ...endpointIdentity,
+            ok: true,
+            sessionId: "sdk-teardown-test",
+            executionOwners: [
+              {
+                assembly: "Pe.App",
+                payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+                sourceRoot: hostOwnership.sourceRoot,
+                installedRoot: hostOwnership.installedRoot,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (path === "/op/run") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const { requestId } = z
+          .object({ requestId: z.uuid() })
+          .parse(JSON.parse(Buffer.concat(chunks).toString()));
+        heldOpResponse = response;
+        dispatched.resolve(requestId);
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({ requestId: "", key: "", verdict: "refused", code: "op.unknown-request" }),
+      );
+    };
+    void handle().catch((error) => {
+      dispatched.reject(error);
+      response.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("Expected an ephemeral loopback port");
+  try {
+    const sessionId = (await computeBridgeSessionId({
+      processId: nativeProcess.pid,
+      processStartUtcUnixMs: 1000,
+    }))!;
+    await writeFile(
+      join(dir, `${nativeProcess.pid}.json`),
+      JSON.stringify({ ...endpointIdentity, port: address.port, token }),
+    );
+    // Exercise `;`-delimited multi-root scanning: first root is empty, second holds <pid>.json.
+    const discovery = discoverSdkBridge(`${emptyRoot};${dir}`).pipe(
+      Effect.provideService(SdkDriver, (args) =>
+        Effect.sync(() => {
+          expect(args).toEqual(sessionListArgv({ all: true }));
+          return JSON.stringify({
+            exitCode: 0,
+            result: {
+              processReadErrors: [],
+              unreadableReceipts: [],
+              sessions: visible
+                ? [
+                    {
+                      case: "controlled-active",
+                      id: "sdk-teardown-test",
+                      process: nativeProcess,
+                      year: 2026,
+                      bridge: { bridge: "ready" },
+                    },
+                  ]
+                : [],
+            },
+          });
+        }),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+    const journalContext = await settle(
+      Layer.buildWithScope(
+        ActionJournalService.live(null, stateFixture(dir), FetchHttpClient.layer),
+        scope,
+      ),
+    );
+    const journal = Context.get(journalContext, ActionJournalService);
+    const bridgeScope = await settle(Scope.fork(scope));
+    const bridge = Context.get(
+      await settle(
+        Layer.buildWithScope(RevitBridgeLive, bridgeScope).pipe(
+          Effect.provide(journalContext),
+          Effect.provideService(SdkBridgeDiscovery, discovery),
+        ),
+      ),
+      RevitBridge,
+    );
+    const connected = Promise.withResolvers<void>();
+    const disconnected = Promise.withResolvers<void>();
+    bridge.subscribe((event) => {
+      if (event.kind === "connected") connected.resolve();
+      if (event.kind === "disconnected") disconnected.resolve();
+    });
+    if (!(await settle(bridge.snapshot(sessionId))).connected) await connected.promise;
+
+    journal.bindCommands({
+      probe: async () => null,
+      resolve: () =>
+        command(
+          {
+            says: "Run hanging SDK op",
+            needs: "nothing",
+            effect: "command",
+            dirties: [],
+            input: z.object({ mode: z.string() }),
+          },
+          z.null(),
+          {
+            bind: async () => ({ effects: [] }),
+            run: ({ admission }, execution) =>
+              execution.step("native", "test.sdk.hang", admission.input, (id) =>
+                readBridge(
+                  bridge,
+                  { session: sessionId, key: null },
+                  "test.sdk.hang",
+                  admission.input,
+                  id,
+                ),
+              ),
+          },
+        ),
+    });
+
+    await journal.invoke(
+      { id: "hang", key: "wire", target: { kind: "host" }, input: { mode: "hang" } },
+      { caller, basis: null },
+    );
+    const opId = await dispatched.promise;
+
+    // A cancel racing watcher teardown after POST /op/run must not falsely claim it never reached Revit.
+    const cancelResult = settle(
+      bridge.invoke(
+        CANCEL_OPERATION_KEY,
+        { requestId: opId },
+        null,
+        undefined,
+        { kind: "none" },
+        undefined,
+      ),
+    ).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+
+    visible = false;
+    const [, opEntry, cancelOutcome] = await Promise.all([
+      disconnected.promise,
+      journal.wait("hang"),
+      cancelResult,
+    ]);
+    expect(opEntry.steps[0]).toMatchObject({
+      id: opId,
+      state: "unknown",
+    });
+    expect(cancelOutcome.ok).toBe(false);
+    if (!cancelOutcome.ok) {
+      expect(String(cancelOutcome.error)).toContain("Revit did not confirm cancellation");
+      expect(String(cancelOutcome.error)).not.toContain("did not reach Revit");
+    }
+
+    const requestsAtTeardown = requests.length;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    expect(requests.length).toBe(requestsAtTeardown);
+
+    await settle(Scope.close(bridgeScope, Exit.void));
+  } finally {
+    heldOpResponse?.destroy();
+    await settle(Scope.close(scope, Exit.void));
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}, 15_000);

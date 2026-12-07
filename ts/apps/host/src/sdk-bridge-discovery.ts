@@ -71,10 +71,16 @@ type Discovery = {
   readonly complete: boolean;
 };
 
+const sessionRoots = (value: string | readonly string[]): readonly string[] =>
+  (typeof value === "string" ? value.split(";") : value.flatMap((entry) => entry.split(";")))
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+
 /** The SDK census proves the process. The pid-named SDK port file supplies its private token. */
 export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(function* (
-  root: string,
+  rootsInput: string | readonly string[],
 ) {
+  const roots = sessionRoots(rootsInput);
   const driver = yield* SdkDriver;
   const fs = yield* FileSystem.FileSystem;
   const read = yield* driver(sessionListArgv({ all: true }));
@@ -92,26 +98,32 @@ export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(func
     if (!sessionId) continue;
     unreadable.add(sessionId);
     if (row.bridge.bridge !== "ready" && row.bridge.bridge !== "answering") continue;
-    const file = yield* Effect.option(fs.readFileString(join(root, `${pid}.json`)));
-    if (file._tag === "None") continue;
-    const endpoint = yield* Effect.try(() => endpointFile.parse(JSON.parse(file.value))).pipe(
-      Effect.option,
-    );
-    if (
-      endpoint._tag === "None" ||
-      endpoint.value.pid !== pid ||
-      endpoint.value.revitVersion !== row.year ||
-      Date.parse(endpoint.value.processStartUtc) !== start
-    )
-      continue;
-    const response = yield* Effect.option(sdkBridgeJson(endpoint.value, BridgeWireRoutes.Status));
+    let endpoint: z.infer<typeof endpointFile> | undefined;
+    for (const root of roots) {
+      const file = yield* Effect.option(fs.readFileString(join(root, `${pid}.json`)));
+      if (file._tag === "None") continue;
+      const candidate = yield* Effect.try(() => endpointFile.parse(JSON.parse(file.value))).pipe(
+        Effect.option,
+      );
+      if (
+        candidate._tag === "Some" &&
+        candidate.value.pid === pid &&
+        candidate.value.revitVersion === row.year &&
+        Date.parse(candidate.value.processStartUtc) === start
+      ) {
+        endpoint = candidate.value;
+        break;
+      }
+    }
+    if (!endpoint) continue;
+    const response = yield* Effect.option(sdkBridgeJson(endpoint, BridgeWireRoutes.Status));
     const active = response._tag === "Some" ? status.safeParse(response.value).data : undefined;
     if (
       !active ||
       active.pid !== pid ||
       Date.parse(active.processStartUtc) !== start ||
       active.revitVersion !== row.year ||
-      active.instanceId !== endpoint.value.instanceId ||
+      active.instanceId !== endpoint.instanceId ||
       (row.id !== undefined && active.sessionId !== row.id)
     )
       continue;
@@ -134,8 +146,8 @@ export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(func
       processStartUtcUnixMs: start,
       year: row.year,
       instanceId: active.instanceId,
-      port: endpoint.value.port,
-      token: endpoint.value.token,
+      port: endpoint.port,
+      token: endpoint.token,
     });
   }
   return {
@@ -153,14 +165,13 @@ export const SdkBridgeDiscovery = Context.Reference<Effect.Effect<Discovery, unk
         hostRevitState.kind === "isolated"
           ? hostRevitState.sdkEnv[SESSION_FILES_ROOT_ENV]
           : process.env[SESSION_FILES_ROOT_ENV];
-      const root = override
-        ? override
-            .split(";")
-            .map((segment) => segment.trim())
-            .find(Boolean)
-        : process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Pe.Revit.Sdk", "sessions");
-      return root && hostCapabilities.revit && process.platform === "win32"
-        ? discoverSdkBridge(root).pipe(
+      const roots = override
+        ? sessionRoots(override)
+        : process.env.LOCALAPPDATA
+          ? [join(process.env.LOCALAPPDATA, "Pe.Revit.Sdk", "sessions")]
+          : [];
+      return roots.length > 0 && hostCapabilities.revit && process.platform === "win32"
+        ? discoverSdkBridge(roots).pipe(
             Effect.provide(SdkDriverLive),
             Effect.provide(NodeServices.layer),
           )
