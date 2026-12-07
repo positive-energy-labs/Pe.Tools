@@ -1042,27 +1042,28 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           deviceScaleFactor: 1,
           mobile: false,
         });
-        const axis = "horizontal";
-        await p.until(
-          async () =>
-            p.read<boolean>(
-              `document.querySelector('[data-pane-id="end"]')?.closest('[data-slot="pane-split"]')?.getAttribute('data-axis') === ${JSON.stringify(axis)}`,
-            ),
-          `${width}px dock reaches its ${axis} layout`,
+        const layout = await p.until(
+          () =>
+            p.read<{
+              viewport: number;
+              document: number;
+              composer: number;
+              pea: number;
+              tools: number;
+            } | null>(`(async () => {
+              // Let the frame observe the viewport resize before measuring its settled panes.
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              const tools = document.querySelector('[data-pane-id="end"]');
+              const axis = tools?.closest('[data-slot="pane-split"]')?.getAttribute('data-axis');
+              if (document.documentElement.hasAttribute('data-move') || axis !== 'horizontal') return null;
+              const composer = [...document.querySelectorAll('[data-chat-composer]')].find(${visible});
+              return { viewport: innerWidth, document: document.documentElement.scrollWidth,
+                composer: composer?.getBoundingClientRect().width ?? 0,
+                pea: [...document.querySelectorAll('[data-chat="surface"]')].find(${visible})?.getBoundingClientRect().width ?? 0,
+                tools: tools.getBoundingClientRect().width };
+            })()`),
+          `${width}px dock settles in its horizontal layout`,
         );
-        const layout = await p.read<{
-          viewport: number;
-          document: number;
-          composer: number;
-          pea: number;
-          tools: number;
-        }>(`(() => {
-          const composer = [...document.querySelectorAll('[data-chat-composer]')].find(${visible});
-          return { viewport: innerWidth, document: document.documentElement.scrollWidth,
-            composer: composer?.getBoundingClientRect().width ?? 0,
-            pea: [...document.querySelectorAll('[data-chat="surface"]')].find(e => e.getClientRects().length)?.getBoundingClientRect().width ?? 0,
-            tools: document.querySelector('[data-pane-id="end"]')?.getBoundingClientRect().width ?? 0 };
-        })()`);
         expect(layout.viewport).toBe(width);
         expect(Number.isFinite(layout.composer)).toBe(true);
         expect(layout.pea, "Pea keeps its accepted pane floor").toBeGreaterThanOrEqual(280);

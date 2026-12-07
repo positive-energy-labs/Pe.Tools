@@ -43,12 +43,14 @@ interface Wire {
   within: string | null;
 }
 type Mode = "press" | "hover" | "locate" | "focus" | "value";
+type Point = { x: number; y: number };
 interface Probe {
   url: string;
   reason: BlockedReason | null;
   hit: string | null;
   rect: GestureRect | null;
   value: string | null;
+  point?: Point;
 }
 
 /** Runs in Chrome; self-contained. Re-locates the target every call and never presses. */
@@ -150,19 +152,26 @@ async function probe(spec: Wire, mode: Mode, protectCredentials: boolean): Promi
     if (still) break;
   }
   if (!el.isConnected || !shown(el)) return out("absent");
-  const x = r.x + r.width / 2;
-  const y = r.y + r.height / 2;
-  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return out("offscreen", box(r));
-  const top = document.elementFromPoint(x, y);
-  if (!top) return out("offscreen", box(r));
-  if (!(top === el || el.contains(top))) {
-    const id = top.id ? `#${top.id}` : "";
-    const label = (top.getAttribute("aria-label") ?? (top as HTMLElement).innerText ?? "")
-      .trim()
-      .slice(0, 80);
-    return out("covered", box(r), `${top.tagName.toLowerCase()}${id}${label ? ` "${label}"` : ""}`);
+  const center = (rect: DOMRect): Point => ({
+    x: rect.x + rect.width / 2,
+    y: rect.y + rect.height / 2,
+  });
+  const point = center(r);
+  const hit = ({ x, y }: Point) => document.elementFromPoint(x, y);
+  const reaches = (node: Element | null) => node !== null && (node === el || el.contains(node));
+  const top = hit(point);
+  if (reaches(top)) return { ...out(null, box(r)), point };
+  // The bounding box of a wrapped inline can contain whitespace between its line fragments.
+  for (const fragment of el.getClientRects()) {
+    const candidate = center(fragment);
+    if (reaches(hit(candidate))) return { ...out(null, box(r)), point: candidate };
   }
-  return out(null, box(r));
+  if (!top) return out("offscreen", box(r));
+  const id = top.id ? `#${top.id}` : "";
+  const label = (top.getAttribute("aria-label") ?? (top as HTMLElement).innerText ?? "")
+    .trim()
+    .slice(0, 80);
+  return out("covered", box(r), `${top.tagName.toLowerCase()}${id}${label ? ` "${label}"` : ""}`);
 }
 
 const wire = (target: GestureTarget): Wire =>
@@ -211,11 +220,7 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     ...(p.hit ? { hit: p.hit } : {}),
     url: p.url,
   });
-  const mouse = async (
-    type: "mouseMoved" | "mousePressed" | "mouseReleased",
-    rect: GestureRect,
-  ) => {
-    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  const mouse = async (type: "mouseMoved" | "mousePressed" | "mouseReleased", point: Point) => {
     await page.send(
       "Input.dispatchMouseEvent",
       type === "mouseMoved"
@@ -261,11 +266,11 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     target: GestureTarget,
   ): Promise<GestureResult> => {
     const p = await run(target, gesture === "click" ? "press" : "hover");
-    if (p.reason || !p.rect) return blocked(p);
-    await mouse("mouseMoved", p.rect);
+    if (p.reason || !p.rect || !p.point) return blocked(p);
+    await mouse("mouseMoved", p.point);
     if (gesture === "click") {
-      await mouse("mousePressed", p.rect);
-      await mouse("mouseReleased", p.rect);
+      await mouse("mousePressed", p.point);
+      await mouse("mouseReleased", p.point);
     }
     return { outcome: "done", rect: p.rect, url: p.url };
   };
