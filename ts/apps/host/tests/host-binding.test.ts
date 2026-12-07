@@ -17,12 +17,8 @@ import {
   readCredential,
   reveal,
 } from "@pe/host-contracts/credential-read";
-import {
-  createServiceFile,
-  discoverService,
-  readServiceFile,
-  writeServiceFile,
-} from "@pe/host-contracts/pe-service";
+import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service";
+import { createServiceFile, writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostServiceName } from "@pe/host-contracts/service-identity";
 import { installedPort, prepareHostBinding } from "../src/host-lifecycle.ts";
@@ -95,6 +91,7 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
   const { handle } = result;
   const token = reveal(handle.serviceFile.token);
   try {
+    expect(currentDiagnosticSecrets().has(token)).toBe(true);
     const record = await readServiceFile(root, descriptor.name);
     if (!record) throw Error("Missing service receipt");
     const before = currentDiagnosticSecrets();

@@ -17,12 +17,7 @@ import {
 } from "@pe/revit-client/pe-service-host";
 import { readCredential, releaseCredential, reveal, type Secret } from "./credential-read.ts";
 
-export {
-  createServiceFile,
-  normalizeSourceRoot,
-  serviceFilePath,
-  writeServiceFile,
-} from "@pe/revit-client/pe-service";
+export { normalizeSourceRoot, serviceFilePath } from "@pe/revit-client/pe-service";
 export { chooseServicePort, rememberServicePort } from "@pe/revit-client/pe-service-host";
 
 export type ServiceFile = Omit<SdkServiceFile, "token"> & { readonly token: Secret };
