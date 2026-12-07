@@ -2,8 +2,19 @@ import {
   maskKnownSecretsInText,
   maskSerializedSecrets,
 } from "@pe/agent-contracts/diagnostic-redaction";
+import { stateKind } from "@pe/host-contracts/kinds";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
+import {
+  defaultTreeAdapter,
+  html as parse5Html,
+  parse,
+  parseFragment,
+  serialize,
+  serializeOuter,
+  type DefaultTreeAdapterMap,
+} from "parse5";
+import { z } from "zod";
 import {
   artifactRelative,
   PAGE_MEDIA,
@@ -12,8 +23,6 @@ import {
   writeArtifact,
 } from "./page-artifacts.ts";
 
-import { stateKind } from "@pe/host-contracts/kinds";
-import { z } from "zod";
 const pageExportKind = stateKind({
   schema: z.string(),
   place: (_sha: string) => "Page export",
@@ -32,16 +41,46 @@ export type PageExportInput = {
   library(path: string): Promise<string>;
 };
 type PinnedFile = { path: string; sha256: string };
+type HtmlNode = DefaultTreeAdapterMap["node"];
+type HtmlElement = DefaultTreeAdapterMap["element"];
+type HtmlParent = DefaultTreeAdapterMap["parentNode"];
+type HtmlChild = DefaultTreeAdapterMap["childNode"];
+const FORBIDDEN_TAGS = new Set(["base", "iframe", "object", "embed"]);
+const DROP_LINK_RELS = new Set([
+  "preload",
+  "modulepreload",
+  "prefetch",
+  "preconnect",
+  "dns-prefetch",
+]);
+const CSP =
+  "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; connect-src 'none'; form-action 'none'";
+const isElement = (node: HtmlNode): node is HtmlElement => "tagName" in node;
+const isTemplate = (node: HtmlElement): node is DefaultTreeAdapterMap["template"] =>
+  node.tagName === "template" && "content" in node;
+const findTag = (parent: HtmlParent | undefined, tag: string) =>
+  parent?.childNodes.find((n): n is HtmlElement => isElement(n) && n.tagName === tag);
+const attr = (el: HtmlElement, name: string) => el.attrs.find((a) => a.name === name);
+const setAttr = (el: HtmlElement, name: string, value: string) => {
+  const existing = attr(el, name);
+  if (existing) existing.value = value;
+  else el.attrs.push({ name, value });
+};
+const textOf = (el: HtmlElement) =>
+  el.childNodes.map((child) => ("value" in child ? child.value : "")).join("");
+const element = (tag: string, attrs: { name: string; value: string }[] = [], text?: string) => {
+  const el = defaultTreeAdapter.createElement(tag, parse5Html.NS.HTML, attrs);
+  if (text !== undefined) defaultTreeAdapter.insertText(el, text);
+  return el;
+};
+const insertNodes = (parent: HtmlParent, index: number, nodes: HtmlChild[]) => {
+  for (const node of nodes) node.parentNode = parent;
+  parent.childNodes.splice(index, 0, ...nodes);
+};
 const safeScript = (value: string) => value.replace(/<\/script/gi, "<\\/script");
+const safeStyle = (value: string) => value.replace(/<\/style/gi, "<\\/style");
 const safeJson = (value: unknown) =>
   maskSerializedSecrets(JSON.stringify(value)).replace(/</g, "\\u003c");
-const attributes = (tag: string) =>
-  Object.fromEntries(
-    [...tag.matchAll(/([^\s=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)].map((m) => [
-      m[1]!.toLowerCase(),
-      m[2] ?? m[3] ?? m[4] ?? "",
-    ]),
-  );
 const replaceAsync = async (
   source: string,
   pattern: RegExp,
@@ -51,8 +90,9 @@ const replaceAsync = async (
   let result = "",
     at = 0;
   for (const match of matches) {
-    result += source.slice(at, match.index) + (await replace(match));
-    at = match.index! + match[0].length;
+    const index = match.index ?? 0;
+    result += source.slice(at, index) + (await replace(match));
+    at = index + match[0].length;
   }
   return result + source.slice(at);
 };
@@ -152,9 +192,27 @@ export async function exportPage(input: PageExportInput) {
   const original = entryBytes.toString("utf8");
   validatePageHtml(original, true);
   pin("index.html", entryBytes);
-  if (/<(?:base|iframe|object|embed)\b/i.test(original))
-    throw Error("Page export has an unsupported base, iframe, object or embed element");
-  const needsPe = /<script\b[^>]*\bsrc=["']\/pages\/pe\.js["']/i.test(original);
+  const parsed = parse(original, { sourceCodeLocationInfo: true });
+  const htmlEl = findTag(parsed, "html");
+  const headEl = findTag(htmlEl, "head");
+  const bodyEl = findTag(htmlEl, "body");
+  const hasShell =
+    parsed.childNodes.some((node) => node.nodeName === "#documentType") ||
+    Boolean(htmlEl?.sourceCodeLocation || headEl?.sourceCodeLocation || bodyEl?.sourceCodeLocation);
+  const tree: HtmlParent = hasShell ? parsed : parseFragment(original);
+  let needsPe = false;
+  const inspect = (parent: HtmlParent): void => {
+    for (const child of parent.childNodes) {
+      if (!isElement(child)) continue;
+      if (FORBIDDEN_TAGS.has(child.tagName))
+        throw Error("Page export has an unsupported base, iframe, object or embed element");
+      if (child.tagName === "script" && attr(child, "src")?.value === "/pages/pe.js")
+        needsPe = true;
+      inspect(child);
+      if (isTemplate(child)) inspect(child.content);
+    }
+  };
+  inspect(tree);
   const source = needsPe ? await hostLibrary("/pages/pe.js") : "";
   const start = source.indexOf("/*pe:offline-state:start*/");
   const end = source.indexOf("/*pe:offline-state:end*/");
@@ -167,73 +225,90 @@ ${stateSource}
 window.pe = offlinePage(exported);
 })();`;
   let hasKit = false;
-  let html = await replaceAsync(
-    original,
-    /<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<[a-z][^>]*>/gi,
-    async (m) => {
-      const tag = m[0];
-      if (tag.startsWith("<!--")) return tag;
-      const attrs = attributes(tag.slice(0, tag.indexOf(">") + 1));
-      if (/^<script\b/i.test(tag)) {
-        if (Object.hasOwn(attrs, "async") || Object.hasOwn(attrs, "defer"))
-          throw Error(
-            "Page export has an unsupported async or defer script; execution order must be explicit",
-          );
-        if (attrs.src === "/pages/pe.js") return `<script>${offline}</script>`;
-        const type = attrs.type;
-        if (type === "importmap") throw Error("Page export has an unsupported importmap");
-        if (type && type !== "module" && !/(?:java|ecma)script/i.test(type)) return tag;
-        if (attrs.src?.startsWith("/pages/kit/")) {
-          if (attrs.src !== "/pages/kit/pe-kit.js")
-            throw Error(`Unsupported kit script: ${attrs.src}`);
-          hasKit = true;
-          return `<script>${safeScript(await hostLibrary(attrs.src))}</script>`;
-        }
-        if (attrs.src === "/pages/revit.js")
-          return `<script>${safeScript(await hostLibrary(attrs.src))}</script>`;
-        const file = attrs.src ? await local(attrs.src, entry) : null;
-        const source = file
-          ? file.bytes.toString("utf8")
-          : tag.slice(tag.indexOf(">") + 1, tag.lastIndexOf("<"));
-        return `<script${type === "module" ? ' type="module"' : ""}>${safeScript(await javascript(source, file?.path ?? entry))}</script>`;
+  const peScripts: HtmlElement[] = [];
+  const rewriteElement = async (el: HtmlElement): Promise<HtmlChild[]> => {
+    if (el.tagName === "script") {
+      if (attr(el, "async") || attr(el, "defer"))
+        throw Error(
+          "Page export has an unsupported async or defer script; execution order must be explicit",
+        );
+      const src = attr(el, "src")?.value;
+      if (src === "/pages/pe.js") {
+        const replacement = element("script", [], offline);
+        peScripts.push(replacement);
+        return [replacement];
       }
-      if (/^<style\b/i.test(tag))
-        return `<style>${(await css(tag.slice(tag.indexOf(">") + 1, tag.lastIndexOf("<")), entry)).replace(/<\/style/gi, "<\\/style")}</style>`;
-      if (/^<link\b/i.test(tag)) {
-        if (attrs.rel === "stylesheet" && attrs.href) {
-          if (attrs.href.startsWith("/pages/"))
-            return `<style>${await hostLibrary(attrs.href)}</style>`;
-          const file = await local(attrs.href, entry);
-          return `<style>${await css(file.bytes.toString("utf8"), file.path)}</style>`;
-        }
-        if (attrs.rel === "icon" && attrs.href)
-          return tag.replace(attrs.href, await data(attrs.href, entry));
-        if (
-          ["preload", "modulepreload", "prefetch", "preconnect", "dns-prefetch"].includes(
-            attrs.rel ?? "",
-          )
-        )
-          return "";
-        throw Error(`Page export has an unsupported link element: ${tag}`);
+      const type = attr(el, "type")?.value.trim().toLowerCase();
+      if (type === "importmap") throw Error("Page export has an unsupported importmap");
+      if (type && type !== "module" && !/(?:java|ecma)script/i.test(type)) return [el];
+      if (src?.startsWith("/pages/kit/")) {
+        if (src !== "/pages/kit/pe-kit.js") throw Error(`Unsupported kit script: ${src}`);
+        hasKit = true;
+        return [element("script", [], safeScript(await hostLibrary(src)))];
       }
-      if (attrs.srcset)
-        throw Error("Page export has an unsupported srcset; use explicit local src assets");
-      let result = tag;
-      for (const name of ["src", "poster"])
-        if (attrs[name]) result = result.replace(attrs[name], await data(attrs[name], entry));
-      if (attrs.style) result = result.replace(attrs.style, await css(attrs.style, entry));
-      return result;
-    },
-  );
+      if (src === "/pages/revit.js")
+        return [element("script", [], safeScript(await hostLibrary(src)))];
+      const file = src ? await local(src, entry) : null;
+      const scriptSource = file ? file.bytes.toString("utf8") : textOf(el);
+      const attrs = type === "module" ? [{ name: "type", value: "module" }] : [];
+      return [
+        element("script", attrs, safeScript(await javascript(scriptSource, file?.path ?? entry))),
+      ];
+    }
+    if (el.tagName === "style")
+      return [element("style", [], safeStyle(await css(textOf(el), entry)))];
+    if (el.tagName === "link") {
+      const rel = attr(el, "rel")?.value.trim().toLowerCase();
+      const href = attr(el, "href")?.value;
+      if (rel === "stylesheet" && href) {
+        if (href.startsWith("/pages/"))
+          return [element("style", [], safeStyle(await hostLibrary(href)))];
+        const file = await local(href, entry);
+        return [element("style", [], safeStyle(await css(file.bytes.toString("utf8"), file.path)))];
+      }
+      if (rel === "icon" && href) {
+        setAttr(el, "href", await data(href, entry));
+        return [el];
+      }
+      if (DROP_LINK_RELS.has(rel ?? "")) return [];
+      throw Error(`Page export has an unsupported link element: ${serializeOuter(el)}`);
+    }
+    if (attr(el, "srcset")?.value)
+      throw Error("Page export has an unsupported srcset; use explicit local src assets");
+    for (const name of ["src", "poster"]) {
+      const value = attr(el, name)?.value;
+      if (value) setAttr(el, name, await data(value, entry));
+    }
+    const style = attr(el, "style")?.value;
+    if (style) setAttr(el, "style", await css(style, entry));
+    await rewriteChildren(el);
+    if (isTemplate(el)) await rewriteChildren(el.content);
+    return [el];
+  };
+  const rewriteChildren = async (parent: HtmlParent): Promise<void> => {
+    const next: HtmlChild[] = [];
+    for (const child of parent.childNodes) {
+      if (!isElement(child)) next.push(child);
+      else
+        for (const node of await rewriteElement(child)) {
+          node.parentNode = parent;
+          next.push(node);
+        }
+    }
+    parent.childNodes = next;
+  };
+  await rewriteChildren(tree);
   // pe.js owns hosted kit loading; the export keeps exactly the same kit bytes inline.
-  if (needsPe && !hasKit) {
+  const peScript = peScripts[0];
+  if (needsPe && !hasKit && peScript?.parentNode) {
     const script = await hostLibrary("/pages/kit/pe-kit.js");
     const style = await hostLibrary("/pages/kit/pe-kit.css");
-    html = html.replace(
-      `<script>${offline}</script>`,
-      () =>
-        `<script>${offline}</script><style>${style}</style><script>${safeScript(script)}</script>`,
-    );
+    const index = peScript.parentNode.childNodes.indexOf(peScript);
+    if (index >= 0)
+      insertNodes(peScript.parentNode, index + 1, [
+        element("style", [], safeStyle(style)),
+        element("script", [], safeScript(script)),
+      ]);
   }
   const provenance = {
     page: input.page,
@@ -242,11 +317,21 @@ window.pe = offlinePage(exported);
     events: input.events,
     files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)),
   };
-  const pinned = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data:; font-src data:; media-src data:; connect-src 'none'; form-action 'none'"><script id="pe-export" type="application/json">${safeJson(provenance)}</script>`;
-  html = maskKnownSecretsInText(html);
-  html = /<head\b[^>]*>/i.test(html)
-    ? html.replace(/<head\b[^>]*>/i, (head) => head + pinned)
-    : pinned + html;
+  insertNodes(hasShell && headEl ? headEl : tree, 0, [
+    element("meta", [
+      { name: "http-equiv", value: "Content-Security-Policy" },
+      { name: "content", value: CSP },
+    ]),
+    element(
+      "script",
+      [
+        { name: "id", value: "pe-export" },
+        { name: "type", value: "application/json" },
+      ],
+      safeJson(provenance),
+    ),
+  ]);
+  const html = maskKnownSecretsInText(serialize(tree));
   const sha256 = sha(html);
   const path = await writeArtifact(
     input.exports.path,
