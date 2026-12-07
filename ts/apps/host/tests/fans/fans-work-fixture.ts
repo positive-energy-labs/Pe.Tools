@@ -21,6 +21,7 @@ import {
   type Address,
   type Caller,
 } from "@pe/agent-contracts";
+import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
@@ -29,11 +30,10 @@ import { RouteWorkspace } from "@pe/runtime";
 import type { ResourceObserver } from "@pe/runtime/resource-stream";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
-import { connectTestBridge, resolvedFixtureDocument } from "../bridge-fixture.ts";
+import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
-import { RevitBridgeFixture as RevitBridgeLive } from "../bridge-layer.fixture.ts";
 import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../../src/control.ts";
@@ -56,7 +56,7 @@ export async function nativeFixture(
   address: Address | null = null,
   /** Another route's lane over the same doors: its open documents, its Pod deps, its native answers. */
   options: {
-    state?: Parameters<typeof connectTestBridge>[2];
+    state?: Partial<BridgeStateSnapshot>;
     deps?: Parameters<typeof callRouteOver>[2];
     native?: (key: string, input: Record<string, any>) => unknown;
     routes?: Layer.Layer<
@@ -88,7 +88,7 @@ export async function nativeFixture(
         Layer.mergeAll(
           admittedBuiltinsLayer(saved),
           RunRegistry.layer,
-          RevitBridgeLive.pipe(
+          TestSdkBridgeLive.pipe(
             Layer.provide(
               ActionJournalService.live(null, stateFixture(join(dir, "bridge-receipts"))),
             ),
@@ -117,12 +117,8 @@ export async function nativeFixture(
           return yield* actualBridge.invokeHandle(...args);
         }),
     };
-    const connection = await settle(
-      connectTestBridge(42, {}, options.state).pipe(
-        Effect.provideService(RevitBridge, bridge),
-        Effect.provideService(Scope.Scope, scope),
-      ),
-    );
+    const control = Context.get(context, TestSdkBridge);
+    const connection = await settle(control.attach({ processId: 42, state: options.state }));
     const row = connection.openDocuments.find((doc) => doc.key === connection.target.key);
     const docKey = address ? fixtureDocumentKey(address) : connection.target.key;
     if (!row?.fence) throw Error("Fans fixture requires an exact open fence");
@@ -203,16 +199,14 @@ export async function nativeFixture(
       Effect.forkIn(
         Effect.gen(function* () {
           while (true) {
-            const frame = yield* Queue.take(connection.outgoing);
-            if (frame.kind !== "Request") continue;
-            const req = frame.request!;
-            const input = JSON.parse(req.payloadJson);
-            dispatched.push({ key: req.operationKey, input, requestId: req.requestId });
-            if (req.operationKey === readPause.key) yield* readPause.wait;
-            let value: unknown = options.native?.(req.operationKey, input);
+            const req = yield* Queue.take(connection.outgoing);
+            const input = (req.body ?? {}) as Record<string, any>;
+            dispatched.push({ key: req.key, input, requestId: req.requestId });
+            if (req.key === readPause.key) yield* readPause.wait;
+            let value: unknown = options.native?.(req.key, input);
             if (value !== undefined) {
-            } else if (req.operationKey.startsWith("ducts.snapshot.")) {
-              const captured = snapshotFor(req.operationKey, input);
+            } else if (req.key.startsWith("ducts.snapshot.")) {
+              const captured = snapshotFor(req.key, input);
               value = {
                 ...captured,
                 ...(stored && { store: stored }),
@@ -240,13 +234,10 @@ export async function nativeFixture(
                         : null) ?? node.flowParameter,
                 })),
               };
-            } else if (req.operationKey === "ducts.tables")
+            } else if (req.key === "ducts.tables")
               value = { folder: "fixture", tables: {}, missing: [], unsupported: {} };
-            else if (
-              req.operationKey === "ducts.apply" ||
-              req.operationKey === "ducts.apply.plan"
-            ) {
-              const preview = req.operationKey === "ducts.apply.plan";
+            else if (req.key === "ducts.apply" || req.key === "ducts.apply.plan") {
+              const preview = req.key === "ducts.apply.plan";
               const writes: {
                 id: number | null;
                 kind: string;
@@ -306,38 +297,19 @@ export async function nativeFixture(
                 systemsAfter: [],
                 storeRevision,
               };
-            } else value = { error: `Fixture has no native operation ${req.operationKey}` };
-            yield* Queue.offer(
-              connection.incoming,
-              JSON.stringify({
-                kind: "Response",
-                response: {
-                  requestId: req.requestId,
-                  ...resolvedFixtureDocument(connection.openDocuments, req),
-                  ok: true,
-                  statusCode: 200,
-                  payloadJson: JSON.stringify(value),
-                  metrics: {
-                    requestBytes: 0,
-                    responseBytes: 0,
-                    revitExecutionMs: 0,
-                    roundTripMs: 0,
-                    serializationMs: 0,
-                  },
-                },
-              }),
-            );
-            if (req.operationKey === "ducts.apply")
-              yield* Queue.offer(
-                connection.incoming,
-                JSON.stringify({
-                  kind: "Event",
-                  event: {
-                    eventName: "document-changed",
-                    payloadJson: JSON.stringify({ changedDocumentKeys: [target.key] }),
-                  },
-                }),
-              );
+            } else value = { error: `Fixture has no native operation ${req.key}` };
+            yield* connection.complete(req.requestId, {
+              kind: "ok",
+              value,
+              ranOn: req.target,
+            });
+            if (req.key === "ducts.apply")
+              yield* connection.emit({
+                sessionId: connection.sessionId,
+                kind: "event",
+                eventName: "document-changed",
+                changedDocuments: [target.key],
+              });
           }
         }),
         scope,

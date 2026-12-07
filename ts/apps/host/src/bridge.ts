@@ -1,65 +1,51 @@
 import {
-  BridgeError,
   RevitBridge,
   type BridgeSessionView,
   type HostBridgeEvent,
 } from "@pe/host-internal/bridge";
 import {
-  completeBridgeRequest,
   DispatchLimits,
   makeDispatcher,
-  type Connection,
+  type SdkSessionTransport,
   type Session,
 } from "@pe/host-internal/dispatch";
-import {
-  admitHomeRegistration,
-  commandLeafRefusal,
-  getBridgeRegistrationRejection,
-  normalizeSessionLane,
-} from "./bridge-admission.ts";
-import {
-  changedDocuments,
-  decodeInventoryState,
-  rosterChange,
-  rosterKeys,
-} from "./bridge-inventory.ts";
-import { nativeDispatchDeclaration } from "./command-registry.ts";
-export { CANCEL_OPERATION_KEY, RevitProcessAlive } from "@pe/host-internal/dispatch";
-export { commandLeafRefusal } from "./bridge-admission.ts";
-export { decodeInventoryState } from "./bridge-inventory.ts";
-
-import {
-  receiptProducerSchema,
-  type DocumentKey,
-  type OpenFence,
-  type ReceiptProducer,
-} from "@pe/agent-contracts";
-import {
-  bridgeFrameSchema,
-  computeBridgeSessionId,
-  type BridgeFrame,
-  type BridgeRegistrationRequest,
-  type Lane,
-} from "@pe/host-contracts/contracts";
+import { admittedRouteEntries, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
-import { Deferred, Effect, Layer, Option, PubSub, Ref, Schema } from "effect";
-import type { HttpServerRequest } from "effect/http";
-import { HttpServerResponse as Response } from "effect/http";
-import { Socket } from "effect/socket";
-import {
-  dispatchRefusal,
-  markDispatched,
-  PROGRESS_EVENT,
-  recordNativeProgress,
-  recordNativeTerminal,
-  recordNativeUncertainty,
-  validateDispatch,
-} from "./action-dispatch.ts";
+import { linkedCatalog } from "@pe/mcps/product-catalog";
+import { Effect, Layer, Option, PubSub, Ref } from "effect";
+import { dispatchRefusal, recordNativeUncertainty, validateDispatch } from "./action-dispatch.ts";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
 import { ActionJournalService } from "./receipt-services.ts";
-import { recordRevitConnection } from "./update-startup.ts";
 import { attachSdkBridge } from "./sdk-bridge.ts";
+import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
 import { SDK_OP_BODY_LIMIT } from "./sdk-bridge-transport.ts";
+
+export { RevitProcessAlive } from "@pe/host-internal/dispatch";
+
+/** Provenance grants only the Internal leaves its owner declares in the catalog. */
+export function commandLeafRefusal(
+  operationKey: string,
+  command: string | undefined,
+): string | null {
+  const leaf = linkedCatalog().entries.get(operationKey);
+  if (!leaf?.internal) return null;
+  if (
+    command &&
+    [...admittedRouteEntries.values()].some(
+      (registration) =>
+        registration.available() && registration.entries[command]?.native?.includes(operationKey),
+    )
+  )
+    return null;
+  const owner =
+    command &&
+    linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);
+  return owner &&
+    owner.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
+    ? null
+    : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
+}
 
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
@@ -102,497 +88,130 @@ export function readBridge<A = unknown>(
     );
 }
 
-export type NativeReceiptProducer = {
-  readonly fact: ReceiptProducer;
-  readonly connection: Readonly<{
-    sessionId: string;
-    processId: number;
-    processStartUtcUnixMs: number | null;
-    lane: Lane | null;
-    buildStamp: string | null;
-  }>;
-};
-const receiptProducers = new Set<(producer: NativeReceiptProducer) => void>();
-/** Host-only intake. The export owner validates emitter metadata and supplies opaque identity. */
-export function subscribeReceiptProducers(
-  consume: (producer: NativeReceiptProducer) => void,
-): () => void {
-  receiptProducers.add(consume);
-  return () => {
-    receiptProducers.delete(consume);
-  };
-}
-
 /** Backpressure cap for transient world notifications; current state remains query-owned. */
 const EVENT_STREAM_CAPACITY = 500;
 
-const decodeFrame = Effect.fnUntraced(function* (raw: string) {
-  const value = yield* Effect.try({
-    try: () => JSON.parse(raw) as unknown,
-    catch: (error) => error,
-  });
-  return yield* Schema.decodeUnknownEffect(bridgeFrameSchema)(value);
-});
-
-const encodeFrame = Effect.fnUntraced(function* (frame: BridgeFrame) {
-  return yield* Effect.try({
-    try: () => JSON.stringify(frame),
-    catch: (error) => error,
-  });
-});
-
-type RegistrationAdmission = (registration: BridgeRegistrationRequest) => Effect.Effect<boolean>;
-const bridgeService = (admitRegistration?: RegistrationAdmission) =>
-  Effect.gen(function* () {
-    // Queue facts go to this runtime's journal, which outlives the bridge (its Layer is built first, so
-    // released last). The one bridge composed without a journal is `liveNativeRecipe` (native-read-root.ts),
-    // which `builtin-inputs.ts` builds for recording before `host-program.ts` opens the journal; it only
-    // reads, so a queue fact there is refused.
-    const journal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
-    // Session workers are forked here, so closing the host closes every line (see `serve`).
-    const dispatchLimits = yield* DispatchLimits;
-    const makeDispatch = makeDispatcher({
-      nativeDispatchDeclaration,
-      command: () => catalogCommandContext.getStore(),
-      commandLeafRefusal,
-      bridgeValidateDispatch: validateDispatch,
-      bridgeDispatchRefusal: dispatchRefusal,
-      markBridgeDispatched: (id) =>
-        admitRegistration ? markDispatched(id, "bridge") : Promise.resolve(),
-      recordBridgeQueue: (...args) =>
-        journal
-          ? journal.recordQueue(...args)
-          : Promise.reject(Error("Receipt owner has not been initialized")),
-    });
-    const dispatcher = yield* admitRegistration
-      ? makeDispatch
-      : makeDispatch.pipe(
-          Effect.provideService(DispatchLimits, {
-            ...dispatchLimits,
-            itemBytes: SDK_OP_BODY_LIMIT,
-          }),
-        );
-    const { sessions, attached, settleLoss, endIncarnation, settleTerminal } = dispatcher;
-    const invoke = (...args: Parameters<typeof dispatcher.invoke>) =>
-      dispatcher.invoke(...args).pipe(
-        Effect.tapError((error) => {
-          const id = args[5];
-          const reason = error._tag === "BridgeError" ? error.evidence.uncertainty : undefined;
-          return id && reason
-            ? Effect.promise(() => recordNativeUncertainty(id, reason))
-            : Effect.void;
-        }),
-      );
-
-    const lastRegistrationRefusal = yield* Ref.make<string | null>(null);
-    // Retained bridge state: the last epoch issued per session id. A socket drop clears the
-    // session's connection to null, so the next epoch must never be derived from that nullable
-    // connection (it would reset to 0: an ABA). This counter survives every drop and session
-    // retirement for the life of the bridge, so attachments of one incarnation only increase.
-    const attachmentEpochs = yield* Ref.make(new Map<string, number>());
-    const events = yield* Effect.acquireRelease(
-      PubSub.sliding<HostBridgeEvent>(EVENT_STREAM_CAPACITY),
-      PubSub.shutdown,
+const bridgeService = Effect.gen(function* () {
+  // Queue facts go to this runtime's journal, which outlives the bridge (its Layer is built first, so
+  // released last). The one bridge composed without a journal is `liveNativeRecipe` (native-read-root.ts),
+  // which `builtin-inputs.ts` builds for recording before `host-program.ts` opens the journal; it only
+  // reads, so a queue fact there is refused.
+  const journal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
+  const dispatchLimits = yield* DispatchLimits;
+  const dispatcher = yield* makeDispatcher({
+    nativeDispatchDeclaration,
+    command: () => catalogCommandContext.getStore(),
+    commandLeafRefusal,
+    bridgeValidateDispatch: validateDispatch,
+    bridgeDispatchRefusal: dispatchRefusal,
+    recordBridgeQueue: (...args) =>
+      journal
+        ? journal.recordQueue(...args)
+        : Promise.reject(Error("Receipt owner has not been initialized")),
+  }).pipe(
+    Effect.provideService(DispatchLimits, {
+      ...dispatchLimits,
+      itemBytes: SDK_OP_BODY_LIMIT,
+    }),
+  );
+  const { sessions, attached } = dispatcher;
+  const invoke = (...args: Parameters<typeof dispatcher.invoke>) =>
+    dispatcher.invoke(...args).pipe(
+      Effect.tapError((error) => {
+        const id = args[5];
+        const reason = error._tag === "BridgeError" ? error.evidence.uncertainty : undefined;
+        return id && reason
+          ? Effect.promise(() => recordNativeUncertainty(id, reason))
+          : Effect.void;
+      }),
     );
-    const listeners = new Set<(event: HostBridgeEvent) => void>();
-    // Subscriptions die with the bridge scope, not with the process.
-    yield* Effect.addFinalizer(() => Effect.sync(() => listeners.clear()));
-    const subscribe = (listener: (event: HostBridgeEvent) => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+
+  const events = yield* Effect.acquireRelease(
+    PubSub.sliding<HostBridgeEvent>(EVENT_STREAM_CAPACITY),
+    PubSub.shutdown,
+  );
+  const listeners = new Set<(event: HostBridgeEvent) => void>();
+  // Subscriptions die with the bridge scope, not with the process.
+  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.clear()));
+  const subscribe = (listener: (event: HostBridgeEvent) => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
     };
-    const emit = (event: HostBridgeEvent) =>
-      Effect.sync(() => {
-        for (const listener of listeners) listener(event);
-      }).pipe(Effect.andThen(PubSub.publish(events, event)), Effect.asVoid);
-    const sdkOnline = admitRegistration ? undefined : yield* attachSdkBridge(dispatcher, emit);
+  };
+  const emit = (event: HostBridgeEvent) =>
+    Effect.sync(() => {
+      for (const listener of listeners) listener(event);
+    }).pipe(Effect.andThen(PubSub.publish(events, event)), Effect.asVoid);
 
-    const viewSession = Effect.fnUntraced(function* (session: Session, connection: Connection) {
-      return {
-        connected: true,
-        sessionId: session.sessionId,
-        processId: session.processId,
-        processStartUtcUnixMs: session.processStartUtcUnixMs,
-        lane: connection.lane,
-        sourceRoot: connection.sourceRoot,
-        installedRoot: connection.installedRoot,
-        serviceName: connection.serviceName,
-        runtimeMatch: "verified",
-        sdkSessionId: connection.sdkSessionId,
-        buildStamp: connection.buildStamp,
-        ...(sdkOnline ? { modal: sdkOnline.get(session.sessionId)?.modal ?? null } : {}),
-        state: yield* Ref.get(session.state),
-        ...(yield* dispatcher.retention(session)),
-      } satisfies BridgeSessionView;
-    });
+  const sdkOnline = yield* attachSdkBridge(dispatcher, emit);
 
-    // Socket-close cleanup. Only the connection still current for its session acts: an old
-    // socket closing after a reconnect of the same process is harmless. A loss while Revit owns a
-    // dispatched request is uncertain (native work may still run): the session stays, holding its
-    // slot, until the answer arrives on a new socket or the process is observed dead.
-    const cleanupConnection = Effect.fnUntraced(function* (
-      session: Session,
-      connection: Connection,
-    ) {
-      const lost = yield* Ref.modify(session.connection, (current) =>
-        current === connection ? ([true, null] as const) : ([false, current] as const),
-      );
-      if (!lost) return;
-      yield* dispatcher.notifyFleetChange;
-      for (const request of (yield* Ref.get(session.requests)).values())
-        if (request.phase === "dispatched" && !(yield* Deferred.isDone(request.reply)))
-          yield* Effect.promise(() => recordNativeUncertainty(request.requestId, "lost-response"));
-      yield* emit({
-        sessionId: session.sessionId,
-        kind: "disconnected",
-        docTitle: (yield* Ref.get(session.state)).activeDocumentTitle ?? null,
-        documents: rosterKeys(yield* Ref.get(session.state)),
-      });
-      yield* settleLoss(session);
-    });
-
-    const handleConnectionScoped = Effect.fnUntraced(function* (
-      req: HttpServerRequest.HttpServerRequest,
-    ) {
-      // The old mount stays registered until the WebSocket deletion slice.
-      if (!admitRegistration) return Response.empty({ status: 410 });
-      const socket = yield* Effect.orDie(req.upgrade);
-      const write = yield* socket.writer;
-      function send(frame: BridgeFrame): Effect.Effect<void>;
-      function send(
-        frame: BridgeFrame,
-        beforeWrite?: () => BridgeError | undefined,
-      ): Effect.Effect<void, BridgeError>;
-      function send(frame: BridgeFrame, beforeWrite?: () => BridgeError | undefined) {
-        return Effect.flatMap(Effect.orDie(encodeFrame(frame)), (encoded) =>
-          Effect.suspend(() => {
-            const refusal = beforeWrite?.();
-            return refusal ? Effect.fail(refusal) : Effect.orDie(write.write(encoded));
-          }),
-        );
-      }
-      // This socket's attachment: the session it serves and the connection it is.
-      let session: Session | null = null;
-      let connection: Connection | null = null;
-      /** Frames from a socket a reconnect replaced still answer requests, but never steer state. */
-      const current = Effect.suspend(() =>
-        session
-          ? Effect.map(Ref.get(session.connection), (live) => live === connection)
-          : Effect.succeed(false),
-      );
-
-      const onFrame = Effect.fnUntraced(function* (raw: string) {
-        const decoded = yield* Effect.result(decodeFrame(raw));
-        if (decoded._tag === "Failure") {
-          yield* Effect.logWarning("invalid bridge frame");
-          return;
-        }
-        const frame = decoded.success;
-        switch (frame.kind) {
-          case "Registration": {
-            if (!frame.registration) {
-              yield* Effect.logWarning("bridge Registration frame missing registration");
-              return;
-            }
-            const rejection = getBridgeRegistrationRejection(frame.registration);
-            if (rejection) {
-              yield* Ref.set(lastRegistrationRefusal, rejection.slice(0, 512));
-              yield* send({
-                kind: "RegistrationAck",
-                registrationAck: {
-                  accepted: false,
-                  errorMessage: rejection,
-                },
-              });
-              return;
-            }
-            if (!(yield* admitRegistration(frame.registration))) {
-              const reason = "The bridge session is outside this home's SDK census.";
-              yield* Ref.set(lastRegistrationRefusal, reason);
-              return yield* Effect.fail(reason);
-            }
-            // Registration admitted a valid process incarnation before assigning its broker id.
-            const registration = {
-              ...frame.registration,
-              state: decodeInventoryState(frame.registration.state),
-            };
-            const sessionId = (yield* Effect.promise(() => computeBridgeSessionId(registration)))!;
-            // inFlight is captured from one process handle. Evidence tagged with another
-            // incarnation than the registration's cannot vouch for this session's old jobs.
-            const inFlight = registration.inFlight ?? null;
-            const vouched =
-              !inFlight ||
-              (inFlight.processId === registration.processId &&
-                inFlight.processStartUtcUnixMs === registration.processStartUtcUnixMs);
-            // A registration proves which incarnation of its pid is alive. Every other session for
-            // that pid, and this id's own session when unvouched, is dead: its jobs settle unknown.
-            for (const other of (yield* Ref.get(sessions)).values())
-              if (
-                other.processId === registration.processId &&
-                (other.sessionId !== sessionId || !vouched)
-              )
-                yield* endIncarnation(other);
-            const previous = (yield* Ref.get(sessions)).get(sessionId);
-            const epoch = yield* Ref.modify(attachmentEpochs, (issued) => {
-              const next = (issued.get(sessionId) ?? -1) + 1;
-              const updated = new Map(issued);
-              updated.set(sessionId, next);
-              return [next, updated] as const;
-            });
-            const attachment: Connection = {
-              epoch,
-              send,
-              lane: normalizeSessionLane(registration.lane),
-              sourceRoot: registration.sourceRoot ?? null,
-              installedRoot: registration.installedRoot ?? null,
-              serviceName: registration.serviceName!,
-              sdkSessionId: registration.sdkSessionId ?? null,
-              buildStamp: registration.buildStamp ?? null,
-            };
-            let replacementRosterChange: ReturnType<typeof rosterChange> | undefined;
-            if (previous) {
-              // Reconnect of the SAME process: the session, its line and its occupied slot carry
-              // over; only the transport is replaced. The old socket's close is then harmless.
-              yield* Effect.logInfo(
-                `bridge session ${sessionId} re-registered (pid ${registration.processId}); epoch ${attachment.epoch} replaces the previous connection`,
-              );
-              const priorState = yield* Ref.modify(previous.state, (state) => [
-                state,
-                registration.state,
-              ]);
-              replacementRosterChange = rosterChange(sessionId, priorState, registration.state);
-              yield* Ref.set(previous.connection, attachment);
-              session = previous;
-            } else {
-              const registered = yield* dispatcher.register({
-                sessionId,
-                processId: registration.processId,
-                processStartUtcUnixMs: registration.processStartUtcUnixMs ?? null,
-                connection: attachment,
-                state: registration.state,
-              });
-              session = registered;
-            }
-            connection = attachment;
-            yield* dispatcher.notifyFleetChange;
-            yield* Ref.set(lastRegistrationRefusal, null);
-            yield* send({
-              kind: "RegistrationAck",
-              registrationAck: { accepted: true, sessionId },
-            });
-            recordRevitConnection(attachment.sdkSessionId);
-            yield* emit({
-              sessionId,
-              kind: "connected",
-              docTitle: registration.state.activeDocumentTitle ?? null,
-              documents: rosterKeys(yield* Ref.get(session.state)),
-            });
-            // Any change the shared comparison sees, including a new active document; an identical roster is only `connected`.
-            if (
-              replacementRosterChange &&
-              (replacementRosterChange.closedDocuments.length ||
-                replacementRosterChange.openedDocuments.length ||
-                replacementRosterChange.docChanged)
-            )
-              yield* emit(replacementRosterChange);
-            // Re-adoption: a request inFlight lists is still held, because the carried-over session
-            // keeps it dispatched and its worker reconciling. Only replayed terminals act here.
-            for (const terminal of inFlight?.terminals ?? []) {
-              if (
-                (yield* Ref.get(session.requests)).get(terminal.requestId)?.phase === "dispatched"
-              )
-                yield* Effect.promise(() =>
-                  recordNativeTerminal(terminal.requestId, terminal.touched),
-                );
-              yield* settleTerminal(session, terminal);
-            }
-            return;
-          }
-          case "Terminal": {
-            if (!frame.terminal) {
-              yield* Effect.logWarning("bridge Terminal frame missing terminal");
-              return;
-            }
-            // Like a Response, it is matched by request id from any socket of the session.
-            if (session) {
-              const terminal = frame.terminal;
-              if (
-                (yield* Ref.get(session.requests)).get(terminal.requestId)?.phase === "dispatched"
-              )
-                yield* Effect.promise(() =>
-                  recordNativeTerminal(terminal.requestId, terminal.touched),
-                );
-              yield* settleTerminal(session, terminal);
-            }
-            return;
-          }
-          case "StateSync":
-            if (!frame.stateSync) {
-              yield* Effect.logWarning("bridge StateSync frame missing stateSync");
-              return;
-            }
-            if (session && (yield* current)) {
-              const prevState = yield* Ref.get(session.state);
-              const nextState = decodeInventoryState(frame.stateSync.state);
-              yield* Ref.set(session.state, nextState);
-              yield* dispatcher.notifyFleetChange;
-              yield* emit(rosterChange(session.sessionId, prevState, nextState));
-            }
-            return;
-          case "Response": {
-            if (!frame.response) {
-              yield* Effect.logWarning("bridge Response frame missing response");
-              return;
-            }
-            // Matched by request id from any socket of the session: a late answer from a replaced
-            // socket settles its request instead of being dropped as unknown.
-            if (session && connection) {
-              const response = frame.response;
-              if (
-                (yield* Ref.get(session.requests)).get(response.requestId)?.phase === "dispatched"
-              )
-                yield* Effect.promise(() =>
-                  recordNativeTerminal(response.requestId, response.touched, response.evidenceJson),
-                );
-              yield* completeBridgeRequest(session.requests, frame.response, connection.epoch);
-            }
-            return;
-          }
-          case "Event": {
-            if (!frame.event) {
-              yield* Effect.logWarning("bridge Event frame missing event");
-              return;
-            }
-            if (frame.event.eventName.endsWith(PROGRESS_EVENT)) {
-              const { eventName } = frame.event;
-              if (!session || !(yield* current)) return;
-              const payload = frame.event.payloadJson;
-              const requests = yield* Ref.get(session.requests);
-              yield* Effect.tryPromise({
-                try: () => recordNativeProgress(eventName, payload, (id) => requests.get(id)),
-                catch: (cause) => Error("Could not record native progress", { cause }),
-              }).pipe(Effect.ignore({ log: true }));
-              return;
-            }
-            // This is producer evidence, never a browser event, including when malformed.
-            if (frame.event.eventName === "receipt.producer") {
-              if (
-                !session ||
-                !connection ||
-                (yield* Ref.get(sessions)).get(session.sessionId) !== session
-              )
-                return;
-              const raw = frame.event.payloadJson;
-              try {
-                if (!raw || raw.length > 256 * 1024) throw Error("Invalid producer size");
-                const fact = receiptProducerSchema.parse(JSON.parse(raw));
-                const emitter = {
-                  sessionId: session.sessionId,
-                  processId: session.processId,
-                  processStartUtcUnixMs: session.processStartUtcUnixMs,
-                  lane: connection.lane,
-                  buildStamp: connection.buildStamp,
-                };
-                for (const consume of receiptProducers) {
-                  try {
-                    consume({ fact: structuredClone(fact), connection: { ...emitter } });
-                  } catch {
-                    yield* Effect.logWarning("Native receipt subscriber failed");
-                  }
-                }
-              } catch {
-                yield* Effect.logWarning("Native receipt producer envelope refused");
-              }
-              return;
-            }
-            yield* Effect.log(`bridge event: ${frame.event.eventName}`);
-            if (session && (yield* current))
-              yield* emit({
-                sessionId: session.sessionId,
-                kind: "event",
-                eventName: frame.event.eventName,
-                payloadJson: frame.event.payloadJson,
-                documents: rosterKeys(yield* Ref.get(session.state)),
-                ...(frame.event.eventName === "document-changed"
-                  ? changedDocuments(frame.event.payloadJson)
-                  : {}),
-              });
-            return;
-          }
-          default:
-            return;
-        }
-      });
-
-      // 4.0.2 has no Socket.runString: pull string batches and run each frame in order.
-      yield* Effect.flatMap(Socket.readerString(socket), (pullFrames) =>
-        Effect.forever(
-          Effect.flatMap(pullFrames, (frames) =>
-            Effect.forEach(frames, onFrame, { discard: true }),
-          ),
-        ),
-      ).pipe(
-        Effect.ensuring(
-          Effect.suspend(() =>
-            session && connection ? cleanupConnection(session, connection) : Effect.void,
-          ),
-        ),
-        Effect.ignore({ log: true }), // log socket closes
-      );
-      return Response.empty();
-    });
-
-    const handleConnection = Effect.fnUntraced(function* (
-      req: HttpServerRequest.HttpServerRequest,
-    ) {
-      return yield* Effect.scoped(handleConnectionScoped(req));
-    });
-
-    // Exact attachment lookup only; absence never selects a socket.
-    const snapshot = Effect.fnUntraced(function* (bridgeSessionId?: string) {
-      const live = yield* attached(bridgeSessionId);
-      return live && (!sdkOnline || sdkOnline.has(live.session.sessionId))
-        ? yield* viewSession(live.session, live.connection)
-        : ({ connected: false } satisfies BridgeSessionView);
-    });
-
-    const list = Effect.gen(function* () {
-      const views: BridgeSessionView[] = [];
-      for (const session of (yield* Ref.get(sessions)).values()) {
-        const connection = yield* Ref.get(session.connection);
-        if (connection && (!sdkOnline || sdkOnline.has(session.sessionId)))
-          views.push(yield* viewSession(session, connection));
-      }
-      return views;
-    });
-
+  const viewSession = Effect.fnUntraced(function* (
+    session: Session,
+    transport: SdkSessionTransport,
+  ) {
     return {
-      invoke,
-      invokeHandle: dispatcher.invokeHandle,
-      bindShellDispatch: dispatcher.bindShellDispatch,
-      observeHolder: dispatcher.observeHolder,
-      documentAddress: dispatcher.documentAddress,
-      cancelQueued: dispatcher.cancelQueued,
-      snapshot,
-      list,
-      handleConnection,
-      events,
-      subscribe,
-      lastRegistrationRefusal: Ref.get(lastRegistrationRefusal),
-    };
+      connected: true,
+      sessionId: session.sessionId,
+      processId: session.processId,
+      processStartUtcUnixMs: session.processStartUtcUnixMs,
+      lane: transport.lane,
+      sourceRoot: transport.sourceRoot,
+      installedRoot: transport.installedRoot,
+      serviceName: transport.serviceName,
+      runtimeMatch: "verified",
+      sdkSessionId: transport.sdkSessionId,
+      buildStamp: transport.buildStamp,
+      modal: sdkOnline.get(session.sessionId)?.modal ?? null,
+      state: yield* Ref.get(session.state),
+      ...(yield* dispatcher.retention(session)),
+    } satisfies BridgeSessionView;
   });
 
-// The remaining WebSocket fixtures use the old receiver until their deletion slice.
-export const makeRevitBridge = (admitRegistration: RegistrationAdmission = admitHomeRegistration) =>
-  Layer.effect(RevitBridge, bridgeService(admitRegistration));
-export const RevitBridgeLive = Layer.effect(RevitBridge, bridgeService());
+  // Exact attachment lookup only; absence never selects a session.
+  const snapshot = Effect.fnUntraced(function* (bridgeSessionId?: string) {
+    const live = yield* attached(bridgeSessionId);
+    return live && sdkOnline.has(live.session.sessionId)
+      ? yield* viewSession(live.session, live.transport)
+      : ({ connected: false } satisfies BridgeSessionView);
+  });
+
+  const list = Effect.gen(function* () {
+    const views: BridgeSessionView[] = [];
+    for (const session of (yield* Ref.get(sessions)).values()) {
+      const transport = yield* Ref.get(session.transport);
+      if (transport && sdkOnline.has(session.sessionId))
+        views.push(yield* viewSession(session, transport));
+    }
+    return views;
+  });
+
+  return {
+    invoke,
+    invokeHandle: dispatcher.invokeHandle,
+    bindShellDispatch: dispatcher.bindShellDispatch,
+    observeHolder: dispatcher.observeHolder,
+    documentAddress: dispatcher.documentAddress,
+    cancelQueued: dispatcher.cancelQueued,
+    snapshot,
+    list,
+    events,
+    subscribe,
+  };
+});
+
+export const RevitBridgeLive = Layer.effect(RevitBridge, bridgeService);
+
+const noSdkSessions = Effect.succeed({
+  sessions: [] as const,
+  unreadable: new Set<string>(),
+  complete: true,
+});
 
 /**
- * {@link RevitBridgeLive} with no socket attached: every member it does not override gives the live
- * no-session answer (`NoRevitSession`, an empty list, `connected: false`). Its PubSub and listeners
- * close with the layer's scope. `overrides` replace members by name.
+ * {@link RevitBridgeLive} with empty SDK discovery: every member it does not override gives the
+ * live no-session answer (`NoRevitSession`, an empty list, `connected: false`). Its PubSub and
+ * listeners close with the layer's scope. `overrides` replace members by name.
  */
 export const RevitBridgeDetached = (overrides: Partial<RevitBridge["Service"]> = {}) =>
   Layer.effect(
@@ -600,4 +219,8 @@ export const RevitBridgeDetached = (overrides: Partial<RevitBridge["Service"]> =
     Effect.gen(function* () {
       return { ...(yield* RevitBridge), ...overrides };
     }),
-  ).pipe(Layer.provide(makeRevitBridge(() => Effect.succeed(false))));
+  ).pipe(
+    Layer.provide(
+      RevitBridgeLive.pipe(Layer.provide(Layer.succeed(SdkBridgeDiscovery, noSdkSessions))),
+    ),
+  );

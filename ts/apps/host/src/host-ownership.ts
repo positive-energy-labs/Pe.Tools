@@ -28,13 +28,15 @@ const userHome = toldHome("user");
 // The SDK splits PE_SESSION_FILES_ROOT on semicolons without an escaping rule.
 if (userHome?.found === "override" && hostOwnership.rootPath.includes(";"))
   throw Error("The isolated home path cannot contain the SDK session-root separator (;).");
+const isolatedSessionFilesRoot = join(hostOwnership.rootPath, "sdk", "files");
 export const hostRevitState =
   userHome?.found === "override"
     ? {
         kind: "isolated" as const,
         recentsFile: join(userHome.path, "Revit", "recents.json"),
+        sessionFilesRoot: isolatedSessionFilesRoot,
         sdkEnv: {
-          PE_SESSION_FILES_ROOT: join(hostOwnership.rootPath, "sdk", "files"),
+          PE_SESSION_FILES_ROOT: isolatedSessionFilesRoot,
           PE_SESSION_REGISTRY_ROOT: join(hostOwnership.rootPath, "sdk", "registry"),
         },
       }

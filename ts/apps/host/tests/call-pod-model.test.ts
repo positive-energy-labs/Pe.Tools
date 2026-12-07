@@ -26,8 +26,8 @@ import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
-import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
+import { selectedAct } from "./effect-test.ts";
+import { TestSdkBridge, TestSdkBridgeLive } from "./sdk-test-bridge.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { writeAct } from "../src/read-fences.ts";
 
@@ -125,7 +125,7 @@ test("/call cannot record the requested open when the script reply omits it", as
 
 effectTest("dispatcher records only the open confirmed by the script reply", () =>
   Effect.gen(function* () {
-    const { bridge, incoming, outgoing, target } = yield* connectTestBridge();
+    const { bridge, outgoing, complete, target } = yield* (yield* TestSdkBridge).attach();
     const recorded = vi.fn();
     for (const confirmed of [false, true]) {
       const running = yield* Effect.forkScoped(
@@ -140,35 +140,19 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
           )
           .pipe(Effect.provideService(NativeReadRecorder, recorded)),
       );
-      const { request } = yield* Queue.take(outgoing);
-      expect(request?.targetDocumentKey).toBe(target.key);
-      yield* Queue.offer(
-        incoming,
-        JSON.stringify({
-          kind: "Response",
-          response: {
-            requestId: request?.requestId,
-            ok: true,
-            statusCode: 200,
-            payloadJson: '{"status":"Succeeded"}',
-            metrics: {
-              requestBytes: 0,
-              responseBytes: 0,
-              revitExecutionMs: 0,
-              roundTripMs: 0,
-              serializationMs: 0,
-            },
-            resolvedDocumentKey: confirmed ? target.key : null,
-            resolvedFence: confirmed ? target.fence : null,
-          },
-        }),
-      );
+      const request = yield* Queue.take(outgoing);
+      expect(request.target?.key).toBe(target.key);
+      yield* complete(request.requestId, {
+        kind: "ok",
+        value: { status: "Succeeded" },
+        ranOn: confirmed ? selectedAct : null,
+      });
       const answer = yield* Fiber.join(running);
       expect(answer.target.ranOn).toEqual(confirmed ? selectedAct : null);
       expect(recorded).toHaveBeenCalledTimes(confirmed ? 1 : 0);
     }
     expect(recorded).toHaveBeenCalledWith(selectedAct);
-  }).pipe(Effect.provide(RevitBridgeLive)),
+  }).pipe(Effect.provide(TestSdkBridgeLive)),
 );
 
 const podModel = fixtureDocumentKey("pod-model");

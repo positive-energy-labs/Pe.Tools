@@ -10,6 +10,7 @@ import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { Context, Effect, FileSystem } from "effect";
 import { join } from "node:path";
 import { z } from "zod";
+import { osLocalAppDataRoot } from "@pe/host-contracts/service-identity";
 import { hostCapabilities, hostOwnership, hostRevitState } from "./host-ownership.ts";
 import { SdkDriver, SdkDriverLive } from "./sdk-session.ts";
 import { sdkBridgeJson, type SdkEndpoint } from "./sdk-bridge-transport.ts";
@@ -22,6 +23,7 @@ export type SdkBridgeSession = SdkEndpoint & {
   readonly processStartUtcUnixMs: number;
   readonly year: number;
   readonly instanceId: string;
+  readonly buildStamp?: string | null;
 };
 
 const census = z.object({
@@ -38,6 +40,7 @@ const sessionRow = z.object({
   process: nativeProcessSchema,
   year: z.int(),
   bridge: z.object({ bridge: z.string() }),
+  receipt: z.object({ payload: z.string(), buildStamp: z.string().nullish() }).optional(),
 });
 const endpointFile = z.object({
   pid: z.int().positive(),
@@ -148,6 +151,7 @@ export const discoverSdkBridge = Effect.fn("RevitBridge.discoverSdkBridge")(func
       processStartUtcUnixMs: start,
       year: row.year,
       instanceId: active.instanceId,
+      buildStamp: row.receipt?.payload === "checkout" ? (row.receipt.buildStamp ?? null) : null,
       port: endpoint.port,
       token: endpoint.token,
     });
@@ -167,10 +171,11 @@ export const SdkBridgeDiscovery = Context.Reference<Effect.Effect<Discovery, unk
         hostRevitState.kind === "isolated"
           ? hostRevitState.sdkEnv[SESSION_FILES_ROOT_ENV]
           : process.env[SESSION_FILES_ROOT_ENV];
+      const localAppData = osLocalAppDataRoot();
       const roots = override
         ? sessionRoots(override)
-        : process.env.LOCALAPPDATA
-          ? [join(process.env.LOCALAPPDATA, "Pe.Revit.Sdk", "sessions")]
+        : localAppData
+          ? [join(localAppData, "Pe.Revit.Sdk", "sessions")]
           : [];
       return roots.length > 0 && hostCapabilities.revit && process.platform === "win32"
         ? discoverSdkBridge(roots).pipe(

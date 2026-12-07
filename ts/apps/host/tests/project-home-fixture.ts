@@ -1,4 +1,4 @@
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 import type { DocumentKey } from "@pe/agent-contracts";
 import type { Catalogs } from "@pe/ducts-contract/duct-catalog";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
@@ -38,6 +38,7 @@ export async function projectFixture(
         {
           openId: "selected-open",
           key: selectedAct.key,
+          fence: selectedAct.fence,
           title: "Pointer fixture",
           isActive: true,
           isFamilyDocument: family,

@@ -7,7 +7,7 @@ import { host as rooms } from "@pe/rooms-host/product";
 import { sheetExecutors, sheetWrites } from "../src/slots/sheet.ts";
 import { bindProducts } from "../src/product-runtime.ts";
 import { settle, testOffer } from "./effect-test.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 
 // Slice 7, the host half of the sheet slot: what sheet.plan derives from a route's Work, and the Pod's document Work door.
 test("sheetWrites derives one parameter write per staged row, by UniqueId, and none for a local binding", () => {

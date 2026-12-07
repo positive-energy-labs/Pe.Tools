@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { Effect, Predicate } from "effect";
 import { z } from "zod";
 import {
@@ -377,7 +378,7 @@ export class RetainedReadings {
             !Predicate.isTagged(error, "ReadRetiring") &&
             !(
               error instanceof DispatchBridgeError &&
-              error.nativeCode === "RefusedQueueUnresponsive"
+              error.nativeCode === BridgeWireCodes.QueueUnresponsive
             ) &&
             entry.envelope.revision === revision &&
             !entry.body

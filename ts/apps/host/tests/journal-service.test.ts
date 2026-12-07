@@ -6,13 +6,11 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ActionJournal } from "../src/action-journal.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
 import { RevitProcessAlive } from "../src/bridge.ts";
-import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
 import { launchOverJournal, openJournal } from "../src/host-program.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { ReceiptExport } from "../src/receipt-export.ts";
-import { connectTestBridge } from "./bridge-fixture.ts";
+import { TestSdkBridge, TestSdkBridgeLive, type TestSdkBridgeControl } from "./sdk-test-bridge.ts";
 import { settle, effectTest } from "./effect-test.ts";
 
 test("a consumer takes a fake journal through a Layer, and no log is required", async () => {
@@ -57,20 +55,17 @@ effectTest("the journal Layer closes the journal after the bridge releases, and 
     // the launch scope nested inside it. Closing the program scope once is the whole shutdown.
     const program = yield* Scope.make();
     const receipts = yield* openJournal(null, stateFixture(dir)).pipe(Scope.provide(program));
-    const up = yield* Deferred.make<RevitBridge["Service"]>();
+    const up = yield* Deferred.make<TestSdkBridgeControl>();
     const probe = Layer.effectDiscard(
-      RevitBridge.pipe(Effect.flatMap((bridge) => Deferred.succeed(up, bridge))),
-    ).pipe(Layer.provide(RevitBridgeLive));
+      TestSdkBridge.pipe(Effect.flatMap((control) => Deferred.succeed(up, control))),
+    ).pipe(Layer.provide(TestSdkBridgeLive));
     yield* Effect.forkIn(
       launchOverJournal(receipts, probe).pipe(Effect.provideService(RevitProcessAlive, () => true)),
       program,
     );
-    // Only the bridge crosses out: the launch scope's own context must not become the fixture's.
-    const context = Context.make(RevitBridge, yield* Deferred.await(up));
+    const control = yield* Deferred.await(up);
     const journal = Context.get(receipts, ActionJournalService);
-    const { bridge, target, outgoing, incoming } = yield* connectTestBridge().pipe(
-      Effect.provide(context),
-    );
+    const { bridge, target, outgoing, cancels, complete } = yield* control.attach();
     const call = yield* Effect.forkScoped(
       bridge.invoke("test.a", {}, null, target.session, { kind: "none" }, undefined),
     );
@@ -85,32 +80,10 @@ effectTest("the journal Layer closes the journal after the bridge releases, and 
       bridgeSettledAtClose ??= call.pollUnsafe() !== undefined; // the first close decides
       await close();
     };
-    const answer = (requestId: string) =>
-      Queue.offer(
-        incoming,
-        JSON.stringify({
-          kind: "Response",
-          response: {
-            resolvedDocumentKey: null,
-            resolvedFence: null,
-            requestId,
-            ok: true,
-            statusCode: 200,
-            payloadJson: "{}",
-            metrics: {
-              requestBytes: 0,
-              responseBytes: 0,
-              revitExecutionMs: 0,
-              roundTripMs: 0,
-              serializationMs: 0,
-            },
-          },
-        }),
-      );
     const closing = yield* Effect.forkScoped(Scope.close(program, Exit.void));
-    // Closing the bridge cancels the running op out of band and waits for Revit's answers.
-    yield* answer((yield* Queue.take(outgoing)).request!.requestId);
-    yield* answer(running.request!.requestId);
+    // Closing the bridge cancels the running op out of band and waits for Revit's answer.
+    expect(yield* Queue.take(cancels)).toBe(running.requestId);
+    yield* complete(running.requestId, { kind: "ok", value: {}, ranOn: null });
     yield* Fiber.await(closing);
     expect(bridgeSettledAtClose).toBe(true); // the bridge released first
     expect(Exit.isFailure(yield* Fiber.await(call))).toBe(true);

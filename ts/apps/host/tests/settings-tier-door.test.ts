@@ -1,4 +1,4 @@
-import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { createServer, type Server } from "node:http";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -12,15 +12,8 @@ import { expect, test, vi } from "vite-plus/test";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { buildRuns } from "../src/runs.ts";
 import { bootHost } from "./real-server.ts";
-import {
-  BRIDGE_CONTRACT_VERSION,
-  BRIDGE_PATH,
-  HOST_RUNTIME_SERVICE_QUERY,
-  type BridgeFrame,
-} from "@pe/host-contracts/contracts";
-import { ownedSession } from "./callers.ts";
 import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
-import { hostOwnership, hostState } from "../src/host-ownership.ts";
+import { hostOwnership, hostRevitState, hostState } from "../src/host-ownership.ts";
 import { homeWritesKind } from "../src/tiered-settings.ts";
 import { bindWork, workTimelineSchema } from "@pe/agent-contracts";
 
@@ -43,8 +36,111 @@ test.each(["firm", "project"] as const)(
     const prior = Buffer.from('{"criteria":{"allowanceInWg":{"return":0.2}}}\n');
     writeFileSync(path, prior);
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+    let sdkServer: Server | undefined;
+    let endpointFile: string | undefined;
+    const openId = "target-open";
+    const fence = fixtureFence({ openId });
+    const documentKey = tier === "project" ? fixtureDocumentKey("project:unsaved:settings") : null;
+    if (tier === "project") {
+      const token = "settings-tier-door-token";
+      const startUtc = new Date(bridgeCensusIdentity.processStartUtcUnixMs).toISOString();
+      sdkServer = createServer((req, res) => {
+        const handle = async () => {
+          const url = req.url ?? "";
+          if (url === "/status") {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                pid: bridgeCensusIdentity.processId,
+                processStartUtc: startUtc,
+                revitVersion: 2026,
+                instanceId: "tier-door",
+                sessionId: bridgeCensusIdentity.sdkSessionId,
+                executionOwners: [
+                  {
+                    assembly: "Pe.App",
+                    payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+                    sourceRoot: hostOwnership.sourceRoot,
+                    installedRoot: hostOwnership.installedRoot,
+                  },
+                ],
+              }),
+            );
+            return;
+          }
+          if (url.startsWith("/events")) {
+            res.writeHead(200, { "Content-Type": "text/event-stream" });
+            const frame = {
+              incarnationId: fence.incarnationId,
+              seq: 0,
+              documents: [
+                {
+                  openId,
+                  key: documentKey,
+                  fence,
+                  title: "Target",
+                  path: null,
+                  window: "windowed",
+                  isActive: true,
+                  isFamily: false,
+                  persistence: "unsaved",
+                  changeRevision: 1,
+                  stamp: { saves: 0, isModified: false },
+                },
+              ],
+              lineage: [],
+              modal: null,
+            };
+            res.write(
+              `id: ${fence.incarnationId}:0\nevent: snapshot\ndata: ${JSON.stringify(frame)}\n\n`,
+            );
+            return;
+          }
+          if (url === "/op/run") {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) chunks.push(chunk);
+            const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+              requestId: string;
+              key: string;
+            };
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                requestId: body.requestId,
+                key: body.key,
+                verdict: "ok",
+                result: body.key === "project.home.get" ? { path: pointer } : {},
+                touched: { kind: "none" },
+              }),
+            );
+            return;
+          }
+          res.writeHead(404).end();
+        };
+        void handle();
+      });
+      await new Promise<void>((resolve) => sdkServer!.listen(0, "127.0.0.1", resolve));
+      const port = (sdkServer.address() as { port: number }).port;
+      const sessionsRoot =
+        hostRevitState.kind === "isolated"
+          ? hostRevitState.sessionFilesRoot
+          : join(drive, "sdk-sessions");
+      mkdirSync(sessionsRoot, { recursive: true });
+      endpointFile = join(sessionsRoot, `${bridgeCensusIdentity.processId}.json`);
+      writeFileSync(
+        endpointFile,
+        JSON.stringify({
+          pid: bridgeCensusIdentity.processId,
+          processStartUtc: startUtc,
+          revitVersion: 2026,
+          port,
+          instanceId: "tier-door",
+          token,
+        }),
+      );
+    }
     const host = await bootHost();
-    let socket: WebSocket | undefined;
     try {
       const isolatedRoot = process.env.PE_TEST_HOME_ROOT;
       if (!isolatedRoot) throw Error("Expected isolated test state");
@@ -52,58 +148,25 @@ test.each(["firm", "project"] as const)(
         /^\.\.(?:[\\/]|$)/,
       );
       let target: unknown = { kind: "host" };
-      const openId = "target-open";
-      const fence = fixtureFence({ openId });
-      const documentKey =
-        tier === "project" ? fixtureDocumentKey("project:unsaved:settings") : null;
       if (tier === "project") {
-        socket = new WebSocket(
-          `${host.base.replace("http:", "ws:")}${BRIDGE_PATH}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
-        );
-        await new Promise<void>((resolve, reject) => {
-          socket!.addEventListener("open", () => resolve(), { once: true });
-          socket!.addEventListener("error", reject, { once: true });
-        });
-        const ack = new Promise<BridgeFrame>((resolve) =>
-          socket!.addEventListener("message", (event) => resolve(JSON.parse(String(event.data))), {
-            once: true,
-          }),
-        );
-        socket.send(
-          JSON.stringify({
-            kind: "Registration",
-            registration: {
-              contractVersion: BRIDGE_CONTRACT_VERSION,
-              hostContractVersion: HOST_CONTRACT_VERSION,
-              ...bridgeCensusIdentity,
-              ...ownedSession,
-              state: {
-                activeDocumentIsFamilyDocument: false,
-                activeDocumentIsModelInCloud: false,
-                activeDocumentIsWorkshared: false,
-                activeDocumentObservedAtUnixMs: 1,
-                hasActiveDocument: false,
-                revitVersion: "fixture",
-                runtimeFramework: "test",
-                runtimeAssemblies: [],
-                openDocuments: [
-                  {
-                    openId,
-                    key: documentKey,
-                    fence,
-                    title: "Target",
-                    address: null,
-                    isActive: false,
-                    isFamilyDocument: false,
-                    projectHome: pointer,
-                  },
-                ],
+        await vi.waitFor(
+          async () => {
+            const response = await fetch(`${host.base}/call`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-pe-context": host.terminal,
               },
-            },
-          }),
+              body: JSON.stringify({ key: "bridge.sessions.list", request: {} }),
+            });
+            const data = (await response.json()) as {
+              sessions?: { openDocuments?: { key?: string; projectHome?: string | null }[] }[];
+            };
+            const doc = data.sessions?.[0]?.openDocuments?.find((row) => row.key === documentKey);
+            expect(doc?.projectHome).toBe(pointer);
+          },
+          { timeout: 10_000 },
         );
-        const registered = await ack;
-        expect(registered.registrationAck?.accepted).toBe(true);
         target = { kind: "document", key: documentKey, fence };
       }
       const headers = { "content-type": "application/json", "x-pe-context": host.terminal };
@@ -307,14 +370,10 @@ test.each(["firm", "project"] as const)(
       });
       expect(readFileSync(path)).toEqual(external);
     } finally {
-      if (socket && socket.readyState !== WebSocket.CLOSED) {
-        const closed = new Promise<void>((resolve) =>
-          socket!.addEventListener("close", () => resolve(), { once: true }),
-        );
-        socket.close();
-        await closed;
-      }
       await host.close();
+      sdkServer?.closeAllConnections();
+      if (sdkServer) await new Promise<void>((resolve) => sdkServer!.close(() => resolve()));
+      if (endpointFile) rmSync(endpointFile, { force: true });
       vi.unstubAllEnvs();
       rmSync(drive, { recursive: true, force: true });
     }

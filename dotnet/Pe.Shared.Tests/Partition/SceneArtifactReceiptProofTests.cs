@@ -4,7 +4,6 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData;
 using Pe.Shared.HostContracts.Bridge;
-using Pe.Shared.Tests.Bridge;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -103,19 +102,14 @@ public sealed class SceneArtifactReceiptProofTests {
             // The runner projects this covariant interface, not a field selected by the test.
             var evidenceJson = JsonConvert.SerializeObject(((IEvidenced<IObserved>)receipt).Evidence, settings);
             var payloadBytes = Encoding.UTF8.GetByteCount(rpc);
-            var frame = new BridgeFrame(BridgeFrameKind.Response, Response: new BridgeResponse(
-                "scene-d11", true, rpc, null, null, null, new(0, 0, 0, 0, payloadBytes),
-                EvidenceJson: evidenceJson, Touched: new Touched.None()));
-            var frameBytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(frame, settings));
-            TestContext.Progress.WriteLine($"D11 {count} rows: artifact={bytes.Length}, payload={payloadBytes}, evidence={Encoding.UTF8.GetByteCount(evidenceJson)}, frame={frameBytes}");
-            using var pair = await BridgeRequestPumpTests.WebSocketPair.ConnectAsync();
-            await pair.Client.WriteAsync(frame, CancellationToken.None);
-            var delivered = await pair.Server.ReadAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.That(delivered!.Response!.PayloadJson, Is.EqualTo(rpc));
-            Assert.That(delivered.Response.EvidenceJson, Is.EqualTo(evidenceJson));
+            var reply = SdkOperationReply.FromRun(new OpRun(receipt, new Touched.None(), evidenceJson, null));
+            var wireBytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(reply, settings));
+            TestContext.Progress.WriteLine($"D11 {count} rows: artifact={bytes.Length}, payload={payloadBytes}, evidence={Encoding.UTF8.GetByteCount(evidenceJson)}, reply={wireBytes}");
+            Assert.That(reply.ResultJson, Is.EqualTo(rpc));
+            Assert.That(reply.EvidenceJson, Is.EqualTo(evidenceJson));
             Assert.That(Encoding.UTF8.GetByteCount(rpc), Is.LessThan(4096));
             Assert.That(Encoding.UTF8.GetByteCount(evidenceJson), Is.LessThan(2048));
-            Assert.That(frameBytes, Is.LessThan(8192), "The enclosing frame contains BOTH escaped JSON strings.");
+            Assert.That(wireBytes, Is.LessThan(8192), "The SDK reply contains BOTH escaped JSON strings.");
             var reference = JObject.Parse(evidenceJson)["artifact"]!;
             Assert.That(reference["id"]!.Value<string>(), Is.EqualTo(receipt.Id));
             Assert.That(reference["url"]!.Value<string>(), Is.EqualTo(receipt.Url));

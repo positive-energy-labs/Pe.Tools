@@ -13,18 +13,13 @@ import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { RequestIdentityData } from "@pe/host-internal/request-contracts";
 import { ActionJournal } from "../src/action-journal.ts";
-import { CANCEL_OPERATION_KEY } from "../src/bridge.ts";
 import { command, StepFailure, refused } from "@pe/host-internal/command-executor";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { HostLog } from "../src/host-log.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { settle } from "./effect-test.ts";
 import type { ReadOwnership } from "../src/reads/read-ownership.ts";
-import {
-  markDispatched,
-  recordNativeProgress,
-  recordNativeTerminal,
-} from "../src/action-dispatch.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 const human = { kind: "human", via: "local" } as const;
 
 test.each([false, true])("domain refusal after step entry, dispatched=%s", async (dispatched) => {
@@ -78,8 +73,8 @@ async function fixture(
   readOwnership?: ReadOwnership,
   failAfter = false,
   environment?: Parameters<ActionJournal["bindCommands"]>[0],
-  stepRequest: { key: string; input: Record<string, unknown> } = { key: "test.hold", input: {} },
 ) {
+  const stepRequest = { key: "test.hold", input: {} };
   const dir = await mkdtemp(join(tmpdir(), "pe-attempt-"));
   const host = Scope.makeUnsafe();
   const journal = Context.get(
@@ -129,7 +124,7 @@ async function fixture(
                 ),
             // The mock native door: what the registry's `op.cancel` sends to Revit, answered late.
             cancel: (requestId) =>
-              Effect.sync(() => calls.push({ key: CANCEL_OPERATION_KEY, requestId })).pipe(
+              Effect.sync(() => calls.push({ key: "op.cancel", requestId })).pipe(
                 Effect.andThen(Effect.sleep("300 millis")),
                 Effect.andThen(Effect.sync(() => void seen.cancelsSettled++)),
                 Effect.as({ cancelled: true }),
@@ -249,11 +244,11 @@ test("live native terminal facts survive the step write and journal reopen", asy
   const f = await fixture();
   try {
     const id = await f.submit("facts");
-    await recordNativeTerminal(
-      id,
-      { kind: "restored", views: [] },
-      JSON.stringify({ documentKey: "model", revision: 5, extra: "preserved" }),
-    );
+    await recordDecodedTerminal(id, {
+      bridgeReply: "touched",
+      touched: { kind: "restored", views: [] },
+      nativeEvidence: { documentKey: "model", revision: 5, extra: "preserved" },
+    });
     f.answer(Effect.succeed({ ok: true }));
     const row = await f.journal.wait("facts");
     expect(row.steps[0]).toMatchObject({
@@ -267,56 +262,27 @@ test("live native terminal facts survive the step write and journal reopen", asy
   }
 });
 
-test("only the dispatched rooms request updates its journal receipt with native progress", async () => {
-  const f = await fixture(undefined, false, undefined, {
-    key: "rooms.partition",
-    input: { view: "04a06654-51ab-45b8-8154-c4e534d88aec-0012d9ca" },
-  });
-  try {
-    const id = await f.submit("rooms-progress");
-    const progress = { phase: "Solve", zonesDone: 1, zonesTotal: 2 };
-    const report = (operationKey: string, phase: string, zonesDone = 1) =>
-      recordNativeProgress(
-        "rooms.partition.progress",
-        JSON.stringify({ requestId: id, progress: { ...progress, zonesDone } }),
-        (requestId) => (requestId === id ? { operationKey, phase } : undefined),
-      );
-    await report("rooms.partition", "queued");
-    await report("other.operation", "dispatched");
-    expect((await f.journal.list(undefined, "rooms-progress"))[0]?.progress).toBeUndefined();
-
-    await report("rooms.partition", "dispatched");
-    expect((await f.journal.list(undefined, "rooms-progress"))[0]?.progress).toEqual(progress);
-    f.answer(Effect.succeed({ ok: true }));
-    expect((await f.journal.wait("rooms-progress")).state).toBe("succeeded");
-    await report("rooms.partition", "dispatched", 2);
-    expect((await f.reopen().list(undefined, "rooms-progress"))[0]?.progress).toEqual(progress);
-  } finally {
-    await f.dispose();
-  }
-});
-
 test.each([
-  { touched: { kind: "none" }, state: "failed" },
-  { touched: { kind: "rolledBack" }, state: "failed" },
-  { touched: { kind: "restored", views: [] }, state: "failed" },
+  { touched: { kind: "none" as const }, state: "failed" },
+  { touched: { kind: "rolledBack" as const }, state: "failed" },
+  { touched: { kind: "restored" as const, views: [] }, state: "failed" },
   {
-    touched: { kind: "wrote", transactions: [], added: 0, modified: 1, deleted: 0 },
+    touched: { kind: "wrote" as const, transactions: [], added: 0, modified: 1, deleted: 0 },
     state: "incomplete",
   },
   {
     touched: {
-      kind: "restoreFailed",
-      views: [{ view: { documentKey: "doc", uniqueId: "view", id: 1 }, left: ["crop"] }],
+      kind: "restoreFailed" as const,
+      views: [{ view: { documentKey: "doc", uniqueId: "view", id: 1 }, left: ["crop" as const] }],
     },
     state: "incomplete",
   },
-  { touched: { kind: "unknown", reason: "lost-response" }, state: "incomplete" },
+  { touched: { kind: "unknown" as const, reason: "lost-response" as const }, state: "incomplete" },
 ])("a later refusal uses native $touched.kind testimony: $state", async ({ touched, state }) => {
   const f = await fixture(undefined, true);
   try {
     const id = await f.submit("native-facts");
-    await recordNativeTerminal(id, touched);
+    await recordDecodedTerminal(id, { bridgeReply: "touched", touched });
     f.answer(Effect.succeed({ ok: true }));
     expect((await f.journal.wait("native-facts")).state).toBe(state);
   } finally {
@@ -351,7 +317,7 @@ test("cancel sends op.cancel with the step id and never interrupts the dispatche
     });
     expect(f.calls).toEqual([
       { key: "test.hold", requestId: stepId },
-      { key: CANCEL_OPERATION_KEY, requestId: stepId },
+      { key: "op.cancel", requestId: stepId },
     ]);
     expect(f.seen.interrupted).toBe(false);
     f.answer(Effect.fail(new StepFailure("Revit cancelled the request", 499, "cancelled")));
@@ -371,8 +337,8 @@ test("two concurrent Stops on one running step both settle; one op.cancel is sen
       f.journal.cancel("stopped-twice"),
     ]);
     expect(stops.map((stop) => stop.status)).toEqual(["fulfilled", "fulfilled"]);
-    expect(f.calls.filter((call) => call.key === CANCEL_OPERATION_KEY)).toEqual([
-      { key: CANCEL_OPERATION_KEY, requestId: stepId },
+    expect(f.calls.filter((call) => call.key === "op.cancel")).toEqual([
+      { key: "op.cancel", requestId: stepId },
     ]);
     expect(f.seen.interrupted).toBe(false);
     f.answer(Effect.fail(new StepFailure("Revit cancelled the request", 499, "cancelled")));
@@ -408,8 +374,8 @@ test("an action id that equals a running step's id runs its own step; ids are tw
     // The other action's Stop reaches its own step, and nothing of the bare-id action.
     const stopping = f.journal.cancel("named-other");
     await vi.waitFor(() =>
-      expect(f.calls.filter((call) => call.key === CANCEL_OPERATION_KEY)).toEqual([
-        { key: CANCEL_OPERATION_KEY, requestId: stepId },
+      expect(f.calls.filter((call) => call.key === "op.cancel")).toEqual([
+        { key: "op.cancel", requestId: stepId },
       ]),
     );
     await stopping;
@@ -429,9 +395,7 @@ test("closing joins a Stop still sending: the cancel settles before the journal 
   try {
     await f.submit("stopped-at-close");
     const stopping = f.journal.cancel("stopped-at-close");
-    await vi.waitFor(() =>
-      expect(f.calls.some((call) => call.key === CANCEL_OPERATION_KEY)).toBe(true),
-    );
+    await vi.waitFor(() => expect(f.calls.some((call) => call.key === "op.cancel")).toBe(true));
     // The attempt settles at once; only the 300 ms op.cancel send is still open at close.
     f.answer(Effect.fail(new StepFailure("Revit cancelled the request", 499, "cancelled")));
     await f.journal.wait("stopped-at-close");

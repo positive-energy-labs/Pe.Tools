@@ -1,9 +1,9 @@
-using Pe.Shared.HostContracts.Bridge;
-using Pe.Shared.HostContracts.Protocol;
-using Pe.Shared.StorageRuntime.Modules;
 using Pe.Revit.Tasks;
+using Pe.Shared.StorageRuntime.Modules;
 using Serilog;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -14,51 +14,45 @@ public record RuntimeActionResult(
 
 public record RuntimeStatus(
     bool IsInitialized,
-    bool IsConnected,
-    string BridgeUri,
     int ProcessId,
     bool HasActiveDocument,
     string? ActiveDocumentTitle,
     int AvailableModuleCount,
     string? RevitVersion,
-    string? RuntimeFramework,
-    string? LastError
+    string? RuntimeFramework
 );
 
 /// <summary>
-///     Manual lifecycle for the external host bridge.
+///     In-process runtime registry and process session identity for the Revit add-in.
 /// </summary>
 public static class HostRuntime {
     private static readonly object Sync = new();
-    private static BridgeAgent? _agent;
-    /// <summary>The registered host bridge session, while connected.</summary>
-    public static string? ConnectedSessionId => _agent is { IsConnected: true } agent ? agent.SessionId : null;
-    private static int _connections;
-    /// <summary>Counts accepted bridge registrations, including reconnects with the same session ID.</summary>
-    public static int ConnectionGeneration => Volatile.Read(ref _connections);
-    internal static void MarkConnected() => Interlocked.Increment(ref _connections);
-    private static BridgeConnectionOptions? _connectionOptions;
+    private static readonly Lazy<string?> ProcessSessionId = new(ComputeProcessSessionId);
     private static SettingsRuntimeRegistry? _moduleRegistry;
-    private static RevitTaskQueue? _revitTaskQueue;
-    private static Action<string?>? _onDisconnected;
-    private static string? _lastError;
-    internal static SettingsRuntimeRegistry RequireModuleRegistry() => _moduleRegistry
+    private static int _generation;
+
+    /// <summary>The broker session id for this Revit process incarnation, matching TS <c>computeBridgeSessionId</c>.</summary>
+    public static string? ConnectedSessionId => _moduleRegistry is null ? null : ProcessSessionId.Value;
+
+    /// <summary>Non-zero once initialized; increments on re-initialization.</summary>
+    public static int ConnectionGeneration => Volatile.Read(ref _generation);
+
+    internal static SettingsRuntimeRegistry RequireModuleRegistry() => RequireModuleRegistry(_moduleRegistry);
+
+    internal static SettingsRuntimeRegistry RequireModuleRegistry(SettingsRuntimeRegistry? registry) => registry
         ?? throw new InvalidOperationException("HostRuntime.Initialize must run before binding product operations.");
 
     public static void Initialize(
         RevitTaskQueue revitTaskQueue,
-        Action<SettingsRuntimeRegistry>? configureModules = null,
-        Action<string?>? onDisconnected = null
+        Action<SettingsRuntimeRegistry>? configureModules = null
     ) {
+        _ = revitTaskQueue ?? throw new ArgumentNullException(nameof(revitTaskQueue));
         lock (Sync) {
             Log.Information("Host runtime initializing.");
-            _connectionOptions = null;
             var registry = new SettingsRuntimeRegistry();
             configureModules?.Invoke(registry);
             _moduleRegistry = registry;
-            _revitTaskQueue = revitTaskQueue;
-            _onDisconnected = onDisconnected;
-            _lastError = null;
+            Interlocked.Increment(ref _generation);
             Log.Information(
                 "Host runtime initialized: Modules={ModuleCount}",
                 registry.GetModules().Count()
@@ -66,154 +60,46 @@ public static class HostRuntime {
         }
     }
 
-    public static RuntimeActionResult Connect() {
-        SettingsRuntimeRegistry? moduleRegistry;
-        RevitTaskQueue? revitTaskQueue;
-        BridgeConnectionOptions connectionOptions;
-        BridgeAgent? previousAgent;
-
-        lock (Sync) {
-            if (_moduleRegistry == null)
-                return new RuntimeActionResult(false, "Host runtime is not initialized.");
-
-            if (_revitTaskQueue == null)
-                return new RuntimeActionResult(false, "Revit task queue is not initialized.");
-
-            if (_agent is { IsConnected: true })
-                return new RuntimeActionResult(true, "Bridge is already connected.");
-
-            moduleRegistry = _moduleRegistry;
-            revitTaskQueue = _revitTaskQueue;
-            // The host may start after payload initialization. Discover its verified owner on
-            // every attempt so refusals stay retryable and replacement ports are never guessed.
-            _connectionOptions = null;
-            try {
-                connectionOptions = _connectionOptions = BridgeConnectionOptions.FromEnvironment();
-            } catch (Exception ex) {
-                _lastError = ex.Message;
-                Log.Warning(ex, "Host runtime could not resolve its configured host service.");
-                return new RuntimeActionResult(false, ex.Message);
-            }
-            previousAgent = _agent;
-            _agent = null;
-        }
-
-        var connectStopwatch = Stopwatch.StartNew();
-        Log.Information(
-            "Host runtime connect starting: BridgeUri={BridgeUri}, ConnectTimeoutMs={ConnectTimeoutMs}, Modules={ModuleCount}, ActiveDocument={ActiveDocumentTitle}",
-            connectionOptions.BridgeUri,
-            connectionOptions.ConnectTimeoutMs,
-            moduleRegistry.GetModules().Count(),
-            RevitUiSession.CurrentUIApplication.GetActiveDocument()?.Title
-        );
-
-        var disposeStopwatch = Stopwatch.StartNew();
-        previousAgent?.Dispose();
-        Log.Information(
-            "Host runtime cleared existing bridge agent in {ElapsedMs} ms.",
-            disposeStopwatch.ElapsedMilliseconds
-        );
-
-        BridgeAgent? newAgent = null;
-
-        try {
-            var createStopwatch = Stopwatch.StartNew();
-            newAgent = new BridgeAgent(moduleRegistry, connectionOptions, revitTaskQueue, OnAgentDisconnected);
-
-            lock (Sync) {
-                _agent = newAgent;
-                _lastError = null;
-            }
-
-            Log.Information(
-                "Host runtime connect completed in {ElapsedMs} ms. Bridge agent created in {AgentCreateElapsedMs} ms.",
-                connectStopwatch.ElapsedMilliseconds,
-                createStopwatch.ElapsedMilliseconds
-            );
-            return new RuntimeActionResult(
-                true,
-                $"Connected to host bridge '{connectionOptions.BridgeUri}'."
-            );
-        } catch (Exception ex) {
-            lock (Sync)
-                _lastError = ex.Message;
-
-            newAgent?.Dispose();
-            Log.Error(
-                ex,
-                "Host runtime connect failed after {ElapsedMs} ms: BridgeUri={BridgeUri}, ConnectTimeoutMs={ConnectTimeoutMs}",
-                connectStopwatch.ElapsedMilliseconds,
-                connectionOptions.BridgeUri,
-                connectionOptions.ConnectTimeoutMs
-            );
-            return new RuntimeActionResult(
-                false,
-                $"Failed to connect to host bridge '{connectionOptions.BridgeUri}': {ex.Message}"
-            );
-        }
-    }
-
-    public static RuntimeActionResult Disconnect() {
-        lock (Sync) {
-            if (_agent == null)
-                return new RuntimeActionResult(true, "Bridge is already disconnected.");
-
-            var disconnectStopwatch = Stopwatch.StartNew();
-            Log.Information("Host runtime disconnect starting: BridgeUri={BridgeUri}",
-                _connectionOptions?.BridgeUri);
-            _agent.Dispose();
-            _agent = null;
-            Log.Information("Host runtime disconnect completed in {ElapsedMs} ms.",
-                disconnectStopwatch.ElapsedMilliseconds);
-            return new RuntimeActionResult(true, "Disconnected from host.");
-        }
-    }
-
     public static void Shutdown() {
         lock (Sync) {
-            var shutdownStopwatch = Stopwatch.StartNew();
-            Log.Information("Host runtime shutdown starting.");
-            _agent?.Dispose();
-            _agent = null;
-            Log.Information("Host runtime shutdown completed in {ElapsedMs} ms.",
-                shutdownStopwatch.ElapsedMilliseconds);
+            Log.Information("Host runtime shutdown.");
+            _moduleRegistry = null;
         }
-    }
-
-    private static void OnAgentDisconnected(string? reason) {
-        Action<string?>? onDisconnected;
-        lock (Sync) {
-            _lastError = reason;
-            onDisconnected = _onDisconnected;
-        }
-
-        onDisconnected?.Invoke(reason);
     }
 
     public static RuntimeStatus GetStatus() {
         lock (Sync) {
-            if (_agent != null) {
-                return _agent.GetStatus() with {
-                    IsInitialized = _moduleRegistry != null,
-                    BridgeUri = _connectionOptions?.BridgeUri.ToString() ?? string.Empty,
-                    ProcessId = Process.GetCurrentProcess().Id,
-                    LastError = _lastError ?? _agent.LastError
-                };
-            }
-
             var activeDocument = RevitUiSession.CurrentUIApplication.GetActiveDocument();
             return new RuntimeStatus(
                 _moduleRegistry != null,
-                false,
-                _connectionOptions?.BridgeUri.ToString() ?? string.Empty,
                 Process.GetCurrentProcess().Id,
                 activeDocument != null,
                 activeDocument?.Title,
                 _moduleRegistry?.GetModules().Count() ?? 0,
                 RevitUiSession.CurrentUIApplication.Application.VersionNumber,
-                RuntimeInformation.FrameworkDescription,
-                _lastError
+                RuntimeInformation.FrameworkDescription
             );
+        }
+    }
+
+    internal static string ComputeSessionId(int processId, long processStartUtcUnixMs) {
+        var bytes = Encoding.UTF8.GetBytes($"{processId}:{processStartUtcUnixMs}");
+        using var sha = SHA256.Create();
+        var digest = sha.ComputeHash(bytes);
+        var sb = new StringBuilder("session-", 24);
+        for (var i = 0; i < 8; i++)
+            _ = sb.Append(digest[i].ToString("x2"));
+        return sb.ToString();
+    }
+
+    private static string? ComputeProcessSessionId() {
+        try {
+            using var process = Process.GetCurrentProcess();
+            var startMs = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+            return startMs > 0 ? ComputeSessionId(process.Id, startMs) : null;
+        } catch (Exception ex) {
+            Log.Warning(ex, "Could not compute Revit process session id.");
+            return null;
         }
     }
 }

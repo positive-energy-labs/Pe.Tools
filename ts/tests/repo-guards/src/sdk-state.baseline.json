@@ -5,10 +5,6 @@
     "dotnet/Pe.App/Host/CapabilityCatalogClient.cs": 2,
     "dotnet/Pe.Host.Tray/TrayContext.cs": 1,
     "dotnet/Pe.Host.Tray/TrayLaunch.cs": 1,
-    "dotnet/Pe.Revit.Global/Services/Host/BridgeAgent.cs": 1,
-    "dotnet/Pe.Revit.Global/Services/Host/BridgeSessionIdentity.cs": 5,
-    "dotnet/Pe.Shared.HostContracts/Bridge/BridgeSessionDescriptor.cs": 8,
-    "dotnet/Pe.Shared.Portable.Tests/Operations/BridgeSessionDescriptorTests.cs": 7,
     "dotnet/Pe.Shared.Product/ProductPathNames.cs": 1,
     "dotnet/Pe.Shared.Tests/Product/DeploymentRuntimeContractTests.cs": 3,
     "dotnet/Pe.Shared.Tests/Product/RuntimeOwnershipTests.cs": 1,
@@ -46,8 +42,6 @@
     "ts/apps/host/tests/fixtures/t3-engine/fixture-codex.mjs": 1,
     "ts/apps/host/tests/host-binding.test.ts": 2,
     "ts/apps/host/tests/real-server.ts": 3,
-    "ts/apps/host/tests/revit-home-isolation.test.ts": 2,
-    "ts/apps/host/tests/runtime-owner.test.ts": 1,
     "ts/apps/host/tests/terminal-context-claim.test.ts": 3,
     "ts/apps/host/tests/vite-web.test.ts": 2,
     "ts/packages/host-contracts/src/contracts/product.ts": 1,
@@ -59,9 +53,9 @@
   },
   "categories": {
     "update-receipts": 46,
-    "session-descriptor": 35,
-    "service-files": 78,
-    "receipt-roots": 10
+    "session-descriptor": 13,
+    "service-files": 77,
+    "receipt-roots": 9
   },
   "vendor": {
     "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts": 80,

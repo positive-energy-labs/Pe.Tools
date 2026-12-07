@@ -5,15 +5,16 @@ import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { command } from "@pe/host-internal/command-executor";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
-import { sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
+import { BridgeWireCodes, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
+import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { CANCEL_OPERATION_KEY, readBridge, RevitBridgeLive } from "../src/bridge.ts";
+import { readBridge, RevitBridgeLive } from "../src/bridge.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { discoverSdkBridge, SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
@@ -154,6 +155,15 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
             target: documentActTargetSchema.optional(),
           })
           .parse(JSON.parse(Buffer.concat(chunks).toString()));
+        if (key === "project.home.get") {
+          return send({
+            requestId,
+            key,
+            verdict: "ok",
+            result: { path: null },
+            touched,
+          });
+        }
         posts.push(requestId);
         if (attempts.has(requestId)) return send(attempts.get(requestId));
         const answer = {
@@ -193,7 +203,13 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
             touched,
           });
         } else if (body.mode === "timeout") {
-          send({ requestId, key, verdict: "timed-out", code: "TimedOutBeforeDispatch", touched });
+          send({
+            requestId,
+            key,
+            verdict: "timed-out",
+            code: BridgeWireCodes.TimedOutBeforeDispatch,
+            touched,
+          });
         } else if (body.mode === "failed") {
           send({
             requestId,
@@ -345,6 +361,28 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
         { caller, basis: null },
       );
 
+    const originalRefusal = journal.dispatchRefusal.bind(journal);
+    const refusal = vi.spyOn(journal, "dispatchRefusal").mockImplementation(async (id) => {
+      const [row] = await journal.list(undefined, "before-post");
+      return row?.steps.some((step) => step.id === id && step.dispatchedAt)
+        ? { kind: "refused", message: "Admission changed before the SDK POST" }
+        : originalRefusal(id);
+    });
+    const postsBefore = posts.length;
+    try {
+      await invoke("before-post");
+      const result = await journal.wait("before-post");
+      expect(result.steps[0]).toMatchObject({
+        state: "failed",
+        notDispatched: true,
+        error: "Admission changed before the SDK POST",
+      });
+      expect(result.steps[0]).not.toHaveProperty("dispatchedAt");
+      expect(posts).toHaveLength(postsBefore);
+    } finally {
+      refusal.mockRestore();
+    }
+
     await invoke("drop");
     const originalId = await originalPost.promise;
     expect(persistedBeforePost).toMatchObject({
@@ -380,7 +418,7 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
       (
         await settle(
           bridge.invoke(
-            CANCEL_OPERATION_KEY,
+            "op.cancel",
             { requestId: runningId },
             null,
             undefined,
@@ -409,7 +447,7 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
       state: "failed",
       status: 504,
       notDispatched: true,
-      nativeOutcome: "TimedOutBeforeDispatch",
+      nativeOutcome: BridgeWireCodes.TimedOutBeforeDispatch,
       touched,
     });
     await invoke("failed");
@@ -529,9 +567,16 @@ test("watcher removal mid-op stops polling dead port and keeps dispatched op and
       if (path === "/op/run") {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk);
-        const { requestId } = z
-          .object({ requestId: z.uuid() })
+        const { requestId, key } = z
+          .object({ requestId: z.uuid(), key: z.string() })
           .parse(JSON.parse(Buffer.concat(chunks).toString()));
+        if (key === "project.home.get") {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({ requestId, key, verdict: "ok", result: { path: null }, touched }),
+          );
+          return;
+        }
         heldOpResponse = response;
         dispatched.resolve(requestId);
         return;
@@ -646,14 +691,7 @@ test("watcher removal mid-op stops polling dead port and keeps dispatched op and
 
     // A cancel racing watcher teardown after POST /op/run must not falsely claim it never reached Revit.
     const cancelResult = settle(
-      bridge.invoke(
-        CANCEL_OPERATION_KEY,
-        { requestId: opId },
-        null,
-        undefined,
-        { kind: "none" },
-        undefined,
-      ),
+      bridge.invoke("op.cancel", { requestId: opId }, null, undefined, { kind: "none" }, undefined),
     ).then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
@@ -682,6 +720,265 @@ test("watcher removal mid-op stops polling dead port and keeps dispatched op and
     await settle(Scope.close(bridgeScope, Exit.void));
   } finally {
     heldOpResponse?.destroy();
+    await settle(Scope.close(scope, Exit.void));
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}, 15_000);
+
+test("SDK door carries via attribution, caches and refreshes projectHome, and refuses fence-less writes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-sdk-home-via-"));
+  const scope = Scope.makeUnsafe();
+  let storedProjectHome: string | null = "Projects/Initial";
+  const seenRuns: { key: string; via?: string }[] = [];
+  const opening = snapshot("home-inc", 0, "Office", false).documents[0]!;
+  const target = documentActTargetSchema.parse({ key: opening.key, fence: opening.fence });
+  const server = createServer((request, response) => {
+    const handle = async () => {
+      const path = request.url!;
+      if (path.startsWith("/events")) {
+        response.writeHead(200, { "Content-Type": "text/event-stream" });
+        sendSnapshot(response, snapshot("home-inc", 0, "Office", false));
+        return;
+      }
+      const send = (frame: unknown) => {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(frame));
+      };
+      if (path === "/status")
+        return send({
+          ...endpointIdentity,
+          instanceId: "home-via",
+          ok: true,
+          sessionId: "sdk-home-via",
+          executionOwners: [
+            {
+              assembly: "Pe.App",
+              payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+              sourceRoot: hostOwnership.sourceRoot,
+              installedRoot: hostOwnership.installedRoot,
+            },
+          ],
+        });
+      if (path === "/op/run") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const payload = z
+          .object({
+            requestId: z.uuid(),
+            key: z.string(),
+            body: z.record(z.string(), z.unknown()),
+            target: documentActTargetSchema.optional(),
+            via: z.string().optional(),
+          })
+          .parse(JSON.parse(Buffer.concat(chunks).toString()));
+        seenRuns.push({ key: payload.key, ...(payload.via ? { via: payload.via } : {}) });
+        if (payload.key === "project.home.get") {
+          return send({
+            requestId: payload.requestId,
+            key: payload.key,
+            verdict: "ok",
+            result: { path: storedProjectHome },
+            touched,
+          });
+        }
+        if (payload.key === "project.home.set") {
+          storedProjectHome = String(payload.body.path);
+          return send({
+            requestId: payload.requestId,
+            key: payload.key,
+            verdict: "ok",
+            result: { path: storedProjectHome, changed: true },
+            touched: wrote,
+          });
+        }
+        if (payload.key === "scripting.execute") {
+          storedProjectHome = "Projects/AfterScript";
+          return send({
+            requestId: payload.requestId,
+            key: payload.key,
+            verdict: "ok",
+            result: { status: "Succeeded" },
+            touched: wrote,
+          });
+        }
+        // Internal op requires `via` attribution, mirroring C# OpCallGate.
+        if (payload.key === "revit.read.commands.list") {
+          if (!payload.via)
+            return send({
+              requestId: payload.requestId,
+              key: payload.key,
+              verdict: "refused",
+              code: "OperationRefused",
+              detail: "Internal op requires via attribution.",
+              touched,
+            });
+          return send({
+            requestId: payload.requestId,
+            key: payload.key,
+            verdict: "ok",
+            result: { commands: [] },
+            touched,
+          });
+        }
+        return send({
+          requestId: payload.requestId,
+          key: payload.key,
+          verdict: "refused",
+          code: "op.unknown-key",
+          touched,
+        });
+      }
+      response.writeHead(404).end();
+    };
+    void handle();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("Expected an ephemeral loopback port");
+  try {
+    const sessionId = (await computeBridgeSessionId({
+      processId: nativeProcess.pid,
+      processStartUtcUnixMs: 1000,
+    }))!;
+    await writeFile(
+      join(dir, `${nativeProcess.pid}.json`),
+      JSON.stringify({ ...endpointIdentity, instanceId: "home-via", port: address.port, token }),
+    );
+    const discovery = discoverSdkBridge(dir).pipe(
+      Effect.provideService(SdkDriver, () =>
+        Effect.succeed(
+          JSON.stringify({
+            exitCode: 0,
+            result: {
+              processReadErrors: [],
+              unreadableReceipts: [],
+              sessions: [
+                {
+                  case: "controlled-active",
+                  id: "sdk-home-via",
+                  process: nativeProcess,
+                  year: 2026,
+                  bridge: { bridge: "ready" },
+                },
+              ],
+            },
+          }),
+        ),
+      ),
+      Effect.provide(NodeServices.layer),
+    );
+    const journalContext = await settle(
+      Layer.buildWithScope(
+        ActionJournalService.live(null, stateFixture(dir), FetchHttpClient.layer),
+        scope,
+      ),
+    );
+    const bridge = Context.get(
+      await settle(
+        Layer.buildWithScope(RevitBridgeLive, scope).pipe(
+          Effect.provide(journalContext),
+          Effect.provideService(SdkBridgeDiscovery, discovery),
+        ),
+      ),
+      RevitBridge,
+    );
+
+    const waitForProjectHome = async (expected: string) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const snap = await settle(bridge.snapshot(sessionId));
+        if (snap.state?.openDocuments[0]?.projectHome === expected) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const snap = await settle(bridge.snapshot(sessionId));
+      expect(snap.state?.openDocuments[0]?.projectHome).toBe(expected);
+    };
+
+    // 1. projectHome populates automatically via project.home.get on snapshot.
+    await waitForProjectHome("Projects/Initial");
+
+    // 2. project.home.set updates the cached projectHome immediately.
+    await settle(
+      bridge.invoke(
+        "project.home.set",
+        { path: "Projects/Updated" },
+        target,
+        sessionId,
+        { kind: "key", key: target.key },
+        undefined,
+      ),
+    );
+    expect((await settle(bridge.snapshot(sessionId))).state?.openDocuments[0]?.projectHome).toBe(
+      "Projects/Updated",
+    );
+
+    // 3. scripting.execute refreshes projectHome from Revit afterward.
+    await settle(
+      bridge.invoke(
+        "scripting.execute",
+        { permissionMode: "WriteTransaction" },
+        target,
+        sessionId,
+        { kind: "key", key: target.key },
+        undefined,
+      ),
+    );
+    await waitForProjectHome("Projects/AfterScript");
+
+    // 4. Internal op fails without via and succeeds with via flowing on /op/run.
+    const withoutVia = await settle(
+      Effect.exit(
+        bridge.invoke(
+          "revit.read.commands.list",
+          {},
+          null,
+          sessionId,
+          { kind: "key", key: target.key },
+          undefined,
+        ),
+      ),
+    );
+    expect(withoutVia._tag).toBe("Failure");
+    const withVia = await catalogCommandContext.run("route:capabilities.find", () =>
+      settle(
+        bridge.invoke(
+          "revit.read.commands.list",
+          {},
+          null,
+          sessionId,
+          { kind: "key", key: target.key },
+          undefined,
+        ),
+      ),
+    );
+    expect(withVia.value).toEqual({ commands: [] });
+    expect(seenRuns).toContainEqual({
+      key: "revit.read.commands.list",
+      via: "route:capabilities.find",
+    });
+
+    // 5. Fence-less document write is refused before reaching /op/run (W1-3C-P3).
+    const runsBefore = seenRuns.length;
+    const fenceless = await settle(
+      Effect.exit(
+        bridge.invoke(
+          "project.home.set",
+          { path: "Projects/ShouldFail" },
+          null,
+          sessionId,
+          { kind: "key", key: target.key },
+          undefined,
+        ),
+      ),
+    );
+    expect(fenceless._tag).toBe("Failure");
+    if (fenceless._tag === "Failure")
+      expect(JSON.stringify(fenceless.cause)).toContain("names no exact act");
+    expect(seenRuns.length).toBe(runsBefore);
+  } finally {
     await settle(Scope.close(scope, Exit.void));
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) =>

@@ -167,7 +167,7 @@ internal static class CapabilityCatalogClient {
         return await host.Task.ConfigureAwait(false);
     }
 
-    internal static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget target) {
+    internal static HttpRequestMessage Request(HttpMethod method, Uri uri, CapabilityTarget? target = null) {
         var service = HostEndpoint.RuntimeServiceName;
         // Mirror hostContextTokenPath. The host mints this local operator credential beside its service receipt.
         var credential = Path.Combine(ProductRuntimeLayout.Current.State.RootPath, "service", $"{service}.context");
@@ -181,8 +181,8 @@ internal static class CapabilityCatalogClient {
         var request = new HttpRequestMessage(method, uri);
         request.Headers.Add(HostEndpoint.RuntimeServiceHeader, service);
         if (!string.IsNullOrEmpty(token)) request.Headers.Add("x-pe-context", token);
-        if (target.Session is { } session) request.Headers.Add("x-pe-bridge-session-id", session);
-        if (target.DocumentKey is { } key) request.Headers.Add("x-pe-document-key", Uri.EscapeDataString(key));
+        if (target?.Session is { } session) request.Headers.Add("x-pe-bridge-session-id", session);
+        if (target?.DocumentKey is { } key) request.Headers.Add("x-pe-document-key", Uri.EscapeDataString(key));
         return request;
     }
 

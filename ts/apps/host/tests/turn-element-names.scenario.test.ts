@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import {
   readJournalTurnElementNames,

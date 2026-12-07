@@ -1,5 +1,6 @@
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import type { ReadingState } from "@pe/agent-contracts";
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { reasonOf, type Absent } from "@pe/web-kernel/route/typed-route";
 
 /** The shell's one line for a value-less reading (routes CONTRACTS.md, "Reading state"): reading, refused,
@@ -9,8 +10,8 @@ export function absentLine(state: Absent, label = "Reading") {
   // The bridge includes its native outcome in the message. Keep it available for diagnosis.
   const queueBusy =
     state.state === "refused" &&
-    (reason === "RefusedQueueUnresponsive" ||
-      reason.startsWith("Revit task ended with 'refused' (RefusedQueueUnresponsive)"));
+    (reason === BridgeWireCodes.QueueUnresponsive ||
+      reason.startsWith(`Revit task ended with 'refused' (${BridgeWireCodes.QueueUnresponsive})`));
   const repeatsLabel =
     reason.toLowerCase().startsWith(label.toLowerCase()) &&
     !/^[\p{L}\p{N}]/u.test(reason.slice(label.length));

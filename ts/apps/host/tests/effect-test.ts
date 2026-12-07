@@ -205,6 +205,12 @@ export const sessionView = ({
   },
 });
 
+/** The selected fixture open's exact act: a write on it names this key and fence. */
+export const selectedAct = {
+  key: fixtureDocumentKey("C:/model.rvt"),
+  fence: fixtureFence({ openId: "selected-open" }),
+};
+
 /** A fresh synchronous run registry. */
 export const testRegistry = (): RunRegistry["Service"] =>
   Context.get(testScoped(RunRegistry.layer), RunRegistry);

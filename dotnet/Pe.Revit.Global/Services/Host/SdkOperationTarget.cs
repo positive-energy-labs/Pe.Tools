@@ -7,11 +7,13 @@ namespace Pe.Revit.Global.Services.Host;
 
 internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
     internal static SdkOperationTarget? Parse(string? json, bool required) {
-        if (json is null && !required)
-            return null;
+        if (json is null) {
+            if (!required) return null;
+            throw ProductOpDispatcher.DocumentActRefused("stale-fence",
+                "This operation requires a document target: pass --doc <openId>.");
+        }
         try {
-            if (json is not null &&
-                JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error })
+            if (JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error })
                     is { } target &&
                 ReadId(target["key"]) is { } key && target["fence"] is JObject fence &&
                 ReadId(fence["incarnationId"]) is { } incarnationId && ReadId(fence["openId"]) is { } openId &&

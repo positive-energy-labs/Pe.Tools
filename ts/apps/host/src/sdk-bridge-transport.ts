@@ -104,7 +104,7 @@ export const sdkBridgeOp = Effect.fn("RevitBridge.op")(function* (
 });
 
 const timedOutBeforeDispatch = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
-  frame.verdict === "timed-out" && frame.code === "TimedOutBeforeDispatch";
+  frame.verdict === "timed-out" && frame.code === BridgeWireCodes.TimedOutBeforeDispatch;
 
 const awaitsSdkSettlement = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
   frame.verdict === "started" ||
@@ -123,10 +123,18 @@ export const isUnresolvedSdkFrame = (frame: Pick<SdkOpFrame, "verdict" | "code">
 export const sdkNotDispatched = (frame: Pick<SdkOpFrame, "verdict" | "code">) =>
   (frame.verdict === "refused" && !isUnresolvedSdkFrame(frame)) ||
   timedOutBeforeDispatch(frame) ||
-  (frame.verdict === "cancelled" && frame.code === "CancelledBeforeDispatch");
+  (frame.verdict === "cancelled" && frame.code === BridgeWireCodes.CancelledBeforeDispatch);
 
-export const sdkFailureStatus = (verdict: SdkOpFrame["verdict"]) =>
-  verdict === "cancelled" ? 499 : verdict === "refused" ? 409 : verdict === "timed-out" ? 504 : 502;
+export const sdkFailureStatus = ({ verdict, code }: Pick<SdkOpFrame, "verdict" | "code">) =>
+  verdict === "cancelled"
+    ? 499
+    : verdict === "refused"
+      ? code === BridgeWireCodes.QueueUnresponsive
+        ? 423
+        : 409
+      : verdict === "timed-out"
+        ? 504
+        : 502;
 
 /** An eventual result belongs to the receipt only when both frames identify the same attempt. */
 export function matchingSdkFrame(frame: SdkOpFrame, requestId: string, key: string) {

@@ -9,7 +9,8 @@ import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { actAs } from "./callers.ts";
-import { RevitBridgeFixture as RevitBridgeLive } from "./bridge-layer.fixture.ts";
+import { RevitBridgeDetached } from "../src/bridge.ts";
+const RevitBridgeLive = RevitBridgeDetached();
 import { nativeReadRoot } from "../src/app.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { NodeServices, NodeHttpClient } from "@effect/platform-node";

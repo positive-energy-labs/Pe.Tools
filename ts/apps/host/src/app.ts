@@ -14,7 +14,7 @@ export { nativeReadRoot } from "./native-read-root.ts";
 
 import { NodeHttpClient, NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { catalogWorkSpecs } from "@pe/agent-contracts";
-import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { createRouteRegistrations } from "@pe/mcps";
 import { type PeaRuntimeCapabilities } from "@pe/runtime";
@@ -57,6 +57,7 @@ import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
 import { peRoutesLayer } from "./host-program.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
+import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { createDevices, devicesKind, type Devices } from "./remote-device.ts";
 import { requestIdentityLayer } from "./request-identity.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
@@ -79,16 +80,6 @@ import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
 
 export { resolveWebRoot } from "./static-spa.ts";
-
-const bridgeWsRoute = (frontendReady: Effect.Effect<boolean>) =>
-  HttpRouter.add(...requireHostMount("GET", BRIDGE_PATH, "Act").address, (req) =>
-    Effect.flatMap(frontendReady, (ready) =>
-      ready
-        ? Effect.flatMap(RevitBridge, (bridge) => bridge.handleConnection(req))
-        : // Revit's supervisor retries. Do not admit a bridge whose views cannot use the dev frontend.
-          Effect.succeed(Response.empty({ status: 503 })),
-    ),
-  );
 
 // Live settings authoring schema, straight from the connected session, at the
 // library path settings documents store as $schema.
@@ -139,7 +130,7 @@ export const hostStatusRoute = HttpRouter.add(
               : "unknown",
           },
           undefined,
-          yield* bridge.lastRegistrationRefusal,
+          null,
           contentHomesFound(),
         ),
       );
@@ -159,7 +150,6 @@ const emptyNotFound = Effect.succeed(Response.empty({ status: 404 }));
 
 const noRevitBoundary = () =>
   Layer.mergeAll(
-    HttpRouter.add(...requireHostMount("*", BRIDGE_PATH, "Reading").address, emptyNotFound),
     HttpRouter.add(
       ...requireHostMount("*", "/schemas/settings/*", "Reading").address,
       emptyNotFound,
@@ -185,12 +175,11 @@ const hostInstallRoute = HttpRouter.add(
 function makeRevitComposition(
   spa: SpaFallback = () => emptyNotFound,
   origin?: () => string,
-  frontendReady = Effect.succeed(true),
+  _frontendReady = Effect.succeed(true),
 ) {
   return {
     provider: RevitBridgeLive,
     routes: Layer.mergeAll(
-      bridgeWsRoute(frontendReady),
       opsCatalogRoute(spa),
       settingsSchemaRoute,
       hostStatusRoute,
@@ -436,6 +425,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         historyRoutes(reads.history),
         adminShutdownRoute,
         adminWindowRoute,
+        ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
         peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
         demoRoutes(),

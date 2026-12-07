@@ -4,7 +4,7 @@ import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { surfaceReadiness } from "../../apps/web/src/route/readiness.test.fixture.ts";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
-import { Context, Effect, Layer, Queue, Option } from "effect";
+import { Context, Deferred, Effect, Layer, Queue, Option } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StandaloneBand } from "../../apps/web/src/shell/band.test-support.tsx";
@@ -28,16 +28,16 @@ import { HostDocumentMarks } from "../../apps/host/src/document-marks.ts";
 import { HostSessionInventory } from "../../apps/host/src/session-inventory.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { RevitBridgeFixture } from "../../apps/host/tests/bridge-layer.fixture.ts";
+import {
+  TestSdkBridge,
+  TestSdkBridgeLive,
+  type TestSdkBridgeControl,
+} from "../../apps/host/tests/sdk-test-bridge.ts";
 import { SdkSession } from "../../apps/host/src/sdk-session.ts";
 import { ReadOwner } from "../../apps/host/src/builtin-inputs.ts";
 import { makeCallRoute } from "../../apps/host/src/call-route.ts";
 import { sdkSessions } from "../../apps/host/tests/native-receipt-fixture.ts";
 import { bootHost } from "../../apps/host/tests/real-server.ts";
-import {
-  connectTestBridge,
-  resolvedFixtureDocument,
-} from "../../apps/host/tests/bridge-fixture.ts";
 import { admittedReceiptStamps } from "../../apps/host/src/receipt-export.ts";
 import { canonicalRouteInput, actionStatusSchema, shellWorkSchema } from "@pe/agent-contracts";
 import "@pe/fans-web/mount";
@@ -207,30 +207,33 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
   const walk = nativeResponseSchema("ducts.snapshot.walk").parse(closed);
   const muas = elementSubject({ uniqueId: walk.nodes.find((n) => n.id === 14577391)!.uniqueId! });
   const tables = nativeResponseSchema("ducts.tables").parse(recordedTables());
+  const bridgeControl = Deferred.makeUnsafe<TestSdkBridgeControl>();
   const native = Layer.effect(
     HostNativeRead,
     Effect.gen(function* () {
-      const bridge = yield* connectTestBridge();
+      const control = yield* Deferred.await(bridgeControl);
+      const bridge = yield* control.attach();
       const document = bridge.openDocuments.find(({ key }) => key === bridge.target.key);
       if (!document?.key) return yield* Effect.die("The selected fixture document has no key");
       trace.documentKey = document.key;
       yield* Effect.forkScoped(
         Effect.forever(
           Queue.take(bridge.outgoing).pipe(
-            Effect.flatMap((frame: any) => {
-              const request = frame.request;
-              if (!request) return Effect.void;
-              requests.push(request.operationKey);
+            Effect.flatMap((request) => {
+              requests.push(request.key);
+              const input = request.body as {
+                equipmentFlows?: { id: number; cfm: number }[];
+                key?: string;
+              };
               const value =
-                request.operationKey === "ducts.snapshot.roster"
+                request.key === "ducts.snapshot.roster"
                   ? roster
-                  : request.operationKey === "ducts.snapshot.walk"
+                  : request.key === "ducts.snapshot.walk"
                     ? walk
-                    : request.operationKey === "ducts.tables"
+                    : request.key === "ducts.tables"
                       ? tables
-                      : request.operationKey === "ducts.apply.plan"
+                      : request.key === "ducts.apply.plan"
                         ? (() => {
-                            const input = JSON.parse(request.payloadJson);
                             // Same equipment-flow preview shape as host/tests/fans-native.fixture.ts; before comes from the captured walk.
                             const writes = (input.equipmentFlows ?? []).map(
                               (row: { id: number; cfm: number }) => ({
@@ -255,10 +258,10 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
                               storeRevision: 0,
                             };
                           })()
-                        : request.operationKey === "revit.catalog.field-options"
+                        : request.key === "revit.catalog.field-options"
                           ? {
                               descriptor: {
-                                key: JSON.parse(request.payloadJson).key,
+                                key: input.key,
                                 mode: "Suggestion",
                                 allowsCustomValue: true,
                                 dependsOn: [],
@@ -268,27 +271,13 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
                               result: { kind: "Success", message: "" },
                             }
                           : {};
-              const reply = Queue.offer(
-                bridge.incoming,
-                JSON.stringify({
-                  kind: "Response",
-                  response: {
-                    requestId: request.requestId,
-                    ...resolvedFixtureDocument(bridge.openDocuments, request),
-                    ok: true,
-                    statusCode: 200,
-                    payloadJson: JSON.stringify(value),
-                    metrics: {
-                      requestBytes: 0,
-                      responseBytes: 0,
-                      revitExecutionMs: 0,
-                      roundTripMs: 0,
-                      serializationMs: 0,
-                    },
-                  },
-                }),
-              );
-              return reply;
+              return bridge
+                .complete(request.requestId, {
+                  kind: "ok",
+                  value,
+                  ranOn: request.target,
+                })
+                .pipe(Effect.asVoid);
             }),
           ),
         ),
@@ -334,7 +323,14 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       },
     },
     revitCompositionFactory: () => ({
-      provider: RevitBridgeFixture,
+      provider: Layer.effect(
+        RevitBridge,
+        Effect.gen(function* () {
+          const control = yield* TestSdkBridge;
+          yield* Deferred.succeed(bridgeControl, control);
+          return yield* RevitBridge;
+        }),
+      ).pipe(Layer.provide(TestSdkBridgeLive)),
       routes: Layer.unwrap(
         Effect.gen(function* () {
           const reads = yield* ReadOwner;

@@ -51,6 +51,8 @@ public sealed class ProductOpReceiptWireTests {
         var error = Assert.Throws<BridgeOperationException>(() => SdkOperationTarget.Parse(json, required: true))!;
         var reply = SdkOperationReply.FromError(error);
         Assert.That((reply.Verdict, reply.Code), Is.EqualTo(("refused", "stale-fence")));
+        if (json is null)
+            Assert.That(reply.Message, Is.EqualTo("This operation requires a document target: pass --doc <openId>."));
         Assert.That(JObject.Parse(reply.TouchedJson!)["kind"]!.Value<string>(), Is.EqualTo("none"));
         Assert.That(SdkOperationTarget.Parse(null, required: false), Is.Null);
     }
@@ -86,8 +88,11 @@ public sealed class ProductOpReceiptWireTests {
         Assert.That((abandoned.Verdict, abandoned.Code), Is.EqualTo(("abandoned", "AbandonedStillRunning")));
         Assert.That(JObject.Parse(abandoned.TouchedJson!)["kind"]!.Value<string>(), Is.EqualTo("unknown"));
         var timedOut = await SdkOperationReply.FromQueueAsync(new(RevitTaskOutcome.TimedOut, null, null, "Never started"));
-        Assert.That((timedOut.Verdict, timedOut.Code), Is.EqualTo(("timed-out", "TimedOutBeforeDispatch")));
+        Assert.That((timedOut.Verdict, timedOut.Code), Is.EqualTo(("timed-out", Pe.Revit.Loader.BridgeWire.Codes.TimedOutBeforeDispatch)));
         Assert.That(JObject.Parse(timedOut.TouchedJson!)["kind"]!.Value<string>(), Is.EqualTo("none"));
+        var cancelled = await SdkOperationReply.FromQueueAsync(new(RevitTaskOutcome.CancelledBeforeDispatch, null, null, "Never started"));
+        Assert.That((cancelled.Verdict, cancelled.Code), Is.EqualTo(("cancelled", Pe.Revit.Loader.BridgeWire.Codes.CancelledBeforeDispatch)));
+        Assert.That(JObject.Parse(cancelled.TouchedJson!)["kind"]!.Value<string>(), Is.EqualTo("none"));
 
         const string id = "late-request";
         var evidence = new BridgeRequestEvidence();
@@ -108,6 +113,9 @@ public sealed class ProductOpReceiptWireTests {
     }
 
     [Test]
-    public void Binding_requires_an_initialized_module_registry() =>
-        Assert.Throws<InvalidOperationException>(() => HostRuntime.RequireModuleRegistry());
+    public void Binding_requires_an_initialized_module_registry() {
+        Assert.Throws<InvalidOperationException>(() => HostRuntime.RequireModuleRegistry(null));
+        var registry = new Pe.Shared.StorageRuntime.Modules.SettingsRuntimeRegistry();
+        Assert.That(HostRuntime.RequireModuleRegistry(registry), Is.SameAs(registry));
+    }
 }

@@ -29,7 +29,7 @@ import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import { writeAct } from "../src/read-fences.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 const act = documentActTargetSchema.parse({
   key: "project:unsaved:draft-1",
   fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },

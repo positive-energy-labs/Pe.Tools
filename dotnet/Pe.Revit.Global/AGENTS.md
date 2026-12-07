@@ -24,8 +24,7 @@ before higher packages copy it.
 - `Services/Document/MruViewBuffer.cs` - MRU view history over tracked documents, fed by the tracker's ViewActivated.
 - `Services/Host/RevitDataRequestService.cs` - bridge-backed document query and summary shaping.
 - `Services/Host/DocumentCacheMaintenance.cs` - always-on tracker wiring for DocShadow eviction and FamilySnapshotStore.
-- `Services/Host/BridgeDocumentNotifier.cs` - active/open document freshness payloads for the host SSE stream
-  (tracker subscriber, bridge-scoped).
+- `Services/Host/SdkOperations.cs` and `Services/Host/ProductOpDispatcher.cs` - SDK bridge operation binding, target/via gating, and reply shaping.
 - `Lib/` - reusable collectors and Revit-domain helpers that should stay broader than one caller.
 
 ## Validation

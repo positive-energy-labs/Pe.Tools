@@ -1,7 +1,13 @@
-import { readCredential, releaseCredential } from "@pe/host-contracts/credential-read";
+import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { Effect, Layer } from "effect";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { journalAt } from "./effect-test.ts";
+import { detachedBridge, journalAt } from "./effect-test.ts";
+import { mintContext, retireContext } from "../src/control.ts";
+import { hostOwnership } from "../src/host-ownership.ts";
+import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
+import { serveRoutes } from "./real-server.ts";
 import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
 import { rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -20,10 +26,81 @@ import {
   commandCodes,
   admitBuild,
   abortableFetch,
+  ReceiptExport,
 } from "../src/receipt-export.ts";
 import { mcpBeforeSend } from "../src/mcp-analytics.ts";
 
 const stamp = receiptGoldenEnvelope.stamp!;
+
+test("POST /api/revit/receipts requires the Host credential and records admitted native facts", async () => {
+  const f = fixture();
+  const token = mintContext({ kind: "human", via: "cli" });
+  const session = {
+    connected: true,
+    runtimeMatch: "verified" as const,
+    serviceName: hostOwnership.serviceName,
+    lane: hostOwnership.lane,
+    processId: 17,
+    processStartUtcUnixMs: 1000,
+    buildStamp: stamp.build,
+  };
+  const server = await serveRoutes(
+    nativeReceiptsRoute.pipe(Layer.provide(Layer.succeed(ReceiptExport, f.exporter))),
+    detachedBridge({ snapshot: () => Effect.succeed(session) }),
+  );
+  const fact = {
+    schema: 1,
+    id: randomUUID(),
+    at: "2026-10-13T16:00:00.000Z",
+    join: { requestId: randomUUID() },
+    body: { kind: "usage", event: "app_boot", counters: { revitVersion: "2025" } },
+    emitter: { version: stamp.version, build: stamp.build, commit: stamp.commit },
+  };
+  const envelope = {
+    processId: session.processId,
+    processStartUtcUnixMs: session.processStartUtcUnixMs,
+    buildStamp: session.buildStamp,
+    fact,
+  };
+  const post = (body: unknown, authenticated = true) =>
+    fetch(server.base + "/api/revit/receipts", {
+      method: "POST",
+      headers: {
+        [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+        ...(authenticated ? { [HOST_CONTEXT_HEADER]: reveal(token) } : {}),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    expect((await post(envelope, false)).status).toBe(403);
+    expect((await post({ ...envelope, processStartUtcUnixMs: 2000 })).status).toBe(409);
+    expect((await post({ ...envelope, buildStamp: "wrong" })).status).toBe(400);
+    expect(
+      (
+        await post({
+          ...envelope,
+          buildStamp: "wrong",
+          fact: { ...fact, emitter: { ...fact.emitter, build: "wrong" } },
+        })
+      ).status,
+    ).toBe(409);
+    expect(await f.journal.read({ kinds: ["usage"] })).toEqual([]);
+    expect((await post(envelope)).status).toBe(204);
+    expect((await post(envelope)).status).toBe(204);
+    expect(await f.journal.read({ kinds: ["usage"] })).toMatchObject([
+      {
+        id: fact.id,
+        body: fact.body,
+        stamp: { component: "revit", build: stamp.build, lane: session.lane },
+      },
+    ]);
+  } finally {
+    retireContext(token);
+    await server.close();
+    await f.close();
+  }
+});
 const r = (body: Receipt["body"]): Receipt => ({
   ...receiptGoldenEnvelope,
   stamp: { ...stamp, component: "host" },

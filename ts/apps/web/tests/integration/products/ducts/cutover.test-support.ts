@@ -1,4 +1,4 @@
-import { selectedAct } from "../../../../../host/tests/bridge-fixture.ts";
+import { selectedAct } from "../../../../../host/tests/effect-test.ts";
 import { memoryLanding } from "@pe/runtime";
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";

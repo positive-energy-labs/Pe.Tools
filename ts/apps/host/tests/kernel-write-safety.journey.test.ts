@@ -1,5 +1,6 @@
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { recordRead } from "../src/read-fences.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -486,7 +487,7 @@ test("E3 late native refusal cannot erase a delivered write, and the terminal wr
     expect(step).toMatchObject({
       state: "unknown",
       dispatchedAt: expect.any(String),
-      nativeOutcome: "RefusedQueueDisposed",
+      nativeOutcome: BridgeWireCodes.QueueDisposed,
     });
     expect(step).not.toHaveProperty("notDispatched");
     expect(original).toMatchObject({ state: "unknown" });

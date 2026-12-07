@@ -1,0 +1,40 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Pe.Revit.ServiceClient;
+using Pe.Shared.HostContracts.Transport;
+using Pe.Shared.Product;
+using System.Diagnostics;
+using System.Net.Http;
+using System.Text;
+
+namespace Pe.App.Host;
+
+internal static class RevitReceiptClient {
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false });
+
+    internal static async Task<bool> ForwardAsync(JObject fact, CancellationToken cancellationToken) {
+        try {
+            // SDK discovery probes synchronously. Keep that work off the Revit API thread.
+            return await Task.Run(async () => {
+                var runtime = ProductRuntimeLayout.Current;
+                var host = PeServiceDiscovery.TryDiscover(runtime.RootPath, HostEndpoint.RuntimeServiceName);
+                if (host == null || host.Lane != runtime.LaneName) return false;
+                using var process = Process.GetCurrentProcess();
+                var envelope = new JObject {
+                    ["processId"] = process.Id,
+                    ["processStartUtcUnixMs"] = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds(),
+                    ["buildStamp"] = fact["emitter"]?["build"],
+                    ["fact"] = fact,
+                };
+                var uri = new Uri($"http://127.0.0.1:{host.Port}/api/revit/receipts");
+                using var request = CapabilityCatalogClient.Request(HttpMethod.Post, uri);
+                request.Content = new StringContent(envelope.ToString(Formatting.None), Encoding.UTF8, "application/json");
+                using var response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                return response.IsSuccessStatusCode;
+            }, cancellationToken).ConfigureAwait(false);
+        } catch {
+            // An unavailable host leaves the bounded buffer intact for retry.
+            return false;
+        }
+    }
+}

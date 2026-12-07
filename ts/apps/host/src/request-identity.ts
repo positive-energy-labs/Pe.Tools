@@ -7,7 +7,6 @@ import { readSessionScope } from "./sdk-session.ts";
 import { Deferred, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
-  BRIDGE_PATH,
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
@@ -219,8 +218,7 @@ export async function readRequestIdentity(
   if (
     "principal" in result &&
     result.principal.kind !== "local" &&
-    (pathname === BRIDGE_PATH ||
-      pathname === "/admin/shutdown" ||
+    (pathname === "/admin/shutdown" ||
       pathname === "/admin/window" ||
       pathname === "/pe/share" ||
       pathname.startsWith("/pe/share/"))
@@ -283,9 +281,7 @@ export async function readRequestIdentity(
       return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
     if (
       isRemote &&
-      (matchPeRoute(method, pathname)?.route.localOnly ||
-        pathname === BRIDGE_PATH ||
-        pathname.startsWith("/admin/"))
+      (matchPeRoute(method, pathname)?.route.localOnly || pathname.startsWith("/admin/"))
     )
       return refuse(
         "identity.local-only",

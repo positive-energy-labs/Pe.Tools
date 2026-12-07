@@ -2183,7 +2183,7 @@ export type Value = typeof decoder.Type;
 
 export namespace Op28request {
 namespace Decoded {
-const root0 = Schema.Struct({ "requestId": Schema.String }).annotate({ "title": "OpCancelRequest", "description": "Cancel one in-flight bridge request by the id the caller sent it under." })
+const root0 = Schema.Struct({ "requestId": Schema.String }).annotate({ "title": "OpCancelRequest", "description": "Cancel one in-flight operation by the request id the caller sent it under." })
 const codec = root0;
 export const decoder = strictDecoder(codec);
 }
@@ -2277,6 +2277,38 @@ export type Value = typeof decoder.Type;
 
 export namespace Op30request {
 namespace Decoded {
+const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+export type root0 = { readonly [x: string]: never }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op30response {
+namespace Decoded {
+const root0 = Schema.Struct({ "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "ProjectHomeGetData", "description": "The stored pointer read from Project Information, or null when unbound." })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+export const definitions = {
+
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+export type root0 = { readonly "path"?: null | string }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op31request {
+namespace Decoded {
 const root0 = Schema.Struct({ "path": Schema.String }).annotate({ "title": "ProjectHomeSetRequest", "description": "The host-validated folder, relative to the shared root with forward slashes." })
 const codec = root0;
 export const decoder = strictDecoder(codec);
@@ -2289,7 +2321,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op30response {
+export namespace Op31response {
 namespace Decoded {
 const root0 = Schema.Struct({ "path": Schema.String, "changed": Schema.Boolean }).annotate({ "title": "ProjectHomeSetData", "description": "The stored pointer read back from Project Information and whether it changed." })
 const codec = root0;
@@ -2307,7 +2339,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op31request {
+export namespace Op32request {
 namespace Decoded {
 const root0 = Schema.Struct({ "commandId": Schema.String }).annotate({ "title": "RibbonCommandPostRequest" })
 const codec = root0;
@@ -2321,7 +2353,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op31response {
+export namespace Op32response {
 namespace Decoded {
 const root0 = Schema.Struct({ "commandId": Schema.String }).annotate({ "title": "RibbonCommandPostData", "description": "Revit accepted the command into its post queue." })
 const codec = root0;
@@ -2334,163 +2366,6 @@ export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
 export type root0 = { readonly "commandId": string }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op32request {
-namespace Decoded {
-export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
-const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
-export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
-const ParameterIdentity: Schema.Codec<ParameterIdentity> = strictCodec(Schema.Struct({ "key": Schema.String, "kind": ParameterIdentityKind, "name": Schema.String, "builtInParameterId": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "parameterElementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })) }).annotate({ "identifier": "ParameterIdentity" }));
-export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
-const ParameterReference: Schema.Codec<ParameterReference> = strictCodec(Schema.Struct({ "identity": Schema.optionalKey(Schema.Union([Schema.Null, ParameterIdentity], { mode: "oneOf" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterReference" }));
-export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
-const ParameterLinkSourceScope: Schema.Codec<ParameterLinkSourceScope> = strictCodec(Schema.Literals(["instance", "type", "instanceThenType"]).annotate({ "description": "", "identifier": "ParameterLinkSourceScope" }));
-export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
-const ParameterLinkRelationship: Schema.Codec<ParameterLinkRelationship> = strictCodec(Schema.Literals(["sameElement", "electricalEquipmentCircuits"]).annotate({ "description": "", "identifier": "ParameterLinkRelationship" }));
-export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
-const ParameterLinkTargetOverride: Schema.Codec<ParameterLinkTargetOverride> = strictCodec(Schema.Struct({ "enabledParameter": ParameterReference, "valueParameter": ParameterReference }).annotate({ "identifier": "ParameterLinkTargetOverride" }));
-export type ParameterLinkReducer = "first" | "min" | "max"
-const ParameterLinkReducer: Schema.Codec<ParameterLinkReducer> = strictCodec(Schema.Literals(["first", "min", "max"]).annotate({ "description": "", "identifier": "ParameterLinkReducer" }));
-export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope"?: ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer"?: ParameterLinkReducer }
-const ParameterLinkDefinition: Schema.Codec<ParameterLinkDefinition> = strictCodec(Schema.Struct({ "id": Schema.String, "sourceCategoryId": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "sourceParameter": ParameterReference, "sourceScope": Schema.optionalKey(ParameterLinkSourceScope), "relationship": ParameterLinkRelationship, "targetParameter": ParameterReference, "targetOverride": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkTargetOverride], { mode: "oneOf" })), "reducer": Schema.optionalKey(ParameterLinkReducer) }).annotate({ "identifier": "ParameterLinkDefinition" }));
-export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled"?: boolean, readonly "sourceElementUniqueIds"?: globalThis.ReadonlyArray<string> }
-const ParameterLinkAssignment: Schema.Codec<ParameterLinkAssignment> = strictCodec(Schema.Struct({ "id": Schema.String, "definitionId": Schema.String, "enabled": Schema.optionalKey(Schema.Boolean), "sourceElementUniqueIds": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ParameterLinkAssignment" }));
-export type ParameterLinkProfile = { readonly "formatVersion"?: number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
-const ParameterLinkProfile: Schema.Codec<ParameterLinkProfile> = strictCodec(Schema.Struct({ "formatVersion": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))), "definitions": Schema.Array(ParameterLinkDefinition), "assignments": Schema.Array(ParameterLinkAssignment) }).annotate({ "identifier": "ParameterLinkProfile" }));
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
-const root0 = Schema.Struct({ "profile": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkProfile], { mode: "oneOf" })), "reconcile": Schema.optionalKey(Schema.Boolean), "replacement": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "ParameterLinksApplyRequest" })
-const codec = root0;
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
-export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
-export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
-export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
-export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
-export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
-export type ParameterLinkReducer = "first" | "min" | "max"
-export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope"?: ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer"?: ParameterLinkReducer }
-export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled"?: boolean, readonly "sourceElementUniqueIds"?: globalThis.ReadonlyArray<string> }
-export type ParameterLinkProfile = { readonly "formatVersion"?: number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-export type root0 = { readonly "profile"?: null | ParameterLinkProfile, readonly "reconcile"?: boolean, readonly "replacement"?: null | OwnerBlobReplacement }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op32response {
-namespace Decoded {
-export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
-const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
-export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
-const ParameterIdentity: Schema.Codec<ParameterIdentity> = strictCodec(Schema.Struct({ "key": Schema.String, "kind": ParameterIdentityKind, "name": Schema.String, "builtInParameterId": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "parameterElementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })) }).annotate({ "identifier": "ParameterIdentity" }));
-export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
-const ParameterReference: Schema.Codec<ParameterReference> = strictCodec(Schema.Struct({ "identity": Schema.optionalKey(Schema.Union([Schema.Null, ParameterIdentity], { mode: "oneOf" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterReference" }));
-export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
-const ParameterLinkSourceScope: Schema.Codec<ParameterLinkSourceScope> = strictCodec(Schema.Literals(["instance", "type", "instanceThenType"]).annotate({ "description": "", "identifier": "ParameterLinkSourceScope" }));
-export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
-const ParameterLinkRelationship: Schema.Codec<ParameterLinkRelationship> = strictCodec(Schema.Literals(["sameElement", "electricalEquipmentCircuits"]).annotate({ "description": "", "identifier": "ParameterLinkRelationship" }));
-export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
-const ParameterLinkTargetOverride: Schema.Codec<ParameterLinkTargetOverride> = strictCodec(Schema.Struct({ "enabledParameter": ParameterReference, "valueParameter": ParameterReference }).annotate({ "identifier": "ParameterLinkTargetOverride" }));
-export type ParameterLinkReducer = "first" | "min" | "max"
-const ParameterLinkReducer: Schema.Codec<ParameterLinkReducer> = strictCodec(Schema.Literals(["first", "min", "max"]).annotate({ "description": "", "identifier": "ParameterLinkReducer" }));
-export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope": ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer": ParameterLinkReducer }
-const ParameterLinkDefinition: Schema.Codec<ParameterLinkDefinition> = strictCodec(Schema.Struct({ "id": Schema.String, "sourceCategoryId": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "sourceParameter": ParameterReference, "sourceScope": ParameterLinkSourceScope, "relationship": ParameterLinkRelationship, "targetParameter": ParameterReference, "targetOverride": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkTargetOverride], { mode: "oneOf" })), "reducer": ParameterLinkReducer }).annotate({ "identifier": "ParameterLinkDefinition" }));
-export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled": boolean, readonly "sourceElementUniqueIds": globalThis.ReadonlyArray<string> }
-const ParameterLinkAssignment: Schema.Codec<ParameterLinkAssignment> = strictCodec(Schema.Struct({ "id": Schema.String, "definitionId": Schema.String, "enabled": Schema.Boolean, "sourceElementUniqueIds": Schema.Array(Schema.String) }).annotate({ "identifier": "ParameterLinkAssignment" }));
-export type ParameterLinkProfile = { readonly "formatVersion": number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
-const ParameterLinkProfile: Schema.Codec<ParameterLinkProfile> = strictCodec(Schema.Struct({ "formatVersion": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "definitions": Schema.Array(ParameterLinkDefinition), "assignments": Schema.Array(ParameterLinkAssignment) }).annotate({ "identifier": "ParameterLinkProfile" }));
-export type ParameterLinkValue = { readonly "storageType": string, readonly "specTypeId"?: null | string, readonly "doubleValue"?: null | number, readonly "integerValue"?: number | null, readonly "stringValue"?: null | string, readonly "elementIdValue"?: number | null, readonly "displayValue"?: null | string }
-const ParameterLinkValue: Schema.Codec<ParameterLinkValue> = strictCodec(Schema.Struct({ "storageType": Schema.String, "specTypeId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "doubleValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "integerValue": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "stringValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "elementIdValue": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "displayValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterLinkValue" }));
-export type ParameterLinkWrite = { readonly "definitionId": string, readonly "assignmentId": string, readonly "targetElementId": number, readonly "targetElementUniqueId": string, readonly "targetElementName"?: null | string, readonly "targetParameter": ParameterIdentity, readonly "currentValue": ParameterLinkValue, readonly "linkedValue": ParameterLinkValue, readonly "overrideValue"?: null | ParameterLinkValue, readonly "overrideApplied": boolean, readonly "proposedValue": ParameterLinkValue, readonly "changed": boolean }
-const ParameterLinkWrite: Schema.Codec<ParameterLinkWrite> = strictCodec(Schema.Struct({ "definitionId": Schema.String, "assignmentId": Schema.String, "targetElementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "targetElementUniqueId": Schema.String, "targetElementName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "targetParameter": ParameterIdentity, "currentValue": ParameterLinkValue, "linkedValue": ParameterLinkValue, "overrideValue": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkValue], { mode: "oneOf" })), "overrideApplied": Schema.Boolean, "proposedValue": ParameterLinkValue, "changed": Schema.Boolean }).annotate({ "identifier": "ParameterLinkWrite" }));
-export type ParameterLinkIssueSeverity = "warning" | "error"
-const ParameterLinkIssueSeverity: Schema.Codec<ParameterLinkIssueSeverity> = strictCodec(Schema.Literals(["warning", "error"]).annotate({ "description": "", "identifier": "ParameterLinkIssueSeverity" }));
-export type ParameterLinkIssue = { readonly "code": string, readonly "severity": ParameterLinkIssueSeverity, readonly "message": string, readonly "definitionId"?: null | string, readonly "assignmentId"?: null | string, readonly "sourceElementUniqueId"?: null | string, readonly "targetElementUniqueId"?: null | string }
-const ParameterLinkIssue: Schema.Codec<ParameterLinkIssue> = strictCodec(Schema.Struct({ "code": Schema.String, "severity": ParameterLinkIssueSeverity, "message": Schema.String, "definitionId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "assignmentId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sourceElementUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "targetElementUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterLinkIssue" }));
-export type ParameterLinkEvaluation = { readonly "writes": globalThis.ReadonlyArray<ParameterLinkWrite>, readonly "issues": globalThis.ReadonlyArray<ParameterLinkIssue>, readonly "sourceElementCount": number, readonly "targetElementCount": number, readonly "changedWriteCount": number }
-const ParameterLinkEvaluation: Schema.Codec<ParameterLinkEvaluation> = strictCodec(Schema.Struct({ "writes": Schema.Array(ParameterLinkWrite), "issues": Schema.Array(ParameterLinkIssue), "sourceElementCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "targetElementCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "changedWriteCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "ParameterLinkEvaluation" }));
-export type ParameterLinksRuntimeStatus = { readonly "hasStoredProfile": boolean, readonly "updaterRegistered": boolean, readonly "activeDefinitionCount": number, readonly "activeAssignmentCount": number }
-const ParameterLinksRuntimeStatus: Schema.Codec<ParameterLinksRuntimeStatus> = strictCodec(Schema.Struct({ "hasStoredProfile": Schema.Boolean, "updaterRegistered": Schema.Boolean, "activeDefinitionCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "activeAssignmentCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "ParameterLinksRuntimeStatus" }));
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
-const root0 = Schema.Struct({ "profile": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkProfile], { mode: "oneOf" })), "evaluation": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkEvaluation], { mode: "oneOf" })), "status": ParameterLinksRuntimeStatus, "profileChanged": Schema.Boolean, "appliedWriteCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "replacement": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "ParameterLinksData" })
-const root1 = OwnerBlobReplacement
-const root2 = OwnerBlobStatus
-const root3 = ParameterIdentity
-const root4 = ParameterIdentityKind
-const root5 = ParameterLinkAssignment
-const root6 = ParameterLinkDefinition
-const root7 = ParameterLinkEvaluation
-const root8 = ParameterLinkIssue
-const root9 = ParameterLinkIssueSeverity
-const root10 = ParameterLinkProfile
-const root11 = ParameterLinkReducer
-const root12 = ParameterLinkRelationship
-const root13 = ParameterLinkSourceScope
-const root14 = ParameterLinkTargetOverride
-const root15 = ParameterLinkValue
-const root16 = ParameterLinkWrite
-const root17 = ParameterLinksRuntimeStatus
-const root18 = ParameterReference
-const codec = root0;
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["OwnerBlobReplacement"]: strictDecoder(root1),
-  ["OwnerBlobStatus"]: strictDecoder(root2),
-  ["ParameterIdentity"]: strictDecoder(root3),
-  ["ParameterIdentityKind"]: strictDecoder(root4),
-  ["ParameterLinkAssignment"]: strictDecoder(root5),
-  ["ParameterLinkDefinition"]: strictDecoder(root6),
-  ["ParameterLinkEvaluation"]: strictDecoder(root7),
-  ["ParameterLinkIssue"]: strictDecoder(root8),
-  ["ParameterLinkIssueSeverity"]: strictDecoder(root9),
-  ["ParameterLinkProfile"]: strictDecoder(root10),
-  ["ParameterLinkReducer"]: strictDecoder(root11),
-  ["ParameterLinkRelationship"]: strictDecoder(root12),
-  ["ParameterLinkSourceScope"]: strictDecoder(root13),
-  ["ParameterLinkTargetOverride"]: strictDecoder(root14),
-  ["ParameterLinkValue"]: strictDecoder(root15),
-  ["ParameterLinkWrite"]: strictDecoder(root16),
-  ["ParameterLinksRuntimeStatus"]: strictDecoder(root17),
-  ["ParameterReference"]: strictDecoder(root18),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
-export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
-export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
-export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
-export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
-export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
-export type ParameterLinkReducer = "first" | "min" | "max"
-export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope": ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer": ParameterLinkReducer }
-export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled": boolean, readonly "sourceElementUniqueIds": globalThis.ReadonlyArray<string> }
-export type ParameterLinkProfile = { readonly "formatVersion": number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
-export type ParameterLinkValue = { readonly "storageType": string, readonly "specTypeId"?: null | string, readonly "doubleValue"?: null | number, readonly "integerValue"?: number | null, readonly "stringValue"?: null | string, readonly "elementIdValue"?: number | null, readonly "displayValue"?: null | string }
-export type ParameterLinkWrite = { readonly "definitionId": string, readonly "assignmentId": string, readonly "targetElementId": number, readonly "targetElementUniqueId": string, readonly "targetElementName"?: null | string, readonly "targetParameter": ParameterIdentity, readonly "currentValue": ParameterLinkValue, readonly "linkedValue": ParameterLinkValue, readonly "overrideValue"?: null | ParameterLinkValue, readonly "overrideApplied": boolean, readonly "proposedValue": ParameterLinkValue, readonly "changed": boolean }
-export type ParameterLinkIssueSeverity = "warning" | "error"
-export type ParameterLinkIssue = { readonly "code": string, readonly "severity": ParameterLinkIssueSeverity, readonly "message": string, readonly "definitionId"?: null | string, readonly "assignmentId"?: null | string, readonly "sourceElementUniqueId"?: null | string, readonly "targetElementUniqueId"?: null | string }
-export type ParameterLinkEvaluation = { readonly "writes": globalThis.ReadonlyArray<ParameterLinkWrite>, readonly "issues": globalThis.ReadonlyArray<ParameterLinkIssue>, readonly "sourceElementCount": number, readonly "targetElementCount": number, readonly "changedWriteCount": number }
-export type ParameterLinksRuntimeStatus = { readonly "hasStoredProfile": boolean, readonly "updaterRegistered": boolean, readonly "activeDefinitionCount": number, readonly "activeAssignmentCount": number }
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-export type root0 = { readonly "profile"?: null | ParameterLinkProfile, readonly "evaluation"?: null | ParameterLinkEvaluation, readonly "status": ParameterLinksRuntimeStatus, readonly "profileChanged": boolean, readonly "appliedWriteCount": number, readonly "replacement"?: null | OwnerBlobReplacement }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
@@ -2655,6 +2530,163 @@ export type Value = typeof decoder.Type;
 
 export namespace Op34request {
 namespace Decoded {
+export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
+const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
+export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
+const ParameterIdentity: Schema.Codec<ParameterIdentity> = strictCodec(Schema.Struct({ "key": Schema.String, "kind": ParameterIdentityKind, "name": Schema.String, "builtInParameterId": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "parameterElementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })) }).annotate({ "identifier": "ParameterIdentity" }));
+export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
+const ParameterReference: Schema.Codec<ParameterReference> = strictCodec(Schema.Struct({ "identity": Schema.optionalKey(Schema.Union([Schema.Null, ParameterIdentity], { mode: "oneOf" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterReference" }));
+export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
+const ParameterLinkSourceScope: Schema.Codec<ParameterLinkSourceScope> = strictCodec(Schema.Literals(["instance", "type", "instanceThenType"]).annotate({ "description": "", "identifier": "ParameterLinkSourceScope" }));
+export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
+const ParameterLinkRelationship: Schema.Codec<ParameterLinkRelationship> = strictCodec(Schema.Literals(["sameElement", "electricalEquipmentCircuits"]).annotate({ "description": "", "identifier": "ParameterLinkRelationship" }));
+export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
+const ParameterLinkTargetOverride: Schema.Codec<ParameterLinkTargetOverride> = strictCodec(Schema.Struct({ "enabledParameter": ParameterReference, "valueParameter": ParameterReference }).annotate({ "identifier": "ParameterLinkTargetOverride" }));
+export type ParameterLinkReducer = "first" | "min" | "max"
+const ParameterLinkReducer: Schema.Codec<ParameterLinkReducer> = strictCodec(Schema.Literals(["first", "min", "max"]).annotate({ "description": "", "identifier": "ParameterLinkReducer" }));
+export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope"?: ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer"?: ParameterLinkReducer }
+const ParameterLinkDefinition: Schema.Codec<ParameterLinkDefinition> = strictCodec(Schema.Struct({ "id": Schema.String, "sourceCategoryId": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "sourceParameter": ParameterReference, "sourceScope": Schema.optionalKey(ParameterLinkSourceScope), "relationship": ParameterLinkRelationship, "targetParameter": ParameterReference, "targetOverride": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkTargetOverride], { mode: "oneOf" })), "reducer": Schema.optionalKey(ParameterLinkReducer) }).annotate({ "identifier": "ParameterLinkDefinition" }));
+export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled"?: boolean, readonly "sourceElementUniqueIds"?: globalThis.ReadonlyArray<string> }
+const ParameterLinkAssignment: Schema.Codec<ParameterLinkAssignment> = strictCodec(Schema.Struct({ "id": Schema.String, "definitionId": Schema.String, "enabled": Schema.optionalKey(Schema.Boolean), "sourceElementUniqueIds": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ParameterLinkAssignment" }));
+export type ParameterLinkProfile = { readonly "formatVersion"?: number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
+const ParameterLinkProfile: Schema.Codec<ParameterLinkProfile> = strictCodec(Schema.Struct({ "formatVersion": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))), "definitions": Schema.Array(ParameterLinkDefinition), "assignments": Schema.Array(ParameterLinkAssignment) }).annotate({ "identifier": "ParameterLinkProfile" }));
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
+const root0 = Schema.Struct({ "profile": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkProfile], { mode: "oneOf" })), "reconcile": Schema.optionalKey(Schema.Boolean), "replacement": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "ParameterLinksApplyRequest" })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
+export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
+export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
+export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
+export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
+export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
+export type ParameterLinkReducer = "first" | "min" | "max"
+export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope"?: ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer"?: ParameterLinkReducer }
+export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled"?: boolean, readonly "sourceElementUniqueIds"?: globalThis.ReadonlyArray<string> }
+export type ParameterLinkProfile = { readonly "formatVersion"?: number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+export type root0 = { readonly "profile"?: null | ParameterLinkProfile, readonly "reconcile"?: boolean, readonly "replacement"?: null | OwnerBlobReplacement }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op34response {
+namespace Decoded {
+export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
+const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
+export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
+const ParameterIdentity: Schema.Codec<ParameterIdentity> = strictCodec(Schema.Struct({ "key": Schema.String, "kind": ParameterIdentityKind, "name": Schema.String, "builtInParameterId": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "parameterElementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })) }).annotate({ "identifier": "ParameterIdentity" }));
+export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
+const ParameterReference: Schema.Codec<ParameterReference> = strictCodec(Schema.Struct({ "identity": Schema.optionalKey(Schema.Union([Schema.Null, ParameterIdentity], { mode: "oneOf" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sharedGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterReference" }));
+export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
+const ParameterLinkSourceScope: Schema.Codec<ParameterLinkSourceScope> = strictCodec(Schema.Literals(["instance", "type", "instanceThenType"]).annotate({ "description": "", "identifier": "ParameterLinkSourceScope" }));
+export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
+const ParameterLinkRelationship: Schema.Codec<ParameterLinkRelationship> = strictCodec(Schema.Literals(["sameElement", "electricalEquipmentCircuits"]).annotate({ "description": "", "identifier": "ParameterLinkRelationship" }));
+export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
+const ParameterLinkTargetOverride: Schema.Codec<ParameterLinkTargetOverride> = strictCodec(Schema.Struct({ "enabledParameter": ParameterReference, "valueParameter": ParameterReference }).annotate({ "identifier": "ParameterLinkTargetOverride" }));
+export type ParameterLinkReducer = "first" | "min" | "max"
+const ParameterLinkReducer: Schema.Codec<ParameterLinkReducer> = strictCodec(Schema.Literals(["first", "min", "max"]).annotate({ "description": "", "identifier": "ParameterLinkReducer" }));
+export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope": ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer": ParameterLinkReducer }
+const ParameterLinkDefinition: Schema.Codec<ParameterLinkDefinition> = strictCodec(Schema.Struct({ "id": Schema.String, "sourceCategoryId": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "sourceParameter": ParameterReference, "sourceScope": ParameterLinkSourceScope, "relationship": ParameterLinkRelationship, "targetParameter": ParameterReference, "targetOverride": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkTargetOverride], { mode: "oneOf" })), "reducer": ParameterLinkReducer }).annotate({ "identifier": "ParameterLinkDefinition" }));
+export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled": boolean, readonly "sourceElementUniqueIds": globalThis.ReadonlyArray<string> }
+const ParameterLinkAssignment: Schema.Codec<ParameterLinkAssignment> = strictCodec(Schema.Struct({ "id": Schema.String, "definitionId": Schema.String, "enabled": Schema.Boolean, "sourceElementUniqueIds": Schema.Array(Schema.String) }).annotate({ "identifier": "ParameterLinkAssignment" }));
+export type ParameterLinkProfile = { readonly "formatVersion": number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
+const ParameterLinkProfile: Schema.Codec<ParameterLinkProfile> = strictCodec(Schema.Struct({ "formatVersion": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "definitions": Schema.Array(ParameterLinkDefinition), "assignments": Schema.Array(ParameterLinkAssignment) }).annotate({ "identifier": "ParameterLinkProfile" }));
+export type ParameterLinkValue = { readonly "storageType": string, readonly "specTypeId"?: null | string, readonly "doubleValue"?: null | number, readonly "integerValue"?: number | null, readonly "stringValue"?: null | string, readonly "elementIdValue"?: number | null, readonly "displayValue"?: null | string }
+const ParameterLinkValue: Schema.Codec<ParameterLinkValue> = strictCodec(Schema.Struct({ "storageType": Schema.String, "specTypeId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "doubleValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "integerValue": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "stringValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "elementIdValue": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "displayValue": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterLinkValue" }));
+export type ParameterLinkWrite = { readonly "definitionId": string, readonly "assignmentId": string, readonly "targetElementId": number, readonly "targetElementUniqueId": string, readonly "targetElementName"?: null | string, readonly "targetParameter": ParameterIdentity, readonly "currentValue": ParameterLinkValue, readonly "linkedValue": ParameterLinkValue, readonly "overrideValue"?: null | ParameterLinkValue, readonly "overrideApplied": boolean, readonly "proposedValue": ParameterLinkValue, readonly "changed": boolean }
+const ParameterLinkWrite: Schema.Codec<ParameterLinkWrite> = strictCodec(Schema.Struct({ "definitionId": Schema.String, "assignmentId": Schema.String, "targetElementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "targetElementUniqueId": Schema.String, "targetElementName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "targetParameter": ParameterIdentity, "currentValue": ParameterLinkValue, "linkedValue": ParameterLinkValue, "overrideValue": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkValue], { mode: "oneOf" })), "overrideApplied": Schema.Boolean, "proposedValue": ParameterLinkValue, "changed": Schema.Boolean }).annotate({ "identifier": "ParameterLinkWrite" }));
+export type ParameterLinkIssueSeverity = "warning" | "error"
+const ParameterLinkIssueSeverity: Schema.Codec<ParameterLinkIssueSeverity> = strictCodec(Schema.Literals(["warning", "error"]).annotate({ "description": "", "identifier": "ParameterLinkIssueSeverity" }));
+export type ParameterLinkIssue = { readonly "code": string, readonly "severity": ParameterLinkIssueSeverity, readonly "message": string, readonly "definitionId"?: null | string, readonly "assignmentId"?: null | string, readonly "sourceElementUniqueId"?: null | string, readonly "targetElementUniqueId"?: null | string }
+const ParameterLinkIssue: Schema.Codec<ParameterLinkIssue> = strictCodec(Schema.Struct({ "code": Schema.String, "severity": ParameterLinkIssueSeverity, "message": Schema.String, "definitionId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "assignmentId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "sourceElementUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "targetElementUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ParameterLinkIssue" }));
+export type ParameterLinkEvaluation = { readonly "writes": globalThis.ReadonlyArray<ParameterLinkWrite>, readonly "issues": globalThis.ReadonlyArray<ParameterLinkIssue>, readonly "sourceElementCount": number, readonly "targetElementCount": number, readonly "changedWriteCount": number }
+const ParameterLinkEvaluation: Schema.Codec<ParameterLinkEvaluation> = strictCodec(Schema.Struct({ "writes": Schema.Array(ParameterLinkWrite), "issues": Schema.Array(ParameterLinkIssue), "sourceElementCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "targetElementCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "changedWriteCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "ParameterLinkEvaluation" }));
+export type ParameterLinksRuntimeStatus = { readonly "hasStoredProfile": boolean, readonly "updaterRegistered": boolean, readonly "activeDefinitionCount": number, readonly "activeAssignmentCount": number }
+const ParameterLinksRuntimeStatus: Schema.Codec<ParameterLinksRuntimeStatus> = strictCodec(Schema.Struct({ "hasStoredProfile": Schema.Boolean, "updaterRegistered": Schema.Boolean, "activeDefinitionCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "activeAssignmentCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "ParameterLinksRuntimeStatus" }));
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
+const root0 = Schema.Struct({ "profile": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkProfile], { mode: "oneOf" })), "evaluation": Schema.optionalKey(Schema.Union([Schema.Null, ParameterLinkEvaluation], { mode: "oneOf" })), "status": ParameterLinksRuntimeStatus, "profileChanged": Schema.Boolean, "appliedWriteCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "replacement": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "ParameterLinksData" })
+const root1 = OwnerBlobReplacement
+const root2 = OwnerBlobStatus
+const root3 = ParameterIdentity
+const root4 = ParameterIdentityKind
+const root5 = ParameterLinkAssignment
+const root6 = ParameterLinkDefinition
+const root7 = ParameterLinkEvaluation
+const root8 = ParameterLinkIssue
+const root9 = ParameterLinkIssueSeverity
+const root10 = ParameterLinkProfile
+const root11 = ParameterLinkReducer
+const root12 = ParameterLinkRelationship
+const root13 = ParameterLinkSourceScope
+const root14 = ParameterLinkTargetOverride
+const root15 = ParameterLinkValue
+const root16 = ParameterLinkWrite
+const root17 = ParameterLinksRuntimeStatus
+const root18 = ParameterReference
+const codec = root0;
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["OwnerBlobReplacement"]: strictDecoder(root1),
+  ["OwnerBlobStatus"]: strictDecoder(root2),
+  ["ParameterIdentity"]: strictDecoder(root3),
+  ["ParameterIdentityKind"]: strictDecoder(root4),
+  ["ParameterLinkAssignment"]: strictDecoder(root5),
+  ["ParameterLinkDefinition"]: strictDecoder(root6),
+  ["ParameterLinkEvaluation"]: strictDecoder(root7),
+  ["ParameterLinkIssue"]: strictDecoder(root8),
+  ["ParameterLinkIssueSeverity"]: strictDecoder(root9),
+  ["ParameterLinkProfile"]: strictDecoder(root10),
+  ["ParameterLinkReducer"]: strictDecoder(root11),
+  ["ParameterLinkRelationship"]: strictDecoder(root12),
+  ["ParameterLinkSourceScope"]: strictDecoder(root13),
+  ["ParameterLinkTargetOverride"]: strictDecoder(root14),
+  ["ParameterLinkValue"]: strictDecoder(root15),
+  ["ParameterLinkWrite"]: strictDecoder(root16),
+  ["ParameterLinksRuntimeStatus"]: strictDecoder(root17),
+  ["ParameterReference"]: strictDecoder(root18),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
+export type ParameterIdentity = { readonly "key": string, readonly "kind": ParameterIdentityKind, readonly "name": string, readonly "builtInParameterId"?: number | null, readonly "sharedGuid"?: null | string, readonly "parameterElementId"?: number | null }
+export type ParameterReference = { readonly "identity"?: null | ParameterIdentity, readonly "name"?: null | string, readonly "sharedGuid"?: null | string }
+export type ParameterLinkSourceScope = "instance" | "type" | "instanceThenType"
+export type ParameterLinkRelationship = "sameElement" | "electricalEquipmentCircuits"
+export type ParameterLinkTargetOverride = { readonly "enabledParameter": ParameterReference, readonly "valueParameter": ParameterReference }
+export type ParameterLinkReducer = "first" | "min" | "max"
+export type ParameterLinkDefinition = { readonly "id": string, readonly "sourceCategoryId": number, readonly "sourceParameter": ParameterReference, readonly "sourceScope": ParameterLinkSourceScope, readonly "relationship": ParameterLinkRelationship, readonly "targetParameter": ParameterReference, readonly "targetOverride"?: null | ParameterLinkTargetOverride, readonly "reducer": ParameterLinkReducer }
+export type ParameterLinkAssignment = { readonly "id": string, readonly "definitionId": string, readonly "enabled": boolean, readonly "sourceElementUniqueIds": globalThis.ReadonlyArray<string> }
+export type ParameterLinkProfile = { readonly "formatVersion": number, readonly "definitions": globalThis.ReadonlyArray<ParameterLinkDefinition>, readonly "assignments": globalThis.ReadonlyArray<ParameterLinkAssignment> }
+export type ParameterLinkValue = { readonly "storageType": string, readonly "specTypeId"?: null | string, readonly "doubleValue"?: null | number, readonly "integerValue"?: number | null, readonly "stringValue"?: null | string, readonly "elementIdValue"?: number | null, readonly "displayValue"?: null | string }
+export type ParameterLinkWrite = { readonly "definitionId": string, readonly "assignmentId": string, readonly "targetElementId": number, readonly "targetElementUniqueId": string, readonly "targetElementName"?: null | string, readonly "targetParameter": ParameterIdentity, readonly "currentValue": ParameterLinkValue, readonly "linkedValue": ParameterLinkValue, readonly "overrideValue"?: null | ParameterLinkValue, readonly "overrideApplied": boolean, readonly "proposedValue": ParameterLinkValue, readonly "changed": boolean }
+export type ParameterLinkIssueSeverity = "warning" | "error"
+export type ParameterLinkIssue = { readonly "code": string, readonly "severity": ParameterLinkIssueSeverity, readonly "message": string, readonly "definitionId"?: null | string, readonly "assignmentId"?: null | string, readonly "sourceElementUniqueId"?: null | string, readonly "targetElementUniqueId"?: null | string }
+export type ParameterLinkEvaluation = { readonly "writes": globalThis.ReadonlyArray<ParameterLinkWrite>, readonly "issues": globalThis.ReadonlyArray<ParameterLinkIssue>, readonly "sourceElementCount": number, readonly "targetElementCount": number, readonly "changedWriteCount": number }
+export type ParameterLinksRuntimeStatus = { readonly "hasStoredProfile": boolean, readonly "updaterRegistered": boolean, readonly "activeDefinitionCount": number, readonly "activeAssignmentCount": number }
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+export type root0 = { readonly "profile"?: null | ParameterLinkProfile, readonly "evaluation"?: null | ParameterLinkEvaluation, readonly "status": ParameterLinksRuntimeStatus, readonly "profileChanged": boolean, readonly "appliedWriteCount": number, readonly "replacement"?: null | OwnerBlobReplacement }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op35request {
+namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
 export type ParameterTarget = { readonly "elementId": number, readonly "parameterId": number, readonly "parameterName"?: null | string, readonly "storageType": RequestedParameterStorageType, readonly "isReadOnly": boolean, readonly "hasValue": boolean, readonly "rawValue": null | string, readonly "elementLabel"?: null | string, readonly "uniqueId"?: null | string, readonly "scope"?: null | string, readonly "displayValue"?: null | string }
@@ -2676,7 +2708,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op34response {
+export namespace Op35response {
 namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
@@ -2713,7 +2745,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op35request {
+export namespace Op36request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -2727,7 +2759,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op35response {
+export namespace Op36response {
 namespace Decoded {
 const root0 = Schema.Struct({ "parameterCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "jsonPath": Schema.String, "additionalFormatPaths": Schema.Array(Schema.String) }).annotate({ "title": "ParametersServiceCacheData" })
 const codec = root0;
@@ -2745,7 +2777,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op36request {
+export namespace Op37request {
 namespace Decoded {
 export type RevitDataOutputBudget = { readonly "maxEntries"?: number | null, readonly "maxRowsPerEntry"?: number | null, readonly "maxSamplesPerEntry"?: number | null, readonly "includeDiagnostics"?: boolean }
 const RevitDataOutputBudget: Schema.Codec<RevitDataOutputBudget> = strictCodec(Schema.Struct({ "maxEntries": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(100000).annotate({ "expected": "a value less than or equal to 100000" })), Schema.Null]).annotate({ "format": "int32" })), "maxRowsPerEntry": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10000).annotate({ "expected": "a value less than or equal to 10000" })), Schema.Null]).annotate({ "format": "int32" })), "maxSamplesPerEntry": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10000).annotate({ "expected": "a value less than or equal to 10000" })), Schema.Null]).annotate({ "format": "int32" })), "includeDiagnostics": Schema.optionalKey(Schema.Boolean) }).annotate({ "identifier": "RevitDataOutputBudget" }));
@@ -2762,7 +2794,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op36response {
+export namespace Op37response {
 namespace Decoded {
 export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
 const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
@@ -2829,7 +2861,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op37request {
+export namespace Op38request {
 namespace Decoded {
 export type ElectricalCircuitFilter = { readonly "panelNames"?: globalThis.ReadonlyArray<string>, readonly "circuitNumbers"?: globalThis.ReadonlyArray<string>, readonly "loadNames"?: globalThis.ReadonlyArray<string> }
 const ElectricalCircuitFilter: Schema.Codec<ElectricalCircuitFilter> = strictCodec(Schema.Struct({ "panelNames": Schema.optionalKey(Schema.Array(Schema.String)), "circuitNumbers": Schema.optionalKey(Schema.Array(Schema.String)), "loadNames": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ElectricalCircuitFilter" }));
@@ -2861,7 +2893,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op37response {
+export namespace Op38response {
 namespace Decoded {
 export type ElectricalInsightRole = "Panel" | "DownstreamPanel" | "LoadFamilyInstance" | "ProxyFixture" | "InlineElectricalEquipment" | "Circuit" | "Wire" | "LoadClassification" | "Element"
 const ElectricalInsightRole: Schema.Codec<ElectricalInsightRole> = strictCodec(Schema.Literals(["Panel", "DownstreamPanel", "LoadFamilyInstance", "ProxyFixture", "InlineElectricalEquipment", "Circuit", "Wire", "LoadClassification", "Element"]).annotate({ "description": "", "identifier": "ElectricalInsightRole" }));
@@ -2958,7 +2990,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op38request {
+export namespace Op39request {
 namespace Decoded {
 export type ElectricalLoadClassificationFilter = { readonly "names"?: globalThis.ReadonlyArray<string>, readonly "abbreviations"?: globalThis.ReadonlyArray<string> }
 const ElectricalLoadClassificationFilter: Schema.Codec<ElectricalLoadClassificationFilter> = strictCodec(Schema.Struct({ "names": Schema.optionalKey(Schema.Array(Schema.String)), "abbreviations": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ElectricalLoadClassificationFilter" }));
@@ -2975,7 +3007,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op38response {
+export namespace Op39response {
 namespace Decoded {
 export type ElectricalDemandFactorDefinitionEntry = { readonly "demandFactorId": number, readonly "demandFactorUniqueId": string, readonly "name": string, readonly "ruleType": string, readonly "includeAdditionalLoad": boolean, readonly "additionalLoad"?: null | string, readonly "valuesCount": number }
 const ElectricalDemandFactorDefinitionEntry: Schema.Codec<ElectricalDemandFactorDefinitionEntry> = strictCodec(Schema.Struct({ "demandFactorId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "demandFactorUniqueId": Schema.String, "name": Schema.String, "ruleType": Schema.String, "includeAdditionalLoad": Schema.Boolean, "additionalLoad": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "valuesCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "ElectricalDemandFactorDefinitionEntry" }));
@@ -3012,7 +3044,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op39request {
+export namespace Op40request {
 namespace Decoded {
 export type ElectricalPanelFilter = { readonly "panelNames"?: globalThis.ReadonlyArray<string>, readonly "marks"?: globalThis.ReadonlyArray<string> }
 const ElectricalPanelFilter: Schema.Codec<ElectricalPanelFilter> = strictCodec(Schema.Struct({ "panelNames": Schema.optionalKey(Schema.Array(Schema.String)), "marks": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ElectricalPanelFilter" }));
@@ -3029,7 +3061,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op39response {
+export namespace Op40response {
 namespace Decoded {
 export type ElectricalInsightRole = "Panel" | "DownstreamPanel" | "LoadFamilyInstance" | "ProxyFixture" | "InlineElectricalEquipment" | "Circuit" | "Wire" | "LoadClassification" | "Element"
 const ElectricalInsightRole: Schema.Codec<ElectricalInsightRole> = strictCodec(Schema.Literals(["Panel", "DownstreamPanel", "LoadFamilyInstance", "ProxyFixture", "InlineElectricalEquipment", "Circuit", "Wire", "LoadClassification", "Element"]).annotate({ "description": "", "identifier": "ElectricalInsightRole" }));
@@ -3076,7 +3108,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op40request {
+export namespace Op41request {
 namespace Decoded {
 const root0 = Schema.Struct({ "key": Schema.String, "context": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Record(Schema.String, Schema.String)])) }).annotate({ "title": "FieldOptionsRequest", "description": "The one field-options read: a value-domain key (an x-options.key) and the context\nvalues its dependsOn names.\n            " })
 const codec = root0;
@@ -3090,7 +3122,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op40response {
+export namespace Op41response {
 namespace Decoded {
 export type SettingsOptionsMode = "Suggestion" | "Constraint"
 const SettingsOptionsMode: Schema.Codec<SettingsOptionsMode> = strictCodec(Schema.Literals(["Suggestion", "Constraint"]).annotate({ "description": "", "identifier": "SettingsOptionsMode" }));
@@ -3147,7 +3179,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op41request {
+export namespace Op42request {
 namespace Decoded {
 export type LoadedFamilyPlacementScope = "AllLoaded" | "PlacedOnly" | "UnplacedOnly"
 const LoadedFamilyPlacementScope: Schema.Codec<LoadedFamilyPlacementScope> = strictCodec(Schema.Literals(["AllLoaded", "PlacedOnly", "UnplacedOnly"]).annotate({ "description": "", "identifier": "LoadedFamilyPlacementScope" }));
@@ -3176,7 +3208,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op41response {
+export namespace Op42response {
 namespace Decoded {
 export type LoadedFamiliesCatalogSummary = { readonly "totalFamilies": number, readonly "placedFamilies": number, readonly "unplacedFamilies": number, readonly "totalTypes": number, readonly "totalPlacedInstances": number, readonly "truncated": boolean }
 const LoadedFamiliesCatalogSummary: Schema.Codec<LoadedFamiliesCatalogSummary> = strictCodec(Schema.Struct({ "totalFamilies": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "placedFamilies": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "unplacedFamilies": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "totalTypes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "totalPlacedInstances": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "truncated": Schema.Boolean }).annotate({ "identifier": "LoadedFamiliesCatalogSummary" }));
@@ -3223,7 +3255,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op42request {
+export namespace Op43request {
 namespace Decoded {
 export type LoadedFamilyPlacementScope = "AllLoaded" | "PlacedOnly" | "UnplacedOnly"
 const LoadedFamilyPlacementScope: Schema.Codec<LoadedFamilyPlacementScope> = strictCodec(Schema.Literals(["AllLoaded", "PlacedOnly", "UnplacedOnly"]).annotate({ "description": "", "identifier": "LoadedFamilyPlacementScope" }));
@@ -3267,7 +3299,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op42response {
+export namespace Op43response {
 namespace Decoded {
 export type ProjectParameterBindingsSummary = { readonly "totalBindings": number, readonly "instanceBindings": number, readonly "typeBindings": number, readonly "bindingsByCategory": { readonly [x: string]: number }, readonly "truncated": boolean }
 const ProjectParameterBindingsSummary: Schema.Codec<ProjectParameterBindingsSummary> = strictCodec(Schema.Struct({ "totalBindings": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "instanceBindings": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "typeBindings": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "bindingsByCategory": Schema.Record(Schema.String, Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))), "truncated": Schema.Boolean }).annotate({ "identifier": "ProjectParameterBindingsSummary" }));
@@ -3329,7 +3361,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op43request {
+export namespace Op44request {
 namespace Decoded {
 export type ParameterEvidenceRankingMode = "General" | "Tagging" | "ScheduleJoin" | "ElectricalJoin"
 const ParameterEvidenceRankingMode: Schema.Codec<ParameterEvidenceRankingMode> = strictCodec(Schema.Literals(["General", "Tagging", "ScheduleJoin", "ElectricalJoin"]).annotate({ "description": "", "identifier": "ParameterEvidenceRankingMode" }));
@@ -3361,7 +3393,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op43response {
+export namespace Op44response {
 namespace Decoded {
 export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
 const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
@@ -3443,7 +3475,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op44request {
+export namespace Op45request {
 namespace Decoded {
 export type ProjectBrowserSection = "Views" | "Sheets" | "Schedules"
 const ProjectBrowserSection: Schema.Codec<ProjectBrowserSection> = strictCodec(Schema.Literals(["Views", "Sheets", "Schedules"]).annotate({ "description": "", "identifier": "ProjectBrowserSection" }));
@@ -3472,7 +3504,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op44response {
+export namespace Op45response {
 namespace Decoded {
 export type ProjectBrowserResultView = "Summary" | "Folders" | "Items"
 const ProjectBrowserResultView: Schema.Codec<ProjectBrowserResultView> = strictCodec(Schema.Literals(["Summary", "Folders", "Items"]).annotate({ "description": "", "identifier": "ProjectBrowserResultView" }));
@@ -3569,7 +3601,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op45request {
+export namespace Op46request {
 namespace Decoded {
 export type ProjectIndexSection = "Levels" | "Sheets" | "Views" | "Schedules" | "Categories" | "Families"
 const ProjectIndexSection: Schema.Codec<ProjectIndexSection> = strictCodec(Schema.Literals(["Levels", "Sheets", "Views", "Schedules", "Categories", "Families"]).annotate({ "description": "", "identifier": "ProjectIndexSection" }));
@@ -3604,7 +3636,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op45response {
+export namespace Op46response {
 namespace Decoded {
 export type RevitAgentBrowserSummary = { readonly "viewCount": number, readonly "sheetCount": number, readonly "scheduleCount": number, readonly "familyCount": number }
 const RevitAgentBrowserSummary: Schema.Codec<RevitAgentBrowserSummary> = strictCodec(Schema.Struct({ "viewCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "sheetCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "scheduleCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "familyCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "RevitAgentBrowserSummary" }));
@@ -3736,7 +3768,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op46request {
+export namespace Op47request {
 namespace Decoded {
 export type SchedulePlacementScope = "All" | "PlacedOnly" | "UnplacedOnly"
 const SchedulePlacementScope: Schema.Codec<SchedulePlacementScope> = strictCodec(Schema.Literals(["All", "PlacedOnly", "UnplacedOnly"]).annotate({ "description": "", "identifier": "SchedulePlacementScope" }));
@@ -3786,7 +3818,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op46response {
+export namespace Op47response {
 namespace Decoded {
 export type ScheduleCatalogSheetPlacement = { readonly "sheetNumber": string, readonly "sheetName": string, readonly "isIssuedLikeSheet": boolean, readonly "isWorkingLikeSheet": boolean, readonly "sheetRole": string }
 const ScheduleCatalogSheetPlacement: Schema.Codec<ScheduleCatalogSheetPlacement> = strictCodec(Schema.Struct({ "sheetNumber": Schema.String, "sheetName": Schema.String, "isIssuedLikeSheet": Schema.Boolean, "isWorkingLikeSheet": Schema.Boolean, "sheetRole": Schema.String }).annotate({ "identifier": "ScheduleCatalogSheetPlacement" }));
@@ -3918,7 +3950,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op47request {
+export namespace Op48request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -3932,7 +3964,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op47response {
+export namespace Op48response {
 namespace Decoded {
 export type RevitWarningRow = { readonly "severity": string, readonly "description": string, readonly "elementIds": globalThis.ReadonlyArray<number>, readonly "additionalElementIds": globalThis.ReadonlyArray<number> }
 const RevitWarningRow: Schema.Codec<RevitWarningRow> = strictCodec(Schema.Struct({ "severity": Schema.String.annotate({ "description": "Revit's severity name: Warning, Error, or DocumentCorruption." }), "description": Schema.String.annotate({ "description": "The warning text." }), "elementIds": Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))).annotate({ "description": "Ids of the elements the warning is about." }), "additionalElementIds": Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))).annotate({ "description": "Ids of elements Revit lists alongside, such as the other side of a join or overlap." }) }).annotate({ "description": "One warning the document holds, as Revit's Review Warnings dialog lists it.", "identifier": "RevitWarningRow" }));
@@ -3954,7 +3986,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op48request {
+export namespace Op49request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -3968,7 +4000,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op48response {
+export namespace Op49response {
 namespace Decoded {
 export type RevitDocumentSummary = { readonly "documentKey": string, readonly "title": string, readonly "path"?: null | string, readonly "isFamilyDocument": boolean, readonly "isWorkshared": boolean, readonly "isActive": boolean, readonly "isHeadless": boolean, readonly "isModifiable": boolean, readonly "isReadOnly": boolean, readonly "isModelInCloud": boolean, readonly "cloudProjectGuid"?: null | string, readonly "cloudModelGuid"?: null | string, readonly "cloudModelUrn"?: null | string }
 const RevitDocumentSummary: Schema.Codec<RevitDocumentSummary> = strictCodec(Schema.Struct({ "documentKey": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "isFamilyDocument": Schema.Boolean, "isWorkshared": Schema.Boolean, "isActive": Schema.Boolean, "isHeadless": Schema.Boolean.annotate({ "description": "Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer." }), "isModifiable": Schema.Boolean, "isReadOnly": Schema.Boolean, "isModelInCloud": Schema.Boolean, "cloudProjectGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelUrn": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitDocumentSummary" }));
@@ -3990,7 +4022,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op49request {
+export namespace Op50request {
 namespace Decoded {
 const root0 = Schema.Struct({ "maxLines": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "description": "Most rows to answer. Default 200, capped at 2000.", "format": "int32" })), "afterLine": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "description": "0-based index of the last line already seen; answers the rows after it, oldest first, so a page can poll. Omit for the newest rows.", "format": "int32" })), "kinds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null]).annotate({ "description": "Keep only these kinds: command, dialog, error, transaction, other. Omit for every kind." })) }).annotate({ "title": "RevitJournalTailRequest", "description": "Request for revit.context.journal: read the tail of the journal Revit is recording for this session." })
 const codec = root0;
@@ -4004,7 +4036,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op49response {
+export namespace Op50response {
 namespace Decoded {
 export type RevitJournalRow = { readonly "line": number, readonly "at"?: null | string, readonly "kind": string, readonly "text": string }
 const RevitJournalRow: Schema.Codec<RevitJournalRow> = strictCodec(Schema.Struct({ "line": Schema.Number.annotate({ "description": "0-based index of the line in the journal file; pass as afterLine to read past it.", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "at": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "The journal timestamp on this line (its `dd-MMM-yyyy HH:mm:ss.fff` text) when it has one, else null." })), "kind": Schema.String.annotate({ "description": "command, dialog, error, transaction, or other, by the line's prefix." }), "text": Schema.String.annotate({ "description": "The line, trimmed." }) }).annotate({ "description": "One journal line Revit wrote.", "identifier": "RevitJournalRow" }));
@@ -4026,7 +4058,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op50request {
+export namespace Op51request {
 namespace Decoded {
 const root0 = Schema.Struct({ "elementIds": Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))).annotate({ "description": "Model element ids to box, from any handle-returning op." }), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "The 3D view's name; made when missing, refreshed when present. Default \"Pe lens\"." })), "paddingFeet": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "description": "Room around the elements' union box, in feet. Default 4.", "format": "double" })) }).annotate({ "title": "RevitLensRequest", "description": "Request for revit.context.lens: box a 3D view around elements so a window or a capture can look at them." })
 const codec = root0;
@@ -4040,7 +4072,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op50response {
+export namespace Op51response {
 namespace Decoded {
 export type LensBasis = "UserView" | "PeDefault"
 const LensBasis: Schema.Codec<LensBasis> = strictCodec(Schema.Literals(["UserView", "PeDefault"]).annotate({ "description": "", "identifier": "LensBasis" }));
@@ -4092,7 +4124,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op51request {
+export namespace Op52request {
 namespace Decoded {
 const root0 = Schema.Struct({ "elementIds": Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))).annotate({ "description": "Element ids to select, from any handle-returning op." }), "viewId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "description": "Graphical view to activate and zoom instead of boxing the {3D} view; edits nothing.", "format": "int64" })), "selectOnly": Schema.optionalKey(Schema.Boolean.annotate({ "description": "Select and nothing else: the view, its zoom and its section box stay as they are." })), "expectedUniqueIds": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Record(Schema.String, Schema.String)]).annotate({ "description": "Expected identities paired with local IDs. A mismatch refuses that ID; never resolve the UniqueId as another target. Omitted identities are ID-only within the exact open document lifetime." })) }).annotate({ "title": "RevitShowElementsRequest", "description": "Request for revit.context.show-elements: select elements and show them, for the person at the window." })
 const codec = root0;
@@ -4106,7 +4138,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op51response {
+export namespace Op52response {
 namespace Decoded {
 export type RevitShowElementsIssue = { readonly "elementId": number, readonly "code": string, readonly "message": string }
 const RevitShowElementsIssue: Schema.Codec<RevitShowElementsIssue> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "code": Schema.String, "message": Schema.String }).annotate({ "identifier": "RevitShowElementsIssue" }));
@@ -4153,7 +4185,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op52request {
+export namespace Op53request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -4167,7 +4199,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op52response {
+export namespace Op53response {
 namespace Decoded {
 export type RevitDocumentSummary = { readonly "documentKey": string, readonly "title": string, readonly "path"?: null | string, readonly "isFamilyDocument": boolean, readonly "isWorkshared": boolean, readonly "isActive": boolean, readonly "isHeadless": boolean, readonly "isModifiable": boolean, readonly "isReadOnly": boolean, readonly "isModelInCloud": boolean, readonly "cloudProjectGuid"?: null | string, readonly "cloudModelGuid"?: null | string, readonly "cloudModelUrn"?: null | string }
 const RevitDocumentSummary: Schema.Codec<RevitDocumentSummary> = strictCodec(Schema.Struct({ "documentKey": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "isFamilyDocument": Schema.Boolean, "isWorkshared": Schema.Boolean, "isActive": Schema.Boolean, "isHeadless": Schema.Boolean.annotate({ "description": "Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer." }), "isModifiable": Schema.Boolean, "isReadOnly": Schema.Boolean, "isModelInCloud": Schema.Boolean, "cloudProjectGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelUrn": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitDocumentSummary" }));
@@ -4249,117 +4281,6 @@ export type RevitAgentVisibleElementSample = { readonly "handle": RevitAgentCont
 export type RevitAgentVisibleElementHandle = { readonly "handle": RevitAgentContextHandle, readonly "provenance"?: globalThis.ReadonlyArray<RevitAgentContextProvenance> | null, readonly "visibleInViews"?: globalThis.ReadonlyArray<RevitAgentContextHandle> | null }
 export type RevitAgentVisibleCategorySummary = { readonly "handle": RevitAgentContextHandle, readonly "elementCount": number, readonly "sampleElements": globalThis.ReadonlyArray<RevitAgentVisibleElementSample>, readonly "provenance": globalThis.ReadonlyArray<RevitAgentContextProvenance>, readonly "returnedElementCount": number, readonly "isReturnedElementSetComplete": boolean, readonly "elementHandles"?: globalThis.ReadonlyArray<RevitAgentVisibleElementHandle> | null }
 export type root0 = { readonly "document": RevitDocumentSummary, readonly "documents": RevitDocumentSessionContextData, readonly "activeView"?: null | RevitAgentActiveViewContext, readonly "selection": RevitAgentSelectionContext, readonly "browser": RevitAgentBrowserSummary, readonly "visibleCategories": globalThis.ReadonlyArray<RevitAgentVisibleCategorySummary> }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op53request {
-namespace Decoded {
-export type RevitViewImageTarget = { readonly "id"?: number | null, readonly "uniqueId"?: null | string, readonly "name"?: null | string, readonly "onSheet"?: null | string }
-const RevitViewImageTarget: Schema.Codec<RevitViewImageTarget> = strictCodec(Schema.Struct({ "id": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "onSheet": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,\nsheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).\nName matches view name, sheet name, sheet number, or schedule name — exact first, then\nunique substring. OnSheet (sheet number or name) disambiguates names that appear on\nmultiple sheets and selects which placement of a schedule to capture.\n            ", "identifier": "RevitViewImageTarget" }));
-export type RevitViewImageFocus = { readonly "elementIds"?: globalThis.ReadonlyArray<number> | null, readonly "selection"?: boolean, readonly "scopeBox"?: null | string }
-const RevitViewImageFocus: Schema.Codec<RevitViewImageFocus> = strictCodec(Schema.Struct({ "elementIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "selection": Schema.optionalKey(Schema.Boolean), "scopeBox": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported\nwith a temporary crop around the focus and, for requested elements, the later of their latest creation phase\nand the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;\nnot supported on sheets.\n            ", "identifier": "RevitViewImageFocus" }));
-const root0 = Schema.Struct({ "target": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageTarget], { mode: "oneOf" })), "focus": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageFocus], { mode: "oneOf" })), "marginPercent": Schema.optionalKey(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "pixelSize": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))) }).annotate({ "title": "RevitViewImageRequest" })
-const codec = root0;
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-export type RevitViewImageTarget = { readonly "id"?: number | null, readonly "uniqueId"?: null | string, readonly "name"?: null | string, readonly "onSheet"?: null | string }
-export type RevitViewImageFocus = { readonly "elementIds"?: globalThis.ReadonlyArray<number> | null, readonly "selection"?: boolean, readonly "scopeBox"?: null | string }
-export type root0 = { readonly "target"?: null | RevitViewImageTarget, readonly "focus"?: null | RevitViewImageFocus, readonly "marginPercent"?: number, readonly "pixelSize"?: number }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op53response {
-namespace Decoded {
-export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
-const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
-export type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string }
-const RevitAgentContextHandle: Schema.Codec<RevitAgentContextHandle> = strictCodec(Schema.Struct({ "kind": RevitAgentContextHandleKind, "documentKey": Schema.String, "elementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "label": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitAgentContextHandle" }));
-export type LensBasis = "UserView" | "PeDefault"
-const LensBasis: Schema.Codec<LensBasis> = strictCodec(Schema.Literals(["UserView", "PeDefault"]).annotate({ "description": "", "identifier": "LensBasis" }));
-export type Lens = { readonly "basis": LensBasis, readonly "viewId": number }
-const Lens: Schema.Codec<Lens> = strictCodec(Schema.Struct({ "basis": LensBasis, "viewId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })) }).annotate({ "description": "The view used, without inferring who configured a referenced view.", "identifier": "Lens" }));
-export type HiddenKind = "Links" | "ScopeBoxes" | "Levels" | "Grids" | "ReferencePlanes" | "Spaces" | "Zones" | "Rooms" | "Areas"
-const HiddenKind: Schema.Codec<HiddenKind> = strictCodec(Schema.Literals(["Links", "ScopeBoxes", "Levels", "Grids", "ReferencePlanes", "Spaces", "Zones", "Rooms", "Areas"]).annotate({ "description": "", "identifier": "HiddenKind" }));
-export type HiddenWhy = "PeDefault" | "NotEvaluated"
-const HiddenWhy: Schema.Codec<HiddenWhy> = strictCodec(Schema.Literals(["PeDefault", "NotEvaluated"]).annotate({ "description": "", "identifier": "HiddenWhy" }));
-export type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy }
-const Hidden: Schema.Codec<Hidden> = strictCodec(Schema.Struct({ "what": HiddenKind, "count": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "why": HiddenWhy }).annotate({ "description": "Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.\n            Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.", "identifier": "Hidden" }));
-export type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number }
-const RevitViewImageModelRect: Schema.Codec<RevitViewImageModelRect> = strictCodec(Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a\n                rotated crop; use RevitViewImageRegistration to place pixels.", "identifier": "RevitViewImageModelRect" }));
-export type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": globalThis.ReadonlyArray<number>, readonly "topRight": globalThis.ReadonlyArray<number>, readonly "bottomLeft": globalThis.ReadonlyArray<number> }
-const RevitViewImageRegistration: Schema.Codec<RevitViewImageRegistration> = strictCodec(Schema.Struct({ "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "imageSha256": Schema.String, "topLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "topRight": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "bottomLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))) }).annotate({ "description": "Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel\ncorners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.\nWhen absent, RegistrationRefusal says why.\n            ", "identifier": "RevitViewImageRegistration" }));
-export type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage"
-const RevitViewImageRegistrationRefusal: Schema.Codec<RevitViewImageRegistrationRefusal> = strictCodec(Schema.Literals(["NoCrop", "NoImage", "DegenerateCrop", "AspectDisagrees", "CropOutsideImage"]).annotate({ "description": "Why a view image carries no RevitViewImageRegistration.", "identifier": "RevitViewImageRegistrationRefusal" }));
-export type RevitViewImageRestore = { readonly "held": boolean, readonly "left": globalThis.ReadonlyArray<string> }
-const RevitViewImageRestore: Schema.Codec<RevitViewImageRestore> = strictCodec(Schema.Struct({ "held": Schema.Boolean, "left": Schema.Array(Schema.String) }).annotate({ "description": "Whether a focused capture put the view back. When Held is false the image is still good, and\nLeft names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.\n            ", "identifier": "RevitViewImageRestore" }));
-export type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number }
-const RevitViewImageMark: Schema.Codec<RevitViewImageMark> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "left": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "top": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "description": "An element's projected bounding box in the delivered PNG, in pixels from the top-left.", "identifier": "RevitViewImageMark" }));
-export type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox"
-const RevitViewImageNotDrawnReason: Schema.Codec<RevitViewImageNotDrawnReason> = strictCodec(Schema.Literals(["ElementMissing", "PhaseHidden", "ElementHidden", "CategoryHidden", "NoBoundingBox", "OutsideCrop", "OutsideSectionBox"]).annotate({ "description": "", "identifier": "RevitViewImageNotDrawnReason" }));
-export type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": globalThis.ReadonlyArray<RevitViewImageNotDrawnReason> }
-const RevitViewImageNotDrawn: Schema.Codec<RevitViewImageNotDrawn> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "reasons": Schema.Array(RevitViewImageNotDrawnReason) }).annotate({ "identifier": "RevitViewImageNotDrawn" }));
-const root0 = Schema.Struct({ "view": RevitAgentContextHandle, "filePath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Exported PNG, or null on refusal. A refusal has zero byte size and dimensions." })), "byteSize": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "width": Schema.Number.annotate({ "description": "Delivered PNG width in pixels, read from the final file (not the export width it was cut from).", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "lens": Lens, "hidden": Schema.Array(Hidden), "warning": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Why the image is far smaller than asked, in words; null when it is not." })), "viewScale": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "modelRect": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageModelRect], { mode: "oneOf" })), "sheetNumber": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "registration": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistration], { mode: "oneOf" })), "registrationRefusal": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistrationRefusal], { mode: "oneOf" })), "restore": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRestore], { mode: "oneOf" })), "imageUrl": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\nnull exactly when Registration is. FilePath stays the host-side record.\n            " })), "marks": Schema.Array(RevitViewImageMark).annotate({ "description": "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility." }), "refused": Schema.Boolean.annotate({ "description": "No PNG was exported because every requested element was excluded. NotDrawn gives the reasons." }), "notDrawn": Schema.Array(RevitViewImageNotDrawn).annotate({ "description": "Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion." }) }).annotate({ "title": "RevitViewImageData" })
-const root1 = Hidden
-const root2 = HiddenKind
-const root3 = HiddenWhy
-const root4 = Lens
-const root5 = LensBasis
-const root6 = RevitAgentContextHandle
-const root7 = RevitAgentContextHandleKind
-const root8 = RevitViewImageMark
-const root9 = RevitViewImageModelRect
-const root10 = RevitViewImageNotDrawn
-const root11 = RevitViewImageNotDrawnReason
-const root12 = RevitViewImageRegistration
-const root13 = RevitViewImageRegistrationRefusal
-const root14 = RevitViewImageRestore
-const codec = root0;
-export const decoder = strictDecoder(codec);
-export function delivery<S extends Schema.ConstraintDecoder<unknown, never>>(receipt: S) {
-return strictDecoder(codec.mapFields(fields => ({ ...Struct.omit(fields, ["filePath", "imageUrl"]), capture: Schema.NullOr(receipt), imageUrl: Schema.NullOr(Schema.String) })));
-}
-export const definitions = {
-  ["Hidden"]: strictDecoder(root1),
-  ["HiddenKind"]: strictDecoder(root2),
-  ["HiddenWhy"]: strictDecoder(root3),
-  ["Lens"]: strictDecoder(root4),
-  ["LensBasis"]: strictDecoder(root5),
-  ["RevitAgentContextHandle"]: strictDecoder(root6),
-  ["RevitAgentContextHandleKind"]: strictDecoder(root7),
-  ["RevitViewImageMark"]: strictDecoder(root8),
-  ["RevitViewImageModelRect"]: strictDecoder(root9),
-  ["RevitViewImageNotDrawn"]: strictDecoder(root10),
-  ["RevitViewImageNotDrawnReason"]: strictDecoder(root11),
-  ["RevitViewImageRegistration"]: strictDecoder(root12),
-  ["RevitViewImageRegistrationRefusal"]: strictDecoder(root13),
-  ["RevitViewImageRestore"]: strictDecoder(root14),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-export const delivery = Decoded.delivery;
-namespace WireTypes {
-export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
-export type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string }
-export type LensBasis = "UserView" | "PeDefault"
-export type Lens = { readonly "basis": LensBasis, readonly "viewId": number }
-export type HiddenKind = "Links" | "ScopeBoxes" | "Levels" | "Grids" | "ReferencePlanes" | "Spaces" | "Zones" | "Rooms" | "Areas"
-export type HiddenWhy = "PeDefault" | "NotEvaluated"
-export type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy }
-export type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number }
-export type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": globalThis.ReadonlyArray<number>, readonly "topRight": globalThis.ReadonlyArray<number>, readonly "bottomLeft": globalThis.ReadonlyArray<number> }
-export type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage"
-export type RevitViewImageRestore = { readonly "held": boolean, readonly "left": globalThis.ReadonlyArray<string> }
-export type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number }
-export type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox"
-export type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": globalThis.ReadonlyArray<RevitViewImageNotDrawnReason> }
-export type root0 = { readonly "view": RevitAgentContextHandle, readonly "filePath"?: null | string, readonly "byteSize": number, readonly "width": number, readonly "height": number, readonly "lens": Lens, readonly "hidden": globalThis.ReadonlyArray<Hidden>, readonly "warning"?: null | string, readonly "viewScale"?: number | null, readonly "modelRect"?: null | RevitViewImageModelRect, readonly "sheetNumber"?: null | string, readonly "registration"?: null | RevitViewImageRegistration, readonly "registrationRefusal"?: null | RevitViewImageRegistrationRefusal, readonly "restore"?: null | RevitViewImageRestore, readonly "imageUrl"?: null | string, readonly "marks": globalThis.ReadonlyArray<RevitViewImageMark>, readonly "refused": boolean, readonly "notDrawn": globalThis.ReadonlyArray<RevitViewImageNotDrawn> }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
@@ -4478,6 +4399,117 @@ export type Value = typeof decoder.Type;
 
 export namespace Op55request {
 namespace Decoded {
+export type RevitViewImageTarget = { readonly "id"?: number | null, readonly "uniqueId"?: null | string, readonly "name"?: null | string, readonly "onSheet"?: null | string }
+const RevitViewImageTarget: Schema.Codec<RevitViewImageTarget> = strictCodec(Schema.Struct({ "id": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "onSheet": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "What to capture. Omit entirely to capture the active view. Id/UniqueId accept a view,\nsheet, viewport (dereferenced to its view), or schedule (must be placed on a sheet).\nName matches view name, sheet name, sheet number, or schedule name — exact first, then\nunique substring. OnSheet (sheet number or name) disambiguates names that appear on\nmultiple sheets and selects which placement of a schedule to capture.\n            ", "identifier": "RevitViewImageTarget" }));
+export type RevitViewImageFocus = { readonly "elementIds"?: globalThis.ReadonlyArray<number> | null, readonly "selection"?: boolean, readonly "scopeBox"?: null | string }
+const RevitViewImageFocus: Schema.Codec<RevitViewImageFocus> = strictCodec(Schema.Struct({ "elementIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "selection": Schema.optionalKey(Schema.Boolean), "scopeBox": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Optional crop: exactly one of ElementIds, Selection, or ScopeBox. The view is exported\nwith a temporary crop around the focus and, for requested elements, the later of their latest creation phase\nand the view's phase, with a filter showing New and Existing. Committed view state is restored afterwards. Requires an editable document;\nnot supported on sheets.\n            ", "identifier": "RevitViewImageFocus" }));
+const root0 = Schema.Struct({ "target": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageTarget], { mode: "oneOf" })), "focus": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageFocus], { mode: "oneOf" })), "marginPercent": Schema.optionalKey(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "pixelSize": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" }))) }).annotate({ "title": "RevitViewImageRequest" })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+export type RevitViewImageTarget = { readonly "id"?: number | null, readonly "uniqueId"?: null | string, readonly "name"?: null | string, readonly "onSheet"?: null | string }
+export type RevitViewImageFocus = { readonly "elementIds"?: globalThis.ReadonlyArray<number> | null, readonly "selection"?: boolean, readonly "scopeBox"?: null | string }
+export type root0 = { readonly "target"?: null | RevitViewImageTarget, readonly "focus"?: null | RevitViewImageFocus, readonly "marginPercent"?: number, readonly "pixelSize"?: number }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op55response {
+namespace Decoded {
+export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
+const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
+export type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string }
+const RevitAgentContextHandle: Schema.Codec<RevitAgentContextHandle> = strictCodec(Schema.Struct({ "kind": RevitAgentContextHandleKind, "documentKey": Schema.String, "elementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "label": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitAgentContextHandle" }));
+export type LensBasis = "UserView" | "PeDefault"
+const LensBasis: Schema.Codec<LensBasis> = strictCodec(Schema.Literals(["UserView", "PeDefault"]).annotate({ "description": "", "identifier": "LensBasis" }));
+export type Lens = { readonly "basis": LensBasis, readonly "viewId": number }
+const Lens: Schema.Codec<Lens> = strictCodec(Schema.Struct({ "basis": LensBasis, "viewId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })) }).annotate({ "description": "The view used, without inferring who configured a referenced view.", "identifier": "Lens" }));
+export type HiddenKind = "Links" | "ScopeBoxes" | "Levels" | "Grids" | "ReferencePlanes" | "Spaces" | "Zones" | "Rooms" | "Areas"
+const HiddenKind: Schema.Codec<HiddenKind> = strictCodec(Schema.Literals(["Links", "ScopeBoxes", "Levels", "Grids", "ReferencePlanes", "Spaces", "Zones", "Rooms", "Areas"]).annotate({ "description": "", "identifier": "HiddenKind" }));
+export type HiddenWhy = "PeDefault" | "NotEvaluated"
+const HiddenWhy: Schema.Codec<HiddenWhy> = strictCodec(Schema.Literals(["PeDefault", "NotEvaluated"]).annotate({ "description": "", "identifier": "HiddenWhy" }));
+export type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy }
+const Hidden: Schema.Codec<Hidden> = strictCodec(Schema.Struct({ "what": HiddenKind, "count": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "why": HiddenWhy }).annotate({ "description": "Host-document instance count for a category whose visibility switch is off, not a visible/occluded count.\n            Does not evaluate filters, phases, worksets, individual hiding, or linked-document contents.", "identifier": "Hidden" }));
+export type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number }
+const RevitViewImageModelRect: Schema.Codec<RevitViewImageModelRect> = strictCodec(Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned model-space XY bounds (feet) of the view's crop, when known. Not a pixel mapping on a\n                rotated crop; use RevitViewImageRegistration to place pixels.", "identifier": "RevitViewImageModelRect" }));
+export type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": globalThis.ReadonlyArray<number>, readonly "topRight": globalThis.ReadonlyArray<number>, readonly "bottomLeft": globalThis.ReadonlyArray<number> }
+const RevitViewImageRegistration: Schema.Codec<RevitViewImageRegistration> = strictCodec(Schema.Struct({ "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "imageSha256": Schema.String, "topLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "topRight": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "bottomLeft": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))) }).annotate({ "description": "Where the PNG sits in the model: model XY (feet) of the image's top-left, top-right and bottom-left pixel\ncorners, so a rotated crop stays honest. ImageSha256 binds it to exactly this file.\nWhen absent, RegistrationRefusal says why.\n            ", "identifier": "RevitViewImageRegistration" }));
+export type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage"
+const RevitViewImageRegistrationRefusal: Schema.Codec<RevitViewImageRegistrationRefusal> = strictCodec(Schema.Literals(["NoCrop", "NoImage", "DegenerateCrop", "AspectDisagrees", "CropOutsideImage"]).annotate({ "description": "Why a view image carries no RevitViewImageRegistration.", "identifier": "RevitViewImageRegistrationRefusal" }));
+export type RevitViewImageRestore = { readonly "held": boolean, readonly "left": globalThis.ReadonlyArray<string> }
+const RevitViewImageRestore: Schema.Codec<RevitViewImageRestore> = strictCodec(Schema.Struct({ "held": Schema.Boolean, "left": Schema.Array(Schema.String) }).annotate({ "description": "Whether a focused capture put the view back. When Held is false the image is still good, and\nLeft names what the captured view still carries: crop, scopeBox, annotationCrop, sheetFilter, phase, phaseFilter.\n            ", "identifier": "RevitViewImageRestore" }));
+export type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number }
+const RevitViewImageMark: Schema.Codec<RevitViewImageMark> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "left": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "top": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "width": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "description": "An element's projected bounding box in the delivered PNG, in pixels from the top-left.", "identifier": "RevitViewImageMark" }));
+export type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox"
+const RevitViewImageNotDrawnReason: Schema.Codec<RevitViewImageNotDrawnReason> = strictCodec(Schema.Literals(["ElementMissing", "PhaseHidden", "ElementHidden", "CategoryHidden", "NoBoundingBox", "OutsideCrop", "OutsideSectionBox"]).annotate({ "description": "", "identifier": "RevitViewImageNotDrawnReason" }));
+export type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": globalThis.ReadonlyArray<RevitViewImageNotDrawnReason> }
+const RevitViewImageNotDrawn: Schema.Codec<RevitViewImageNotDrawn> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "reasons": Schema.Array(RevitViewImageNotDrawnReason) }).annotate({ "identifier": "RevitViewImageNotDrawn" }));
+const root0 = Schema.Struct({ "view": RevitAgentContextHandle, "filePath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Exported PNG, or null on refusal. A refusal has zero byte size and dimensions." })), "byteSize": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "width": Schema.Number.annotate({ "description": "Delivered PNG width in pixels, read from the final file (not the export width it was cut from).", "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "height": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "lens": Lens, "hidden": Schema.Array(Hidden), "warning": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Why the image is far smaller than asked, in words; null when it is not." })), "viewScale": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "modelRect": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageModelRect], { mode: "oneOf" })), "sheetNumber": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "registration": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistration], { mode: "oneOf" })), "registrationRefusal": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRegistrationRefusal], { mode: "oneOf" })), "restore": Schema.optionalKey(Schema.Union([Schema.Null, RevitViewImageRestore], { mode: "oneOf" })), "imageUrl": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String]).annotate({ "description": "Host captures route for exactly the registered PNG (the host keeps every taking), keyed by ImageSha256;\nnull exactly when Registration is. FilePath stays the host-side record.\n            " })), "marks": Schema.Array(RevitViewImageMark).annotate({ "description": "Focus elements' bounding boxes in delivered pixels (origin top-left, Y down).\n                Clipped to the image; missing geometry and boxes outside the crop are omitted. Bounds do not certify visibility." }), "refused": Schema.Boolean.annotate({ "description": "No PNG was exported because every requested element was excluded. NotDrawn gives the reasons." }), "notDrawn": Schema.Array(RevitViewImageNotDrawn).annotate({ "description": "Requested elements excluded by phase/filter, hiding, or bounds. Empty does not certify pixels or occlusion." }) }).annotate({ "title": "RevitViewImageData" })
+const root1 = Hidden
+const root2 = HiddenKind
+const root3 = HiddenWhy
+const root4 = Lens
+const root5 = LensBasis
+const root6 = RevitAgentContextHandle
+const root7 = RevitAgentContextHandleKind
+const root8 = RevitViewImageMark
+const root9 = RevitViewImageModelRect
+const root10 = RevitViewImageNotDrawn
+const root11 = RevitViewImageNotDrawnReason
+const root12 = RevitViewImageRegistration
+const root13 = RevitViewImageRegistrationRefusal
+const root14 = RevitViewImageRestore
+const codec = root0;
+export const decoder = strictDecoder(codec);
+export function delivery<S extends Schema.ConstraintDecoder<unknown, never>>(receipt: S) {
+return strictDecoder(codec.mapFields(fields => ({ ...Struct.omit(fields, ["filePath", "imageUrl"]), capture: Schema.NullOr(receipt), imageUrl: Schema.NullOr(Schema.String) })));
+}
+export const definitions = {
+  ["Hidden"]: strictDecoder(root1),
+  ["HiddenKind"]: strictDecoder(root2),
+  ["HiddenWhy"]: strictDecoder(root3),
+  ["Lens"]: strictDecoder(root4),
+  ["LensBasis"]: strictDecoder(root5),
+  ["RevitAgentContextHandle"]: strictDecoder(root6),
+  ["RevitAgentContextHandleKind"]: strictDecoder(root7),
+  ["RevitViewImageMark"]: strictDecoder(root8),
+  ["RevitViewImageModelRect"]: strictDecoder(root9),
+  ["RevitViewImageNotDrawn"]: strictDecoder(root10),
+  ["RevitViewImageNotDrawnReason"]: strictDecoder(root11),
+  ["RevitViewImageRegistration"]: strictDecoder(root12),
+  ["RevitViewImageRegistrationRefusal"]: strictDecoder(root13),
+  ["RevitViewImageRestore"]: strictDecoder(root14),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+export const delivery = Decoded.delivery;
+namespace WireTypes {
+export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
+export type RevitAgentContextHandle = { readonly "kind": RevitAgentContextHandleKind, readonly "documentKey": string, readonly "elementId"?: number | null, readonly "uniqueId"?: null | string, readonly "label": string, readonly "categoryName"?: null | string }
+export type LensBasis = "UserView" | "PeDefault"
+export type Lens = { readonly "basis": LensBasis, readonly "viewId": number }
+export type HiddenKind = "Links" | "ScopeBoxes" | "Levels" | "Grids" | "ReferencePlanes" | "Spaces" | "Zones" | "Rooms" | "Areas"
+export type HiddenWhy = "PeDefault" | "NotEvaluated"
+export type Hidden = { readonly "what": HiddenKind, readonly "count": number, readonly "why": HiddenWhy }
+export type RevitViewImageModelRect = { readonly "minX": number, readonly "minY": number, readonly "maxX": number, readonly "maxY": number }
+export type RevitViewImageRegistration = { readonly "width": number, readonly "height": number, readonly "imageSha256": string, readonly "topLeft": globalThis.ReadonlyArray<number>, readonly "topRight": globalThis.ReadonlyArray<number>, readonly "bottomLeft": globalThis.ReadonlyArray<number> }
+export type RevitViewImageRegistrationRefusal = "NoCrop" | "NoImage" | "DegenerateCrop" | "AspectDisagrees" | "CropOutsideImage"
+export type RevitViewImageRestore = { readonly "held": boolean, readonly "left": globalThis.ReadonlyArray<string> }
+export type RevitViewImageMark = { readonly "elementId": number, readonly "left": number, readonly "top": number, readonly "width": number, readonly "height": number }
+export type RevitViewImageNotDrawnReason = "ElementMissing" | "PhaseHidden" | "ElementHidden" | "CategoryHidden" | "NoBoundingBox" | "OutsideCrop" | "OutsideSectionBox"
+export type RevitViewImageNotDrawn = { readonly "elementId": number, readonly "reasons": globalThis.ReadonlyArray<RevitViewImageNotDrawnReason> }
+export type root0 = { readonly "view": RevitAgentContextHandle, readonly "filePath"?: null | string, readonly "byteSize": number, readonly "width": number, readonly "height": number, readonly "lens": Lens, readonly "hidden": globalThis.ReadonlyArray<Hidden>, readonly "warning"?: null | string, readonly "viewScale"?: number | null, readonly "modelRect"?: null | RevitViewImageModelRect, readonly "sheetNumber"?: null | string, readonly "registration"?: null | RevitViewImageRegistration, readonly "registrationRefusal"?: null | RevitViewImageRegistrationRefusal, readonly "restore"?: null | RevitViewImageRestore, readonly "imageUrl"?: null | string, readonly "marks": globalThis.ReadonlyArray<RevitViewImageMark>, readonly "refused": boolean, readonly "notDrawn": globalThis.ReadonlyArray<RevitViewImageNotDrawn> }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op56request {
+namespace Decoded {
 export type RevitAgentViewRenderingScope = "ActiveView" | "ViewReferences"
 const RevitAgentViewRenderingScope: Schema.Codec<RevitAgentViewRenderingScope> = strictCodec(Schema.Literals(["ActiveView", "ViewReferences"]).annotate({ "description": "", "identifier": "RevitAgentViewRenderingScope" }));
 const root0 = Schema.Struct({ "scope": Schema.optionalKey(RevitAgentViewRenderingScope), "viewIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" }))), Schema.Null])), "viewUniqueIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "maxViews": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "maxFiltersPerView": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "maxHiddenCategoriesPerView": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "maxLinksPerView": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "maxWorksetsPerView": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })) }).annotate({ "title": "RevitAgentViewRenderingStateRequest" })
@@ -4493,7 +4525,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op55response {
+export namespace Op56response {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -4575,7 +4607,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op56request {
+export namespace Op57request {
 namespace Decoded {
 export type RevitAgentVisibleContextScope = "ActiveViewVisible" | "ViewReferences"
 const RevitAgentVisibleContextScope: Schema.Codec<RevitAgentVisibleContextScope> = strictCodec(Schema.Literals(["ActiveViewVisible", "ViewReferences"]).annotate({ "description": "", "identifier": "RevitAgentVisibleContextScope" }));
@@ -4595,7 +4627,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op56response {
+export namespace Op57response {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -4662,7 +4694,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op57request {
+export namespace Op58request {
 namespace Decoded {
 const root0 = Schema.Struct({ "names": Schema.optionalKey(Schema.Array(Schema.String).annotate({ "description": "Exact table (schedule) names to read. Empty reads every data table in the document." })) }).annotate({ "title": "DataTableDetailRequest" })
 const codec = root0;
@@ -4676,7 +4708,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op57response {
+export namespace Op58response {
 namespace Decoded {
 export type DataTableColumnKind = "Text" | "Number"
 const DataTableColumnKind: Schema.Codec<DataTableColumnKind> = strictCodec(Schema.Literals(["Text", "Number"]).annotate({ "description": "Contracts for synthetic data tables: key schedules on a dummy category whose rows are\nabstract key elements populated from a fixed shared-parameter column pool. Rows carry a\nstable key (the Revit key name) and real element handles, so cells stay addressable by\nparameter-links and external UIs while remaining freely editable in Revit's schedule editor.\n            ", "identifier": "DataTableColumnKind" }));
@@ -4728,7 +4760,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op58request {
+export namespace Op59request {
 namespace Decoded {
 export type ElectricalCircuitFilter = { readonly "panelNames"?: globalThis.ReadonlyArray<string>, readonly "circuitNumbers"?: globalThis.ReadonlyArray<string>, readonly "loadNames"?: globalThis.ReadonlyArray<string> }
 const ElectricalCircuitFilter: Schema.Codec<ElectricalCircuitFilter> = strictCodec(Schema.Struct({ "panelNames": Schema.optionalKey(Schema.Array(Schema.String)), "circuitNumbers": Schema.optionalKey(Schema.Array(Schema.String)), "loadNames": Schema.optionalKey(Schema.Array(Schema.String)) }).annotate({ "identifier": "ElectricalCircuitFilter" }));
@@ -4760,7 +4792,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op58response {
+export namespace Op59response {
 namespace Decoded {
 export type ElectricalInsightRole = "Panel" | "DownstreamPanel" | "LoadFamilyInstance" | "ProxyFixture" | "InlineElectricalEquipment" | "Circuit" | "Wire" | "LoadClassification" | "Element"
 const ElectricalInsightRole: Schema.Codec<ElectricalInsightRole> = strictCodec(Schema.Literals(["Panel", "DownstreamPanel", "LoadFamilyInstance", "ProxyFixture", "InlineElectricalEquipment", "Circuit", "Wire", "LoadClassification", "Element"]).annotate({ "description": "", "identifier": "ElectricalInsightRole" }));
@@ -4857,7 +4889,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op59request {
+export namespace Op60request {
 namespace Decoded {
 export type ElectricalPanelSchedulesQueryKind = "CurrentActiveView" | "ScheduleReferences" | "PanelReferences"
 const ElectricalPanelSchedulesQueryKind: Schema.Codec<ElectricalPanelSchedulesQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "PanelReferences"]).annotate({ "description": "", "identifier": "ElectricalPanelSchedulesQueryKind" }));
@@ -4883,7 +4915,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op59response {
+export namespace Op60response {
 namespace Decoded {
 export type ElectricalPanelSchedulesQueryKind = "CurrentActiveView" | "ScheduleReferences" | "PanelReferences"
 const ElectricalPanelSchedulesQueryKind: Schema.Codec<ElectricalPanelSchedulesQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "PanelReferences"]).annotate({ "description": "", "identifier": "ElectricalPanelSchedulesQueryKind" }));
@@ -4950,7 +4982,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op60request {
+export namespace Op61request {
 namespace Decoded {
 export type ElementDigestReference = { readonly "path"?: null | string, readonly "source"?: null | string, readonly "base"?: boolean }
 const ElementDigestReference: Schema.Codec<ElementDigestReference> = strictCodec(Schema.Struct({ "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "source": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "base": Schema.optionalKey(Schema.Boolean) }).annotate({ "identifier": "ElementDigestReference" }));
@@ -4967,7 +4999,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op60response {
+export namespace Op61response {
 namespace Decoded {
 export type ElementDigestId = { readonly "elementId": number, readonly "uniqueId": string }
 const ElementDigestId: Schema.Codec<ElementDigestId> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String }).annotate({ "identifier": "ElementDigestId" }));
@@ -4989,7 +5021,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op61request {
+export namespace Op62request {
 namespace Decoded {
 export type ElementContextQueryKind = "CurrentSelection" | "ElementReferences"
 const ElementContextQueryKind: Schema.Codec<ElementContextQueryKind> = strictCodec(Schema.Literals(["CurrentSelection", "ElementReferences"]).annotate({ "description": "", "identifier": "ElementContextQueryKind" }));
@@ -5021,7 +5053,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op61response {
+export namespace Op62response {
 namespace Decoded {
 export type ElementContextQueryKind = "CurrentSelection" | "ElementReferences"
 const ElementContextQueryKind: Schema.Codec<ElementContextQueryKind> = strictCodec(Schema.Literals(["CurrentSelection", "ElementReferences"]).annotate({ "description": "", "identifier": "ElementContextQueryKind" }));
@@ -5143,7 +5175,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op62request {
+export namespace Op63request {
 namespace Decoded {
 const root0 = Schema.Struct({ "includeEvaluation": Schema.optionalKey(Schema.Boolean) }).annotate({ "title": "ParameterLinksDetailRequest" })
 const codec = root0;
@@ -5157,7 +5189,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op62response {
+export namespace Op63response {
 namespace Decoded {
 export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
 const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
@@ -5264,7 +5296,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op63request {
+export namespace Op64request {
 namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
@@ -5287,7 +5319,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op63response {
+export namespace Op64response {
 namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
@@ -5324,7 +5356,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op64request {
+export namespace Op65request {
 namespace Decoded {
 export type ScheduleQueryKind = "CurrentActiveView" | "ScheduleReferences" | "ScheduleNames"
 const ScheduleQueryKind: Schema.Codec<ScheduleQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleQueryKind" }));
@@ -5356,7 +5388,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op64response {
+export namespace Op65response {
 namespace Decoded {
 export type ScheduleQueryKind = "CurrentActiveView" | "ScheduleReferences" | "ScheduleNames"
 const ScheduleQueryKind: Schema.Codec<ScheduleQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleQueryKind" }));
@@ -5493,7 +5525,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op65request {
+export namespace Op66request {
 namespace Decoded {
 export type SheetReferenceRequest = { readonly "sheetNumbers"?: globalThis.ReadonlyArray<string>, readonly "sheetNumberContains"?: globalThis.ReadonlyArray<string>, readonly "sheetIds"?: globalThis.ReadonlyArray<number>, readonly "sheetUniqueIds"?: globalThis.ReadonlyArray<string>, readonly "currentActiveSheet"?: boolean }
 const SheetReferenceRequest: Schema.Codec<SheetReferenceRequest> = strictCodec(Schema.Struct({ "sheetNumbers": Schema.optionalKey(Schema.Array(Schema.String)), "sheetNumberContains": Schema.optionalKey(Schema.Array(Schema.String)), "sheetIds": Schema.optionalKey(Schema.Array(Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })))), "sheetUniqueIds": Schema.optionalKey(Schema.Array(Schema.String)), "currentActiveSheet": Schema.optionalKey(Schema.Boolean) }).annotate({ "identifier": "SheetReferenceRequest" }));
@@ -5519,7 +5551,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op65response {
+export namespace Op66response {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -5611,7 +5643,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op66request {
+export namespace Op67request {
 namespace Decoded {
 export type Placement = { readonly "hostDocumentKey": string, readonly "linkUniqueId"?: null | string }
 const Placement: Schema.Codec<Placement> = strictCodec(Schema.Struct({ "hostDocumentKey": Schema.String, "linkUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "description": "Stable source placement. Numeric Revit ids are payload, never exclusion identity.", "identifier": "Placement" }));
@@ -5634,7 +5666,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op66response {
+export namespace Op67response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -5781,7 +5813,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op67request {
+export namespace Op68request {
 namespace Decoded {
 export type Region = { readonly "kind": string, readonly "uniqueId"?: null | string, readonly "box"?: globalThis.ReadonlyArray<number> | null }
 const Region: Schema.Codec<Region> = strictCodec(Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" }));
@@ -5810,7 +5842,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op67response {
+export namespace Op68response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -5957,7 +5989,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op68request {
+export namespace Op69request {
 namespace Decoded {
 export type Region = { readonly "kind": string, readonly "uniqueId"?: null | string, readonly "box"?: globalThis.ReadonlyArray<number> | null }
 const Region: Schema.Codec<Region> = strictCodec(Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" }));
@@ -5983,7 +6015,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op68response {
+export namespace Op69response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6105,7 +6137,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69request {
+export namespace Op70request {
 namespace Decoded {
 export type Aabb = { readonly "minX": number, readonly "minY": number, readonly "minZ": number, readonly "maxX": number, readonly "maxY": number, readonly "maxZ": number }
 const Aabb: Schema.Codec<Aabb> = strictCodec(Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned bounds in host internal feet.", "identifier": "Aabb" }));
@@ -6128,7 +6160,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69response {
+export namespace Op70response {
 namespace Decoded {
 export type Aabb = { readonly "minX": number, readonly "minY": number, readonly "minZ": number, readonly "maxX": number, readonly "maxY": number, readonly "maxZ": number }
 const Aabb: Schema.Codec<Aabb> = strictCodec(Schema.Struct({ "minX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "minZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxX": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxY": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "maxZ": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "description": "Axis-aligned bounds in host internal feet.", "identifier": "Aabb" }));
@@ -6210,7 +6242,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op69artifact {
+export namespace Op70artifact {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6350,7 +6382,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op70request {
+export namespace Op71request {
 namespace Decoded {
 export type Region = { readonly "kind": string, readonly "uniqueId"?: null | string, readonly "box"?: globalThis.ReadonlyArray<number> | null }
 const Region: Schema.Codec<Region> = strictCodec(Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" }));
@@ -6376,7 +6408,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op70response {
+export namespace Op71response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6518,7 +6550,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op71request {
+export namespace Op72request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -6532,7 +6564,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op71response {
+export namespace Op72response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6659,7 +6691,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op72request {
+export namespace Op73request {
 namespace Decoded {
 export type Region = { readonly "kind": string, readonly "uniqueId"?: null | string, readonly "box"?: globalThis.ReadonlyArray<number> | null }
 const Region: Schema.Codec<Region> = strictCodec(Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" }));
@@ -6685,7 +6717,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op72response {
+export namespace Op73response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6827,7 +6859,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op73request {
+export namespace Op74request {
 namespace Decoded {
 export type Region = { readonly "kind": string, readonly "uniqueId"?: null | string, readonly "box"?: globalThis.ReadonlyArray<number> | null }
 const Region: Schema.Codec<Region> = strictCodec(Schema.Struct({ "kind": Schema.String, "uniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "box": Schema.optionalKey(Schema.Union([Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), Schema.Null])) }).annotate({ "description": "A room or space UniqueId, or a box in host internal feet.", "identifier": "Region" }));
@@ -6844,7 +6876,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op73response {
+export namespace Op74response {
 namespace Decoded {
 export type SourceKind = "Host" | "RevitLink" | "IfcLink"
 const SourceKind: Schema.Codec<SourceKind> = strictCodec(Schema.Literals(["Host", "RevitLink", "IfcLink"]).annotate({ "description": "Which document a partition reads. One partition per source.", "identifier": "SourceKind" }));
@@ -6966,7 +6998,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op74request {
+export namespace Op75request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -6980,7 +7012,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op74response {
+export namespace Op75response {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -7087,7 +7119,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op75request {
+export namespace Op76request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -7101,7 +7133,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op75response {
+export namespace Op76response {
 namespace Decoded {
 export type RevitDocumentSummary = { readonly "documentKey": string, readonly "title": string, readonly "path"?: null | string, readonly "isFamilyDocument": boolean, readonly "isWorkshared": boolean, readonly "isActive": boolean, readonly "isHeadless": boolean, readonly "isModifiable": boolean, readonly "isReadOnly": boolean, readonly "isModelInCloud": boolean, readonly "cloudProjectGuid"?: null | string, readonly "cloudModelGuid"?: null | string, readonly "cloudModelUrn"?: null | string }
 const RevitDocumentSummary: Schema.Codec<RevitDocumentSummary> = strictCodec(Schema.Struct({ "documentKey": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "isFamilyDocument": Schema.Boolean, "isWorkshared": Schema.Boolean, "isActive": Schema.Boolean, "isHeadless": Schema.Boolean.annotate({ "description": "Open with no window: no active view or selection, and Revit cannot activate it. Ops that read UI state refuse it; document-owned ops answer." }), "isModifiable": Schema.Boolean, "isReadOnly": Schema.Boolean, "isModelInCloud": Schema.Boolean, "cloudProjectGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelGuid": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "cloudModelUrn": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitDocumentSummary" }));
@@ -7163,7 +7195,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op76request {
+export namespace Op77request {
 namespace Decoded {
 export type LoadedFamilyPlacementScope = "AllLoaded" | "PlacedOnly" | "UnplacedOnly"
 const LoadedFamilyPlacementScope: Schema.Codec<LoadedFamilyPlacementScope> = strictCodec(Schema.Literals(["AllLoaded", "PlacedOnly", "UnplacedOnly"]).annotate({ "description": "", "identifier": "LoadedFamilyPlacementScope" }));
@@ -7225,7 +7257,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op76response {
+export namespace Op77response {
 namespace Decoded {
 export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
 const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
@@ -7322,7 +7354,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op77request {
+export namespace Op78request {
 namespace Decoded {
 export type RevitElementScope = "All" | "ActiveViewVisible" | "ViewReferences" | "CurrentSelection" | "ExplicitHandles"
 const RevitElementScope: Schema.Codec<RevitElementScope> = strictCodec(Schema.Literals(["All", "ActiveViewVisible", "ViewReferences", "CurrentSelection", "ExplicitHandles"]).annotate({ "description": "", "identifier": "RevitElementScope" }));
@@ -7354,7 +7386,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op77response {
+export namespace Op78response {
 namespace Decoded {
 export type ParameterIdentityKind = "SharedGuid" | "BuiltInParameter" | "ParameterElement" | "NameFallback"
 const ParameterIdentityKind: Schema.Codec<ParameterIdentityKind> = strictCodec(Schema.Literals(["SharedGuid", "BuiltInParameter", "ParameterElement", "NameFallback"]).annotate({ "description": "", "identifier": "ParameterIdentityKind" }));
@@ -7411,7 +7443,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op78request {
+export namespace Op79request {
 namespace Decoded {
 export type RevitElementScope = "All" | "ActiveViewVisible" | "ViewReferences" | "CurrentSelection" | "ExplicitHandles"
 const RevitElementScope: Schema.Codec<RevitElementScope> = strictCodec(Schema.Literals(["All", "ActiveViewVisible", "ViewReferences", "CurrentSelection", "ExplicitHandles"]).annotate({ "description": "", "identifier": "RevitElementScope" }));
@@ -7470,7 +7502,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op78response {
+export namespace Op79response {
 namespace Decoded {
 export type RevitElementHandle = { readonly "elementId": number, readonly "uniqueId": string, readonly "displayName": string, readonly "categoryName"?: null | string, readonly "familyName"?: null | string, readonly "typeName"?: null | string }
 const RevitElementHandle: Schema.Codec<RevitElementHandle> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "displayName": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "familyName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "typeName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RevitElementHandle" }));
@@ -7527,7 +7559,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op79request {
+export namespace Op80request {
 namespace Decoded {
 export type ScheduleProfilesQueryKind = "CurrentActiveView" | "ScheduleReferences" | "ScheduleNames"
 const ScheduleProfilesQueryKind: Schema.Codec<ScheduleProfilesQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleProfilesQueryKind" }));
@@ -7547,7 +7579,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op79response {
+export namespace Op80response {
 namespace Decoded {
 export type ScheduleProfilesQueryKind = "CurrentActiveView" | "ScheduleReferences" | "ScheduleNames"
 const ScheduleProfilesQueryKind: Schema.Codec<ScheduleProfilesQueryKind> = strictCodec(Schema.Literals(["CurrentActiveView", "ScheduleReferences", "ScheduleNames"]).annotate({ "description": "", "identifier": "ScheduleProfilesQueryKind" }));
@@ -7704,7 +7736,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80request {
+export namespace Op81request {
 namespace Decoded {
 const root0 = Schema.Struct({ "maxRows": Schema.optionalKey(Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10000).annotate({ "expected": "a value less than or equal to 10000" }))) }).annotate({ "title": "RibbonCommandListRequest" })
 const codec = root0;
@@ -7718,7 +7750,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op80response {
+export namespace Op81response {
 namespace Decoded {
 export type RibbonCommandRow = { readonly "id": string, readonly "title": string, readonly "path"?: null | string, readonly "shortcut"?: null | string, readonly "canPost": boolean, readonly "iconPngBase64"?: null | string }
 const RibbonCommandRow: Schema.Codec<RibbonCommandRow> = strictCodec(Schema.Struct({ "id": Schema.String, "title": Schema.String, "path": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "shortcut": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "canPost": Schema.Boolean, "iconPngBase64": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RibbonCommandRow" }));
@@ -7745,7 +7777,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81request {
+export namespace Op82request {
 namespace Decoded {
 const root0 = Schema.Struct({ "familyId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(9007199254740991).annotate({ "expected": "a value less than or equal to 9007199254740991" })), "familyUniqueId": Schema.String.check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })).check(Schema.isPattern(new globalThis.RegExp(".*\\S.*", "u")).annotate({ "expected": "a string matching the RegExp .*\\S.*" })), "maxResults": Schema.Number.annotate({ "default": 500, "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(1000).annotate({ "expected": "a value less than or equal to 1000" })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(500))) }).annotate({ "title": "FamilyInstanceReferencesRequest", "description": "Resolve current placements across every type of one exactly identified loaded family." })
 const codec = root0;
@@ -7759,7 +7791,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op81response {
+export namespace Op82response {
 namespace Decoded {
 export type ElementContextElementRef = { readonly "elementId": number, readonly "elementUniqueId": string, readonly "className": string, readonly "categoryName"?: null | string, readonly "name": string, readonly "familyName"?: null | string, readonly "typeName"?: null | string, readonly "mark"?: null | string }
 const ElementContextElementRef: Schema.Codec<ElementContextElementRef> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "elementUniqueId": Schema.String, "className": Schema.String, "categoryName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "familyName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "typeName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "mark": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ElementContextElementRef" }));
@@ -7796,7 +7828,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82request {
+export namespace Op83request {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -7813,7 +7845,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op82response {
+export namespace Op83response {
 namespace Decoded {
 export type RevitAgentContextHandleKind = "Document" | "View" | "Sheet" | "Element" | "Schedule" | "Category" | "Family"
 const RevitAgentContextHandleKind: Schema.Codec<RevitAgentContextHandleKind> = strictCodec(Schema.Literals(["Document", "View", "Sheet", "Element", "Schedule", "Category", "Family"]).annotate({ "description": "", "identifier": "RevitAgentContextHandleKind" }));
@@ -7865,7 +7897,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83request {
+export namespace Op84request {
 namespace Decoded {
 const root0 = Schema.Struct({ "spec": Schema.String, "unit": Schema.String, "text": Schema.String }).annotate({ "title": "UnitValueResolveRequest", "description": "Read-only: hand Revit the text a person typed into a measured cell and let Revit say what it\nmeans. The document is the op's target; no transaction, nothing written.\n            " })
 const codec = root0;
@@ -7879,7 +7911,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op83response {
+export namespace Op84response {
 namespace Decoded {
 const root0 = Schema.Struct({ "ok": Schema.Boolean, "value": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "text": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "refusal": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "UnitValueResolveData", "description": "What Revit made of the text. Value is converted into the requested display unit\nand Text is Revit's own rendering of it in that unit WITHOUT the symbol, so the\nsurface renders \"Text Unit\" and stages { Text, Unit } — one rendering rule, and\nnothing kept that Revit did not say. A refusal carries Revit's reason and stages nothing.\n            " })
 const codec = root0;
@@ -7897,7 +7929,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84request {
+export namespace Op85request {
 namespace Decoded {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
@@ -7917,7 +7949,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op84response {
+export namespace Op85response {
 namespace Decoded {
 const root0 = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String }).annotate({ "title": "RoomsDrawResult" })
 const codec = root0;
@@ -7935,7 +7967,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op85request {
+export namespace Op86request {
 namespace Decoded {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
@@ -7955,7 +7987,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op85response {
+export namespace Op86response {
 namespace Decoded {
 const root0 = Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "mergedFrom": Schema.Array(Schema.String), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "title": "RoomsMergeResult" })
 const codec = root0;
@@ -7973,7 +8005,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op86request {
+export namespace Op87request {
 namespace Decoded {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
@@ -7993,7 +8025,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op86response {
+export namespace Op87response {
 namespace Decoded {
 const root0 = Schema.Struct({ "level": Schema.String, "runId": Schema.String, "zones": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "created": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "kept": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "locked": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "deleted": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "held": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "failures": Schema.Array(Schema.String), "hold": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "ms": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "title": "RoomsPartitionResult" })
 const codec = root0;
@@ -8011,7 +8043,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op87request {
+export namespace Op88request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -8020,57 +8052,6 @@ export const decoder = strictDecoder(codec);
 export const decoder = Decoded.decoder;
 namespace WireTypes {
 export type root0 = { readonly [x: string]: never }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op87response {
-namespace Decoded {
-export type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string }
-const RoomsPlanView: Schema.Codec<RoomsPlanView> = strictCodec(Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" }));
-export type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": globalThis.ReadonlyArray<RoomsPlanView> }
-const RoomsLevel: Schema.Codec<RoomsLevel> = strictCodec(Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" }));
-export type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>, readonly "holes": globalThis.ReadonlyArray<globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>>, readonly "label": globalThis.ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: globalThis.ReadonlyArray<string> | null }
-const RoomsRegion: Schema.Codec<RoomsRegion> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" }));
-export type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string }
-const TakeoffUnreadableBlob: Schema.Codec<TakeoffUnreadableBlob> = strictCodec(Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" }));
-const root0 = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" })
-const root1 = RoomsLevel
-const root2 = RoomsPlanView
-const root3 = RoomsRegion
-const root4 = TakeoffUnreadableBlob
-const codec = root0;
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["RoomsLevel"]: strictDecoder(root1),
-  ["RoomsPlanView"]: strictDecoder(root2),
-  ["RoomsRegion"]: strictDecoder(root3),
-  ["TakeoffUnreadableBlob"]: strictDecoder(root4),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-export type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string }
-export type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": globalThis.ReadonlyArray<RoomsPlanView> }
-export type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>, readonly "holes": globalThis.ReadonlyArray<globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>>, readonly "label": globalThis.ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: globalThis.ReadonlyArray<string> | null }
-export type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string }
-export type root0 = { readonly "levels": globalThis.ReadonlyArray<RoomsLevel>, readonly "regions": globalThis.ReadonlyArray<RoomsRegion>, readonly "unreadable"?: globalThis.ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: globalThis.ReadonlyArray<string> | null }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op88request {
-namespace Decoded {
-const root0 = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" })
-const codec = root0;
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-export type root0 = { readonly "view": string }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
@@ -8115,6 +8096,57 @@ export type Value = typeof decoder.Type;
 
 export namespace Op89request {
 namespace Decoded {
+const root0 = Schema.Struct({ "view": Schema.String }).annotate({ "title": "RoomsReadRequest" })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+export type root0 = { readonly "view": string }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op89response {
+namespace Decoded {
+export type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string }
+const RoomsPlanView: Schema.Codec<RoomsPlanView> = strictCodec(Schema.Struct({ "uniqueId": Schema.String, "name": Schema.String, "type": Schema.String }).annotate({ "identifier": "RoomsPlanView" }));
+export type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": globalThis.ReadonlyArray<RoomsPlanView> }
+const RoomsLevel: Schema.Codec<RoomsLevel> = strictCodec(Schema.Struct({ "name": Schema.String, "elevation": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "views": Schema.Array(RoomsPlanView) }).annotate({ "identifier": "RoomsLevel" }));
+export type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>, readonly "holes": globalThis.ReadonlyArray<globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>>, readonly "label": globalThis.ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: globalThis.ReadonlyArray<string> | null }
+const RoomsRegion: Schema.Codec<RoomsRegion> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "view": Schema.String, "level": Schema.String, "role": Schema.String, "zone": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "designation": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "name": Schema.String, "type": Schema.String, "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "sqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "outer": Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })))), "holes": Schema.Array(Schema.Array(Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))))), "label": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "runId": Schema.String, "reason": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "touched": Schema.Boolean, "locked": Schema.Boolean, "stale": Schema.Boolean, "mergedFrom": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "identifier": "RoomsRegion" }));
+export type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string }
+const TakeoffUnreadableBlob: Schema.Codec<TakeoffUnreadableBlob> = strictCodec(Schema.Struct({ "elementId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "parameter": Schema.String, "reason": Schema.String }).annotate({ "description": "A model record the listing cannot read. Document records report a null ElementId.\n            ", "identifier": "TakeoffUnreadableBlob" }));
+const root0 = Schema.Struct({ "levels": Schema.Array(RoomsLevel), "regions": Schema.Array(RoomsRegion), "unreadable": Schema.optionalKey(Schema.Union([Schema.Array(TakeoffUnreadableBlob), Schema.Null])), "trackedRegionIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "RoomsSnapshotData" })
+const root1 = RoomsLevel
+const root2 = RoomsPlanView
+const root3 = RoomsRegion
+const root4 = TakeoffUnreadableBlob
+const codec = root0;
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["RoomsLevel"]: strictDecoder(root1),
+  ["RoomsPlanView"]: strictDecoder(root2),
+  ["RoomsRegion"]: strictDecoder(root3),
+  ["TakeoffUnreadableBlob"]: strictDecoder(root4),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+export type RoomsPlanView = { readonly "uniqueId": string, readonly "name": string, readonly "type": string }
+export type RoomsLevel = { readonly "name": string, readonly "elevation": number, readonly "views": globalThis.ReadonlyArray<RoomsPlanView> }
+export type RoomsRegion = { readonly "elementId": number, readonly "uniqueId": string, readonly "view": string, readonly "level": string, readonly "role": string, readonly "zone"?: null | string, readonly "designation"?: null | string, readonly "name": string, readonly "type": string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "sqft": number, readonly "outer": globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>, readonly "holes": globalThis.ReadonlyArray<globalThis.ReadonlyArray<globalThis.ReadonlyArray<number>>>, readonly "label": globalThis.ReadonlyArray<number>, readonly "runId": string, readonly "reason"?: null | string, readonly "touched": boolean, readonly "locked": boolean, readonly "stale": boolean, readonly "mergedFrom"?: globalThis.ReadonlyArray<string> | null }
+export type TakeoffUnreadableBlob = { readonly "elementId"?: number | null, readonly "parameter": string, readonly "reason": string }
+export type root0 = { readonly "levels": globalThis.ReadonlyArray<RoomsLevel>, readonly "regions": globalThis.ReadonlyArray<RoomsRegion>, readonly "unreadable"?: globalThis.ReadonlyArray<TakeoffUnreadableBlob> | null, readonly "trackedRegionIds"?: globalThis.ReadonlyArray<string> | null }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op90request {
+namespace Decoded {
 const root0 = Schema.Struct({ "view": Schema.String, "runId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "RoomsTraceRequest" })
 const codec = root0;
 export const decoder = strictDecoder(codec);
@@ -8127,7 +8159,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op89response {
+export namespace Op90response {
 namespace Decoded {
 export type RoomsTraceRail = { readonly "a": globalThis.ReadonlyArray<number>, readonly "b": globalThis.ReadonlyArray<number>, readonly "thicknessFt": number, readonly "source": string, readonly "elementId": number, readonly "category": string, readonly "layer"?: null | string }
 const RoomsTraceRail: Schema.Codec<RoomsTraceRail> = strictCodec(Schema.Struct({ "a": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "b": Schema.Array(Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" }))), "thicknessFt": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })), "source": Schema.String, "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "category": Schema.String, "layer": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsTraceRail" }));
@@ -8189,7 +8221,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90request {
+export namespace Op91request {
 namespace Decoded {
 export type RoomsWriteRegion = { readonly "uniqueId": string, readonly "name"?: null | string, readonly "type"?: null | string, readonly "ceilingFt"?: null | number, readonly "people"?: null | number, readonly "lightingW"?: null | number, readonly "equipSensible"?: null | number, readonly "equipLatent"?: null | number, readonly "ventilationCfm"?: null | number, readonly "role"?: null | string }
 const RoomsWriteRegion: Schema.Codec<RoomsWriteRegion> = strictCodec(Schema.Struct({ "uniqueId": Schema.String.check(Schema.isPattern(new globalThis.RegExp("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[0-9a-fA-F]{8}$" })), "name": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "type": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "ceilingFt": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "people": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "lightingW": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipSensible": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "equipLatent": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "ventilationCfm": Schema.optionalKey(Schema.Union([Schema.Null, Schema.Finite]).annotate({ "format": "double" })), "role": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "RoomsWriteRegion" }));
@@ -8212,7 +8244,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op90response {
+export namespace Op91response {
 namespace Decoded {
 export type RoomField = "name" | "type" | "ceilingFt" | "people" | "lightingW" | "equipSensible" | "equipLatent" | "ventilationCfm" | "role"
 const RoomField: Schema.Codec<RoomField> = strictCodec(Schema.Literals(["name", "type", "ceilingFt", "people", "lightingW", "equipSensible", "equipLatent", "ventilationCfm", "role"]).annotate({ "description": "", "identifier": "RoomField" }));
@@ -8239,7 +8271,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91request {
+export namespace Op92request {
 namespace Decoded {
 export type PodRunOrigin = "SavedMember" | "SuppliedDraft" | "Operation"
 const PodRunOrigin: Schema.Codec<PodRunOrigin> = strictCodec(Schema.Literals(["SavedMember", "SuppliedDraft", "Operation"]).annotate({ "description": "What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.", "identifier": "PodRunOrigin" }));
@@ -8265,7 +8297,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op91response {
+export namespace Op92response {
 namespace Decoded {
 const root0 = Schema.Struct({ "scheduleId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "scheduleName": Schema.String, "appliedFieldCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "skipped": Schema.Array(Schema.String), "warnings": Schema.Array(Schema.String), "receiptPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "ScheduleSpecApplyData" })
 const codec = root0;
@@ -8283,7 +8315,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92request {
+export namespace Op93request {
 namespace Decoded {
 const root0 = Schema.Struct({ "scheduleId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })) }).annotate({ "title": "ScheduleSpecCaptureRequest", "description": "Capture one schedule's definition (never its cell values) as a spec." })
 const codec = root0;
@@ -8297,7 +8329,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op92response {
+export namespace Op93response {
 namespace Decoded {
 const root0 = Schema.Struct({ "scheduleName": Schema.String, "specJson": Schema.String }).annotate({ "title": "ScheduleSpecCaptureData" })
 const codec = root0;
@@ -8315,7 +8347,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93request {
+export namespace Op94request {
 namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
@@ -8347,7 +8379,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op93response {
+export namespace Op94response {
 namespace Decoded {
 export type RequestedParameterStorageType = "None" | "String" | "Integer" | "Double" | "ElementId"
 const RequestedParameterStorageType: Schema.Codec<RequestedParameterStorageType> = strictCodec(Schema.Literals(["None", "String", "Integer", "Double", "ElementId"]).annotate({ "description": "", "identifier": "RequestedParameterStorageType" }));
@@ -8414,7 +8446,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94request {
+export namespace Op95request {
 namespace Decoded {
 export type ScriptPermissionMode = "ReadOnly" | "WriteTransaction" | "NoTransaction"
 const ScriptPermissionMode: Schema.Codec<ScriptPermissionMode> = strictCodec(Schema.Literals(["ReadOnly", "WriteTransaction", "NoTransaction"]).annotate({ "description": "", "identifier": "ScriptPermissionMode" }));
@@ -8443,7 +8475,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op94response {
+export namespace Op95response {
 namespace Decoded {
 export type ScriptExecutionStatus = "Succeeded" | "ReferenceResolutionFailed" | "CompilationFailed" | "RuntimeFailed" | "Rejected" | "PolicyRejected" | "Cancelled" | "TimedOut"
 const ScriptExecutionStatus: Schema.Codec<ScriptExecutionStatus> = strictCodec(Schema.Literals(["Succeeded", "ReferenceResolutionFailed", "CompilationFailed", "RuntimeFailed", "Rejected", "PolicyRejected", "Cancelled", "TimedOut"]).annotate({ "description": "", "identifier": "ScriptExecutionStatus" }));
@@ -8530,7 +8562,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95request {
+export namespace Op96request {
 namespace Decoded {
 const root0 = Schema.Struct({ "workspaceKey": Schema.optionalKey(Schema.String) }).annotate({ "title": "ScriptWorkspaceBootstrapRequest" })
 const codec = root0;
@@ -8544,7 +8576,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op95response {
+export namespace Op96response {
 namespace Decoded {
 const root0 = Schema.Struct({ "workspaceKey": Schema.String, "productHomePath": Schema.String, "productAgentsPath": Schema.String, "workspaceRootPath": Schema.String, "workspaceAgentsPath": Schema.String, "workspaceReadmePath": Schema.String, "projectFilePath": Schema.String, "podManifestPath": Schema.String, "machinePropsPath": Schema.String, "revitVersion": Schema.String, "targetFramework": Schema.String, "runtimeAssemblyPath": Schema.String, "generatedFiles": Schema.Array(Schema.String) }).annotate({ "title": "ScriptWorkspaceBootstrapData", "description": "What bootstrap seeded. `ProductAgentsPath` is the agent's guide in the agent's working directory and\n`MachinePropsPath` the per-machine props file the pod's project imports; both are machine state, outside\nevery home. The workspace paths are the pod's own folder, in whichever home holds it.\n            " })
 const codec = root0;
@@ -8562,7 +8594,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96request {
+export namespace Op97request {
 namespace Decoded {
 const root0 = Schema.Struct({ "schemaUrl": Schema.String }).annotate({ "title": "SchemaRequest", "description": "A settings library addressed by the `$schema` URL its specs carry." })
 const codec = root0;
@@ -8576,7 +8608,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op96response {
+export namespace Op97response {
 namespace Decoded {
 const root0 = Schema.Struct({ "schemaJson": Schema.String, "fragmentSchemaJson": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "SchemaData" })
 const codec = root0;
@@ -8594,7 +8626,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97request {
+export namespace Op98request {
 namespace Decoded {
 const root0 = Schema.Struct({ "schemaUrl": Schema.String, "rawContent": Schema.String, "composedContent": Schema.String }).annotate({ "title": "SettingsValidateRequest", "description": "Semantic validation of one spec by the library its `$schema` names; structural validation stays in the host." })
 const codec = root0;
@@ -8608,7 +8640,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op97response {
+export namespace Op98response {
 namespace Decoded {
 export type ValidationIssue = { readonly "instancePath": string, readonly "schemaPath"?: null | string, readonly "code": string, readonly "severity": string, readonly "message": string, readonly "suggestion"?: null | string }
 const ValidationIssue: Schema.Codec<ValidationIssue> = strictCodec(Schema.Struct({ "instancePath": Schema.String, "schemaPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "code": Schema.String, "severity": Schema.String, "message": Schema.String, "suggestion": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ValidationIssue" }));
@@ -8630,7 +8662,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98request {
+export namespace Op99request {
 namespace Decoded {
 export type TakeoffAdoptItem = { readonly "elementId": number, readonly "uniqueId": string, readonly "name": string, readonly "systemTag": string }
 const TakeoffAdoptItem: Schema.Codec<TakeoffAdoptItem> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "name": Schema.String, "systemTag": Schema.String }).annotate({ "identifier": "TakeoffAdoptItem" }));
@@ -8653,7 +8685,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op98response {
+export namespace Op99response {
 namespace Decoded {
 export type RevitCropCoverage = "Inside" | "Crossing" | "Outside"
 const RevitCropCoverage: Schema.Codec<RevitCropCoverage> = strictCodec(Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" }));
@@ -8680,7 +8712,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99request {
+export namespace Op100request {
 namespace Decoded {
 const root0 = Schema.Struct({ "view": Schema.String }).annotate({ "title": "TakeoffCandidatesRequest" })
 const codec = root0;
@@ -8694,7 +8726,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op99response {
+export namespace Op100response {
 namespace Decoded {
 export type RevitCropCoverage = "Inside" | "Crossing" | "Outside"
 const RevitCropCoverage: Schema.Codec<RevitCropCoverage> = strictCodec(Schema.Literals(["Inside", "Crossing", "Outside"]).annotate({ "description": "Where a set of model points sits against a view's model crop. Outside means it can never draw under that view's image.", "identifier": "RevitCropCoverage" }));
@@ -8721,7 +8753,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op100request {
+export namespace Op101request {
 namespace Decoded {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
@@ -8741,7 +8773,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op100response {
+export namespace Op101response {
 namespace Decoded {
 export type TakeoffPromotionFacts = { readonly "accepted": number, readonly "held": number, readonly "strict": boolean }
 const TakeoffPromotionFacts: Schema.Codec<TakeoffPromotionFacts> = strictCodec(Schema.Struct({ "accepted": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "held": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "strict": Schema.Boolean }).annotate({ "identifier": "TakeoffPromotionFacts" }));
@@ -8803,7 +8835,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op101request {
+export namespace Op102request {
 namespace Decoded {
 const root0 = Schema.Record(Schema.String, Schema.Never).annotate({ "title": "NoRequest" })
 const codec = root0;
@@ -8817,7 +8849,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op101response {
+export namespace Op102response {
 namespace Decoded {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
@@ -8839,54 +8871,6 @@ namespace WireTypes {
 export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
 export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
 export type root0 = { readonly "regions"?: null | OwnerBlobReplacement, readonly "registry"?: null | OwnerBlobReplacement }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op102request {
-namespace Decoded {
-export type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number }
-const TakeoffRhvacLink: Schema.Codec<TakeoffRhvacLink> = strictCodec(Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" }));
-export type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink }
-const TakeoffRhvacLinkWrite: Schema.Codec<TakeoffRhvacLinkWrite> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" }));
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
-const root0 = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" })
-const codec = root0;
-export const decoder = strictDecoder(codec);
-}
-export const decoder = Decoded.decoder;
-namespace WireTypes {
-export type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number }
-export type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink }
-export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
-export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
-export type root0 = { readonly "writes": globalThis.ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement }
-}
-export type Wire = WireTypes.root0;
-export type Value = typeof decoder.Type;
-}
-
-export namespace Op102response {
-namespace Decoded {
-export type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string }
-const TakeoffWriteResult: Schema.Codec<TakeoffWriteResult> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" }));
-const root0 = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" })
-const root1 = TakeoffWriteResult
-const codec = root0;
-export const decoder = strictDecoder(codec);
-export const definitions = {
-  ["TakeoffWriteResult"]: strictDecoder(root1),
-} as const;
-}
-export const decoder = Decoded.decoder;
-export const definitions = Decoded.definitions;
-namespace WireTypes {
-export type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string }
-export type root0 = { readonly "writes": globalThis.ReadonlyArray<TakeoffWriteResult> }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
@@ -8942,6 +8926,54 @@ export type Value = typeof decoder.Type;
 
 export namespace Op104request {
 namespace Decoded {
+export type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number }
+const TakeoffRhvacLink: Schema.Codec<TakeoffRhvacLink> = strictCodec(Schema.Struct({ "identifier": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "fileIdentity": Schema.String, "syncedAt": Schema.String, "lastSyncedSqft": Schema.Number.annotate({ "format": "double" }).check(Schema.isFinite().annotate({ "expected": "a finite number" })) }).annotate({ "identifier": "TakeoffRhvacLink" }));
+export type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink }
+const TakeoffRhvacLinkWrite: Schema.Codec<TakeoffRhvacLinkWrite> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "link": TakeoffRhvacLink }).annotate({ "identifier": "TakeoffRhvacLinkWrite" }));
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+const OwnerBlobStatus: Schema.Codec<OwnerBlobStatus> = strictCodec(Schema.Literals(["Absent", "Ok", "Invalid", "UnknownVersion"]).annotate({ "description": "", "identifier": "OwnerBlobStatus" }));
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+const OwnerBlobReplacement: Schema.Codec<OwnerBlobReplacement> = strictCodec(Schema.Struct({ "owner": Schema.String, "status": OwnerBlobStatus, "reason": Schema.String, "rawUtf8Sha256": Schema.String }).annotate({ "identifier": "OwnerBlobReplacement" }));
+const root0 = Schema.Struct({ "writes": Schema.Array(TakeoffRhvacLinkWrite), "replacing": Schema.optionalKey(Schema.Union([Schema.Null, OwnerBlobReplacement], { mode: "oneOf" })) }).annotate({ "title": "TakeoffRhvacLinksRequest" })
+const codec = root0;
+export const decoder = strictDecoder(codec);
+}
+export const decoder = Decoded.decoder;
+namespace WireTypes {
+export type TakeoffRhvacLink = { readonly "identifier": number, readonly "fileIdentity": string, readonly "syncedAt": string, readonly "lastSyncedSqft": number }
+export type TakeoffRhvacLinkWrite = { readonly "elementId": number, readonly "uniqueId": string, readonly "link": TakeoffRhvacLink }
+export type OwnerBlobStatus = "Absent" | "Ok" | "Invalid" | "UnknownVersion"
+export type OwnerBlobReplacement = { readonly "owner": string, readonly "status": OwnerBlobStatus, readonly "reason": string, readonly "rawUtf8Sha256": string }
+export type root0 = { readonly "writes": globalThis.ReadonlyArray<TakeoffRhvacLinkWrite>, readonly "replacing"?: null | OwnerBlobReplacement }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op104response {
+namespace Decoded {
+export type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string }
+const TakeoffWriteResult: Schema.Codec<TakeoffWriteResult> = strictCodec(Schema.Struct({ "elementId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "uniqueId": Schema.String, "zoneUniqueId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "bytes": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "blob": Schema.String }).annotate({ "identifier": "TakeoffWriteResult" }));
+const root0 = Schema.Struct({ "writes": Schema.Array(TakeoffWriteResult) }).annotate({ "title": "TakeoffRhvacLinksData" })
+const root1 = TakeoffWriteResult
+const codec = root0;
+export const decoder = strictDecoder(codec);
+export const definitions = {
+  ["TakeoffWriteResult"]: strictDecoder(root1),
+} as const;
+}
+export const decoder = Decoded.decoder;
+export const definitions = Decoded.definitions;
+namespace WireTypes {
+export type TakeoffWriteResult = { readonly "elementId": number, readonly "uniqueId": string, readonly "zoneUniqueId"?: null | string, readonly "bytes": number, readonly "blob": string }
+export type root0 = { readonly "writes": globalThis.ReadonlyArray<TakeoffWriteResult> }
+}
+export type Wire = WireTypes.root0;
+export type Value = typeof decoder.Type;
+}
+
+export namespace Op105request {
+namespace Decoded {
 const root0 = Schema.Struct({ "views": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "zoneUniqueIds": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])) }).annotate({ "title": "TakeoffReadRequest", "description": "Geometry scope. Empty scope reads only the geometry-free roster." })
 const codec = root0;
 export const decoder = strictDecoder(codec);
@@ -8954,7 +8986,7 @@ export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
 }
 
-export namespace Op104response {
+export namespace Op105response {
 namespace Decoded {
 export type Reading = { readonly "at": string, readonly "version"?: null | string, readonly "observedAt": string }
 const Reading: Schema.Codec<Reading> = strictCodec(Schema.Struct({ "at": Schema.String, "version": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "observedAt": Schema.String }).annotate({ "identifier": "Reading" }));
@@ -9047,81 +9079,82 @@ export const nativeEffectSchemas = {
 "mep.system.members": { request: Op27request.decoder, response: Op27response.decoder },
 "op.cancel": { request: Op28request.decoder, response: Op28response.decoder },
 "pod.member.compose": { request: Op29request.decoder, response: Op29response.decoder },
-"project.home.set": { request: Op30request.decoder, response: Op30response.decoder },
-"revit.apply.command.execute": { request: Op31request.decoder, response: Op31response.decoder },
-"revit.apply.parameter-links": { request: Op32request.decoder, response: Op32response.decoder },
-"revit.apply.parameter-links.preview": { request: Op33request.decoder, response: Op33response.decoder },
-"revit.apply.parameter-values": { request: Op34request.decoder, response: Op34response.decoder },
-"revit.apply.parameters-service-cache.refresh": { request: Op35request.decoder, response: Op35response.decoder },
-"revit.catalog.concept-evidence": { request: Op36request.decoder, response: Op36response.decoder },
-"revit.catalog.electrical-circuits.roster": { request: Op37request.decoder, response: Op37response.decoder },
-"revit.catalog.electrical-load-classifications": { request: Op38request.decoder, response: Op38response.decoder },
-"revit.catalog.electrical-panels": { request: Op39request.decoder, response: Op39response.decoder },
-"revit.catalog.field-options": { request: Op40request.decoder, response: Op40response.decoder },
-"revit.catalog.loaded-families": { request: Op41request.decoder, response: Op41response.decoder },
-"revit.catalog.parameter-bindings": { request: Op42request.decoder, response: Op42response.decoder },
-"revit.catalog.parameter-evidence": { request: Op43request.decoder, response: Op43response.decoder },
-"revit.catalog.project-browser": { request: Op44request.decoder, response: Op44response.decoder },
-"revit.catalog.project-index": { request: Op45request.decoder, response: Op45response.decoder },
-"revit.catalog.schedules": { request: Op46request.decoder, response: Op46response.decoder },
-"revit.catalog.warnings": { request: Op47request.decoder, response: Op47response.decoder },
-"revit.context.document-session": { request: Op48request.decoder, response: Op48response.decoder },
-"revit.context.journal": { request: Op49request.decoder, response: Op49response.decoder },
-"revit.context.lens": { request: Op50request.decoder, response: Op50response.decoder },
-"revit.context.show-elements": { request: Op51request.decoder, response: Op51response.decoder },
-"revit.context.summary": { request: Op52request.decoder, response: Op52response.decoder },
-"revit.context.view-image": { request: Op53request.decoder, response: Op53response.decoder, delivery: Op53response.delivery },
-"revit.context.view-image.focus": { request: Op54request.decoder, response: Op54response.decoder, delivery: Op54response.delivery },
-"revit.context.view-rendering-state": { request: Op55request.decoder, response: Op55response.decoder },
-"revit.context.visible-summary": { request: Op56request.decoder, response: Op56response.decoder },
-"revit.detail.data-tables": { request: Op57request.decoder, response: Op57response.decoder },
-"revit.detail.electrical-circuits.walk": { request: Op58request.decoder, response: Op58response.decoder },
-"revit.detail.electrical-panel-schedules": { request: Op59request.decoder, response: Op59response.decoder },
-"revit.detail.element-digest-diff": { request: Op60request.decoder, response: Op60response.decoder },
-"revit.detail.elements": { request: Op61request.decoder, response: Op61response.decoder },
-"revit.detail.parameter-links": { request: Op62request.decoder, response: Op62response.decoder },
-"revit.detail.parameter-values": { request: Op63request.decoder, response: Op63response.decoder },
-"revit.detail.schedules": { request: Op64request.decoder, response: Op64response.decoder },
-"revit.detail.sheets": { request: Op65request.decoder, response: Op65response.decoder },
-"revit.detail.space-census": { request: Op66request.decoder, response: Op66response.decoder },
-"revit.detail.space-probe": { request: Op67request.decoder, response: Op67response.decoder },
-"revit.detail.space-rows": { request: Op68request.decoder, response: Op68response.decoder },
-"revit.detail.space-scene": { request: Op69request.decoder, response: Op69response.decoder, artifact: Op69artifact.decoder },
-"revit.detail.space-slice": { request: Op70request.decoder, response: Op70response.decoder },
-"revit.detail.space-status": { request: Op71request.decoder, response: Op71response.decoder },
-"revit.detail.space-sweep": { request: Op72request.decoder, response: Op72response.decoder },
-"revit.detail.space-tree": { request: Op73request.decoder, response: Op73response.decoder },
-"revit.glance.attention": { request: Op74request.decoder, response: Op74response.decoder },
-"revit.glance.model": { request: Op75request.decoder, response: Op75response.decoder },
-"revit.matrix.loaded-families": { request: Op76request.decoder, response: Op76response.decoder },
-"revit.matrix.parameter-coverage": { request: Op77request.decoder, response: Op77response.decoder },
-"revit.matrix.schedule-coverage": { request: Op78request.decoder, response: Op78response.decoder },
-"revit.matrix.schedule-profiles": { request: Op79request.decoder, response: Op79response.decoder },
-"revit.read.commands.list": { request: Op80request.decoder, response: Op80response.decoder },
-"revit.resolve.family-instances": { request: Op81request.decoder, response: Op81response.decoder },
-"revit.resolve.references": { request: Op82request.decoder, response: Op82response.decoder },
-"revit.resolve.unit-value": { request: Op83request.decoder, response: Op83response.decoder },
-"rooms.draw": { request: Op84request.decoder, response: Op84response.decoder },
-"rooms.merge": { request: Op85request.decoder, response: Op85response.decoder },
-"rooms.partition": { request: Op86request.decoder, response: Op86response.decoder },
-"rooms.roster": { request: Op87request.decoder, response: Op87response.decoder },
-"rooms.snapshot": { request: Op88request.decoder, response: Op88response.decoder },
-"rooms.trace": { request: Op89request.decoder, response: Op89response.decoder },
-"rooms.write": { request: Op90request.decoder, response: Op90response.decoder },
-"schedule.apply": { request: Op91request.decoder, response: Op91response.decoder },
-"schedule.capture": { request: Op92request.decoder, response: Op92response.decoder },
-"schedule.cells.apply": { request: Op93request.decoder, response: Op93response.decoder },
-"scripting.execute": { request: Op94request.decoder, response: Op94response.decoder },
-"scripting.workspace.bootstrap": { request: Op95request.decoder, response: Op95response.decoder },
-"settings.schema": { request: Op96request.decoder, response: Op96response.decoder },
-"settings.validate": { request: Op97request.decoder, response: Op97response.decoder },
-"takeoffs.adopt": { request: Op98request.decoder, response: Op98response.decoder },
-"takeoffs.candidates": { request: Op99request.decoder, response: Op99response.decoder },
-"takeoffs.partition": { request: Op100request.decoder, response: Op100response.decoder },
-"takeoffs.record-replacements": { request: Op101request.decoder, response: Op101response.decoder },
-"takeoffs.rhvac-links": { request: Op102request.decoder, response: Op102response.decoder },
-"takeoffs.rhvac-links.preflight": { request: Op103request.decoder, response: Op103response.decoder },
-"takeoffs.snapshot": { request: Op104request.decoder, response: Op104response.decoder }
+"project.home.get": { request: Op30request.decoder, response: Op30response.decoder },
+"project.home.set": { request: Op31request.decoder, response: Op31response.decoder },
+"revit.apply.command.execute": { request: Op32request.decoder, response: Op32response.decoder },
+"revit.apply.parameter-links": { request: Op33request.decoder, response: Op33response.decoder },
+"revit.apply.parameter-links.preview": { request: Op34request.decoder, response: Op34response.decoder },
+"revit.apply.parameter-values": { request: Op35request.decoder, response: Op35response.decoder },
+"revit.apply.parameters-service-cache.refresh": { request: Op36request.decoder, response: Op36response.decoder },
+"revit.catalog.concept-evidence": { request: Op37request.decoder, response: Op37response.decoder },
+"revit.catalog.electrical-circuits.roster": { request: Op38request.decoder, response: Op38response.decoder },
+"revit.catalog.electrical-load-classifications": { request: Op39request.decoder, response: Op39response.decoder },
+"revit.catalog.electrical-panels": { request: Op40request.decoder, response: Op40response.decoder },
+"revit.catalog.field-options": { request: Op41request.decoder, response: Op41response.decoder },
+"revit.catalog.loaded-families": { request: Op42request.decoder, response: Op42response.decoder },
+"revit.catalog.parameter-bindings": { request: Op43request.decoder, response: Op43response.decoder },
+"revit.catalog.parameter-evidence": { request: Op44request.decoder, response: Op44response.decoder },
+"revit.catalog.project-browser": { request: Op45request.decoder, response: Op45response.decoder },
+"revit.catalog.project-index": { request: Op46request.decoder, response: Op46response.decoder },
+"revit.catalog.schedules": { request: Op47request.decoder, response: Op47response.decoder },
+"revit.catalog.warnings": { request: Op48request.decoder, response: Op48response.decoder },
+"revit.context.document-session": { request: Op49request.decoder, response: Op49response.decoder },
+"revit.context.journal": { request: Op50request.decoder, response: Op50response.decoder },
+"revit.context.lens": { request: Op51request.decoder, response: Op51response.decoder },
+"revit.context.show-elements": { request: Op52request.decoder, response: Op52response.decoder },
+"revit.context.summary": { request: Op53request.decoder, response: Op53response.decoder },
+"revit.context.view-image": { request: Op54request.decoder, response: Op54response.decoder, delivery: Op54response.delivery },
+"revit.context.view-image.focus": { request: Op55request.decoder, response: Op55response.decoder, delivery: Op55response.delivery },
+"revit.context.view-rendering-state": { request: Op56request.decoder, response: Op56response.decoder },
+"revit.context.visible-summary": { request: Op57request.decoder, response: Op57response.decoder },
+"revit.detail.data-tables": { request: Op58request.decoder, response: Op58response.decoder },
+"revit.detail.electrical-circuits.walk": { request: Op59request.decoder, response: Op59response.decoder },
+"revit.detail.electrical-panel-schedules": { request: Op60request.decoder, response: Op60response.decoder },
+"revit.detail.element-digest-diff": { request: Op61request.decoder, response: Op61response.decoder },
+"revit.detail.elements": { request: Op62request.decoder, response: Op62response.decoder },
+"revit.detail.parameter-links": { request: Op63request.decoder, response: Op63response.decoder },
+"revit.detail.parameter-values": { request: Op64request.decoder, response: Op64response.decoder },
+"revit.detail.schedules": { request: Op65request.decoder, response: Op65response.decoder },
+"revit.detail.sheets": { request: Op66request.decoder, response: Op66response.decoder },
+"revit.detail.space-census": { request: Op67request.decoder, response: Op67response.decoder },
+"revit.detail.space-probe": { request: Op68request.decoder, response: Op68response.decoder },
+"revit.detail.space-rows": { request: Op69request.decoder, response: Op69response.decoder },
+"revit.detail.space-scene": { request: Op70request.decoder, response: Op70response.decoder, artifact: Op70artifact.decoder },
+"revit.detail.space-slice": { request: Op71request.decoder, response: Op71response.decoder },
+"revit.detail.space-status": { request: Op72request.decoder, response: Op72response.decoder },
+"revit.detail.space-sweep": { request: Op73request.decoder, response: Op73response.decoder },
+"revit.detail.space-tree": { request: Op74request.decoder, response: Op74response.decoder },
+"revit.glance.attention": { request: Op75request.decoder, response: Op75response.decoder },
+"revit.glance.model": { request: Op76request.decoder, response: Op76response.decoder },
+"revit.matrix.loaded-families": { request: Op77request.decoder, response: Op77response.decoder },
+"revit.matrix.parameter-coverage": { request: Op78request.decoder, response: Op78response.decoder },
+"revit.matrix.schedule-coverage": { request: Op79request.decoder, response: Op79response.decoder },
+"revit.matrix.schedule-profiles": { request: Op80request.decoder, response: Op80response.decoder },
+"revit.read.commands.list": { request: Op81request.decoder, response: Op81response.decoder },
+"revit.resolve.family-instances": { request: Op82request.decoder, response: Op82response.decoder },
+"revit.resolve.references": { request: Op83request.decoder, response: Op83response.decoder },
+"revit.resolve.unit-value": { request: Op84request.decoder, response: Op84response.decoder },
+"rooms.draw": { request: Op85request.decoder, response: Op85response.decoder },
+"rooms.merge": { request: Op86request.decoder, response: Op86response.decoder },
+"rooms.partition": { request: Op87request.decoder, response: Op87response.decoder },
+"rooms.roster": { request: Op88request.decoder, response: Op88response.decoder },
+"rooms.snapshot": { request: Op89request.decoder, response: Op89response.decoder },
+"rooms.trace": { request: Op90request.decoder, response: Op90response.decoder },
+"rooms.write": { request: Op91request.decoder, response: Op91response.decoder },
+"schedule.apply": { request: Op92request.decoder, response: Op92response.decoder },
+"schedule.capture": { request: Op93request.decoder, response: Op93response.decoder },
+"schedule.cells.apply": { request: Op94request.decoder, response: Op94response.decoder },
+"scripting.execute": { request: Op95request.decoder, response: Op95response.decoder },
+"scripting.workspace.bootstrap": { request: Op96request.decoder, response: Op96response.decoder },
+"settings.schema": { request: Op97request.decoder, response: Op97response.decoder },
+"settings.validate": { request: Op98request.decoder, response: Op98response.decoder },
+"takeoffs.adopt": { request: Op99request.decoder, response: Op99response.decoder },
+"takeoffs.candidates": { request: Op100request.decoder, response: Op100response.decoder },
+"takeoffs.partition": { request: Op101request.decoder, response: Op101response.decoder },
+"takeoffs.record-replacements": { request: Op102request.decoder, response: Op102response.decoder },
+"takeoffs.rhvac-links": { request: Op103request.decoder, response: Op103response.decoder },
+"takeoffs.rhvac-links.preflight": { request: Op104request.decoder, response: Op104response.decoder },
+"takeoffs.snapshot": { request: Op105request.decoder, response: Op105response.decoder }
 } as const;
 
 export const nativeEffectResponseDefinitions = {
@@ -9155,81 +9188,82 @@ export const nativeEffectResponseDefinitions = {
   ["mep.system.members"]: Op27response.definitions,
   ["op.cancel"]: Op28response.definitions,
   ["pod.member.compose"]: Op29response.definitions,
-  ["project.home.set"]: Op30response.definitions,
-  ["revit.apply.command.execute"]: Op31response.definitions,
-  ["revit.apply.parameter-links"]: Op32response.definitions,
-  ["revit.apply.parameter-links.preview"]: Op33response.definitions,
-  ["revit.apply.parameter-values"]: Op34response.definitions,
-  ["revit.apply.parameters-service-cache.refresh"]: Op35response.definitions,
-  ["revit.catalog.concept-evidence"]: Op36response.definitions,
-  ["revit.catalog.electrical-circuits.roster"]: Op37response.definitions,
-  ["revit.catalog.electrical-load-classifications"]: Op38response.definitions,
-  ["revit.catalog.electrical-panels"]: Op39response.definitions,
-  ["revit.catalog.field-options"]: Op40response.definitions,
-  ["revit.catalog.loaded-families"]: Op41response.definitions,
-  ["revit.catalog.parameter-bindings"]: Op42response.definitions,
-  ["revit.catalog.parameter-evidence"]: Op43response.definitions,
-  ["revit.catalog.project-browser"]: Op44response.definitions,
-  ["revit.catalog.project-index"]: Op45response.definitions,
-  ["revit.catalog.schedules"]: Op46response.definitions,
-  ["revit.catalog.warnings"]: Op47response.definitions,
-  ["revit.context.document-session"]: Op48response.definitions,
-  ["revit.context.journal"]: Op49response.definitions,
-  ["revit.context.lens"]: Op50response.definitions,
-  ["revit.context.show-elements"]: Op51response.definitions,
-  ["revit.context.summary"]: Op52response.definitions,
-  ["revit.context.view-image"]: Op53response.definitions,
-  ["revit.context.view-image.focus"]: Op54response.definitions,
-  ["revit.context.view-rendering-state"]: Op55response.definitions,
-  ["revit.context.visible-summary"]: Op56response.definitions,
-  ["revit.detail.data-tables"]: Op57response.definitions,
-  ["revit.detail.electrical-circuits.walk"]: Op58response.definitions,
-  ["revit.detail.electrical-panel-schedules"]: Op59response.definitions,
-  ["revit.detail.element-digest-diff"]: Op60response.definitions,
-  ["revit.detail.elements"]: Op61response.definitions,
-  ["revit.detail.parameter-links"]: Op62response.definitions,
-  ["revit.detail.parameter-values"]: Op63response.definitions,
-  ["revit.detail.schedules"]: Op64response.definitions,
-  ["revit.detail.sheets"]: Op65response.definitions,
-  ["revit.detail.space-census"]: Op66response.definitions,
-  ["revit.detail.space-probe"]: Op67response.definitions,
-  ["revit.detail.space-rows"]: Op68response.definitions,
-  ["revit.detail.space-scene"]: Op69response.definitions,
-  ["revit.detail.space-slice"]: Op70response.definitions,
-  ["revit.detail.space-status"]: Op71response.definitions,
-  ["revit.detail.space-sweep"]: Op72response.definitions,
-  ["revit.detail.space-tree"]: Op73response.definitions,
-  ["revit.glance.attention"]: Op74response.definitions,
-  ["revit.glance.model"]: Op75response.definitions,
-  ["revit.matrix.loaded-families"]: Op76response.definitions,
-  ["revit.matrix.parameter-coverage"]: Op77response.definitions,
-  ["revit.matrix.schedule-coverage"]: Op78response.definitions,
-  ["revit.matrix.schedule-profiles"]: Op79response.definitions,
-  ["revit.read.commands.list"]: Op80response.definitions,
-  ["revit.resolve.family-instances"]: Op81response.definitions,
-  ["revit.resolve.references"]: Op82response.definitions,
-  ["revit.resolve.unit-value"]: Op83response.definitions,
-  ["rooms.draw"]: Op84response.definitions,
-  ["rooms.merge"]: Op85response.definitions,
-  ["rooms.partition"]: Op86response.definitions,
-  ["rooms.roster"]: Op87response.definitions,
-  ["rooms.snapshot"]: Op88response.definitions,
-  ["rooms.trace"]: Op89response.definitions,
-  ["rooms.write"]: Op90response.definitions,
-  ["schedule.apply"]: Op91response.definitions,
-  ["schedule.capture"]: Op92response.definitions,
-  ["schedule.cells.apply"]: Op93response.definitions,
-  ["scripting.execute"]: Op94response.definitions,
-  ["scripting.workspace.bootstrap"]: Op95response.definitions,
-  ["settings.schema"]: Op96response.definitions,
-  ["settings.validate"]: Op97response.definitions,
-  ["takeoffs.adopt"]: Op98response.definitions,
-  ["takeoffs.candidates"]: Op99response.definitions,
-  ["takeoffs.partition"]: Op100response.definitions,
-  ["takeoffs.record-replacements"]: Op101response.definitions,
-  ["takeoffs.rhvac-links"]: Op102response.definitions,
-  ["takeoffs.rhvac-links.preflight"]: Op103response.definitions,
-  ["takeoffs.snapshot"]: Op104response.definitions,
+  ["project.home.get"]: Op30response.definitions,
+  ["project.home.set"]: Op31response.definitions,
+  ["revit.apply.command.execute"]: Op32response.definitions,
+  ["revit.apply.parameter-links"]: Op33response.definitions,
+  ["revit.apply.parameter-links.preview"]: Op34response.definitions,
+  ["revit.apply.parameter-values"]: Op35response.definitions,
+  ["revit.apply.parameters-service-cache.refresh"]: Op36response.definitions,
+  ["revit.catalog.concept-evidence"]: Op37response.definitions,
+  ["revit.catalog.electrical-circuits.roster"]: Op38response.definitions,
+  ["revit.catalog.electrical-load-classifications"]: Op39response.definitions,
+  ["revit.catalog.electrical-panels"]: Op40response.definitions,
+  ["revit.catalog.field-options"]: Op41response.definitions,
+  ["revit.catalog.loaded-families"]: Op42response.definitions,
+  ["revit.catalog.parameter-bindings"]: Op43response.definitions,
+  ["revit.catalog.parameter-evidence"]: Op44response.definitions,
+  ["revit.catalog.project-browser"]: Op45response.definitions,
+  ["revit.catalog.project-index"]: Op46response.definitions,
+  ["revit.catalog.schedules"]: Op47response.definitions,
+  ["revit.catalog.warnings"]: Op48response.definitions,
+  ["revit.context.document-session"]: Op49response.definitions,
+  ["revit.context.journal"]: Op50response.definitions,
+  ["revit.context.lens"]: Op51response.definitions,
+  ["revit.context.show-elements"]: Op52response.definitions,
+  ["revit.context.summary"]: Op53response.definitions,
+  ["revit.context.view-image"]: Op54response.definitions,
+  ["revit.context.view-image.focus"]: Op55response.definitions,
+  ["revit.context.view-rendering-state"]: Op56response.definitions,
+  ["revit.context.visible-summary"]: Op57response.definitions,
+  ["revit.detail.data-tables"]: Op58response.definitions,
+  ["revit.detail.electrical-circuits.walk"]: Op59response.definitions,
+  ["revit.detail.electrical-panel-schedules"]: Op60response.definitions,
+  ["revit.detail.element-digest-diff"]: Op61response.definitions,
+  ["revit.detail.elements"]: Op62response.definitions,
+  ["revit.detail.parameter-links"]: Op63response.definitions,
+  ["revit.detail.parameter-values"]: Op64response.definitions,
+  ["revit.detail.schedules"]: Op65response.definitions,
+  ["revit.detail.sheets"]: Op66response.definitions,
+  ["revit.detail.space-census"]: Op67response.definitions,
+  ["revit.detail.space-probe"]: Op68response.definitions,
+  ["revit.detail.space-rows"]: Op69response.definitions,
+  ["revit.detail.space-scene"]: Op70response.definitions,
+  ["revit.detail.space-slice"]: Op71response.definitions,
+  ["revit.detail.space-status"]: Op72response.definitions,
+  ["revit.detail.space-sweep"]: Op73response.definitions,
+  ["revit.detail.space-tree"]: Op74response.definitions,
+  ["revit.glance.attention"]: Op75response.definitions,
+  ["revit.glance.model"]: Op76response.definitions,
+  ["revit.matrix.loaded-families"]: Op77response.definitions,
+  ["revit.matrix.parameter-coverage"]: Op78response.definitions,
+  ["revit.matrix.schedule-coverage"]: Op79response.definitions,
+  ["revit.matrix.schedule-profiles"]: Op80response.definitions,
+  ["revit.read.commands.list"]: Op81response.definitions,
+  ["revit.resolve.family-instances"]: Op82response.definitions,
+  ["revit.resolve.references"]: Op83response.definitions,
+  ["revit.resolve.unit-value"]: Op84response.definitions,
+  ["rooms.draw"]: Op85response.definitions,
+  ["rooms.merge"]: Op86response.definitions,
+  ["rooms.partition"]: Op87response.definitions,
+  ["rooms.roster"]: Op88response.definitions,
+  ["rooms.snapshot"]: Op89response.definitions,
+  ["rooms.trace"]: Op90response.definitions,
+  ["rooms.write"]: Op91response.definitions,
+  ["schedule.apply"]: Op92response.definitions,
+  ["schedule.capture"]: Op93response.definitions,
+  ["schedule.cells.apply"]: Op94response.definitions,
+  ["scripting.execute"]: Op95response.definitions,
+  ["scripting.workspace.bootstrap"]: Op96response.definitions,
+  ["settings.schema"]: Op97response.definitions,
+  ["settings.validate"]: Op98response.definitions,
+  ["takeoffs.adopt"]: Op99response.definitions,
+  ["takeoffs.candidates"]: Op100response.definitions,
+  ["takeoffs.partition"]: Op101response.definitions,
+  ["takeoffs.record-replacements"]: Op102response.definitions,
+  ["takeoffs.rhvac-links"]: Op103response.definitions,
+  ["takeoffs.rhvac-links.preflight"]: Op104response.definitions,
+  ["takeoffs.snapshot"]: Op105response.definitions,
 } as const;
 
 export interface NativeEffectValues {
@@ -9263,81 +9297,82 @@ export interface NativeEffectValues {
 "mep.system.members": { request: { wire: Op27request.Wire; value: Op27request.Value }; response: { wire: Op27response.Wire; value: Op27response.Value } };
 "op.cancel": { request: { wire: Op28request.Wire; value: Op28request.Value }; response: { wire: Op28response.Wire; value: Op28response.Value } };
 "pod.member.compose": { request: { wire: Op29request.Wire; value: Op29request.Value }; response: { wire: Op29response.Wire; value: Op29response.Value } };
-"project.home.set": { request: { wire: Op30request.Wire; value: Op30request.Value }; response: { wire: Op30response.Wire; value: Op30response.Value } };
-"revit.apply.command.execute": { request: { wire: Op31request.Wire; value: Op31request.Value }; response: { wire: Op31response.Wire; value: Op31response.Value } };
-"revit.apply.parameter-links": { request: { wire: Op32request.Wire; value: Op32request.Value }; response: { wire: Op32response.Wire; value: Op32response.Value } };
-"revit.apply.parameter-links.preview": { request: { wire: Op33request.Wire; value: Op33request.Value }; response: { wire: Op33response.Wire; value: Op33response.Value } };
-"revit.apply.parameter-values": { request: { wire: Op34request.Wire; value: Op34request.Value }; response: { wire: Op34response.Wire; value: Op34response.Value } };
-"revit.apply.parameters-service-cache.refresh": { request: { wire: Op35request.Wire; value: Op35request.Value }; response: { wire: Op35response.Wire; value: Op35response.Value } };
-"revit.catalog.concept-evidence": { request: { wire: Op36request.Wire; value: Op36request.Value }; response: { wire: Op36response.Wire; value: Op36response.Value } };
-"revit.catalog.electrical-circuits.roster": { request: { wire: Op37request.Wire; value: Op37request.Value }; response: { wire: Op37response.Wire; value: Op37response.Value } };
-"revit.catalog.electrical-load-classifications": { request: { wire: Op38request.Wire; value: Op38request.Value }; response: { wire: Op38response.Wire; value: Op38response.Value } };
-"revit.catalog.electrical-panels": { request: { wire: Op39request.Wire; value: Op39request.Value }; response: { wire: Op39response.Wire; value: Op39response.Value } };
-"revit.catalog.field-options": { request: { wire: Op40request.Wire; value: Op40request.Value }; response: { wire: Op40response.Wire; value: Op40response.Value } };
-"revit.catalog.loaded-families": { request: { wire: Op41request.Wire; value: Op41request.Value }; response: { wire: Op41response.Wire; value: Op41response.Value } };
-"revit.catalog.parameter-bindings": { request: { wire: Op42request.Wire; value: Op42request.Value }; response: { wire: Op42response.Wire; value: Op42response.Value } };
-"revit.catalog.parameter-evidence": { request: { wire: Op43request.Wire; value: Op43request.Value }; response: { wire: Op43response.Wire; value: Op43response.Value } };
-"revit.catalog.project-browser": { request: { wire: Op44request.Wire; value: Op44request.Value }; response: { wire: Op44response.Wire; value: Op44response.Value } };
-"revit.catalog.project-index": { request: { wire: Op45request.Wire; value: Op45request.Value }; response: { wire: Op45response.Wire; value: Op45response.Value } };
-"revit.catalog.schedules": { request: { wire: Op46request.Wire; value: Op46request.Value }; response: { wire: Op46response.Wire; value: Op46response.Value } };
-"revit.catalog.warnings": { request: { wire: Op47request.Wire; value: Op47request.Value }; response: { wire: Op47response.Wire; value: Op47response.Value } };
-"revit.context.document-session": { request: { wire: Op48request.Wire; value: Op48request.Value }; response: { wire: Op48response.Wire; value: Op48response.Value } };
-"revit.context.journal": { request: { wire: Op49request.Wire; value: Op49request.Value }; response: { wire: Op49response.Wire; value: Op49response.Value } };
-"revit.context.lens": { request: { wire: Op50request.Wire; value: Op50request.Value }; response: { wire: Op50response.Wire; value: Op50response.Value } };
-"revit.context.show-elements": { request: { wire: Op51request.Wire; value: Op51request.Value }; response: { wire: Op51response.Wire; value: Op51response.Value } };
-"revit.context.summary": { request: { wire: Op52request.Wire; value: Op52request.Value }; response: { wire: Op52response.Wire; value: Op52response.Value } };
-"revit.context.view-image": { request: { wire: Op53request.Wire; value: Op53request.Value }; response: { wire: Op53response.Wire; value: Op53response.Value } };
-"revit.context.view-image.focus": { request: { wire: Op54request.Wire; value: Op54request.Value }; response: { wire: Op54response.Wire; value: Op54response.Value } };
-"revit.context.view-rendering-state": { request: { wire: Op55request.Wire; value: Op55request.Value }; response: { wire: Op55response.Wire; value: Op55response.Value } };
-"revit.context.visible-summary": { request: { wire: Op56request.Wire; value: Op56request.Value }; response: { wire: Op56response.Wire; value: Op56response.Value } };
-"revit.detail.data-tables": { request: { wire: Op57request.Wire; value: Op57request.Value }; response: { wire: Op57response.Wire; value: Op57response.Value } };
-"revit.detail.electrical-circuits.walk": { request: { wire: Op58request.Wire; value: Op58request.Value }; response: { wire: Op58response.Wire; value: Op58response.Value } };
-"revit.detail.electrical-panel-schedules": { request: { wire: Op59request.Wire; value: Op59request.Value }; response: { wire: Op59response.Wire; value: Op59response.Value } };
-"revit.detail.element-digest-diff": { request: { wire: Op60request.Wire; value: Op60request.Value }; response: { wire: Op60response.Wire; value: Op60response.Value } };
-"revit.detail.elements": { request: { wire: Op61request.Wire; value: Op61request.Value }; response: { wire: Op61response.Wire; value: Op61response.Value } };
-"revit.detail.parameter-links": { request: { wire: Op62request.Wire; value: Op62request.Value }; response: { wire: Op62response.Wire; value: Op62response.Value } };
-"revit.detail.parameter-values": { request: { wire: Op63request.Wire; value: Op63request.Value }; response: { wire: Op63response.Wire; value: Op63response.Value } };
-"revit.detail.schedules": { request: { wire: Op64request.Wire; value: Op64request.Value }; response: { wire: Op64response.Wire; value: Op64response.Value } };
-"revit.detail.sheets": { request: { wire: Op65request.Wire; value: Op65request.Value }; response: { wire: Op65response.Wire; value: Op65response.Value } };
-"revit.detail.space-census": { request: { wire: Op66request.Wire; value: Op66request.Value }; response: { wire: Op66response.Wire; value: Op66response.Value } };
-"revit.detail.space-probe": { request: { wire: Op67request.Wire; value: Op67request.Value }; response: { wire: Op67response.Wire; value: Op67response.Value } };
-"revit.detail.space-rows": { request: { wire: Op68request.Wire; value: Op68request.Value }; response: { wire: Op68response.Wire; value: Op68response.Value } };
-"revit.detail.space-scene": { request: { wire: Op69request.Wire; value: Op69request.Value }; response: { wire: Op69response.Wire; value: Op69response.Value }; artifact: { wire: Op69artifact.Wire; value: Op69artifact.Value } };
-"revit.detail.space-slice": { request: { wire: Op70request.Wire; value: Op70request.Value }; response: { wire: Op70response.Wire; value: Op70response.Value } };
-"revit.detail.space-status": { request: { wire: Op71request.Wire; value: Op71request.Value }; response: { wire: Op71response.Wire; value: Op71response.Value } };
-"revit.detail.space-sweep": { request: { wire: Op72request.Wire; value: Op72request.Value }; response: { wire: Op72response.Wire; value: Op72response.Value } };
-"revit.detail.space-tree": { request: { wire: Op73request.Wire; value: Op73request.Value }; response: { wire: Op73response.Wire; value: Op73response.Value } };
-"revit.glance.attention": { request: { wire: Op74request.Wire; value: Op74request.Value }; response: { wire: Op74response.Wire; value: Op74response.Value } };
-"revit.glance.model": { request: { wire: Op75request.Wire; value: Op75request.Value }; response: { wire: Op75response.Wire; value: Op75response.Value } };
-"revit.matrix.loaded-families": { request: { wire: Op76request.Wire; value: Op76request.Value }; response: { wire: Op76response.Wire; value: Op76response.Value } };
-"revit.matrix.parameter-coverage": { request: { wire: Op77request.Wire; value: Op77request.Value }; response: { wire: Op77response.Wire; value: Op77response.Value } };
-"revit.matrix.schedule-coverage": { request: { wire: Op78request.Wire; value: Op78request.Value }; response: { wire: Op78response.Wire; value: Op78response.Value } };
-"revit.matrix.schedule-profiles": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
-"revit.read.commands.list": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
-"revit.resolve.family-instances": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
-"revit.resolve.references": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
-"revit.resolve.unit-value": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
-"rooms.draw": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
-"rooms.merge": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
-"rooms.partition": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
-"rooms.roster": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
-"rooms.snapshot": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
-"rooms.trace": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
-"rooms.write": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
-"schedule.apply": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
-"schedule.capture": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
-"schedule.cells.apply": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
-"scripting.execute": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
-"scripting.workspace.bootstrap": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
-"settings.schema": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
-"settings.validate": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
-"takeoffs.adopt": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
-"takeoffs.candidates": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
-"takeoffs.partition": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
-"takeoffs.record-replacements": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
-"takeoffs.rhvac-links": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
-"takeoffs.rhvac-links.preflight": { request: { wire: Op103request.Wire; value: Op103request.Value }; response: { wire: Op103response.Wire; value: Op103response.Value } };
-"takeoffs.snapshot": { request: { wire: Op104request.Wire; value: Op104request.Value }; response: { wire: Op104response.Wire; value: Op104response.Value } };
+"project.home.get": { request: { wire: Op30request.Wire; value: Op30request.Value }; response: { wire: Op30response.Wire; value: Op30response.Value } };
+"project.home.set": { request: { wire: Op31request.Wire; value: Op31request.Value }; response: { wire: Op31response.Wire; value: Op31response.Value } };
+"revit.apply.command.execute": { request: { wire: Op32request.Wire; value: Op32request.Value }; response: { wire: Op32response.Wire; value: Op32response.Value } };
+"revit.apply.parameter-links": { request: { wire: Op33request.Wire; value: Op33request.Value }; response: { wire: Op33response.Wire; value: Op33response.Value } };
+"revit.apply.parameter-links.preview": { request: { wire: Op34request.Wire; value: Op34request.Value }; response: { wire: Op34response.Wire; value: Op34response.Value } };
+"revit.apply.parameter-values": { request: { wire: Op35request.Wire; value: Op35request.Value }; response: { wire: Op35response.Wire; value: Op35response.Value } };
+"revit.apply.parameters-service-cache.refresh": { request: { wire: Op36request.Wire; value: Op36request.Value }; response: { wire: Op36response.Wire; value: Op36response.Value } };
+"revit.catalog.concept-evidence": { request: { wire: Op37request.Wire; value: Op37request.Value }; response: { wire: Op37response.Wire; value: Op37response.Value } };
+"revit.catalog.electrical-circuits.roster": { request: { wire: Op38request.Wire; value: Op38request.Value }; response: { wire: Op38response.Wire; value: Op38response.Value } };
+"revit.catalog.electrical-load-classifications": { request: { wire: Op39request.Wire; value: Op39request.Value }; response: { wire: Op39response.Wire; value: Op39response.Value } };
+"revit.catalog.electrical-panels": { request: { wire: Op40request.Wire; value: Op40request.Value }; response: { wire: Op40response.Wire; value: Op40response.Value } };
+"revit.catalog.field-options": { request: { wire: Op41request.Wire; value: Op41request.Value }; response: { wire: Op41response.Wire; value: Op41response.Value } };
+"revit.catalog.loaded-families": { request: { wire: Op42request.Wire; value: Op42request.Value }; response: { wire: Op42response.Wire; value: Op42response.Value } };
+"revit.catalog.parameter-bindings": { request: { wire: Op43request.Wire; value: Op43request.Value }; response: { wire: Op43response.Wire; value: Op43response.Value } };
+"revit.catalog.parameter-evidence": { request: { wire: Op44request.Wire; value: Op44request.Value }; response: { wire: Op44response.Wire; value: Op44response.Value } };
+"revit.catalog.project-browser": { request: { wire: Op45request.Wire; value: Op45request.Value }; response: { wire: Op45response.Wire; value: Op45response.Value } };
+"revit.catalog.project-index": { request: { wire: Op46request.Wire; value: Op46request.Value }; response: { wire: Op46response.Wire; value: Op46response.Value } };
+"revit.catalog.schedules": { request: { wire: Op47request.Wire; value: Op47request.Value }; response: { wire: Op47response.Wire; value: Op47response.Value } };
+"revit.catalog.warnings": { request: { wire: Op48request.Wire; value: Op48request.Value }; response: { wire: Op48response.Wire; value: Op48response.Value } };
+"revit.context.document-session": { request: { wire: Op49request.Wire; value: Op49request.Value }; response: { wire: Op49response.Wire; value: Op49response.Value } };
+"revit.context.journal": { request: { wire: Op50request.Wire; value: Op50request.Value }; response: { wire: Op50response.Wire; value: Op50response.Value } };
+"revit.context.lens": { request: { wire: Op51request.Wire; value: Op51request.Value }; response: { wire: Op51response.Wire; value: Op51response.Value } };
+"revit.context.show-elements": { request: { wire: Op52request.Wire; value: Op52request.Value }; response: { wire: Op52response.Wire; value: Op52response.Value } };
+"revit.context.summary": { request: { wire: Op53request.Wire; value: Op53request.Value }; response: { wire: Op53response.Wire; value: Op53response.Value } };
+"revit.context.view-image": { request: { wire: Op54request.Wire; value: Op54request.Value }; response: { wire: Op54response.Wire; value: Op54response.Value } };
+"revit.context.view-image.focus": { request: { wire: Op55request.Wire; value: Op55request.Value }; response: { wire: Op55response.Wire; value: Op55response.Value } };
+"revit.context.view-rendering-state": { request: { wire: Op56request.Wire; value: Op56request.Value }; response: { wire: Op56response.Wire; value: Op56response.Value } };
+"revit.context.visible-summary": { request: { wire: Op57request.Wire; value: Op57request.Value }; response: { wire: Op57response.Wire; value: Op57response.Value } };
+"revit.detail.data-tables": { request: { wire: Op58request.Wire; value: Op58request.Value }; response: { wire: Op58response.Wire; value: Op58response.Value } };
+"revit.detail.electrical-circuits.walk": { request: { wire: Op59request.Wire; value: Op59request.Value }; response: { wire: Op59response.Wire; value: Op59response.Value } };
+"revit.detail.electrical-panel-schedules": { request: { wire: Op60request.Wire; value: Op60request.Value }; response: { wire: Op60response.Wire; value: Op60response.Value } };
+"revit.detail.element-digest-diff": { request: { wire: Op61request.Wire; value: Op61request.Value }; response: { wire: Op61response.Wire; value: Op61response.Value } };
+"revit.detail.elements": { request: { wire: Op62request.Wire; value: Op62request.Value }; response: { wire: Op62response.Wire; value: Op62response.Value } };
+"revit.detail.parameter-links": { request: { wire: Op63request.Wire; value: Op63request.Value }; response: { wire: Op63response.Wire; value: Op63response.Value } };
+"revit.detail.parameter-values": { request: { wire: Op64request.Wire; value: Op64request.Value }; response: { wire: Op64response.Wire; value: Op64response.Value } };
+"revit.detail.schedules": { request: { wire: Op65request.Wire; value: Op65request.Value }; response: { wire: Op65response.Wire; value: Op65response.Value } };
+"revit.detail.sheets": { request: { wire: Op66request.Wire; value: Op66request.Value }; response: { wire: Op66response.Wire; value: Op66response.Value } };
+"revit.detail.space-census": { request: { wire: Op67request.Wire; value: Op67request.Value }; response: { wire: Op67response.Wire; value: Op67response.Value } };
+"revit.detail.space-probe": { request: { wire: Op68request.Wire; value: Op68request.Value }; response: { wire: Op68response.Wire; value: Op68response.Value } };
+"revit.detail.space-rows": { request: { wire: Op69request.Wire; value: Op69request.Value }; response: { wire: Op69response.Wire; value: Op69response.Value } };
+"revit.detail.space-scene": { request: { wire: Op70request.Wire; value: Op70request.Value }; response: { wire: Op70response.Wire; value: Op70response.Value }; artifact: { wire: Op70artifact.Wire; value: Op70artifact.Value } };
+"revit.detail.space-slice": { request: { wire: Op71request.Wire; value: Op71request.Value }; response: { wire: Op71response.Wire; value: Op71response.Value } };
+"revit.detail.space-status": { request: { wire: Op72request.Wire; value: Op72request.Value }; response: { wire: Op72response.Wire; value: Op72response.Value } };
+"revit.detail.space-sweep": { request: { wire: Op73request.Wire; value: Op73request.Value }; response: { wire: Op73response.Wire; value: Op73response.Value } };
+"revit.detail.space-tree": { request: { wire: Op74request.Wire; value: Op74request.Value }; response: { wire: Op74response.Wire; value: Op74response.Value } };
+"revit.glance.attention": { request: { wire: Op75request.Wire; value: Op75request.Value }; response: { wire: Op75response.Wire; value: Op75response.Value } };
+"revit.glance.model": { request: { wire: Op76request.Wire; value: Op76request.Value }; response: { wire: Op76response.Wire; value: Op76response.Value } };
+"revit.matrix.loaded-families": { request: { wire: Op77request.Wire; value: Op77request.Value }; response: { wire: Op77response.Wire; value: Op77response.Value } };
+"revit.matrix.parameter-coverage": { request: { wire: Op78request.Wire; value: Op78request.Value }; response: { wire: Op78response.Wire; value: Op78response.Value } };
+"revit.matrix.schedule-coverage": { request: { wire: Op79request.Wire; value: Op79request.Value }; response: { wire: Op79response.Wire; value: Op79response.Value } };
+"revit.matrix.schedule-profiles": { request: { wire: Op80request.Wire; value: Op80request.Value }; response: { wire: Op80response.Wire; value: Op80response.Value } };
+"revit.read.commands.list": { request: { wire: Op81request.Wire; value: Op81request.Value }; response: { wire: Op81response.Wire; value: Op81response.Value } };
+"revit.resolve.family-instances": { request: { wire: Op82request.Wire; value: Op82request.Value }; response: { wire: Op82response.Wire; value: Op82response.Value } };
+"revit.resolve.references": { request: { wire: Op83request.Wire; value: Op83request.Value }; response: { wire: Op83response.Wire; value: Op83response.Value } };
+"revit.resolve.unit-value": { request: { wire: Op84request.Wire; value: Op84request.Value }; response: { wire: Op84response.Wire; value: Op84response.Value } };
+"rooms.draw": { request: { wire: Op85request.Wire; value: Op85request.Value }; response: { wire: Op85response.Wire; value: Op85response.Value } };
+"rooms.merge": { request: { wire: Op86request.Wire; value: Op86request.Value }; response: { wire: Op86response.Wire; value: Op86response.Value } };
+"rooms.partition": { request: { wire: Op87request.Wire; value: Op87request.Value }; response: { wire: Op87response.Wire; value: Op87response.Value } };
+"rooms.roster": { request: { wire: Op88request.Wire; value: Op88request.Value }; response: { wire: Op88response.Wire; value: Op88response.Value } };
+"rooms.snapshot": { request: { wire: Op89request.Wire; value: Op89request.Value }; response: { wire: Op89response.Wire; value: Op89response.Value } };
+"rooms.trace": { request: { wire: Op90request.Wire; value: Op90request.Value }; response: { wire: Op90response.Wire; value: Op90response.Value } };
+"rooms.write": { request: { wire: Op91request.Wire; value: Op91request.Value }; response: { wire: Op91response.Wire; value: Op91response.Value } };
+"schedule.apply": { request: { wire: Op92request.Wire; value: Op92request.Value }; response: { wire: Op92response.Wire; value: Op92response.Value } };
+"schedule.capture": { request: { wire: Op93request.Wire; value: Op93request.Value }; response: { wire: Op93response.Wire; value: Op93response.Value } };
+"schedule.cells.apply": { request: { wire: Op94request.Wire; value: Op94request.Value }; response: { wire: Op94response.Wire; value: Op94response.Value } };
+"scripting.execute": { request: { wire: Op95request.Wire; value: Op95request.Value }; response: { wire: Op95response.Wire; value: Op95response.Value } };
+"scripting.workspace.bootstrap": { request: { wire: Op96request.Wire; value: Op96request.Value }; response: { wire: Op96response.Wire; value: Op96response.Value } };
+"settings.schema": { request: { wire: Op97request.Wire; value: Op97request.Value }; response: { wire: Op97response.Wire; value: Op97response.Value } };
+"settings.validate": { request: { wire: Op98request.Wire; value: Op98request.Value }; response: { wire: Op98response.Wire; value: Op98response.Value } };
+"takeoffs.adopt": { request: { wire: Op99request.Wire; value: Op99request.Value }; response: { wire: Op99response.Wire; value: Op99response.Value } };
+"takeoffs.candidates": { request: { wire: Op100request.Wire; value: Op100request.Value }; response: { wire: Op100response.Wire; value: Op100response.Value } };
+"takeoffs.partition": { request: { wire: Op101request.Wire; value: Op101request.Value }; response: { wire: Op101response.Wire; value: Op101response.Value } };
+"takeoffs.record-replacements": { request: { wire: Op102request.Wire; value: Op102request.Value }; response: { wire: Op102response.Wire; value: Op102response.Value } };
+"takeoffs.rhvac-links": { request: { wire: Op103request.Wire; value: Op103request.Value }; response: { wire: Op103response.Wire; value: Op103response.Value } };
+"takeoffs.rhvac-links.preflight": { request: { wire: Op104request.Wire; value: Op104request.Value }; response: { wire: Op104response.Wire; value: Op104response.Value } };
+"takeoffs.snapshot": { request: { wire: Op105request.Wire; value: Op105request.Value }; response: { wire: Op105response.Wire; value: Op105response.Value } };
 }
 export type NativeKey = keyof NativeEffectValues;
 export type NativeRequestWire<K extends NativeKey> = NativeEffectValues[K]["request"]["wire"];

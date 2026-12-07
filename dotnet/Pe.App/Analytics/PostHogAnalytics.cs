@@ -1,5 +1,5 @@
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.App.Host;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
@@ -75,17 +75,15 @@ internal static class RevitReceipts {
             while (!shutdown.IsCancellationRequested && Pending.Peek() is { } fact) {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                var forward = RevitReceiptTransport.ForwardAsync(fact.ToString(Formatting.None), deadline.Token);
-                if (await Task.WhenAny(forward, Task.Delay(TimeSpan.FromSeconds(2), shutdown.Token)).ConfigureAwait(false) != forward) {
-                    _ = forward.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                    return;
+                if (await RevitReceiptClient.ForwardAsync(fact, deadline.Token).ConfigureAwait(false)) {
+                    Pending.Delivered(fact);
+                } else {
+                    await Task.Delay(TimeSpan.FromSeconds(5), shutdown.Token).ConfigureAwait(false);
                 }
-                if (!await forward.ConfigureAwait(false)) return;
-                Pending.Delivered(fact);
             }
             drained = true;
         } catch {
-            // Host unavailable: retain the bounded memory queue; reconnect triggers another drain.
+            // Shutdown cancels the pending drain.
         } finally {
             DrainGate.Release();
             if ((drained || !ReferenceEquals(shutdown, Shutdown)) && !Shutdown.IsCancellationRequested && Pending.Peek() != null)

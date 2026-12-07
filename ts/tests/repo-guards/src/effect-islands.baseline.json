@@ -13,28 +13,28 @@
     "packages/browser/src/attached-guardian.ts": 1,
     "packages/browser/src/keeper.ts": 1,
     "packages/mcps/src/shared/host-rpc-caller.ts": 1,
-    "apps/host/src/engine/background.ts": 0,
-    "apps/web/src/chat/session-actions.tsx": 0,
-    "apps/web/src/workbench/composer-controller.ts": 0,
-    "apps/web/src/workbench/session-ports.ts": 0,
-    "apps/web/src/workbench/use-composer.ts": 0,
-    "packages/mcps/src/t3-context.ts": 0
+    "apps/host/src/sdk-bridge-discovery.ts": 0,
+    "apps/host/src/sdk-bridge-transport.ts": 0,
+    "apps/host/src/sdk-bridge.ts": 0,
+    "packages/host-contracts/src/contracts/session-contracts.ts": 0
   },
   "tests": {
     "apps/host/tests/boundary.test.ts": 5,
-    "apps/host/tests/bridge-analytics.test.ts": 1,
     "apps/host/tests/demo-lane.scenario.browser.test.ts": 3,
     "apps/host/tests/dispatch-outcome.test.ts": 1,
     "apps/host/tests/mcp-route.test.ts": 3,
     "apps/host/tests/plugin-lifecycle.test.ts": 1,
     "apps/host/tests/real-server.ts": 6,
     "apps/host/tests/receipt-producers.test.ts": 6,
-    "apps/host/tests/runtime-owner.test.ts": 4,
+    "apps/host/tests/runtime-owner.test.ts": 2,
     "apps/host/tests/sdk-child.test.ts": 2,
     "apps/host/tests/startup-readiness.test.ts": 6,
     "apps/host/tests/terminal-context-claim.test.ts": 3,
     "apps/host/tests/vite-web.test.ts": 4,
     "apps/host/tests/work-lifetime.test.ts": 1,
-    "packages/browser/tests/acceptance.test.ts": 1
+    "packages/browser/tests/acceptance.test.ts": 1,
+    "apps/host/tests/runtime-owner-agreement.test.ts": 0,
+    "apps/host/tests/sdk-http-sse-bridge.test.ts": 0,
+    "apps/host/tests/sdk-test-bridge.ts": 0
   }
 }

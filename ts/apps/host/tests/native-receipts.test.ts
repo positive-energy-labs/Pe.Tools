@@ -1,3 +1,4 @@
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { replay } from "./sdk-replay.ts";
@@ -187,7 +188,7 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
         response: {
           error: "queue refusal",
           statusCode: 423,
-          outcome: "RefusedQueueUnresponsive",
+          outcome: BridgeWireCodes.QueueUnresponsive,
           touched: { kind: "none" },
         },
       }),

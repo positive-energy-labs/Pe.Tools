@@ -14,7 +14,7 @@ namespace Pe.Dev.Cli;
 /// </summary>
 internal static class OpsCatalogCommand {
     private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
-    // Mirror of the bridge response serializer (BridgeAgent) so offline catalog JSON matches
+    // Mirror of the SDK op response serializer (SdkOperationReply) so offline catalog JSON matches
     // what a live /ops round-trip yields: camelCase, string enums, nulls omitted.
     private static readonly JsonSerializerSettings JsonSettings = new() {
         NullValueHandling = NullValueHandling.Ignore,

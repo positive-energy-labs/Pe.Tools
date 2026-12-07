@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { Deferred, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
-import { CANCEL_OPERATION_KEY } from "../src/bridge.ts";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
 function retireContextFromHeader(header: string) {
   const token = findCredential(header);
@@ -120,7 +119,7 @@ async function harness() {
       }),
     invoke: (key: string, input: any) =>
       Effect.gen(function* () {
-        if (key === CANCEL_OPERATION_KEY) {
+        if (key === "op.cancel") {
           cancels.push(input.requestId);
           return { value: {}, target: { session: "session", document: null } };
         }

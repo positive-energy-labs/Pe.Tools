@@ -15,7 +15,7 @@ import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { settle, testDocumentMarks } from "./effect-test.ts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 
 test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, and an ambiguous key before dispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-act-fence-"));
@@ -145,15 +145,7 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
             ? { ...row, key: newKey, fence: { ...selectedAct.fence, keyEpoch: 1 } }
             : row,
         );
-        await settle(
-          Queue.offer(
-            socket.incoming,
-            JSON.stringify({
-              kind: "StateSync",
-              stateSync: { state: { ...state, openDocuments } },
-            }),
-          ).pipe(Effect.asVoid),
-        );
+        await settle(socket.updateState({ ...state, openDocuments }));
         await vi.waitFor(async () => {
           const next = await settle(native.bridge.snapshot(socket.target.session));
           expect(

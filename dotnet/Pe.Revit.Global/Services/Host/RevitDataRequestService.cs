@@ -270,7 +270,7 @@ internal sealed class RevitDataRequestService {
     private static RoomsPartitionResult PartitionRoomsCore(RoomsPartitionRequest request, ProjectDocument activeDocument,
         ModelWrite scope, CancellationToken cancellationToken) =>
         RunTakeoff(activeDocument.Value, document => Rooms.Partition(document, request, cancellationToken,
-            progress => _ = RevitReceiptTransport.ReportRoomsProgressAsync(progress)), opensOwnTransaction: true);
+            report: null), opensOwnTransaction: true);
 
     [Op("rooms.draw", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord"], Does = "Draw one room or zone region from loops on a plan view by view UniqueId; a person's designation, so a room is locked.", Title = "Draw Room Region", Finds = ["rooms", "draw", "room-regions", "filled-regions", "loops"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsDrawResult DrawRoomCore(RoomsDrawRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
@@ -1028,7 +1028,10 @@ internal sealed class RevitDataRequestService {
         var expected = request.ExpectedFence;
         if (expected?.Fence is not { } fence)
             throw ProductOpDispatcher.DocumentActRefused("stale-fence");
-        var row = ProductOpDispatcher.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents, missing: "not-found");
+        var matches = PeDocumentIdentity.ReadSnapshot().Documents.Where(item => item.Key.Value == expected.Key).Take(2).ToArray();
+        if (matches.Length != 1)
+            throw ProductOpDispatcher.DocumentActRefused(matches.Length == 0 ? "not-found" : "ambiguous");
+        var row = matches[0];
         if (ProductOpDispatcher.ProjectFence(row.Fence) != fence ||
             AcquiredAct(request.AcquisitionId, fence.OpenId) != expected)
             throw ProductOpDispatcher.DocumentActRefused("stale-fence");

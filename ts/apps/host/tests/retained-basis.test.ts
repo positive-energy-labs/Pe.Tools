@@ -1,3 +1,4 @@
+import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -789,10 +790,10 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
   const subject = retainedCallSubject(input);
   const message = "Revit queue is unresponsive";
   const refusal = new BridgeError(message, 423, {
-    dispatched: true,
+    notDispatched: true,
     issues: [
       {
-        code: "RefusedQueueUnresponsive",
+        code: BridgeWireCodes.QueueUnresponsive,
         instancePath: "$",
         message,
         schemaPath: null,

@@ -1,7 +1,7 @@
 import { replay } from "./sdk-replay.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
-import { selectedAct } from "./bridge-fixture.ts";
+import { selectedAct } from "./effect-test.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

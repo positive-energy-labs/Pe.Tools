@@ -10,13 +10,19 @@ import { command, StepFailure } from "@pe/host-internal/command-executor";
 import { commandRegistry } from "../src/command-registry.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle, testOffer } from "./effect-test.ts";
-import { markDispatched, recordNativeTerminal } from "../src/action-dispatch.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 
 // K3: a Stop that lands after Revit has replied `wrote`, before the attempt settles its row.
-// Only the bridge is mocked: it answers op.cancel as Revit does for a request no longer in flight
-// (BridgeRequestPump.cs CancelAsync). The registry's own default `cancel` maps that answer.
+// Only the bridge is mocked: it answers op.cancel as the SDK bridge does for a request no longer
+// in flight. The registry's own default `cancel` maps that answer.
 const human = { kind: "human", via: "local" } as const;
-const wrote = { kind: "wrote", transactions: ["k3 701"], added: 0, modified: 1, deleted: 0 };
+const wrote = {
+  kind: "wrote" as const,
+  transactions: ["k3 701"],
+  added: 0,
+  modified: 1,
+  deleted: 0,
+};
 const notInFlight = (id: string) => `Request '${id}' is not in flight; nothing to cancel.`;
 const bridge = {
   invoke: (_key: string, payload: { requestId: string }) =>
@@ -105,7 +111,10 @@ async function fixture(shape: Shape) {
               yield* execution.step("native", "test.write", {}, (id) =>
                 Effect.gen(function* () {
                   if (!shape.sdk) yield* Effect.promise(() => markDispatched(id, "bridge"));
-                  if (!shape.sdk) yield* Effect.promise(() => recordNativeTerminal(id, wrote));
+                  if (!shape.sdk)
+                    yield* Effect.promise(() =>
+                      recordDecodedTerminal(id, { bridgeReply: "touched", touched: wrote }),
+                    );
                   replied.push(id);
                   yield* Deferred.await(release);
                   // Revit's own cancel after the script committed: 499 with `touched: wrote` already recorded.
