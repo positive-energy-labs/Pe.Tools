@@ -89,7 +89,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool restore
-          dotnet restore dotnet/Pe.Dev.Cli/Pe.Dev.Cli.csproj
+          dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
           dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Debug.R24
 
       - name: Setup pnpm
