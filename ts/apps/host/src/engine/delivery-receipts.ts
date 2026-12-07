@@ -10,7 +10,7 @@ const receiptSchema = z.object({
   run: z.string().optional(),
 });
 type DeliveryReceipt = z.infer<typeof receiptSchema>;
-export const deliveryReceiptKind = fenceKind<DeliveryReceipt[], [key: string]>({
+const deliveryReceiptKind = fenceKind<DeliveryReceipt[], [key: string]>({
   schema: z.array(receiptSchema),
   place: () => "Chat delivery receipts",
   segments: (key) => ["delivery-receipts", key + ".json"],

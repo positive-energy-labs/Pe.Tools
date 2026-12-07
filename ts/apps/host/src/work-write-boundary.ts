@@ -47,7 +47,7 @@ const sealedDocumentMark = (
   observedSince: marks.observedSince ?? null,
   changedAt: marks.changedAt(act.key),
 });
-export interface WriteSealInput {
+interface WriteSealInput {
   caller: WriteSeal["caller"];
   request: unknown;
   input: unknown;
@@ -58,7 +58,7 @@ export interface WriteSealInput {
   consumed: readonly Exclude<Consumed, { kind: "document-mark" }>[];
   evidence: unknown;
 }
-export function writeSeal({
+function writeSeal({
   caller,
   request,
   input,

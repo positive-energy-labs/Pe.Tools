@@ -9,12 +9,10 @@
     "ts/apps/web/src/route/handle.ts#:import type { LogEntry, RouteNote } from \"#/shell/owner\";",
     "ts/apps/web/src/route/handle.ts#:import type { PageMove } from \"#/shell/page\";",
     "ts/apps/web/src/route/handle.ts#:import type { PageSnapshot } from \"./view-owner\";",
-    "ts/apps/web/src/route/url.ts#:import type { ViewOwner } from \"./view-owner\";",
     "ts/apps/web/src/routeTree.gen.ts#:import { Route as rootRouteImport } from \"./routes/__root\";",
     "ts/apps/web/src/state/owner-inspector.tsx#:import { appAtomRegistry } from \"#/shell/owner\";"
   ],
   "fixtureMode": [
-    "ts/apps/web/src/chat/composer-open.tsx#ComposerBay/{ reading, fixture }:BindingElement",
     "ts/apps/web/src/machine/body.tsx#SettingsBody:BindingElement",
     "ts/apps/web/src/machine/host.tsx#HostGroup:BindingElement",
     "ts/apps/web/src/machine/install-scrim.tsx#InstallGate:BindingElement",
@@ -31,9 +29,5 @@
   ],
   "uncheckedRegistry": [],
   "malformedSources": [],
-  "dynamicModules": [
-    "ts/apps/web/scripts/heal-click-proof.ts#{ chromium }:require",
-    "ts/apps/web/scripts/heal-review-proof.ts#{ chromium }:require",
-    "ts/apps/web/scripts/layout-proof.ts#{ chromium }:require"
-  ]
+  "dynamicModules": []
 }

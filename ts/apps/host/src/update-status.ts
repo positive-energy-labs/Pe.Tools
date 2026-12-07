@@ -16,7 +16,7 @@ import type { HistoryEntry, StoredUpdate } from "./update-record.ts";
 import type { UpdateFact } from "./update-reader-contract.ts";
 import { type Admission, type leg, type Receipt, type ReceiptLeg } from "./update-record.ts";
 
-export const UPDATE_EVIDENCE_MS = 30_000;
+const UPDATE_EVIDENCE_MS = 30_000;
 const RESULT_MS = 120_000;
 export const bannerVisible = (shownAt: string | null | undefined, at: number) =>
   !shownAt || at - Date.parse(shownAt) < RESULT_MS;

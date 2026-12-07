@@ -88,7 +88,7 @@ const sessionKey = ({ row, whose, attachment, documentsLeg, holdingsLeg }: Machi
   ]);
 };
 /** What people can act on: SDK sampling time and bridge ticks never move it. */
-export const machineActionKey = ({ revit, legs }: Machine) =>
+const machineActionKey = ({ revit, legs }: Machine) =>
   canonicalRouteInput([
     revit.years?.slice().sort((a, b) => a - b) ?? null,
     legs.years?.error != null,
@@ -200,7 +200,7 @@ export async function withinLifecycleCensus<T>(
   }
 }
 /** The machine tick: it recovers receipts and census drift without reading the update feed. */
-export const POLL_PERIOD_MS = 5_000;
+const POLL_PERIOD_MS = 5_000;
 /** The update feed is GitHub's API at 60 unauthenticated calls an hour: read at boot and this often. */
 const UPDATE_PERIOD_MS = 30 * 60_000;
 /** Feed-failure backoff base: retry sooner than the 30 min cadence, never faster than 2 min. */
@@ -213,7 +213,7 @@ const NO_REVIT_QUIET_MS = 120_000;
 const SDK_DEADLINE_MS = 60_000;
 
 /** A leg that did not settle inside {@link LEG_DEADLINE_MS}. */
-export class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline", {
+class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline", {
   key: Schema.String,
   ms: Schema.Number,
 }) {
@@ -223,13 +223,12 @@ export class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline"
 }
 
 /** A leg's source answered, but not with evidence Machine can use. */
-export class MachineReadFailed extends Schema.TaggedError<MachineReadFailed>()(
-  "MachineReadFailed",
-  { message: Schema.String },
-) {}
+class MachineReadFailed extends Schema.TaggedError<MachineReadFailed>()("MachineReadFailed", {
+  message: Schema.String,
+}) {}
 
 /** The owner's scope closed; nothing refreshes or observes any more. */
-export class MachineRetired extends Schema.TaggedError<MachineRetired>()("MachineRetired", {}) {
+class MachineRetired extends Schema.TaggedError<MachineRetired>()("MachineRetired", {}) {
   override get message() {
     return "Machine owner is retired.";
   }
@@ -239,7 +238,7 @@ export class MachineRetired extends Schema.TaggedError<MachineRetired>()("Machin
  * A leg that stopped being readable: typed for the receipt spine, which publishes it once per
  * outage (the transition into failure), never once per 5 s tick of a stuck leg.
  */
-export interface MachineLegFault {
+interface MachineLegFault {
   readonly leg: MachineReadingLeg;
   readonly kind: "deadline" | "error";
   readonly elapsedMs: number;
@@ -950,7 +949,7 @@ export function currentMachine(): Machine {
   return hostMachine.current();
 }
 
-export const useHostMachine = (owner: MachineOwnerPromise | undefined) => {
+const useHostMachine = (owner: MachineOwnerPromise | undefined) => {
   hostMachine = owner;
 };
 
@@ -1275,7 +1274,7 @@ export function machineSources(
 }
 
 /** What the bridge socket says about each connected session: the one projection Machine reads. */
-export const bridgeAttachments = Effect.fn("machine.attachments")(function* (
+const bridgeAttachments = Effect.fn("machine.attachments")(function* (
   bridge: Pick<RevitBridge["Service"], "list"> | undefined,
 ) {
   if (!bridge) return [] as readonly AttachmentRead[];

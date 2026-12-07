@@ -41,7 +41,6 @@
     "ts/apps/host/src/machine.ts": 2,
     "ts/apps/host/src/update-timings.ts": 4,
     "ts/apps/host/tests/boundary.test.ts": 2,
-    "ts/apps/host/tests/capabilities.test.ts": 2,
     "ts/apps/host/tests/control.test.ts": 2,
     "ts/apps/host/tests/dev-host-restart.test.ts": 3,
     "ts/apps/host/tests/dev-takeover.test.ts": 1,
@@ -52,25 +51,19 @@
     "ts/apps/host/tests/revit-home-isolation.test.ts": 2,
     "ts/apps/host/tests/runtime-owner.test.ts": 1,
     "ts/apps/host/tests/terminal-context-claim.test.ts": 3,
-    "ts/apps/host/tests/update-route.test.ts": 5,
     "ts/apps/host/tests/vite-web.test.ts": 2,
     "ts/packages/host-contracts/src/contracts/product.ts": 1,
     "ts/packages/host-contracts/src/service-identity.ts": 2,
     "ts/packages/mcps/src/shared/host-config.ts": 2,
     "ts/packages/mcps/tests/host-config.test.ts": 1,
-    "ts/tests/e2e/j-page-card.ts": 1,
-    "ts/tests/e2e/j-shell-rooms-save-as.py": 1,
-    "ts/tests/e2e/j-toolbar-3.py": 1,
-    "ts/tests/e2e/route-chaos-launch.ts": 1,
     "ts/tests/isolated-home/global-setup.ts": 2,
-    "ts/tests/isolated-home/setup.ts": 2,
-    "ts/tests/journey-fixtures/jv7-launch.ts": 1
+    "ts/tests/isolated-home/setup.ts": 2
   },
   "categories": {
-    "update-receipts": 51,
+    "update-receipts": 46,
     "vendored-client-calls": 3,
     "session-descriptor": 35,
-    "service-files": 85,
+    "service-files": 78,
     "receipt-roots": 10
   },
   "vendor": {

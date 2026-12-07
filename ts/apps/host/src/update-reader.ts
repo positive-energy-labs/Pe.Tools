@@ -58,10 +58,9 @@ export {
 } from "./update-reader-contract.ts";
 export { unreadLeg, updateAdmissionKind } from "./update-record.ts";
 export type { UpdateRunner } from "./update-sdk.ts";
-export { UPDATE_EVIDENCE_MS } from "./update-status.ts";
 
 const PREPARATION_MS = 15 * 60_000;
-export const LATE_HANDOFF_WARNING_MS = 5_000;
+const LATE_HANDOFF_WARNING_MS = 5_000;
 const UNREADABLE = "Tools could not read its saved update status. The file was kept. Try again.";
 const RECHECK =
   "The saved update status could not confirm whether this plan was already applied. Check for updates again before applying this plan.";

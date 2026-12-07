@@ -241,7 +241,7 @@ export const bindPageCatalog = (observe: CatalogObserver) => {
   pageCatalog = observe;
 };
 /** A connected Revit; `documents` is null while its state has not arrived. */
-export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
+type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;

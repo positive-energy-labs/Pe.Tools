@@ -385,7 +385,7 @@ function readCapture(response: Response): { id: string; url: string } | undefine
 
 // Plain POST /call — unknown keys pass through so runtime-registered Revit ops
 // are callable without a package rebuild; the host/Revit side owns validation.
-export const runHostRpcEffect = Effect.fnUntraced(function* (
+const runHostRpcEffect = Effect.fnUntraced(function* (
   key: string,
   request: unknown,
   options: HostRpcCallerOptions,

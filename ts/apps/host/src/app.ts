@@ -93,7 +93,7 @@ const bridgeWsRoute = (frontendReady: Effect.Effect<boolean>) =>
 // Live settings authoring schema, straight from the connected session, at the
 // library path settings documents store as $schema.
 // Never persisted: value-domain samples inside are derived from the open document.
-export const settingsSchemaRoute = HttpRouter.add(
+const settingsSchemaRoute = HttpRouter.add(
   ...requireHostMount("GET", "/schemas/settings/*", "Reading").address,
   (req) =>
     Effect.gen(function* () {
@@ -212,7 +212,7 @@ function makeRevitComposition(
 }
 
 /** Root-fixed selection: the live factory is not even called on a historical/fixture lane. */
-export const hostInputGraph = <A, E, R, B, F, S>(
+const hostInputGraph = <A, E, R, B, F, S>(
   inputs: HostInputContext["Service"],
   live: () => Layer.Layer<A, E, R>,
   recording: () => Layer.Layer<B, F, S>,

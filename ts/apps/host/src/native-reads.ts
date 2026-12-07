@@ -22,7 +22,7 @@ import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 
 import { InvalidRead, ReadBusy, ReadRetiring } from "@pe/host-internal/read-errors";
 
-export const NativeReadLimits = Context.Reference<{
+const NativeReadLimits = Context.Reference<{
   entries: number;
   joiners: number;
   keyBytes: number;

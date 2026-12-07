@@ -37,8 +37,6 @@ export const fixtureLanes = [
   laneRoute("codex", { gateway: "", credential: "subscription" }),
   laneRoute("claude", { gateway: "", credential: "subscription" }),
 ] as const;
-export const fixtureModel = { instanceId: fixtureLanes[0].instanceId, model: "o4-mini" };
-export const fixtureChoice = { lane: fixtureModel.instanceId, model: fixtureModel.model };
 
 export async function fixtureProvider(root: string, binary = "fixture-codex") {
   const windows = process.platform === "win32";

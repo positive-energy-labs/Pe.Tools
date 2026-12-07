@@ -235,7 +235,7 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
   return yield* openEngineOnSidecar(options, sidecar);
 });
 
-export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
+const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
   options: EngineOptions,
   sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
 ) {

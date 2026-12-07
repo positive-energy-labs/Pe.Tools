@@ -43,7 +43,7 @@ const CLAUDE_TOOLS = [
   "ReadMcpResourceDirTool",
 ] as const;
 
-export const claudeProviderPolicy = {
+const claudeProviderPolicy = {
   tools: CLAUDE_TOOLS,
   /** Inline `settings`: highest-precedence tier short of managed policy; user settings cannot undo it. */
   settings: {

@@ -76,7 +76,7 @@ export function sidecarEnvironment(baseDir: string, extraEnv: NodeJS.ProcessEnv)
   return env;
 }
 
-export function sidecarExecutable() {
+function sidecarExecutable() {
   if (hostOwnership.installedRoot)
     return join(hostOwnership.installedRoot, productInstallLayout["VersionedApp:t3"]);
 

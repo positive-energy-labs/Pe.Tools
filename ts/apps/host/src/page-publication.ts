@@ -466,23 +466,6 @@ export async function commitPagePublication(
   };
 }
 
-/** The standalone publisher uses the same prepare and commit as the journal adapter. */
-export async function publishPage(
-  root: PagesSource,
-  raw: unknown,
-  origin: string,
-  library: (path: string) => string | null,
-  captures: Pick<PictureCaptures, "adopt">,
-) {
-  const input = pagePublicationSchema.parse(raw);
-  const version = await pageVersion(root, input.slug);
-  return commitPagePublication(
-    root,
-    await preparePagePublication(root, input, origin, library, captures),
-    version,
-  );
-}
-
 const preparedPublication = z.strictObject({
   version: z.string().nullable(),
   publication: z.strictObject({
