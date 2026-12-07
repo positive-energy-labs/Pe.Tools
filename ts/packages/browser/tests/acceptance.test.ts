@@ -1768,22 +1768,13 @@ test("A10 installed app exposes the overlay, resizes and uninstalls on stop", as
   if (process.platform === "win32")
     expect(await windowsAppRegistrations(profile)).toEqual({ uninstall: [], shortcuts: [] });
 
-  const reopened = await launch({ mode: "visible", profile });
+  // Chrome exposes PWA registry queries over the debugging pipe.
+  const reopened = await launch({ mode: "visible", profile, privateControl: true });
   try {
-    const registry = await reopened.page({ url: "chrome://web-app-internals/" });
-    const installedApps = await until(
-      () =>
-        evaluate<string | null>(
-          registry,
-          `(() => {
-            const json = document.querySelector('pre#json')?.textContent;
-            const installed = json && JSON.parse(json).InstalledWebApps;
-            return installed ? JSON.stringify(installed) : null;
-          })()`,
-        ),
-      "Chrome web app registry loaded after profile reopen",
-    );
-    expect(installedApps).not.toContain(manifestId);
+    await expect(reopened.sendRaw("PWA.getOsAppState", { manifestId })).rejects.toMatchObject({
+      protocolCode: -32602,
+      message: `Unknown web-app manifest id ${manifestId}`,
+    });
   } finally {
     await reopened.close();
   }
