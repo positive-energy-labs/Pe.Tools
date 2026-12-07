@@ -120,7 +120,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "jsdom": "^28.1.0",
-    "playwright-core": "1.60.0",
+    "playwright-core": "catalog:",
     "tailwindcss": "^4.1.18",
     "vite-plus": "catalog:"
   }
