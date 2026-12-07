@@ -50,5 +50,6 @@ For signature-driven campaigns without full 5-role staffing, freeze a declaratio
 ## This repo
 
 - Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default role staffing: `root`/`implementor`/`purger` on Opus or Neon; `driver`/`integrator` on Sol (`medium`–`high`, capped at `high`).
+- Root the run in the Linux/WSL checkout when one is linked (`execute` → "Cross-OS placement"): writers' worktrees then land on `ext4`, and only Revit rows cross to the Windows desk.
 - Run directories live under `.artifacts/runs/<run>-<yyyymmdd>/`; remove worktrees/scratch dirs with `python tools/clean.py <path>`.
 - Runbook mechanics (Revit custody, `machine.py` admission, `tools/acceptance.py`) live in `execute`; run scripts (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; model routing and `meter.py` live in `delegate`.

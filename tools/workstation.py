@@ -374,7 +374,8 @@ def doctor(as_json=False):
         "java": ("java", "-version"),
         "python": (sys.executable, "--version"),
     }.items():
-        result = probe(*cmd)
+        # Probe from ts: the root has no package.json, so pnpm there obeys a pin in a parent folder.
+        result = probe(*cmd, cwd=ROOT / "ts")
         pin = pins[tool]
         wanted = [pin.removeprefix("temurin-")] if isinstance(pin, str) else pin
         if result.returncode != 0:
