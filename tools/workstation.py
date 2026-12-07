@@ -209,9 +209,10 @@ def resolve_sdk_source():
         )
 
     if sdk_model().is_file():
+        hint = gh_error or AUTH_HINT
         return SdkSource(
             kind="cache",
-            detail=f"warm NuGet cache ({pin}; remote feed auth not configured)",
+            detail=f"warm NuGet cache ({pin}); next SDK bump needs auth — {hint}",
         )
 
     return SdkSource(kind="missing", detail=gh_error or AUTH_HINT, error=gh_error or AUTH_HINT)
@@ -345,7 +346,8 @@ def doctor(as_json=False):
         row("dotnet", "ok" if dotnet_ok else "block", dotnet_detail)
 
     source = resolve_sdk_source()
-    row("SDK source", "block" if source.kind == "missing" else "ok", source.detail)
+    source_state = "block" if source.kind == "missing" else "warn" if source.kind == "cache" else "ok"
+    row("SDK source", source_state, source.detail)
     if source.kind == "github":
         status = feed_status(source.login, source.token)
         row(

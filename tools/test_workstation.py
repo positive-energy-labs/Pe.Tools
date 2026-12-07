@@ -91,11 +91,12 @@ class WorkstationTests(unittest.TestCase):
                 patch.dict(os.environ, {"PE_SDK_FEED": "", workstation.CREDENTIAL_ENV: ""}, clear=False),
                 patch.object(workstation, "sdk_pin", return_value="0.1.0-beta.232"),
                 patch.object(Path, "home", return_value=empty_home),
-                patch.object(workstation, "gh_credential", return_value=(None, None, "no gh")),
+                patch.object(workstation, "gh_credential", return_value=(None, None, workstation.AUTH_HINT)),
                 patch.object(workstation, "sdk_model", return_value=cached_model),
             ):
                 source = workstation.resolve_sdk_source()
                 self.assertEqual("cache", source.kind)
+                self.assertIn("gh auth refresh -s read:packages", source.detail)
 
     def test_scratch_nuget_config_has_no_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -161,6 +162,48 @@ class WorkstationTests(unittest.TestCase):
         detail = workstation.probe_failure_detail(untrusted, ["24"])
         self.assertIn("mise trust", detail)
         self.assertNotIn("2026.12.1", detail)
+
+    def test_doctor_warns_without_blocking_on_warm_cache_only(self):
+        def fake_probe(*args, **_kwargs):
+            responses = {
+                ("node", "--version"): "v24.10.0\n",
+                ("pnpm", "--version"): "11.13.1\n",
+                ("java", "-version"): 'openjdk version "21.0.5"\n',
+                ("dotnet", "--list-sdks"): "10.0.203 [sdk]\n",
+                ("dotnet", "--list-runtimes"): "Microsoft.NETCore.App 8.0.21 [shared]\n",
+            }
+            if args in responses:
+                return subprocess.CompletedProcess(args, 0, responses[args], "")
+            if args[1:2] == ("--version",):
+                return subprocess.CompletedProcess(args, 0, "Python 3.13.5\n", "")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as temp:
+            model = Path(temp) / "pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
+            model.parent.mkdir(parents=True)
+            model.write_text("MODULE DocFenceContract", encoding="utf-8")
+            buf = io.StringIO()
+            with (
+                patch.object(workstation, "platform_name", return_value="WSL"),
+                patch.object(workstation, "filesystem", return_value="ext4"),
+                patch.object(workstation, "probe", side_effect=fake_probe),
+                patch.object(
+                    workstation,
+                    "resolve_sdk_source",
+                    return_value=workstation.SdkSource(
+                        kind="cache",
+                        detail=f"warm NuGet cache (0.1.0-beta.232); next SDK bump needs auth — {workstation.AUTH_HINT}",
+                    ),
+                ),
+                patch.object(workstation, "chromium_launches", return_value=True),
+                patch.object(workstation, "sdk_model", return_value=model),
+                patch("sys.stdout", buf),
+            ):
+                rc = workstation.doctor(as_json=True)
+            self.assertEqual(0, rc)
+            rows = {r["check"]: r for r in json.loads(buf.getvalue())}
+            self.assertEqual("warn", rows["SDK source"]["state"])
+            self.assertIn("gh auth refresh -s read:packages", rows["SDK source"]["detail"])
 
 
 if __name__ == "__main__":
