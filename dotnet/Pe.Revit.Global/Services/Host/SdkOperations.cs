@@ -38,7 +38,6 @@ public static class SdkOperations {
     /// </summary>
     public static IDisposable Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
         var modules = HostRuntime.RequireModuleRegistry();
-        Pe.Revit.SettingsRuntime.Json.ValueDomains.SettingsValueDomainBootstrap.RegisterDefaults();
         OperationMonitor.Attach(RevitUiSession.CurrentUIApplication.Application);
         _ = OpRegistry.RegisterFromLoadedPeAssemblies();
         var scripting = new ScriptingBridgeMessageHandler(

@@ -73,6 +73,24 @@ public struct Tri {
 ///     catalog process cannot load RevitAPI. Aabb is a response type, so it keeps Revit types out of its own members.
 /// </summary>
 internal static class AabbRevit {
+    internal static double CoverageBy(this Aabb box, Aabb drawn) {
+        var spans = new[] { box.MaxX - box.MinX, box.MaxY - box.MinY, box.MaxZ - box.MinZ };
+        var axis = Array.IndexOf(spans, spans.Max());
+        var extent = axis == 0 ? drawn.MaxX - drawn.MinX : axis == 1 ? drawn.MaxY - drawn.MinY : drawn.MaxZ - drawn.MinZ;
+        return spans[axis] > 0 ? extent / spans[axis] : 1;
+    }
+
+    internal static double DistanceSquared(this Aabb box, Aabb b) {
+        static double Gap(double minA, double maxA, double minB, double maxB) => Math.Max(0, Math.Max(minA - maxB, minB - maxA));
+        var x = Gap(box.MinX, box.MaxX, b.MinX, b.MaxX);
+        var y = Gap(box.MinY, box.MaxY, b.MinY, b.MaxY);
+        var z = Gap(box.MinZ, box.MaxZ, b.MinZ, b.MaxZ);
+        return x * x + y * y + z * z;
+    }
+
+    internal static bool Contains(this Aabb box, Aabb o) =>
+        box.MinX <= o.MinX && box.MaxX >= o.MaxX && box.MinY <= o.MinY && box.MaxY >= o.MaxY && box.MinZ <= o.MinZ && box.MaxZ >= o.MaxZ;
+
     internal static XYZ[] Corners(this Aabb box) =>
         [.. from x in new[] { box.MinX, box.MaxX } from y in new[] { box.MinY, box.MaxY } from z in new[] { box.MinZ, box.MaxZ }
             select new XYZ(x, y, z)];

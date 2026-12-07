@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace Pe.Revit.Space;
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>
 ///     What a triangle came from. <see cref="Curve2D" /> is a DWG 2D layer raised into a vertical
@@ -71,24 +71,6 @@ public readonly record struct Aabb(
     public Aabb Expand(double d) => new(
         this.MinX - d, this.MinY - d, this.MinZ - d,
         this.MaxX + d, this.MaxY + d, this.MaxZ + d);
-
-    internal double CoverageBy(Aabb drawn) {
-        var spans = new[] { this.MaxX - this.MinX, this.MaxY - this.MinY, this.MaxZ - this.MinZ };
-        var axis = Array.IndexOf(spans, spans.Max());
-        var extent = axis == 0 ? drawn.MaxX - drawn.MinX : axis == 1 ? drawn.MaxY - drawn.MinY : drawn.MaxZ - drawn.MinZ;
-        return spans[axis] > 0 ? extent / spans[axis] : 1;
-    }
-
-    internal double DistanceSquared(Aabb b) {
-        static double Gap(double minA, double maxA, double minB, double maxB) => Math.Max(0, Math.Max(minA - maxB, minB - maxA));
-        var x = Gap(this.MinX, this.MaxX, b.MinX, b.MaxX);
-        var y = Gap(this.MinY, this.MaxY, b.MinY, b.MaxY);
-        var z = Gap(this.MinZ, this.MaxZ, b.MinZ, b.MaxZ);
-        return x * x + y * y + z * z;
-    }
-
-    internal bool Contains(Aabb o) =>
-        this.MinX <= o.MinX && this.MaxX >= o.MaxX && this.MinY <= o.MinY && this.MaxY >= o.MaxY && this.MinZ <= o.MinZ && this.MaxZ >= o.MaxZ;
 
     public bool Overlaps(Aabb o) =>
         this.MinX <= o.MaxX && this.MaxX >= o.MinX

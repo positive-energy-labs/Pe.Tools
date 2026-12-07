@@ -24,6 +24,8 @@ public static class SettingsValueDomainDescriptors {
                 Context(ValueDomainContextKeys.StorageType), Context(ValueDomainContextKeys.DataTypeId))
         }.ToDictionary(descriptor => descriptor.Key, StringComparer.OrdinalIgnoreCase);
 
+    public static IEnumerable<string> Keys => Domains.Keys;
+
     public static SettingsValueDomainDescriptor Get(string key) =>
         Domains.TryGetValue(key, out var descriptor)
             ? descriptor

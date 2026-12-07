@@ -150,19 +150,19 @@ public static class OpRegistry {
     public static bool TryGet(string key, out Op op) => Registered.TryGetValue(key, out op!);
 
     public static int RegisterFromLoadedPeAssemblies() => RegisterFrom(
-        AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => !assembly.IsDynamic)
-            .Where(assembly => assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) == true)
-            // A type can only declare [Op] methods when its assembly directly references this
-            // contract assembly. Avoid reflecting across unrelated feature assemblies: optional
-            // feature dependencies need not load merely because the host bridge reconnects.
-            .Where(assembly => ReferenceEquals(assembly, typeof(OpRegistry).Assembly)
-                || assembly.GetReferencedAssemblies().Any(reference =>
-                    string.Equals(reference.Name,
-                        typeof(OpRegistry).Assembly.GetName().Name,
-                        StringComparison.Ordinal)))
-            .ToArray()
+        AppDomain.CurrentDomain.GetAssemblies().Where(CanDeclareOperations).ToArray()
     );
+
+    /// <summary>Whether a product assembly can declare operations, including when read as metadata.</summary>
+    public static bool CanDeclareOperations(Assembly assembly) {
+        if (assembly.IsDynamic || assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) != true)
+            return false;
+
+        // Avoid reflecting across optional feature dependencies on every bridge reconnect.
+        var contractsName = typeof(OpRegistry).Assembly.GetName().Name;
+        return assembly.GetName().Name == contractsName
+               || assembly.GetReferencedAssemblies().Any(reference => reference.Name == contractsName);
+    }
 
     public static int RegisterFrom(params Assembly[] assemblies) {
         var discovered = Discover(assemblies, null);

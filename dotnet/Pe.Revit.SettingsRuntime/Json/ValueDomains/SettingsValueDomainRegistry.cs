@@ -13,7 +13,33 @@ public sealed class SettingsValueDomainRegistry : ISettingsValueDomainRegistry {
     private readonly Dictionary<string, Func<ISettingsValueDomain>> _factories =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public static SettingsValueDomainRegistry Shared { get; } = new();
+    public static SettingsValueDomainRegistry Shared { get; } = CreateDefaults();
+
+    private static SettingsValueDomainRegistry CreateDefaults() {
+        var registry = new SettingsValueDomainRegistry();
+        foreach (var key in SettingsValueDomainDescriptors.Keys)
+            registry.Register(key, DefaultFactory(key));
+        return registry;
+    }
+
+    private static Func<ISettingsValueDomain> DefaultFactory(string key) => key switch {
+        ValueDomainKeys.AnnotationTagFamilyNames => static () => new AnnotationTagFamilyNamesValueDomain(),
+        ValueDomainKeys.AnnotationTagTypeNames => static () => new AnnotationTagTypeNamesValueDomain(),
+        ValueDomainKeys.CategoryNames => static () => new CategoryNamesValueDomain(),
+        ValueDomainKeys.FamilyNames => static () => new FamilyNamesValueDomain(),
+        ValueDomainKeys.PropertyGroupNames => static () => new PropertyGroupNamesValueDomain(),
+        ValueDomainKeys.ScheduleFieldNames => static () => new ScheduleFieldNamesValueDomain(),
+        ValueDomainKeys.ScheduleViewTemplateNames => static () => new ScheduleViewTemplateNamesValueDomain(),
+        ValueDomainKeys.SharedParameterNames => static () => new SharedParameterNamesValueDomain(),
+        ValueDomainKeys.SpecNames => static () => new SpecNamesValueDomain(),
+        ValueDomainKeys.UnitTypeIds => static () => new UnitTypeIdValueDomain(),
+        ValueDomainKeys.SymbolTypeIds => static () => new SymbolTypeIdValueDomain(),
+        ValueDomainKeys.LineStyleNames => static () => new LineStyleNamesValueDomain(),
+        ValueDomainKeys.CategoryIds => static () => new CategoryIdsValueDomain(),
+        ValueDomainKeys.ElementUniqueIds => static () => new ElementUniqueIdsValueDomain(),
+        ValueDomainKeys.ParameterIdentities => static () => new ParameterIdentitiesValueDomain(),
+        _ => throw new InvalidOperationException($"Value domain '{key}' has no native provider.")
+    };
 
     public void Register(string domainKey, Func<ISettingsValueDomain> factory) {
         if (string.IsNullOrWhiteSpace(domainKey))

@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using Pe.Shared.HostContracts.Operations;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 

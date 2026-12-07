@@ -1,6 +1,7 @@
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using System.IO;
 
 namespace Pe.Revit.Tests;

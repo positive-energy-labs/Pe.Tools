@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using System.IO;
 
 namespace Pe.Revit.Tests;

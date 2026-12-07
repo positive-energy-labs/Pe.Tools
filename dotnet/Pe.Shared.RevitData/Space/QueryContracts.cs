@@ -1,6 +1,4 @@
-using Pe.Shared.RevitData;
-
-namespace Pe.Revit.Space;
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>One segment of a swept profile and what it found.</summary>
 public sealed record SweepSegment(

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Shared.Tests.Storage;
 

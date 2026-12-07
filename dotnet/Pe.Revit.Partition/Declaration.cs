@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Parameters;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Partition;

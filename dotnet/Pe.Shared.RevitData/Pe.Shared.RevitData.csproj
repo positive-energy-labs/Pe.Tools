@@ -23,9 +23,4 @@
         <ProjectReference Include="..\Pe.Shared.StorageRuntime\Pe.Shared.StorageRuntime.csproj"/>
     </ItemGroup>
 
-    <ItemGroup>
-        <InternalsVisibleTo Include="Pe.Revit.Space" />
-        <InternalsVisibleTo Include="Pe.Revit.Tests" />
-    </ItemGroup>
-
 </Project>

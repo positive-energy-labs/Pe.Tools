@@ -1,4 +1,4 @@
-namespace Pe.Revit.Space;
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>One placed source, used as the building grouping without inferring buildings from level names.
 /// A host or site file can contain several buildings; the member names remain authoritative.</summary>
@@ -15,8 +15,4 @@ public sealed record SceneLevelWork(double NativeMilliseconds, long StartPrivate
 public sealed record SceneLevels(IReadOnlyList<SceneLevelSource> Sources, IReadOnlyList<SceneLevelPlane> Planes,
     SceneLevelWork Work);
 public sealed record SceneLevelReceipt(int Levels, int Planes, int CoincidentGroups, int UnavailableSources,
-    SceneLevelWork Work) {
-    internal static SceneLevelReceipt From(SceneLevels levels) => new(
-        levels.Planes.Sum(p => p.Members.Count), levels.Planes.Count,
-        levels.Planes.Count(p => p.Members.Count > 1), levels.Sources.Count(s => s.Status != "loaded"), levels.Work);
-}
+    SceneLevelWork Work);

@@ -4,6 +4,7 @@ using System.Text;
 using Newtonsoft.Json;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Tests;
 

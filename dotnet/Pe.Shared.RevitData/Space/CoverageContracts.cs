@@ -1,7 +1,6 @@
-using Pe.Shared.RevitData;
 using System.Runtime.Serialization;
 
-namespace Pe.Revit.Space;
+namespace Pe.Shared.RevitData.Space;
 
 /// <summary>Stable source placement. Numeric Revit ids are payload, never exclusion identity.</summary>
 public sealed record Placement(string HostDocumentKey, string? LinkUniqueId);

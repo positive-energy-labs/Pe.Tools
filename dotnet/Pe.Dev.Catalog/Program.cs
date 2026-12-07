@@ -73,8 +73,7 @@ internal static class Program {
             .Select(context.LoadFromAssemblyPath)
             .ToArray();
         var definitions = new Dictionary<string, HostOperationDefinition>(StringComparer.Ordinal);
-        var contractAssemblyName = typeof(OpAttribute).Assembly.GetName().Name;
-        foreach (var assembly in assemblies.Where(assembly => IsOrReferences(assembly, contractAssemblyName!))) {
+        foreach (var assembly in assemblies.Where(OpRegistry.CanDeclareOperations)) {
             foreach (var method in assembly.GetTypes().SelectMany(type => type.GetMethods(
                          BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance))) {
                 var data = method.GetCustomAttributesData()
@@ -93,9 +92,6 @@ internal static class Program {
         return (definitions.Values.ToArray(), ReadNativeHomes(assemblies), ReadCommands(app));
     }
 
-    private static bool IsOrReferences(Assembly assembly, string name) =>
-        assembly.GetName().Name == name || assembly.GetReferencedAssemblies().Any(reference => reference.Name == name);
-
     /// <summary>Every compiled Pe.App command class: the codes a usage event may carry.</summary>
     private static string[] ReadCommands(Assembly app) =>
         app.GetTypes()
@@ -105,12 +101,16 @@ internal static class Program {
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
-    private static Dictionary<string, Dictionary<string, string>> ReadNativeHomes(IEnumerable<Assembly> assemblies) =>
-        assemblies.Where(assembly => IsOrReferences(assembly, typeof(NativeHomeAttribute).Assembly.GetName().Name!))
+    private static Dictionary<string, Dictionary<string, string>> ReadNativeHomes(IEnumerable<Assembly> assemblies) {
+        var productName = typeof(NativeHomeAttribute).Assembly.GetName().Name;
+        return assemblies
+            .Where(assembly => assembly.GetName().Name == productName
+                            || assembly.GetReferencedAssemblies().Any(reference => reference.Name == productName))
             .SelectMany(assembly => NativeHomeAttribute.ReadDeclarations(assembly.GetTypes()))
             .OrderBy(home => home.Kind, StringComparer.Ordinal).ThenBy(home => home.Name, StringComparer.Ordinal)
             .GroupBy(home => home.Kind)
             .ToDictionary(group => group.Key, group => group.ToDictionary(home => home.Name, home => home.Key));
+    }
 
     private static Type ResolveRuntimeType(Type metadataType) {
         var assemblyName = metadataType.Assembly.GetName();

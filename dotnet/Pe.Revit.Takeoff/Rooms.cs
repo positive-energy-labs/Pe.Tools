@@ -2,6 +2,7 @@ using Pe.Revit.Parameters;
 using Pe.Shared.Product;
 using System.Security.Cryptography;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
 using Pe.Revit.Tasks;
 using Serilog;
 using System.Threading;
