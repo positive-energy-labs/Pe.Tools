@@ -1,6 +1,8 @@
 """Remove a scratch tree an agent made: a worktree, a baseline copy, or a run's temp folder.
 
     python tools/clean.py [--force] <path> [<path>...]
+    python tools/clean.py --serial --from <file>     a batch: one path per line, deleted one at a time at
+                                                     background priority, so hundreds of trees do not all delete at once
 
 Agents call this instead of an inline recursive delete, because a harness may stop an
 inline delete for an approval nobody can give: in two runs, every one of seven approval
@@ -165,7 +167,19 @@ def purge_detached(trash):
     return False
 
 
-def clean(raw, allowed, force=False):
+def background_priority():
+    """A worktree is some 60,000 small disk writes; a batch at normal priority starves the desk."""
+    if os.name != 'nt':
+        os.nice(19)
+        return
+    import ctypes
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x00100000)  # PROCESS_MODE_BACKGROUND_BEGIN: low CPU and disk priority
+
+
+def clean(raw, allowed, force=False, serial=False):
     path = Path(raw).resolve()
     why = refusal(path, allowed)
     if why:
@@ -198,7 +212,7 @@ def clean(raw, allowed, force=False):
                 return dict(path=str(path), removed=False, worktree=registered, emptied=True, held=True)
             deleting = 'in place'
         else:
-            if purge_detached(trash):
+            if not serial and purge_detached(trash):
                 deleting = 'background'
             else:
                 purge(trash)
@@ -226,18 +240,24 @@ def main(argv):
             return 1
         purge(trash)
         return 0
-    force = '--force' in argv
-    argv = [a for a in argv if a != '--force']
+    force, serial = '--force' in argv, '--serial' in argv
+    argv = [a for a in argv if a not in ('--force', '--serial')]
+    if '--from' in argv:
+        at = argv.index('--from')
+        argv[at:at + 2] = [line.strip() for line in Path(argv[at + 1]).read_text(encoding='utf-8').splitlines() if line.strip()]
     if not argv:
         sys.exit(__doc__)
+    if serial:
+        background_priority()
     # A background delete that was killed with its harness leaves its renamed tree behind; finish it.
     for parent in {Path(a).resolve().parent for a in argv if refusal(Path(a).resolve(), allowed) is None}:
         for stale in parent.iterdir():
             if stale.is_dir() and not purge_refusal(stale, allowed):
-                purge_detached(stale)
-    results = [clean(a, allowed, force) for a in argv]
-    for r in results:
-        print(json.dumps(r))
+                purge(stale) if serial else purge_detached(stale)
+    results = []
+    for a in argv:
+        results.append(clean(a, allowed, force, serial))
+        print(json.dumps(results[-1]), flush=True)
     if any(not r['removed'] and not r.get('held') for r in results):
         return 1
     return 2 if any(r.get('held') for r in results) else 0

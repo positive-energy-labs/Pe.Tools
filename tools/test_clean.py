@@ -75,6 +75,19 @@ class CleanTests(unittest.TestCase):
         self.assertNotIn(tree, clean.worktrees())
         self.assertTrue(wait_gone(self.base))
 
+    def test_a_serial_batch_deletes_in_this_process_one_path_at_a_time(self):
+        first, second = self.base / 'one', self.base / 'two'
+        for scratch in (first, second):
+            (scratch / 'node_modules').mkdir(parents=True)
+        batch = self.base / 'batch.txt'
+        batch.write_text(f'{first}\n\n{second}\n', encoding='utf-8')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = clean.main(['--serial', '--from', str(batch)])
+        results = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual((code, [r['deleting'] for r in results]), (0, ['in place', 'in place']))
+        self.assertFalse(first.exists() or second.exists() or trash_in(self.base))
+
     def test_detached_commits_and_locks_are_refused(self):
         repo, tree = self.repo()
         allowed = self.as_checkout(repo)
