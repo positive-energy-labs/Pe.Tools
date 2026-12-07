@@ -14,7 +14,7 @@ import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import type { BridgeSessionView } from "@pe/host-internal/bridge";
 import { hostOwnership } from "./host-ownership.ts";
 
-export const nativeViewHeader = "x-pe-native-view";
+const nativeViewHeader = "x-pe-native-view";
 type Registration = z.infer<(typeof peRoutes)["page.native-view.register"]["body"]>;
 type Reading = PaneSync & { seen: number };
 type PaneReply = Record<string, unknown>;

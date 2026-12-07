@@ -26,4 +26,3 @@ export const createWitness = witnessFactory({
       "e-inbox": bodies.InboxBody,
     }),
 });
-export const admit = (version = "fans-fixture") => admitModules(ducts, fans, version);

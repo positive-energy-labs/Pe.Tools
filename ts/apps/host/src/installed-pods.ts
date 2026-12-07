@@ -127,7 +127,7 @@ let firstRun: Promise<ShippedPodsReport> | undefined;
  * Resolves when a run has settled or `waitMs` has passed, whichever is first. It never rejects: a
  * failed import is reported by its own caller, and a reader only needs it over.
  */
-export const settledWithin = (run: Promise<unknown> | undefined, waitMs: number): Promise<void> => {
+const settledWithin = (run: Promise<unknown> | undefined, waitMs: number): Promise<void> => {
   if (!run) return Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([

@@ -24,7 +24,7 @@ import { read } from "@pe/host-internal/read-graph";
 import { FINDINGS_DOORS, findingsGuide, findingsCommands } from "@pe/agent-contracts/slots";
 
 /** The host joins the wire's entry keys; no executable route code reaches Pea. */
-export function projectRouteRead(module: Pick<HostRouteModule, "data" | "schemas">) {
+function projectRouteRead(module: Pick<HostRouteModule, "data" | "schemas">) {
   const { data, schemas } = module;
   const catalog = linkedCatalog().entries;
   return {

@@ -52,7 +52,7 @@ export function mergePath(...values: (string | undefined)[]) {
     .join(delimiter);
 }
 
-export const registryPath = Effect.fn("EnginePath.expandRegistry")(function* (
+const registryPath = Effect.fn("EnginePath.expandRegistry")(function* (
   machine: Record<string, string>,
   user: Record<string, string>,
   inherited: NodeJS.ProcessEnv,

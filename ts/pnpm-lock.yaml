@@ -178,9 +178,6 @@ importers:
       '@pe/fans-contract':
         specifier: workspace:*
         version: link:../../products/fans/contract
-      '@pe/fans-domain':
-        specifier: workspace:*
-        version: link:../../products/fans/domain
       '@pe/fans-host':
         specifier: workspace:*
         version: link:../../products/fans/host
@@ -239,9 +236,6 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
-      gunshi:
-        specifier: ^0.29.5
-        version: 0.29.5
       jsdom:
         specifier: ^28.1.0
         version: 28.1.0
@@ -306,12 +300,6 @@ importers:
       '@pe/duct-systems-contract':
         specifier: workspace:*
         version: link:../../products/duct-systems/contract
-      '@pe/duct-systems-domain':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/domain
-      '@pe/duct-systems-host':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/host
       '@pe/duct-systems-web':
         specifier: workspace:*
         version: link:../../products/duct-systems/web
@@ -333,9 +321,6 @@ importers:
       '@pe/fans-domain':
         specifier: workspace:*
         version: link:../../products/fans/domain
-      '@pe/fans-host':
-        specifier: workspace:*
-        version: link:../../products/fans/host
       '@pe/fans-web':
         specifier: workspace:*
         version: link:../../products/fans/web
@@ -424,9 +409,6 @@ importers:
         specifier: 4.3.6
         version: 4.3.6
     devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.0(bufferutil@4.1.0)(effect@4.2.0)(redis@6.3.1(@opentelemetry/api@1.9.1))
       '@tailwindcss/typography':
         specifier: ^0.5.16
         version: 0.5.20(tailwindcss@4.3.1)
@@ -645,9 +627,6 @@ importers:
       '@tailwindcss/vite':
         specifier: ^4.1.18
         version: 4.3.1(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))
-      '@testing-library/react':
-        specifier: ^16.3.0
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
@@ -1464,27 +1443,15 @@ importers:
       '@pe/duct-systems-web':
         specifier: workspace:*
         version: link:../../products/duct-systems/web
-      '@pe/ducts-contract':
-        specifier: workspace:*
-        version: link:../../products/ducts/contract
       '@pe/ducts-domain':
         specifier: workspace:*
         version: link:../../products/ducts/domain
       '@pe/ducts-web':
         specifier: workspace:*
         version: link:../../products/ducts/web
-      '@pe/fans-contract':
-        specifier: workspace:*
-        version: link:../../products/fans/contract
-      '@pe/fans-domain':
-        specifier: workspace:*
-        version: link:../../products/fans/domain
       '@pe/fans-web':
         specifier: workspace:*
         version: link:../../products/fans/web
-      '@pe/host-contracts':
-        specifier: workspace:*
-        version: link:../../packages/host-contracts
       '@pe/kit':
         specifier: workspace:*
         version: link:../../packages/kit
@@ -1526,26 +1493,10 @@ importers:
         version: 4.3.6
 
   tests/journey-fixtures:
-    dependencies:
-      '@pe/duct-systems-contract':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/contract
-      '@pe/ducts-contract':
-        specifier: workspace:*
-        version: link:../../products/ducts/contract
-      '@pe/fans-contract':
-        specifier: workspace:*
-        version: link:../../products/fans/contract
     devDependencies:
-      '@effect/atom-react':
-        specifier: 'catalog:'
-        version: 4.2.0(@types/react@19.2.17)(effect@4.2.0)(react@19.2.7)(scheduler@0.27.0)
       '@pe/agent-contracts':
         specifier: workspace:*
         version: link:../../packages/agent-contracts
-      '@pe/browser':
-        specifier: workspace:*
-        version: link:../../packages/browser
       '@pe/duct-systems-domain':
         specifier: workspace:*
         version: link:../../products/duct-systems/domain
@@ -1555,9 +1506,6 @@ importers:
       '@pe/ducts-domain':
         specifier: workspace:*
         version: link:../../products/ducts/domain
-      '@pe/ducts-host':
-        specifier: workspace:*
-        version: link:../../products/ducts/host
       '@pe/ducts-web':
         specifier: workspace:*
         version: link:../../products/ducts/web
@@ -1576,9 +1524,6 @@ importers:
       '@pe/host-internal':
         specifier: workspace:*
         version: link:../../packages/host-internal
-      '@pe/web-kernel':
-        specifier: workspace:*
-        version: link:../../packages/web-kernel
       '@tanstack/react-router':
         specifier: 1.170.31
         version: 1.170.31(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)

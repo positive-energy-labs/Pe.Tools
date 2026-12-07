@@ -19,7 +19,7 @@ const published = z.object({
 });
 
 /** A tool call's place: its run and the engine's own id for it. Nothing else joins a card. */
-export const callKey = (run: { thread: string; turn: string }, engineCallId: string) =>
+const callKey = (run: { thread: string; turn: string }, engineCallId: string) =>
   JSON.stringify([run.thread, run.turn, engineCallId]);
 export const runKey = (run: { thread: string; turn: string }) =>
   JSON.stringify([run.thread, run.turn]);
@@ -29,9 +29,7 @@ export const runKey = (run: { thread: string; turn: string }) =>
  * made it. A row with no engine call id (a CLI or external caller, an engine that sent none, a row
  * written before the id was recorded) has no card: its tool item shows as a plain tool.
  */
-export function pageCardOf(
-  row: Readonly<ActionReceipt>,
-): { call: string; card: PageCard } | undefined {
+function pageCardOf(row: Readonly<ActionReceipt>): { call: string; card: PageCard } | undefined {
   if (row.key !== "page.publish" || row.caller.kind !== "pea") return;
   const { run } = row.caller;
   if (!run?.engineCallId) return;

@@ -71,7 +71,7 @@ export async function resolveRibbonPage(
 }
 
 /** Read one tier. A withdrawn choice stays on disk and is returned with its refusal. */
-export async function readRibbonTier(
+async function readRibbonTier(
   tier: SettingTier,
   pointer?: string | null,
   scratch?: () => Promise<PageDescriptor[]>,

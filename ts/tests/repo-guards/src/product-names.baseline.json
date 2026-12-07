@@ -76,10 +76,6 @@
   "tests/e2e/products/ledger-fix.journey.test.tsx",
   "tests/e2e/products/one-lifecycle.test.tsx",
   "tests/e2e/products/pane-composition.test.tsx",
-  "tests/journey-fixtures/conversation-work.fixture.ts",
   "tests/journey-fixtures/fans-plan-composition.test-support.tsx",
-  "tests/journey-fixtures/fans-reds.config.ts",
-  "tests/journey-fixtures/fans-reds.test.ts",
-  "tests/journey-fixtures/fans-witness.test-support.ts",
-  "tests/journey-fixtures/route-scenarios.ts"
+  "tests/journey-fixtures/fans-witness.test-support.ts"
 ]

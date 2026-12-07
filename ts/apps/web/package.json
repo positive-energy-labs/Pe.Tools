@@ -27,8 +27,6 @@
     "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
     "@pe/duct-systems-contract": "workspace:*",
-    "@pe/duct-systems-domain": "workspace:*",
-    "@pe/duct-systems-host": "workspace:*",
     "@pe/duct-systems-web": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",
@@ -36,7 +34,6 @@
     "@pe/ducts-web": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-domain": "workspace:*",
-    "@pe/fans-host": "workspace:*",
     "@pe/fans-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-internal": "workspace:*",
@@ -68,7 +65,6 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
-    "@effect/platform-node": "catalog:",
     "@tailwindcss/typography": "^0.5.16",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/devtools-vite": "0.8.4",

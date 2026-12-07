@@ -29,7 +29,7 @@ export type Action = {
 export type Rule = { says: string; holds: (c: Ctx) => Promise<true | string> };
 
 /** mulberry32: small, seedable, good enough to pick among a few dozen options. */
-export function rng(seed: number) {
+function rng(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;

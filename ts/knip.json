@@ -1,27 +1,12 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "ignore": [
-    ".artifacts/**",
-    "**/dist/**",
-    "**/dist-installed/**",
-    "**/vendor/**",
-    "**/*.generated.ts",
-    "**/routeTree.gen.ts",
-    "apps/host/src/pages/**"
-  ],
-  "ignoreBinaries": ["vp", "vpx", "reg.exe", "tailscale", "explorer.exe"],
-  "ignoreDependencies": [
-    "@typescript/native-preview",
-    "bumpp",
-    "jiti",
-    "@opentui/solid",
-    "@family-fixtures/.*"
-  ],
+  "ignore": ["**/vendor/**"],
+  "ignoreBinaries": ["vpx", "reg.exe"],
+  "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
       "entry": [
         "scripts/*.ts",
-        "tests/e2e/*.ts",
         "tools/kernel-tla/models/*-view.mjs",
         "tools/kernel-tla/models/TraceShellReadingsReplay.ts",
         "tools/kernel-tla/models/TraceWorkCommitReplay.ts"
@@ -39,14 +24,8 @@
       ]
     },
     "apps/web": {
-      "entry": [
-        "src/routes/**/*.{ts,tsx}!",
-        "src/revit/revit.js",
-        "src/route/ducts-chooser-layout.test.fixture.tsx",
-        "src/frame/move.test.fixture.tsx",
-        "src/frame/pane-press.test.fixture.tsx",
-        "scripts/*"
-      ]
+      "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"],
+      "ignoreDependencies": ["@pe/duct-systems-web", "@pe/ducts-web", "@pe/rooms-web", "jsdom"]
     },
     "packages/agent-contracts": {
       "entry": ["src/*.typecheck.ts", "src/tests/*.typecheck.ts"]
@@ -70,13 +49,10 @@
       "entry": ["tests/browser.mjs"]
     },
     "packages/browser": {
-      "entry": ["src/index.ts", "src/cli.ts", "src/keeper.ts", "tests/fixtures/*.ts"]
-    },
-    "packages/mcps": {
-      "entry": ["src/server.ts"]
+      "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
     },
     "tests/e2e": {
-      "entry": ["*.ts"]
+      "entry": ["product-journeys.config.ts"]
     },
     "products/fans/web": {
       "entry": [
@@ -95,9 +71,6 @@
     },
     "products/duct-systems/web": {
       "entry": ["journeys/*.{ts,tsx}"]
-    },
-    "tests/journey-fixtures": {
-      "entry": ["*.ts", "jv3-field-fixture.tsx"]
     },
     "tests/repo-guards": {
       "entry": ["src/product-removed.ts"]
