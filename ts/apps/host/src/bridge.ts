@@ -6,6 +6,7 @@ import {
 } from "@pe/host-internal/bridge";
 import {
   completeBridgeRequest,
+  DispatchLimits,
   makeDispatcher,
   type Connection,
   type Session,
@@ -57,6 +58,8 @@ import {
 } from "./action-dispatch.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import { recordRevitConnection } from "./update-startup.ts";
+import { attachSdkBridge } from "./sdk-bridge.ts";
+import { SDK_OP_BODY_LIMIT } from "./sdk-bridge-transport.ts";
 
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
@@ -139,7 +142,7 @@ const encodeFrame = Effect.fnUntraced(function* (frame: BridgeFrame) {
 });
 
 type RegistrationAdmission = (registration: BridgeRegistrationRequest) => Effect.Effect<boolean>;
-const bridgeService = (admitRegistration: RegistrationAdmission) =>
+const bridgeService = (admitRegistration?: RegistrationAdmission) =>
   Effect.gen(function* () {
     // Queue facts go to this runtime's journal, which outlives the bridge (its Layer is built first, so
     // released last). The one bridge composed without a journal is `liveNativeRecipe` (native-read-root.ts),
@@ -147,18 +150,28 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
     // reads, so a queue fact there is refused.
     const journal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
     // Session workers are forked here, so closing the host closes every line (see `serve`).
-    const dispatcher = yield* makeDispatcher({
+    const dispatchLimits = yield* DispatchLimits;
+    const makeDispatch = makeDispatcher({
       nativeDispatchDeclaration,
       command: () => catalogCommandContext.getStore(),
       commandLeafRefusal,
       bridgeValidateDispatch: validateDispatch,
       bridgeDispatchRefusal: dispatchRefusal,
-      markBridgeDispatched: (id) => markDispatched(id, "bridge"),
+      markBridgeDispatched: (id) =>
+        admitRegistration ? markDispatched(id, "bridge") : Promise.resolve(),
       recordBridgeQueue: (...args) =>
         journal
           ? journal.recordQueue(...args)
           : Promise.reject(Error("Receipt owner has not been initialized")),
     });
+    const dispatcher = yield* admitRegistration
+      ? makeDispatch
+      : makeDispatch.pipe(
+          Effect.provideService(DispatchLimits, {
+            ...dispatchLimits,
+            itemBytes: SDK_OP_BODY_LIMIT,
+          }),
+        );
     const { sessions, attached, settleLoss, endIncarnation, settleTerminal } = dispatcher;
     const invoke = (...args: Parameters<typeof dispatcher.invoke>) =>
       dispatcher.invoke(...args).pipe(
@@ -194,6 +207,7 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
       Effect.sync(() => {
         for (const listener of listeners) listener(event);
       }).pipe(Effect.andThen(PubSub.publish(events, event)), Effect.asVoid);
+    const sdkOnline = admitRegistration ? undefined : yield* attachSdkBridge(dispatcher, emit);
 
     const viewSession = Effect.fnUntraced(function* (session: Session, connection: Connection) {
       return {
@@ -208,6 +222,7 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
         runtimeMatch: "verified",
         sdkSessionId: connection.sdkSessionId,
         buildStamp: connection.buildStamp,
+        ...(sdkOnline ? { modal: sdkOnline.get(session.sessionId)?.modal ?? null } : {}),
         state: yield* Ref.get(session.state),
         ...(yield* dispatcher.retention(session)),
       } satisfies BridgeSessionView;
@@ -241,6 +256,8 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
     const handleConnectionScoped = Effect.fnUntraced(function* (
       req: HttpServerRequest.HttpServerRequest,
     ) {
+      // The old mount stays registered until the WebSocket deletion slice.
+      if (!admitRegistration) return Response.empty({ status: 410 });
       const socket = yield* Effect.orDie(req.upgrade);
       const write = yield* socket.writer;
       function send(frame: BridgeFrame): Effect.Effect<void>;
@@ -536,7 +553,7 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
     // Exact attachment lookup only; absence never selects a socket.
     const snapshot = Effect.fnUntraced(function* (bridgeSessionId?: string) {
       const live = yield* attached(bridgeSessionId);
-      return live
+      return live && (!sdkOnline || sdkOnline.has(live.session.sessionId))
         ? yield* viewSession(live.session, live.connection)
         : ({ connected: false } satisfies BridgeSessionView);
     });
@@ -545,7 +562,8 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
       const views: BridgeSessionView[] = [];
       for (const session of (yield* Ref.get(sessions)).values()) {
         const connection = yield* Ref.get(session.connection);
-        if (connection) views.push(yield* viewSession(session, connection));
+        if (connection && (!sdkOnline || sdkOnline.has(session.sessionId)))
+          views.push(yield* viewSession(session, connection));
       }
       return views;
     });
@@ -566,9 +584,10 @@ const bridgeService = (admitRegistration: RegistrationAdmission) =>
     };
   });
 
-export const makeRevitBridge = (admitRegistration: RegistrationAdmission) =>
+// The remaining WebSocket fixtures use the old receiver until their deletion slice.
+export const makeRevitBridge = (admitRegistration: RegistrationAdmission = admitHomeRegistration) =>
   Layer.effect(RevitBridge, bridgeService(admitRegistration));
-export const RevitBridgeLive = makeRevitBridge(admitHomeRegistration);
+export const RevitBridgeLive = Layer.effect(RevitBridge, bridgeService());
 
 /**
  * {@link RevitBridgeLive} with no socket attached: every member it does not override gives the live
@@ -581,4 +600,4 @@ export const RevitBridgeDetached = (overrides: Partial<RevitBridge["Service"]> =
     Effect.gen(function* () {
       return { ...(yield* RevitBridge), ...overrides };
     }),
-  ).pipe(Layer.provide(RevitBridgeLive));
+  ).pipe(Layer.provide(makeRevitBridge(() => Effect.succeed(false))));
