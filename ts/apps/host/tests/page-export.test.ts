@@ -289,3 +289,123 @@ it("masks a registered Page event credential in both the download and saved byte
     releaseCredential("fixture:page-export");
   }
 });
+
+it("handles > inside quoted attributes when rewriting scripts and assets", async () => {
+  const { directory } = await fixture(
+    '<img title="a > b" src="assets/icon.svg"><script data-expr="x > y" src="app.js"></script>',
+  );
+  await writeFile(
+    join(directory, "assets", "icon.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  );
+  await writeFile(join(directory, "app.js"), "window.gt = 2 > 1;");
+  const result = await exportPage({
+    directory,
+    exports: stateFixture(exportsOf(directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(result.html).toContain('title="a > b"');
+  expect(result.html).toContain('src="data:image/svg+xml;base64,');
+  expect(result.html).toContain("<script>window.gt = 2 > 1;</script>");
+  expect(result.html).not.toContain('src="app.js"');
+});
+
+it("allows forbidden tag names inside comments and script strings while rejecting real elements", async () => {
+  const { directory } = await fixture(
+    '<!-- <iframe src="https://evil.test"></iframe> <base href="/"> --><script>const s = "<embed src=x><object data=y></object>";</script><p>ok</p>',
+  );
+  const result = await exportPage({
+    directory,
+    exports: stateFixture(exportsOf(directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(result.html).toContain("<p>ok</p>");
+  expect(result.html).toContain("<!-- <iframe");
+
+  for (const bad of [
+    '<iframe src="a.html"></iframe>',
+    '<BASE href="/">',
+    '<object data="a.bin"></object>',
+    '<embed src="a.bin">',
+    '<template><iframe src="a.html"></iframe></template>',
+  ]) {
+    const next = await fixture(bad);
+    await expect(
+      exportPage({
+        directory: next.directory,
+        exports: stateFixture(exportsOf(next.directory)),
+        ...basis,
+        library: async () => "",
+      }),
+    ).rejects.toThrow(/unsupported base, iframe, object or embed/i);
+  }
+});
+
+it("rewrites only asset-reference attributes without corrupting matching alt or title values", async () => {
+  const { directory } = await fixture(
+    '<head><link rel="icon" title="assets/icon.svg" href="assets/icon.svg"></head><img alt="assets/icon.svg" src="assets/icon.svg">',
+  );
+  await writeFile(
+    join(directory, "assets", "icon.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  );
+  const result = await exportPage({
+    directory,
+    exports: stateFixture(exportsOf(directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(result.html).toContain('alt="assets/icon.svg"');
+  expect(result.html).toContain('title="assets/icon.svg"');
+  expect(result.html).toContain('src="data:image/svg+xml;base64,');
+  expect(result.html).toContain('href="data:image/svg+xml;base64,');
+});
+
+it("handles mixed-case, unquoted, single-quoted, and HTML-entity attributes", async () => {
+  const { directory } = await fixture(
+    `<LINK REL="Stylesheet" HREF='assets/main.css'><IMG SRC=assets/icon.svg><IMG SRC="assets/icon&#46;svg"><SCRIPT TYPE="Module" SRC='app.mjs'></SCRIPT>`,
+  );
+  await writeFile(join(directory, "assets", "main.css"), "body{color:blue}");
+  await writeFile(
+    join(directory, "assets", "icon.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  );
+  await writeFile(join(directory, "app.mjs"), "export const ok = true;");
+  const result = await exportPage({
+    directory,
+    exports: stateFixture(exportsOf(directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(result.html).toContain("<style>body{color:blue}</style>");
+  expect(result.html.match(/src="data:image\/svg\+xml;base64,/g)).toHaveLength(2);
+  expect(result.html).toContain('<script type="module">export const ok = true;</script>');
+});
+
+it("injects CSP and #pe-export at fragment start vs inside <head> for full documents", async () => {
+  const frag = await fixture("<!-- <head> --><p>fragment body</p>");
+  const fragResult = await exportPage({
+    directory: frag.directory,
+    exports: stateFixture(exportsOf(frag.directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(fragResult.html).toMatch(
+    /^<meta http-equiv="Content-Security-Policy"[^>]*><script id="pe-export" type="application\/json">[\s\S]*?<\/script><!-- <head> --><p>fragment body<\/p>$/,
+  );
+
+  const doc = await fixture(
+    "<!doctype html><html><head><title>Full Doc</title></head><body><p>doc body</p></body></html>",
+  );
+  const docResult = await exportPage({
+    directory: doc.directory,
+    exports: stateFixture(exportsOf(doc.directory)),
+    ...basis,
+    library: async () => "",
+  });
+  expect(docResult.html).toMatch(
+    /^<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy"[^>]*><script id="pe-export" type="application\/json">[\s\S]*?<\/script><title>Full Doc<\/title><\/head><body><p>doc body<\/p><\/body><\/html>$/,
+  );
+});
