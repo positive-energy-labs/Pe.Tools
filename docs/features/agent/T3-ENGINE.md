@@ -97,7 +97,7 @@ The `agent-composer-commands` reading scopes slash commands and user-invocable s
 
 ## Settings
 
-T3's settings are reprojected, never re-authored. A codegen script walks T3's own settings schema AST at the pinned tag (as T3's `managedSettings.ts` does) and emits `agent-settings.generated.json`: field path, type, title, description, choices, default and secret flag, for an allowlist of AGENT fields plus every provider driver's instance form. The allowlist is the only hand-written part. The host reads and patches through `server.getSettings` and `server.updateSettings`; the browser renders one generic form from the generated file. T3's client and UI settings (87 fields: theme, layout, keybindings, sidebars) are never read. Report B classifies every field.
+T3's settings are reprojected, never re-authored. The host walks T3's own settings schemas from the packed `@t3tools/contracts` at the pinned tag (as T3's `managedSettings.ts` does; `ts/apps/host/src/engine/settings-spec.ts`): field path, type, title, description, choices, default and secret flag, for an allowlist of AGENT fields plus the Codex and Claude instance forms Pe lanes run. The allowlist is the only hand-written part. The host reads and patches through `server.getSettings` and `server.updateSettings`; the browser renders one generic form from that spec. T3's client and UI settings (87 fields: theme, layout, keybindings, sidebars) are never read. Report B classifies every field.
 
 ## Tools
 
@@ -108,7 +108,7 @@ T3 injects 95 MCP tools and has no setting that hides a group (report B). Every 
 | Wave | Slice | Seam (files it owns) | Falsifier |
 |---|---|---|---|
 | 1 | S1 engine | `apps/host/src/engine/**`, the sidecar mount in host start and stop, `agent-contracts/src/pea-session.ts` | a host test spawns pinned `t3` in a temp base dir, reads the roster, sends on a fixture provider, sees the run settle in `SessionView`, cancels a run, and a host stop leaves no T3 process; golden frames decode |
-| 1 | S2 settings | the codegen script, `agent-settings.generated.json`, the host settings door, one generic form in web | regenerating at the pin is byte-stable; a patch round-trips through `server.updateSettings` on the sidecar |
+| 1 | S2 settings | `settings-spec.ts` over `@t3tools/contracts`, the host settings door, one generic form in web | the spec matches T3's schemas at the pin; a patch round-trips through `server.updateSettings` on the sidecar |
 | 1 | S3 run binding | `packages/mcps` stdio and server binding, `control.ts`, `run-registry.ts` re-key | a Pea tool call from a T3 Codex and a T3 Claude session carries the T3 thread and run in its receipt (F1, F7); Stop refuses later calls with `run.closed` (F5) |
 | 2 | S4 Pea slot | `apps/web/src/chat/**`, `apps/web/src/workbench/**` | the composer and transcript run over `SessionView` and `AgentHandle`; a subagent row opens its child session; `workbench/provider/**` is deleted |
 | 3 | S5 cutover | every T3-CUTOVER row | each row deleted, merged or kept with a reason; F1 to F11 on a real Revit lane with the owner |

@@ -19,6 +19,12 @@ import {
   Scope,
   Stream,
 } from "effect";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClientError } from "effect/rpc";
 import { canonicalRouteInput } from "@pe/agent-contracts";
@@ -129,7 +135,6 @@ const stableId = (...parts: string[]) =>
 const wireJson = Schema.decodeUnknownEffect(Schema.Json);
 const waitBeforeRetry = Effect.sleep("750 millis");
 const creation = { createdBy: "user", creationSource: "web" } as const;
-const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 const pendingAssetLifetime = 24 * 60 * 60 * 1000;
 const maxStagedAssets = 1024;
 
@@ -670,19 +675,21 @@ const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
   ) {
     const name = input.name.trim();
     const mimeType = input.mimeType.trim().toLowerCase();
-    const type = imageMimeTypes.has(mimeType) ? "image" : "file";
+    const image = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find((type) => type === mimeType);
     const sizeBytes = input.bytes.byteLength;
-    const maxBytes = (type === "image" ? 10 : 50) * 1024 * 1024;
+    const maxBytes = image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     if (!name || name.length > 255 || !mimeType || mimeType.length > 100)
       return refuse("refused", "The attachment needs a valid name and MIME type");
     if (sizeBytes === 0 || sizeBytes > maxBytes)
       return refuse("refused", "The attachment is empty or exceeds T3's size limit");
-    const { attachmentId, relativeUrl } = yield* rpc["attachments.createUploadUrl"]({
-      type,
-      name,
-      mimeType,
-      sizeBytes,
-    }).pipe(Effect.timeout("10 seconds"));
+    const type = image ? "image" : "file";
+    const created = yield* rpc["attachments.createUploadUrl"](
+      image
+        ? { type: "image", name, mimeType: image, sizeBytes }
+        : { type: "file", name, mimeType, sizeBytes },
+    ).pipe(Effect.timeout("10 seconds"));
+    const { relativeUrl } = created;
+    const attachmentId = AssetRef.make(created.attachmentId);
     const upload = HttpClientRequest.post(sidecar.origin + relativeUrl).pipe(
       HttpClientRequest.bodyUint8Array(input.bytes, "application/octet-stream"),
     );
@@ -1149,7 +1156,7 @@ const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
         detail: "Pea could not refresh the engine status.",
       });
     const work = yield* rpc["server.refreshProviders"]({
-      instanceId,
+      instanceId: ProviderInstanceId.make(instanceId),
       fresh: true,
       workspaceSnapshotsOnDemand: true,
     }).pipe(
@@ -1346,7 +1353,7 @@ const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
       emit([]);
       return () => {};
     }
-    const { instanceId } = entry;
+    const instanceId = ProviderInstanceId.make(entry.instanceId);
     const scan = Effect.fn("T3Engine.composerCommands")(function* () {
       const { providers } = yield* rpc["server.refreshProviders"]({
         instanceId,

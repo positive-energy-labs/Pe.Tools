@@ -75,14 +75,6 @@ export const ProviderModel = Schema.Struct({
     Schema.NullOr(Schema.Struct({ optionDescriptors: optional(Schema.Array(OptionDescriptor)) })),
   ),
 });
-const SlashCommand = Schema.Struct({ name: id, description: optional(Schema.String) });
-const Skill = Schema.Struct({
-  ...SlashCommand.fields,
-  shortDescription: optional(Schema.String),
-  enabled: Schema.Boolean,
-  userInvocable: optional(Schema.Boolean),
-  userInvocationOnly: optional(Schema.Boolean),
-});
 export const Providers = Schema.Array(
   Schema.Struct({
     instanceId: id,
@@ -104,37 +96,6 @@ export const Providers = Schema.Array(
     models: Schema.Array(ProviderModel),
   }),
 );
-const ProviderCatalog = Schema.Struct({ providers: Providers });
-export const WorkspaceProviderCatalog = Schema.Struct({
-  providers: Schema.Array(
-    Schema.Struct({
-      ...Providers.value.fields,
-      workspaceSnapshots: optional(
-        Schema.Array(
-          Schema.Struct({
-            cwd: id,
-            slashCommands: Schema.Array(SlashCommand),
-            slashCommandsPending: optional(Schema.Boolean),
-            skills: Schema.Array(Skill),
-          }),
-        ),
-      ),
-    }),
-  ),
-});
-export const ConfigFrame = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("snapshot"),
-    config: Schema.Struct({
-      ...ProviderCatalog.fields,
-      managedPolicy: optional(Schema.Struct({ lockedSettings: Schema.Array(Schema.String) })),
-    }),
-  }),
-  Schema.Struct({ type: Schema.Literal("providerStatuses"), payload: ProviderCatalog }),
-  Schema.Struct({
-    type: Schema.Literals(["keybindingsUpdated", "settingsUpdated"]),
-  }),
-]);
 export const Thread = Schema.Struct({
   id: SessionRef,
   title: Schema.String,

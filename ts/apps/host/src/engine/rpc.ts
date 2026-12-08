@@ -1,21 +1,18 @@
 import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
+import { WsRpcGroup } from "@t3tools/contracts";
 import { Effect, Schema } from "effect";
-import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
+import { Rpc, RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
 import { makeEngineDiagnostics, type FrameSink } from "./diagnostic.ts";
-import { providerRpcs } from "./provider-wire.ts";
 import {
-  Attachment,
-  ConfigFrame,
   LaunchReceipt,
   Project,
   Projection,
   ShellFrame,
   ShellThread,
   ThreadFrame,
-  WorkspaceProviderCatalog,
 } from "./wire.ts";
 
 const T3RpcSocket = observedNodeWebSocket("T3 engine RPC");
@@ -36,8 +33,22 @@ export class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()(
     operation: Schema.Literals(["get", "update"]),
   },
 ) {}
-const rpcs = RpcGroup.make(
-  ...providerRpcs,
+// T3's own declarations from the pinned contract package own every call but these. Exception to
+// "T3 owns its wire": orchestration frames still decode through `wire.ts`, because the
+// RunRef <-> OpAttempt receipt join (`binding-feed.ts`) reads Pe-branded `SessionRef` threads where
+// T3 has `ThreadId`. Settings stay raw JSON, because Pe writes T3's redacted secret references back
+// verbatim and T3's own encoding would re-shape them. Both move with the pea-session facade.
+const rpcs = WsRpcGroup.omit(
+  "orchestration.subscribeShell",
+  "orchestration.getArchivedShellSnapshot",
+  "orchestration.subscribeThread",
+  "orchestration.getThreadProjection",
+  "orchestration.dispatchCommand",
+  "orchestration.launchThread",
+  "projects.mutate",
+  "server.getSettings",
+  "server.updateSettings",
+).add(
   Rpc.make("orchestration.subscribeShell", {
     payload: { afterSequence: sequence },
     success: ShellFrame,
@@ -79,46 +90,9 @@ const rpcs = RpcGroup.make(
     success: Project,
     error: wireError,
   }),
-  Rpc.make("attachments.createUploadUrl", {
-    payload: {
-      type: Schema.Literals(["image", "file"]),
-      name: Attachment.fields.name,
-      mimeType: Attachment.fields.mimeType,
-      sizeBytes: Attachment.fields.sizeBytes,
-    },
-    success: Schema.Struct({
-      attachmentId: Attachment.fields.id,
-      relativeUrl: Schema.String.check(
-        Schema.isPattern(/^\/api\/attachments\/upload\/[\w-]+\.[\w-]+$/),
-      ),
-    }),
-    error: wireError,
-  }),
-  Rpc.make("attachments.delete", {
-    payload: { attachmentId: Attachment.fields.id },
-    success: Schema.Unknown,
-    error: wireError,
-  }),
   Rpc.make("server.getSettings", {
     payload: {},
     success: Schema.Unknown,
-    error: wireError,
-  }),
-  Rpc.make("subscribeServerConfig", {
-    payload: { workspaceSnapshotsOnDemand: Schema.Boolean },
-    success: ConfigFrame,
-    error: wireError,
-    stream: true,
-  }),
-  Rpc.make("server.refreshProviders", {
-    // One declaration serves the composer's command catalog (cwd) and the Providers page (fresh).
-    payload: {
-      instanceId: Schema.NonEmptyString,
-      cwd: Schema.optionalKey(Schema.NonEmptyString),
-      fresh: Schema.optionalKey(Schema.Boolean),
-      workspaceSnapshotsOnDemand: Schema.Boolean,
-    },
-    success: WorkspaceProviderCatalog,
     error: wireError,
   }),
   Rpc.make("server.updateSettings", {
