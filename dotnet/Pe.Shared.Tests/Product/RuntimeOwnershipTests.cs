@@ -371,7 +371,6 @@ namespace Pe.Revit.Tests {
             var watcher = Path.Combine(directory, "supervisor.json");
             var service = PeServiceDiscovery.ServiceFilePath(runtime.RootPath, name);
             Directory.CreateDirectory(directory);
-            Directory.CreateDirectory(Path.GetDirectoryName(service)!);
             using var process = Process.GetCurrentProcess();
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -383,15 +382,12 @@ namespace Pe.Revit.Tests {
                     schemaVersion = 1, sourceRoot = runtime.OwnerRoot, watchedHostRoot = runtime.RootPath,
                     pid = process.Id, processStartUtc = process.StartTime.ToUniversalTime()
                 }));
-                File.WriteAllText(service, JsonSerializer.Serialize(new {
-                    schemaVersion = 3, instanceId = "watched-dev-host-test",
-                    processStartUtc = process.StartTime.ToUniversalTime().ToString("O"),
-                    sourceRoot = runtime.OwnerRoot, lane = "dev", port, pid = process.Id
-                }));
+                using var receipt = new ServiceReceiptFixture(service);
+                receipt.Write("watched-dev-host-test", port, runtime.OwnerRoot);
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, "http://127.0.0.1:1");
 
                 Assert.That(TsHostLauncher.EnsureRunning().WatcherOwnsStartup, Is.True);
-                var serve = ReplyToProbe();
+                var serve = ReplyToProbe(receipt.Pid);
                 try {
                     Assert.That(HostEndpoint.ResolveHostBaseUrl(), Is.EqualTo($"http://127.0.0.1:{port}"));
                     Assert.That(() => HostEndpoint.ResolveHostBaseUrl("http://127.0.0.1:1"),
@@ -406,13 +402,13 @@ namespace Pe.Revit.Tests {
                 File.Delete(watcher);
             }
 
-            async Task ReplyToProbe() {
+            async Task ReplyToProbe(int pid) {
                 using var client = await listener.AcceptTcpClientAsync(stop.Token);
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream);
                 while (await reader.ReadLineAsync(stop.Token) is { Length: > 0 }) { }
                 var body = JsonSerializer.SerializeToUtf8Bytes(new {
-                    lane = "dev", serviceName = name, processId = process.Id, sourceRoot = runtime.OwnerRoot
+                    lane = "dev", serviceName = name, processId = pid, sourceRoot = runtime.OwnerRoot
                 });
                 await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
                     $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"), stop.Token);

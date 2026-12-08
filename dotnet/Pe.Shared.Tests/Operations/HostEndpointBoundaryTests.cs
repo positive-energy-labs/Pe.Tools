@@ -1,7 +1,6 @@
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -73,7 +72,6 @@ public sealed class HostEndpointBoundaryTests {
         var serviceFile = PeServiceDiscovery.ServiceFilePath(runtime.RootPath, serviceName);
         Directory.CreateDirectory(Path.GetDirectoryName(serviceFile)!);
 
-        using var process = Process.GetCurrentProcess();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var firstListener = new TcpListener(IPAddress.Loopback, 0);
         using var secondListener = new TcpListener(IPAddress.Loopback, 0);
@@ -84,33 +82,36 @@ public sealed class HostEndpointBoundaryTests {
         var firstProbes = 0;
         var secondProbes = 0;
 
-        var serveFirst = ServeStatusAsync(firstListener, () => Interlocked.Increment(ref firstProbes), serviceName, runtime.OwnerRoot, process.Id, stop.Token);
-        var serveSecond = ServeStatusAsync(secondListener, () => Interlocked.Increment(ref secondProbes), serviceName, runtime.OwnerRoot, process.Id, stop.Token);
         try {
-            WriteReceipt(serviceFile, "host-incarnation-1", firstPort, runtime.OwnerRoot, process);
+            using var receipt = new ServiceReceiptFixture(serviceFile);
+            var serveFirst = ServeStatusAsync(firstListener, () => Interlocked.Increment(ref firstProbes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token);
+            var serveSecond = ServeStatusAsync(secondListener, () => Interlocked.Increment(ref secondProbes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token);
+            try {
+                receipt.Write("host-incarnation-1", firstPort, runtime.OwnerRoot);
 
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
-            Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1), "Repeated calls for the same receipt must reuse the verified host without re-probing /host/status.");
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{firstPort}"));
+                Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1), "Repeated calls for the same receipt must reuse the verified host without re-probing /host/status.");
 
-            Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, "http://127.0.0.1:1"),
-                Throws.InvalidOperationException.With.Message.Contains("Host override"));
-            Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1));
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, "http://127.0.0.1:1"),
+                    Throws.InvalidOperationException.With.Message.Contains("Host override"));
+                Assert.That(Volatile.Read(ref firstProbes), Is.EqualTo(1));
 
-            // Simulate host restart with a new instanceId and port.
-            WriteReceipt(serviceFile, "host-incarnation-2", secondPort, runtime.OwnerRoot, process);
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
-            Assert.That(Volatile.Read(ref secondProbes), Is.EqualTo(1), "Restarted host must be probed once and then cached.");
+                // Simulate host restart with a new instanceId and port.
+                receipt.Write("host-incarnation-2", secondPort, runtime.OwnerRoot);
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{secondPort}"));
+                Assert.That(Volatile.Read(ref secondProbes), Is.EqualTo(1), "Restarted host must be probed once and then cached.");
 
-            // Simulate host shutdown (receipt removed).
-            File.Delete(serviceFile);
-            Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null),
-                Throws.InvalidOperationException.With.Message.Contains("No running"));
+                File.Delete(serviceFile);
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null),
+                    Throws.InvalidOperationException.With.Message.Contains("No running"));
+            } finally {
+                stop.Cancel();
+                try { await Task.WhenAll(serveFirst, serveSecond); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
         } finally {
-            stop.Cancel();
-            try { await Task.WhenAll(serveFirst, serveSecond); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             if (Directory.Exists(runtime.RootPath)) Directory.Delete(runtime.RootPath, true);
         }
     }
@@ -123,38 +124,30 @@ public sealed class HostEndpointBoundaryTests {
         var serviceFile = PeServiceDiscovery.ServiceFilePath(runtime.RootPath, serviceName);
         Directory.CreateDirectory(Path.GetDirectoryName(serviceFile)!);
 
-        using var process = Process.GetCurrentProcess();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var probes = 0;
 
-        var serve = ServeStatusAsync(listener, () => Interlocked.Increment(ref probes), serviceName, runtime.OwnerRoot, process.Id, stop.Token, failFirst: true);
         try {
-            WriteReceipt(serviceFile, "host-retry-1", port, runtime.OwnerRoot, process);
+            using var receipt = new ServiceReceiptFixture(serviceFile);
+            var serve = ServeStatusAsync(listener, () => Interlocked.Increment(ref probes), serviceName, runtime.OwnerRoot, receipt.Pid, stop.Token, failFirst: true);
+            try {
+                receipt.Write("host-retry-1", port, runtime.OwnerRoot);
 
-            Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Throws.TypeOf<HttpRequestException>());
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
-            Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
-            Assert.That(Volatile.Read(ref probes), Is.EqualTo(2), "Failed probe must retry once, then cache the healthy result.");
+                Assert.That(() => HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Throws.TypeOf<HttpRequestException>());
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
+                Assert.That(HostEndpoint.ResolveHostBaseUrl(runtime, null, null), Is.EqualTo($"http://127.0.0.1:{port}"));
+                Assert.That(Volatile.Read(ref probes), Is.EqualTo(2), "Failed probe must retry once, then cache the healthy result.");
+            } finally {
+                stop.Cancel();
+                try { await serve; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
         } finally {
-            stop.Cancel();
-            try { await serve; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             if (Directory.Exists(runtime.RootPath)) Directory.Delete(runtime.RootPath, true);
         }
     }
-
-    private static void WriteReceipt(string serviceFile, string instanceId, int port, string sourceRoot, Process process) =>
-        File.WriteAllText(serviceFile, JsonSerializer.Serialize(new {
-            schemaVersion = 3,
-            instanceId,
-            processStartUtc = process.StartTime.ToUniversalTime().ToString("O"),
-            sourceRoot,
-            lane = "dev",
-            port,
-            pid = process.Id
-        }));
 
     private static async Task ServeStatusAsync(
         TcpListener listener,
