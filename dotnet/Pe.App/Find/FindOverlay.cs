@@ -48,7 +48,7 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
             if (!route.IsLoopback || route.Scheme is not ("http" or "https") || route.AbsolutePath != "/find")
                 throw new InvalidOperationException("The Host returned an invalid One Find destination.");
             this._frame ??= new(owner.MainWindowHandle);
-            var core = await this._frame.PrewarmAsync(owner.Environment, this.Dismiss);
+            var core = await this._frame.PrewarmAsync(owner.Environment, this.ReturnToCanvas);
             timeout.Token.ThrowIfCancellationRequested();
             this._page?.Dispose();
             this._ready = null;
@@ -78,7 +78,7 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
         return true;
     }
 
-    private void Dismiss() => this._frame?.HideCanvas(owner.Focus);
+    private void ReturnToCanvas() => this._frame?.HideCanvas(owner.Focus);
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         if (this._page is not { } page) return;
@@ -95,7 +95,7 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
                 return;
             }
             if (kind == "pe.focus-return") {
-                this.Dismiss();
+                this.ReturnToCanvas();
                 return;
             }
             if (kind != "pe.op" || !page.Ready || this._ready != version || this._frame?.CanvasVisible != true) return;
@@ -110,8 +110,8 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
             var close = (bool?)message["closeOnAdmit"] ?? op.Definition.Effect != OpEffect.Read;
             var show = this._seq;
             var (frame, forward) = await ProductOpDispatcher.RunFindAsync(AppCore.ApiQueue, op, requestId, body,
-                this._openId, Current, close ? this.Dismiss : null, this._lifetime.Token);
-            if (close && this._seq == show && Current()) this.Dismiss();
+                this._openId, Current, close ? this.ReturnToCanvas : null, this._lifetime.Token);
+            if (close && this._seq == show && Current()) this.ReturnToCanvas();
             var verdict = (string)frame["verdict"]!;
             if (forward) RevitReceipts.Operation(requestId.ToString("D"), key, verdict);
             Reply(verdict, (string?)frame["code"], (string?)frame["detail"], frame["result"]);
