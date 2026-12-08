@@ -4,6 +4,9 @@ using Pe.Revit.Loader;
 using Pe.App.Commands.AutoTag;
 using Pe.App.Commands.Palette;
 using Pe.App.Commands.PeTools;
+#if REVIT2025_OR_GREATER
+using Pe.App.Find;
+#endif
 
 namespace Pe.App;
 
@@ -23,6 +26,13 @@ public sealed class ButtonRegistry {
             ToolTip = "Open the Pe.Tools product directory in your browser.",
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
+#if REVIT2025_OR_GREATER
+        Register(new ButtonRegistration<CmdOneFind> {
+            Text = "One Find",
+            ToolTip = "Find views, sheets, schedules, families, and Revit commands.",
+            Container = new ButtonContainer.Panel("Pe.Tools")
+        }),
+#endif
         Register(new ButtonRegistration<CmdPea> {
             Text = "Pea",
             SmallImage = "square-terminal16.png",
