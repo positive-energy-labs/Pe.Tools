@@ -114,6 +114,8 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
                     },
                 { label: "Choose families" },
               )
+              .then((refused) => refused && setFailure(refused.message))
+              .catch((error) => setFailure(error instanceof Error ? error.message : String(error)))
               .finally(() => setScoping(false));
           }}
         />

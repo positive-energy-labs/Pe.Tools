@@ -92,6 +92,9 @@ async function makeReadToPlanHarness() {
   const calls: { key: string; input: unknown }[] = [];
   /** A Work write the test lands while the read's native Prepare is in flight. */
   let duringRead: (() => Promise<void>) | undefined;
+  /** A Work write landed after the journal's last consume check, at the read's takenAt publish. */
+  let atPublish: (() => Promise<void>) | undefined;
+  let readFinished = false;
   const familyRecord = {
     familyId: 1537998,
     familyUniqueId: "u-hru-1",
@@ -175,6 +178,7 @@ async function makeReadToPlanHarness() {
             }),
           );
         }
+        readFinished = true;
         return Effect.succeed({
           requestId: "req-final",
           target,
@@ -269,6 +273,17 @@ async function makeReadToPlanHarness() {
       },
     },
   });
+  // The journal's consume check and the read's own publish check both view Work; only the read's
+  // comes from family-actions, so the write lands past the journal and before the takenAt publish.
+  const viewUncaptured = workspace.viewUncaptured.bind(workspace);
+  workspace.viewUncaptured = async (scope, route) => {
+    const write = atPublish;
+    if (write && readFinished && new Error().stack?.includes("family-actions")) {
+      atPublish = undefined;
+      await write();
+    }
+    return viewUncaptured(scope, route);
+  };
   const workKeyVal = bindWork("families", docKey);
   await workspace.publish(
     workKeyVal,
@@ -348,6 +363,9 @@ async function makeReadToPlanHarness() {
     },
     setDuringRead: (write: (() => Promise<void>) | undefined) => {
       duringRead = write;
+    },
+    setAtPublish: (write: () => Promise<void>) => {
+      atPublish = write;
     },
     stageScope: async (familyNames: string[]) => {
       const current = (await workspace.read(workKeyVal, "families"))!;
@@ -457,6 +475,29 @@ test("a cell staged while a Families read runs keeps the read current and planna
     h.setDuringRead(undefined);
     const plan = await h.runPlan();
     expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("a scope staged after the journal's check still keeps the read's takenAt out of Work", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    const before = (await h.workspace.read(h.workKeyVal, "families"))!;
+    h.setAtPublish(() => h.stageScope([]));
+    const read = await h.runRead();
+    expect(read, JSON.stringify(read)).toMatchObject({
+      state: "failed",
+      error: expect.stringContaining("Families Work changed during the read"),
+    });
+    const after = (await h.workspace.read(h.workKeyVal, "families"))!;
+    expect(after.revision).toBe(before.revision + 1);
+    expect((after.doc as { takenAt?: unknown }).takenAt).toEqual(
+      (before.doc as { takenAt?: unknown }).takenAt,
+    );
+    expect((after.doc as { scope: { edit: { value: unknown } } }).scope.edit.value).toMatchObject({
+      familyNames: [],
+    });
   } finally {
     await h.close();
   }
