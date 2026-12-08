@@ -102,7 +102,10 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 export function RootComponent() {
   useEffect(() => bindActionReadings(), []);
   const shell = useRouterState({ select: (state) => state.location.search.shell });
+  const find = useRouterState({ select: (state) => state.location.pathname === "/find" });
   if (shell === "card") return <NoticeShell />;
+  // One Find's overlay page: no frame chrome around it (frame/find.tsx).
+  if (find) return <Outlet />;
   return (
     <>
       <ShellNavigation>
@@ -157,7 +160,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     window.dispatchEvent(new Event("pe:hydrated"));
   }, []);
   const reference = hydrated ? referenceTeaching(pathname) : STARTUP_TEACHING;
-  const card = useRouterState({ select: (state) => state.location.search.shell === "card" });
+  // The notice card and One Find's overlay page mount without the app shell around them.
+  const bare = useRouterState({
+    select: ({ location }) => location.search.shell === "card" || location.pathname === "/find",
+  });
   return (
     <html lang="en" data-pe data-pe-app suppressHydrationWarning>
       <head>
@@ -170,7 +176,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           <PaneFaultProvider onFault={(error) => reportFault({ code: "pane.failed" }, error)}>
             <ElementActionSubmission value={submitAction}>
               <WorkOwner owner="root" className="contents">
-                {card ? (
+                {bare ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
                   <ShellKernelRoot>

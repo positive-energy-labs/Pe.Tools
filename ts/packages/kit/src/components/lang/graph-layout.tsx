@@ -138,6 +138,8 @@ const effectWords = {
   Navigate: "Opens a view or selects in Revit",
   Handoff: "Starts a Revit command",
   SessionWrite: "Changes the current Revit window",
+  Navigate: "Opens a view or selects in Revit",
+  Handoff: "Hands a command to Revit",
   WorkWrite: "Saves changes to Work",
   ModelWrite: "Changes the Revit model",
 } satisfies Record<RouteGraphWire["verbs"][string]["effect"], string>;

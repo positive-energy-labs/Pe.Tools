@@ -150,9 +150,9 @@ test("unissued Pea draft survives Home and Back without creating a conversation"
       connected: await original.evaluate((node: HTMLElement) => node.isConnected),
     };
     await page.keyboard.press("Control+l");
-    const find = page.getByRole("textbox", { name: /Find across the app/ });
+    const find = page.getByRole("combobox", { name: /Find across the app/ });
     await find.fill("/");
-    await page.locator('[role="option"][data-key="link"]').click();
+    await page.locator('[cmdk-item][data-value="link"]').click();
     await expect.poll(() => new URL(page.url()).pathname).toBe("/");
     evidence.home = {
       url: page.url(),

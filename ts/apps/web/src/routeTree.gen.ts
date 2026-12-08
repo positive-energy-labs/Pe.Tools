@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
+import { Route as FindRouteImport } from "./routes/find";
 import { Route as DesignSystemArmingRouteImport } from "./routes/design-system_.arming";
 import { Route as DesignSystemBandRouteImport } from "./routes/design-system_.band";
 import { Route as DesignSystemLanesGuidanceRouteImport } from "./routes/design-system_.lanes-guidance";
@@ -36,6 +37,11 @@ const RouteRoute = RouteRouteImport.update({
 const ChangePictureRoute = ChangePictureRouteImport.update({
   id: "/change-picture",
   path: "/change-picture",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const FindRoute = FindRouteImport.update({
+  id: "/find",
+  path: "/find",
   getParentRoute: () => rootRouteImport,
 } as any);
 const DesignSystemArmingRoute = DesignSystemArmingRouteImport.update({
@@ -96,6 +102,7 @@ export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/find": typeof FindRoute;
   "/design-system/arming": typeof DesignSystemArmingRoute;
   "/design-system/band": typeof DesignSystemBandRoute;
   "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
@@ -111,6 +118,7 @@ export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/find": typeof FindRoute;
   "/design-system/arming": typeof DesignSystemArmingRoute;
   "/design-system/band": typeof DesignSystemBandRoute;
   "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
@@ -127,6 +135,7 @@ export interface FileRoutesById {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/find": typeof FindRoute;
   "/design-system_/arming": typeof DesignSystemArmingRoute;
   "/design-system_/band": typeof DesignSystemBandRoute;
   "/design-system_/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
@@ -144,6 +153,7 @@ export interface FileRouteTypes {
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/find"
     | "/design-system/arming"
     | "/design-system/band"
     | "/design-system/lanes-guidance"
@@ -159,6 +169,7 @@ export interface FileRouteTypes {
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/find"
     | "/design-system/arming"
     | "/design-system/band"
     | "/design-system/lanes-guidance"
@@ -174,6 +185,7 @@ export interface FileRouteTypes {
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/find"
     | "/design-system_/arming"
     | "/design-system_/band"
     | "/design-system_/lanes-guidance"
@@ -190,6 +202,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   RouteRoute: typeof RouteRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
+  FindRoute: typeof FindRoute;
   DesignSystemArmingRoute: typeof DesignSystemArmingRoute;
   DesignSystemBandRoute: typeof DesignSystemBandRoute;
   DesignSystemLanesGuidanceRoute: typeof DesignSystemLanesGuidanceRoute;
@@ -223,6 +236,13 @@ declare module "@tanstack/react-router" {
       path: "/change-picture";
       fullPath: "/change-picture";
       preLoaderRoute: typeof ChangePictureRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/find": {
+      id: "/find";
+      path: "/find";
+      fullPath: "/find";
+      preLoaderRoute: typeof FindRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/design-system_/arming": {
@@ -302,6 +322,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RouteRoute: RouteRoute,
   ChangePictureRoute: ChangePictureRoute,
+  FindRoute: FindRoute,
   DesignSystemArmingRoute: DesignSystemArmingRoute,
   DesignSystemBandRoute: DesignSystemBandRoute,
   DesignSystemLanesGuidanceRoute: DesignSystemLanesGuidanceRoute,

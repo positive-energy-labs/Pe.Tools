@@ -2,13 +2,11 @@ import { browserAddress, useAddressVisit } from "#/route/address-transport";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
-import { FindSheet } from "@pe/kit/lang/find-sheet";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
-import type { ReactNode } from "react";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "#/shell/desk";
@@ -17,32 +15,7 @@ import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
 import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
 import { RowState, useOpenRegisterRow } from "./register-rows";
-
-const groups = [
-  "Link",
-  "Waiting on you",
-  "Subject",
-  "Actions",
-  "Places",
-  "Tools",
-  "Documents",
-  "Pea",
-  "Desk and session",
-];
-type FindRow = {
-  key: string;
-  group: string;
-  title: string;
-  sub?: string | null;
-  aside?: string;
-  /** A state mark drawn where `aside` would be. */
-  mark?: ReactNode;
-  words?: string;
-  near?: number;
-  refusal?: string | null;
-  verb?: string;
-  open(): void;
-};
+import { OneFind, type FindRow } from "./one-find";
 
 export function RegisterFind() {
   const { state } = useShellLine();
@@ -112,7 +85,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         words: line.subject?.noun,
         near: 2,
         open: () => opening(() => line.subject?.choose(option.id)),
-        verb: "chooses",
       }),
     ) ?? []),
     ...line.places.map(
@@ -226,7 +198,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         group: "Desk and session",
         title: `Start Revit ${year}`,
         open: () => run("start", year),
-        verb: "starts",
       }),
     ),
     ...recents.map(
@@ -237,43 +208,37 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         sub: recent.path,
         words: "recent document",
         refusal: recentRefusal(recent),
-        verb: "reopens",
         open: () => run("open", recent.lastYear, recent.selector),
       }),
     ),
   ];
   const held = destination === currentLink;
-  const rows: FindRow[] = link
-    ? [
-        {
-          key: "link",
-          group: "Link",
-          title: destination
-            ? `${held ? "This Place" : "Open"} · ${locationLabel(new URL(destination, origin).pathname)}`
-            : "This link does not open here",
-          sub: destination ?? text,
-          refusal: destination ? null : "Use a link to a page in this app.",
-          verb: held ? "copies" : "opens",
-          open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
-        },
-      ]
-    : rank(options, text);
+  const linkRow: FindRow = {
+    key: "link",
+    group: "Link",
+    title: destination
+      ? `${held ? "This Place" : "Open"} · ${locationLabel(new URL(destination, origin).pathname)}`
+      : "This link does not open here",
+    sub: destination ?? text,
+    refusal: destination ? null : "Use a link to a page in this app.",
+    open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
+  };
   return (
-    <FindSheet
-      label="Find across the app"
-      query={query}
-      select={select}
-      placeholder="Find a Place, tool, document, thread, or paste a link"
-      onQuery={(value) => {
-        setQuery(value);
-        say(null);
-      }}
-      hint={<KeyHint>Esc</KeyHint>}
-      head={
-        (outcome || !link) && (
-          <div data-find-link="" className="t-small">
+    // A light scrim, not `bg-scrim`: the find is a glance over the work, not a modal taking it away.
+    <div
+      className="absolute inset-0 z-modal flex items-start justify-center bg-[color-mix(in_srgb,var(--pe-scrim)_28%,transparent)] px-4"
+      onPointerDown={(event) => event.target === event.currentTarget && line.closeFind()}
+    >
+      <section
+        role="dialog"
+        aria-modal
+        aria-label="Find across the app"
+        className="flex max-h-[calc(100%-3rem)] w-[min(40rem,100%)] flex-col overflow-hidden rounded-b-md bg-(--pe-page) p-1 shadow-modal"
+      >
+        {(outcome || !link) && (
+          <div className="flex min-h-(--item-h) items-center gap-2 px-2 t-small text-ink-2">
             <TooltipHint content={here}>
-              <code className="face-mono">{here}</code>
+              <code className="face-mono min-w-0 flex-1 truncate">{here}</code>
             </TooltipHint>
             {outcome ? (
               <OutcomeLine kind={outcome.kind} label={outcome.label} />
@@ -283,59 +248,23 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
               </Button>
             )}
           </div>
-        )
-      }
-      items={rows}
-      keyOf={(row) => row.key}
-      labelOf={(row) => row.title}
-      groupOf={(row) => (row.group === "Link" ? "" : row.group)}
-      groupCap={text ? 8 : 5}
-      row={(row) => ({
-        label: row.title,
-        sub: row.sub,
-        lines: row.sub ? 2 : 1,
-        active: row.aside === "here",
-        refusal: row.refusal,
-        verb: row.verb ?? "opens",
-        meta:
-          row.mark ?? (row.aside?.startsWith("Ctrl+") ? <KeyHint>{row.aside}</KeyHint> : row.aside),
-      })}
-      onPick={(row) => row.open()}
-      onClose={line.closeFind}
-      empty="Nothing to open"
-      noMatch={`Nothing matches “${text}”`}
-    />
+        )}
+        <OneFind
+          label="Find across the app"
+          placeholder="Find a Place, tool, document, thread, Revit view, or paste a link"
+          docKey={line.document?.key ?? null}
+          rows={link ? [linkRow] : options}
+          ranked={!link}
+          show={select}
+          query={query}
+          onQuery={(value) => {
+            setQuery(value);
+            say(null);
+          }}
+          onEscape={line.closeFind}
+          onDone={line.closeFind}
+        />
+      </section>
+    </div>
   );
-}
-
-/** Require every query word. A title prefix leads, followed by word starts, then infixes. */
-function rank(rows: FindRow[], text: string) {
-  const query = text.toLowerCase().split(/\s+/).filter(Boolean);
-  return rows
-    .flatMap((row) => {
-      const title = row.title.toLowerCase();
-      const words = [title, row.sub, row.words, row.group].join(" ").toLowerCase();
-      const scores = query.map((word) =>
-        title.startsWith(word)
-          ? 8
-          : title.split(/\W+/).some((part) => part.startsWith(word))
-            ? 6
-            : words.split(/\W+/).some((part) => part.startsWith(word))
-              ? 4
-              : words.includes(word)
-                ? 1
-                : 0,
-      );
-      return scores.includes(0)
-        ? []
-        : [{ row, score: scores.reduce<number>((sum, score) => sum + score, 0) }];
-    })
-    .sort(
-      (a, b) =>
-        (query.length
-          ? b.score - a.score
-          : groups.indexOf(a.row.group) - groups.indexOf(b.row.group)) ||
-        (b.row.near ?? 0) - (a.row.near ?? 0),
-    )
-    .map(({ row }) => row);
 }
