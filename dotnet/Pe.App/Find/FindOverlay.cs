@@ -109,8 +109,10 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
             }
             var body = message["request"]?.ToString(Formatting.None) ?? "{}";
             var close = (bool?)message["closeOnAdmit"] ?? op.Definition.Effect != OpEffect.Read;
+            var show = this._seq;
             var (frame, forward) = await ProductOpDispatcher.RunFindAsync(AppCore.ApiQueue, op, requestId, body,
                 this._openId, Current, close ? this.Dismiss : null, this._lifetime.Token);
+            if (close && this._seq == show && Current()) this.Dismiss();
             var verdict = (string)frame["verdict"]!;
             if (forward) RevitReceipts.Operation(requestId.ToString("D"), key, verdict);
             Reply(verdict, (string?)frame["code"], (string?)frame["detail"], frame["result"]);

@@ -1,19 +1,28 @@
 using Microsoft.Web.WebView2.Core;
+using System.IO;
 
 namespace Pe.Revit.WebView;
 
 /// <summary>One browser environment and profile for all embedded surfaces on Revit's UI thread.</summary>
 public sealed class WebViewEnvironment {
-    private static Lazy<Task<CoreWebView2Environment>>? _shared;
+    private sealed record Profile(string Folder, Lazy<Task<CoreWebView2Environment>> Environment);
+    private static readonly object ProfileLock = new();
+    private static Profile? _shared;
 
-    public WebViewEnvironment(string userDataFolder) =>
-        _shared ??= new(() => CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder));
+    public WebViewEnvironment(string userDataFolder) {
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(userDataFolder));
+        lock (ProfileLock) {
+            if (_shared is { } shared && !string.Equals(shared.Folder, folder, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The shared WebView environment already uses a different user data folder.");
+            _shared ??= new(folder, new(() => CoreWebView2Environment.CreateAsync(userDataFolder: folder)));
+        }
+    }
 
     public async Task InitializeAsync(HostedPageControl view) {
-        var environment = await _shared!.Value;
+        var environment = await _shared!.Environment.Value;
         if (!view.Released) await view.EnsureCoreWebView2Async(environment);
     }
 
     internal async Task<CoreWebView2Controller> AttachAsync(nint window) =>
-        await (await _shared!.Value).CreateCoreWebView2ControllerAsync(window);
+        await (await _shared!.Environment.Value).CreateCoreWebView2ControllerAsync(window);
 }
