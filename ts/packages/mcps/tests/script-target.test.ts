@@ -20,7 +20,7 @@ test.each(["read", "do"])(
   "%s names the non-active lifetime in the request and receipt, and requires an explicit key",
   async (door) => {
     const tool = door === "read" ? peRead : peDo;
-    const base = fakeRuntimeHost("http://127.0.0.1:9");
+    const base = await fakeRuntimeHost("http://127.0.0.1:9");
     vi.stubEnv("PE_CONTEXT", "test-context");
     const key = "script:@demo/src/Run.cs";
     const ref = fixtureDocumentKey("brodie");

@@ -39,8 +39,8 @@ const operation = {
 };
 
 /** A fixture host: the roster on /call, the catalog on /ops, and every admission kept. */
-function fixtureHost(sessions: unknown[]) {
-  const base = fakeRuntimeHost("http://127.0.0.1:9");
+async function fixtureHost(sessions: unknown[]) {
+  const base = await fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "test-context");
   const admitted: Record<string, unknown>[] = [];
   const acts: unknown[] = [];
@@ -97,7 +97,7 @@ function fixtureHost(sessions: unknown[]) {
 // Mutants: submit the open reference without key and fence; take the first of two rows with one key;
 // submit a row that has no fence yet. Each must fail through the CLI command, not a resolver helper.
 test("script execute submits an exact opening and host call sends the canonical address to Do", async () => {
-  const host = fixtureHost([row("s")]);
+  const host = await fixtureHost([row("s")]);
   await host.execute("--document-key", key);
   await host.call("--document-key", key, "--request", '{"scriptContent":"WriteLine(1);"}');
   expect(host.admitted).toHaveLength(1);
@@ -117,8 +117,8 @@ test("script execute submits an exact opening and host call sends the canonical 
   }
 });
 
-test("the CLI has no open-id document address", () => {
-  const { script } = fixtureHost([]);
+test("the CLI has no open-id document address", async () => {
+  const { script } = await fixtureHost([]);
   const host = new PeaCliCommands().hostCommand();
   for (const command of [
     ...Object.values(script.subCommands),
@@ -135,13 +135,13 @@ test.each([
   ["the roster row has no fence yet", [row("s", false)], /no fence yet/],
   ["no open document has the key", [{ ...row("s"), openDocuments: [] }], /document-closed/],
 ])("pea script execute refuses before admission when %s", async (_name, sessions, message) => {
-  const host = fixtureHost(sessions);
+  const host = await fixtureHost(sessions);
   await expect(host.execute("--document-key", key)).rejects.toThrow(message);
   expect(host.admitted).toHaveLength(0);
 });
 
 test("the CLI constrains an ambiguous key to the explicitly named session", async () => {
-  const host = fixtureHost([row("s"), row("other")]);
+  const host = await fixtureHost([row("s"), row("other")]);
   await host.execute("--document-key", key, "--bridge-session-id", "other");
   expect(host.admitted[0]?.target).toEqual({ kind: "document", key, fence, session: "other" });
   await expect(

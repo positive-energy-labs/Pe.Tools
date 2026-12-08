@@ -10,7 +10,7 @@ import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
 import { defaultReadImageMaxBytes } from "../src/shared/read-image.ts";
 
 test("one MCP connection discovers session and target changes without startup context", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   // A harness child: the host minted its context at spawn, so its own scope answers.
   vi.stubEnv("PE_CONTEXT", "test-context");
   let machine = machineFixture();
@@ -60,7 +60,7 @@ test("one MCP connection discovers session and target changes without startup co
 });
 
 test("capture_view refuses a missing target and sends a document key to native reads", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   // A harness child: the host minted its context at spawn, so its own scope answers.
   vi.stubEnv("PE_CONTEXT", "test-context");
   const paths: string[] = [];
@@ -237,7 +237,7 @@ test("capture_view refuses a missing target and sends a document key to native r
 });
 
 test("discovery never transports per-element holdings to an MCP client", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  await fakeRuntimeHost("http://127.0.0.1:9");
   const machine = machineFixture([{ session: "s1", documents: null }]);
   Object.assign(machine.revit.sessions![0]!, {
     holdings: [
