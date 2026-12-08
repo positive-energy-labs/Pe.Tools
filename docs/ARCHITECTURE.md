@@ -4,7 +4,7 @@
 
 This is the repo-level orientation for how Pe.Tools product surfaces connect and how they should converge. It is intentionally target-oriented: it records the direction the repo is moving toward without pretending every package already has that final shape.
 
-[ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md) sets the standing **~105K–135K LOC** capability-core compass, the five non-overlapping target layers, and the sequenced cutover to **Effect 4.2.0**, **Alchemy** (`@alchemy.run/domain` + `EffectUI` on local `node:sqlite` WAL), one unified SDK Revit door, WebView2-only Revit palettes, and a thin headless T3 fork. Active Waves 0–1 cutover slices live in [docs/features/substrate/MAP.md](features/substrate/MAP.md).
+[ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md) sets the standing **~105K–135K LOC** capability-core compass, the five non-overlapping target layers, and the sequenced cutover to **Effect 4.2.0**, **Alchemy** (`@alchemy.run/domain` + `EffectUI` on local `node:sqlite` WAL), one unified SDK Revit door, WebView2-only Revit surfaces, and a spike-gated headless T3 fork. Waves 0–1 (Effect 4.2.0, canonical SDK clients, `parse5`, One Revit Door) are merged; active Wave 2 ("One Surface, One Floor") slices live in [docs/features/substrate/MAP.md](features/substrate/MAP.md).
 
 Use local package docs for implementation rules, `docs/features/` for feature intent, and `BUILD.md` for build, package, runtime, and Revit proof lanes.
 

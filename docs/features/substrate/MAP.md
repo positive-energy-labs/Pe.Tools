@@ -1,118 +1,141 @@
-# Architecture Floor & SDK Convergence Map
+# One Surface, One Floor Map
 
-> Live effort map for Crusade `arch-floor-20261206` (Waves 0–1 horizon; pauses before Wave 2 UI).
-> **Pe.Tools base SHA:** `03f97e8b085ed1aaf111bc710f8749a27644bc85`
-> **Pe.Revit.Sdk base SHA (`origin/master`):** `023f2de2d60f9d772ea0d60f6dbabb63ee7160a1`
-> **Integration branch:** `crusade/arch-floor-20261206`
-> **Companion ADR:** `docs/adr/0066-architecture-floor-and-alchemy-cutover.md`
-> **Source manifesto:** `.artifacts/library-floor/ARCHITECTURE-MANIFESTO-DRAFT.md`
+> Live effort map for Crusade `one-surface-20261208` (Wave 2 + spike-gated T3 side track; Waves 0–1 from `arch-floor-20261206` are closed and merged).
+> **Pe.Tools base SHA:** `4916576b5c53781826b55ffa1f14513a825af8bc` (`main`)
+> **Pe.Revit.Sdk base SHA:** `d7560e7ce1d6aedfd3e98474403d15c8ce87be21` (`master`, `0.1.0-beta.241`)
+> **Integration branch:** `crusade/one-surface-20261208`
+> **Companion ADR:** [docs/adr/0066-architecture-floor-and-alchemy-cutover.md](../../adr/0066-architecture-floor-and-alchemy-cutover.md)
+> **Updated manifesto:** `.artifacts/library-floor/ARCHITECTURE-MANIFESTO-DRAFT.md`
 
 ## Nouns and invariants
 
-- **Compass floor (~105K–135K LOC):** The irreducible MEP/Revit capability core. Every wave retires real authored code or an entire failure class; no "both exist" merges (`Move != Delete`).
-- **One Revit Door:** All `Pe.Tools` product operations (104 ops in `OpRegistry.All`) run through `Pe.Revit.Sdk`'s loopback HTTP bridge (`http://127.0.0.1:{port}/`, `X-Pe-Revit-Token`, 16 MiB streamed body cap, disk artifact refs) + token-gated SSE push stream (`GET /events?afterSeq=N`). Zero parallel WebSocket bridge (`BridgeAgent`, `/api/bridge`) and zero NuGet dependencies inside standalone `Pe.Revit.Bridge.dll`.
-- **Truthful native receipts (ADR 0050):** `OpAttempt` + `OpReceipt` carry optional raw-JSON `touched` and `evidence` fields verbatim through `/op/run`, `.response.json`, and `pe-revit op result`. Lost replies stay open until settled by native observation.
-- **Canonical SDK clients:** `Pe.Tools` consumes shipped `@pe/revit-client` (Wave 0 `w0-b2`) and `Pe.Revit.Client` (Wave 1 `w1-3a` after `beta.237` adds `netstandard2.0`, `PeValidateSharedPurity` allowlist, and `internal` Loader copy — zero NuGet alias shims). Product-specific `Secret` token registration & release stay in one `Pe.Tools` file (`service-credentials.ts`) via SDK's `wrapToken` + lifecycle wrappers.
-- **Single Effect release (`4.2.0` via pnpm `catalog:`):** One `catalog:` entry in `ts/pnpm-workspace.yaml` owns `effect@4.2.0`, `@effect/atom-react@4.2.0`, and `@effect/platform-node@4.2.0` across all 16 manifests (no hand-synced 23 pins), with packaged `Pe.Host.exe` SEA boot proven (and Rolldown `NodeSocket.js` workaround empirically verified or deleted).
-- **Bold test-LOC reduction (`>= 2:1` prod:test):** Default to delete rather than adapt; only keep/write non-negotiable invariant tests (physics/math, redaction, ADR 0050/0065 custody/durability, public wire). Real UX proof belongs to `driver`.
-- **kp-pc friendliness:** Respect `placement.toml` local defaults and `python .agents/skills/execute/machine.py run <kind>` memory admission + `PE_LOCAL_MAX_WORKERS=4`. Never run concurrent full suites; clean worktrees only via `python tools/clean.py <path>`.
+- **Compass & honest deletion (`Move != Delete`):** Only distinct authored production lines retired minus new code/glue count. Moves, tests, and generated files score zero. Core target: **~−12.8K to −13.8K** net production lines (plus **−3K to −4K** retired specimens); **~−20K to −25K** if S3 (`dockview`) and S4 (T3 fork) pass.
+- **One Find:** One hotkey and one pre-warmed WebView2 search overlay replace all five WPF palettes (`Commands/Do`, `Families`, `FamilyElements`, `Views`, `MruViews`) and the six-entry switcher ([PaletteRegistry.cs:17](../../../dotnet/Pe.App/Commands/Palette/PaletteRegistry.cs#L17)). Recent views are the empty state; filter pills slice views, families, elements, and commands; "Place matching families" becomes a One Find family verb.
+- **Revit version boundary:** Embedded WebView2 surfaces target **Revit 2025 & 2026 (`net8.0-windows`) only** using Revit's shipped WebView2. **Revit 2023 & 2024 (`net48`) are browser-only** (Pea connects and runs scripts over the SDK bridge; zero bundled WebView2 runtime).
+- **One Revit UI stack (`Pe.Revit.Ui` → 0 LOC):** `Pe.Revit.WebView` is built inside `Pe.Tools` first (with `.csproj` enforcement forbidding product-project references so focus/DPI/resize iteration stays in live Revit hot reload; SDK promotion is optional at close). All 4 non-palette WPF ribbon windows (`CmdScheduleManager`, `CmdScheduleManagerSerialize`, `CmdFFManager`, `CmdFFMigrator`) move onto `/pods` (`Run` + `Capture`) and `CmdProductLaunch`.
+- **Locked UI primitive floor (`kit/lang`):** `ts/packages/kit/package.json` closes from ~76 open subpath exports down to **~20 core primitives** enforced by a one-in-one-out CI guard. **Help/teaching overlay (`teach*`) is explicitly KEPT** as our tutorial/instructional avenue. Feature-private components (`cell`, `minimap`, `code`) move to their single owning feature (0 deletion credit).
+- **Dropped / Deferred (out of scope):**
+  - 3D scene library swap (`picking.ts` 135L + `orbit-controls.ts` 19L — dropped).
+  - `agent-browser` swap (verified `v0.45.0` has no raw `Domain.method` or typed TS CDP — dropped; `@pe/browser` untouched).
+  - Schema wave (except the 1 C# op flag marking UI-only verbs local), Alchemy/SQLite durable store (deferred to isolated crash spike), and session-ID rename (persisted in journal recovery at `action-journal.ts:300-311`).
 
 ### 5-Line Seam Contracts
 
-#### W0-B2 · Canonical TS SDK Client (`@pe/revit-client`) *(C# `w0-b1` deferred to Wave 1 `beta.237` -> `w1-3a`, zero shims)*
-1. **Source of Truth:** `Pe.Revit.Sdk` owns CLI envelopes, service discovery, and service receipt mechanics; `product.payloads.json` owns `Pe.Tools` identity.
-2. **Identity Key:** SDK release version (`0.1.0-beta.236`) + contract digest identify the client pair; scoped service name + instance ID + process start identify a launch; PID verifies liveness.
-3. **Effect Stamper & Durability:** After bind, SDK claim persists actual port by atomic receipt replacement; release compares incarnation before deleting; ONE `Pe.Tools` file (`service-credentials.ts`) owns `Secret` registration (`wrapToken`), all 5 release paths, and `Secret`<->`ServiceToken` conversion (falsifier MUST prove Host's *issued* token is redacted in diagnostics, not only disk-read tokens).
-4. **Wire/Package Boundary:** Consume packaged `@pe/revit-client`. Keep `pe-revit-wire.ts` and `product.g.ts` projections. (`Pe.Revit.Client` C# cutover moves to `w1-3a` once `beta.237` fixes `netstandard2.0`, `PeValidateSharedPurity`, and `internal` Loader `PeServiceDiscovery`.)
-5. **Deleted Owner:** Delete `ts/packages/host-contracts/src/vendor/pe-service.ts` (1,043L) and `ts/packages/host-contracts/src/vendor/pe-service-host.ts` (236L) in Wave 0; delete `dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs` (183L) in `w1-3a` with zero NuGet alias shim.
+#### Contract 1 · Local Fast-Verb Door & Pre-Warmed Overlay (`A2`, `WA-1`, `WA-2`)
+1. **Source of Truth:** The C# op catalog (`OpRegistry`) owns which verbs are UI-only local (`PostCommand`, open view, select); the Host owns the pushed row snapshot for the active document/session; `RevitDataRequestService.cs:299-308` (`ResolvePostableCommand` + `Post`) is the single native command executor.
+2. **Identity Key:** Snapshot row key (`pe.find` key) bound to `(origin, connectionGeneration, navigationId)` verified by the existing check at `ToolbarWebViews.cs:226`.
+3. **Effect Stamper & Durability:** Local UI-only verbs execute immediately on Revit's command queue, write the native receipt, and report evidence to Host asynchronously *after* dispatch (journal off the click path). Held commands refuse natively for every actor (`Ribbon.cs:91-94`); model writes and scripts stay on the journaled Host `/op/run` path (ADR 0050).
+4. **Wire/Package Boundary:** One local `postMessage` door and remote `/op/run` both invoke the same native executor; no authorization policy lives in JS or `Pe.Revit.WebView`. Local door always acts under the Page principal, never spoofing the person.
+5. **Deleted Owner:** Per-call uncached `HttpClient` `/host/status` probe (`HostEndpoint.cs:57-62`), per-post full AdWindows ribbon walk (`Ribbon.cs:96`), fresh `EphemeralWindow` per palette open, and 750 ms palette polling (`CmdPltCommands.cs:101`).
 
-#### W0-C · `parse5` Pod Page Offline Export Scanner
-1. **Source of Truth:** `parse5@8.0.1` HTML AST (`parse` / `parseFragment` with `DefaultTreeAdapterMap`) of `index.html`, validated by `validatePageHtml(original, true)`.
-2. **Identity Key:** `sha256` of final serialized & secret-masked HTML bytes (`pageExportKind.in(input.exports, sha256)`).
-3. **Effect Stamper & Durability:** `exportPage` writes content-addressed `.html` via `writeArtifact` to `input.exports` (machine state, never Page folder).
-4. **Wire/Package Boundary:** `exportPage(input: PageExportInput)` signature and return shape `{ html, sha256, path, provenance }` stay unchanged; zero new deps (`parse5@^8.0.1` already in `ts/apps/host/package.json`); health guard count for `page-export.ts` stays `<= 8`.
-5. **Deleted Owner:** Hand-rolled HTML tag/attribute regexes (`attributes()`, `replaceAsync` HTML pass, regex `<head>`/forbidden-tag/`needsPe` checks) in `ts/apps/host/src/page-export.ts`.
+#### Contract 2 · `Pe.Revit.WebView` & Complete WPF Retirement (`A1`, `WB-1`, `WC-1`)
+1. **Source of Truth:** `Pe.Revit.WebView` owns shared `CoreWebView2Environment`, hidden pre-warmed overlay window lifecycle, Win32/MFC `AfxFrameOrView*` focus handoff, DPI/resize, and theme sync. `Pe.Revit.Sdk`'s `RevitTaskQueue` (`RevitTaskQueue.cs:114`) owns Revit API thread marshaling.
+2. **Identity Key:** One pre-warmed hidden WebView overlay per Revit process; ribbon button commands address web routes via `CmdProductLaunch.cs:9`.
+3. **Effect Stamper & Durability:** `Esc` and post-action blur deterministically return Win32 focus to `AfxFrameOrView*` so the next Revit shortcut (`VV`, `VG`) lands in the drawing canvas; shutdown disposes WebView cleanly without crashing Revit.
+4. **Wire/Package Boundary:** `Pe.Revit.WebView.csproj` forbids references to product projects (`Pe.App`, `Pe.Revit.FamilyFoundry`, etc.). `/pods` gains `Run` and `Capture` verbs backed by existing `ScheduleBridgeOps` (`:28-51`) and `FamilyFoundryBridgeOps` (`:33-62`).
+5. **Deleted Owner:** `dotnet/Pe.Revit.Ui/` (6,989 authored LOC), `dotnet/Pe.App/Commands/Palette/` (4,454 LOC; ~1.3K pure Revit query/action helpers retained in `Pe.Revit.Global`/ops), Schedule + Family Foundry WPF windows (1,551 LOC), 9 `PaletteThreading` call sites, dead `Pe.Revit.FamilyFoundry.csproj:25` ref, and WPF package dependencies.
 
-#### W0-D · Effect `4.2.0` Workspace Upgrade
-1. **Source of Truth:** Single pnpm `catalog:` entry in `ts/pnpm-workspace.yaml` pins `effect@4.2.0`, `@effect/atom-react@4.2.0`, `@effect/platform-node@4.2.0`; all 16 workspace `package.json` manifests reference `catalog:` (`P0-5`); `ts/pnpm-lock.yaml` records exact resolution (confirming `@effect/platform-node-shared@4.2.0`).
-2. **Identity Key:** Every `ts/` package resolves the identical Effect `4.2.0` release; Host WebSocket tests share `runtime`'s `ws@8.23.1` constructor.
-3. **Effect Stamper & Durability:** Update catalog + manifests + lockfile together; verify via fresh `vp i --frozen-lockfile --prefer-offline`, `pnpm verify`, and booting packaged `Pe.Host.exe --no-revit` hitting `/host/status` + `/ops` (`P0-7`: empirically test whether `preserve-node-socket-context` in `ts/apps/host/vite.config.ts:113-118` still matches and is required on `4.2.0` — delete it if not needed).
-4. **Wire/Package Boundary:** Published Effect `4.2.0` exports only; keep Alchemy in `.artifacts/library-floor/alchemy-probe`; preserve all Host wire and persistence contracts.
-5. **Deleted Owner:** 23 hand-duplicated Effect version pins across 16 manifests, stale `@effect/platform-node-shared` `4.0.2` override in `ts/pnpm-workspace.yaml`, removed `NodeSocket.NodeWS` re-export usage in `websocket-lifetime.test.ts`, and redundant crypto-layer wrappers in `fans-native.fixture.ts` and `fans-work-fixture.ts`.
+#### Contract 3 · `kit/lang` Primitive Floor (`B1`, `WC-2`, `WC-3`)
+1. **Source of Truth:** `ts/packages/kit/package.json` explicit `exports` allowlist (~20 core primitives + owned `teach*` boundary) is the sole public UI primitive catalog; `/design-system` swatch route is its executable visual authority.
+2. **Identity Key:** Package subpath export name (`@pe/kit/lang/<primitive>`).
+3. **Effect Stamper & Durability:** A repo guard enforces the closed allowlist (one-in-one-out: adding an export fails CI unless an existing export is removed or an explicit ruling updates the floor).
+4. **Wire/Package Boundary:** Standard interactive primitives use `@base-ui/react` and `cmdk` (and `dockview` for pane docking only if S3 passes); scrolling uses native scrollbars; `teach*` stays intact and accessible; feature-private widgets (`cell`, `minimap`, `code`) live inside their owning app/product folder.
+5. **Deleted Owner:** 5 dead kit files (`index-tabs`, `activity`, `surface`, `theme-toggle`, `pane-strip`), facet-pill search bar + duplicate pickers (~2,196 LOC), projection scrollbar marks (~610 LOC), obsolete design-system specimens (~3K–4K LOC), and bespoke pane docking (~2.4K–3.2K LOC, gated on S3).
 
-#### Wave 1 · One Revit Door (`Pe.Revit.Bridge` <-> `Pe.Host`)
-1. **Source of Truth:** `Pe.Revit.Sdk` owns `RevitTaskQueue`, `OpAttempt`, `OpReceipt`, loopback HTTP transport (`http://127.0.0.1:{port}/`, `X-Pe-Revit-Token`, 16 MiB streamed body cap), and push document events (`GET /events?incarnation=<id>&afterSeq=N` or `Last-Event-ID: <incarnation>:<seq>` token-gated SSE — `P0-1`).
-2. **Identity Key:** Caller-minted `requestId` persisted in Host action journal BEFORE `POST /op/run` and reused on lost-reply retries (`P0-8`; old pre-cutover `AttemptDoor` attempts cannot resolve across reinstall); `(incarnationId, monotonic seq)` carried on EVERY SSE event AND resume request (`P0-1`: incarnation mismatch or out-of-window `afterSeq` triggers a full `snapshot` reset).
-3. **Effect Stamper & Durability:** Terminal `/op/run`, `.response.json`, and `pe-revit op result` carry optional raw-JSON `touched` and `evidence` verbatim; `Pe.Tools` decodes them ONCE at its receipt boundary using the generated product schema (`P0-9`, never raw `unknown` into journal/UI); `POST /op/{id}/cancel` cancels cooperatively; SSE emits initial `snapshot` + immediate lifecycle deltas + 750ms trailing-edge debounced `DocumentChanged`.
-4. **Wire/Package Boundary:** Standalone single-DLL `Pe.Revit.Bridge.dll` (zero runtime NuGet deps across `net48` + `net8.0`); bulk scenes stay disk artifact refs (`PSC1`); `Pe.Revit.Sdk` `0.1.0-beta.237` adds `netstandard2.0` to `Pe.Revit.Client`, allowlists it in `PeValidateSharedPurity`, and makes `Pe.Revit.Loader`'s `PeServiceDiscovery` `internal` (`P0-10`). `w1-3a` extracts ONE shared product dispatcher out of `BridgeAgent.cs` (`op.Thread` routing, `OpCallGate.Require`, `RequestEvidence.Begin`, `BeginAttempt` + `ResolvedDocumentAct` fence, `RevitReceiptTransport.EnterRequest` — `P0-2`) that both doors call during cutover (proven with 1 op per handler class: sync read, fenced write, async/cancellable script, non-Revit-thread op).
-5. **Deleted Owner:** `Pe.Tools` parallel WS bridge — 11 C# bridge files + 4 C# WS tests + `Vendor/PeServiceDiscovery.cs` (zero alias shim) + `bridge-admission.ts` + `host-internal/src/dispatch.ts` + `bridge-protocol.ts` + 7 TS WS tests + `op.cancel`.
+#### Contract 4 · Single Autodesk Sign-In Owner (`E1`)
+1. **Source of Truth:** `Pe.Aps` (.NET token store + OS mutex) is the sole Autodesk OAuth token reader/writer, runnable when Revit is closed (via `Pe.Host.Tray` or narrow .NET CLI verb).
+2. **Identity Key:** Canonical APS account/token record under the OS user state root.
+3. **Effect Stamper & Durability:** Atomic token write under single `.NET` mutex; expired tokens refresh without concurrent TS/C# file races or PowerShell DPAPI subprocesses.
+4. **Wire/Package Boundary:** Host calls the narrow `.NET` auth command with structured JSON stdout/exit codes (no inline shell JSON quoting).
+5. **Deleted Owner:** Duplicate OAuth writer/mutex and PowerShell DPAPI helper in `ts/apps/host/src/aps-auth.ts` (727 LOC; 2 production callers).
+
+#### Contract 5 · Side Track: Thin Headless T3 Fork (`S4` → `ST-T3`, never blocks close)
+1. **Source of Truth:** Upstream T3 contracts (`@t3tools/contracts`) built/packed for Effect `4.2.0` + Pe's thin receipt/policy seam (`RunRef <-> OpAttempt`, payer policy, MCP wiring).
+2. **Identity Key:** T3 `ThreadId`/`RunRef` joined to Pe `OpAttempt` ID.
+3. **Effect Stamper & Durability:** T3 runs out-of-process (isolating `node-pty` / native addons from `Pe.Host.exe` SEA); only Pe writes Revit receipts.
+4. **Wire/Package Boundary:** Additive T3 fork diff stays minimal (built `@t3tools/contracts` exports + single `extraMcpServers`/env hook across adapters).
+5. **Deleted Owner:** Hand-copied wire/settings translation in `ts/apps/host/src/engine/` (~2K–5K honest net LOC retired if S4 passes).
 
 ## Ordered deletable slices
 
-*(Estimates uncalibrated until Wave 0 closes.)*
-
-Wave: 0 w0-docs w0-a w0-b2 w0-c w0-d w0-b-guards
+Wave: 0 g0-probe g0-s1-wv2 g0-s3-dockview g0-s4-t3 a1-webview-lib a2-fast-caches b1-kit-lock e1-aps-auth
 Wave-Status: 0 ACTIVE
-Estimate: w0-docs 0.5h 180L +
-Estimate: w0-a 1h 270L -
-Estimate: w0-b2 3.5h 1150L -
-Estimate: w0-c 1.5h 40L +
-Estimate: w0-d 4h 90L +
-Estimate: w0-b-guards 1h 30L -
+Estimate: g0-probe 1h 50L +
+Estimate: g0-s1-wv2 2h 150L +
+Estimate: g0-s3-dockview 2h 120L +
+Estimate: g0-s4-t3 2h 80L +
+Estimate: a1-webview-lib 4h 200L +
+Estimate: a2-fast-caches 2.5h 120L +
+Estimate: b1-kit-lock 2.5h 470L -
+Estimate: e1-aps-auth 3h 400L -
 
-| Slice | Stage | Repo | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+| Slice | Stage | Machine | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
 |---|---|---|---|---|---|
-| `w0-docs` | 0.1 | `Pe.Tools` | `docs/adr/0066-architecture-floor-and-alchemy-cutover.md`, `docs/ARCHITECTURE.md`, `docs/features/substrate/MAP.md` | Markdown links & ADR format valid | `docs/adr/`, `docs/ARCHITECTURE.md`, `docs/features/substrate/MAP.md` |
-| `w0-a` | 0.1 | `Pe.Tools` | Delete `dotnet/Toon/*`; edit `Pe.Tools.slnx`, `dotnet/Pe.Revit.Global/Pe.Revit.Global.csproj`, `dotnet/Pe.Revit.Global/Services/Aps/ParametersServiceCache.cs`, `dotnet/Pe.Revit.Global/Services/Host/BridgeAgent.cs` | `T-W0-A`: `dotnet build Pe.Tools.slnx` green + zero `Toon` refs | `dotnet/Pe.Revit.Global/`, `Pe.Tools.slnx` |
-| `w0-b1` | 0.1 | `Pe.Tools` | `product.payloads.json`, `dotnet/Pe.Shared.HostContracts/{Pe.Shared.HostContracts.csproj,Transport/HostEndpoint.cs,Vendor/PeServiceDiscovery.cs,AGENTS.md}`, `dotnet/Pe.App/{Pe.App.csproj,Host/TsHostLauncher.cs,Analytics/PostHogAnalytics.cs}`, `dotnet/Pe.Shared.Tests/{Pe.Shared.Tests.csproj,Product/DeploymentRuntimeContractTests.cs,Product/RuntimeOwnershipTests.cs}` | `T-W0-B` (C# half): `dotnet build` (`net48`+`net8.0`) + `Pe.Shared.Tests` green, zero `Vendor/PeServiceDiscovery.cs` | `dotnet/Pe.Shared.HostContracts/`, `dotnet/Pe.App/` |
-| `w0-b2` | 0.1 | `Pe.Tools` | `ts/packages/host-contracts/{package.json,src/service-credentials.ts,src/service-identity.ts,src/vendor/pe-service.ts,src/vendor/pe-service-host.ts,tests/service-write.test.ts}`, `ts/apps/host/src/host-lifecycle.ts`, `ts/apps/host/tests/{diagnostic,host-binding}.test.ts`, `ts/packages/browser/tests/acceptance.test.ts`, `ts/tests/journey-fixtures/jv7-launch.ts`, `ts/tests/repo-guards/src/credential-reveal.guard.test.ts`, `ts/vite.config.ts` | `T-W0-B` (TS half): `diagnostic.test.ts` redaction + `host-binding.test.ts` + `service-write.test.ts` green, zero `vendor/pe-service*.ts` | `ts/packages/host-contracts/src`, `ts/apps/host/src` |
-| `w0-c` | 0.1 | `Pe.Tools` | `ts/apps/host/src/page-export.ts`, `ts/apps/host/tests/page-export.test.ts` | `T-W0-C`: `page-export.test.ts` + `snowdon-acceptance.test.ts` + `kept-pod-discovery.test.ts` green + health count `<= 8` | `ts/apps/host/src/page-export.ts` |
-| `w0-d` | 0.2 *(after `w0-b2`)* | `Pe.Tools` | 16 workspace `package.json` manifests, `ts/packages/runtime/package.json`, `ts/pnpm-workspace.yaml`, `ts/pnpm-lock.yaml`, `ts/apps/host/tests/{websocket-lifetime.test.ts,fans/fans-native.fixture.ts,fans/fans-work-fixture.ts}` (+ any compiler-proven Effect 4.2 fixes) | `T-W0-D` + `J-W0-SEA`: frozen install + `pnpm verify` + `build:payload` + `Pe.Host.exe --no-revit` `/health` + Alchemy `domain.mjs` probe green | `ts/apps/host/src`, `ts/packages/` |
-| `w0-b-guards` | 0.2 *(after `w0-b1`+`w0-b2`)* | `Pe.Tools` | `ts/tests/repo-guards/src/{sdk-state-census.ts,sdk-state.guard.test.ts,sdk-state.baseline.json,health.baseline.json}` | `T-W0-B` ratchet: repo guards reject reintroduced vendored SDK client copies | `ts/tests/repo-guards/src` |
+| `g0-probe` | 0.0 (Gate 0) | Windows desk | Disposable probe script under `.artifacts/runs/<run>/probe/` | `J-G0-PROBE`: one-instrument baseline of 10 `VG` clicks + 10 palette opens on controlled Revit 2026 (ms per hop + journal bytes) | `dotnet/Pe.App/`, `ts/apps/host/src/` |
+| `g0-s1-wv2` | 0.0 (Gate 0) | Windows desk | Throwaway spike branch / `.artifacts/` | `J-G0-S1`: hidden pre-warmed WebView2 → show → keypress → `VG` → `Esc` returns canvas focus (`<30ms` warm show, `<5ms` queue admit); gates Wave A | `dotnet/Pe.App/Toolbar/` |
+| `g0-s3-dockview` | 0.0 (Gate 0) | Linux workbench | Throwaway spike branch (`ts/apps/web/src/pods/`) | `J-G0-S3`: `dockview` renders `/pods` (4 panes) preserving draft state, focus ring, and keyboard nav; gates `wc-3-dockview` | `ts/apps/web/src/pods/`, `ts/packages/kit/` |
+| `g0-s4-t3` | 0.0 (Gate 0) | Linux workbench | Throwaway spike branch (`.explore/t3code` + `ts/apps/host/src/engine/`) | `T-G0-S4`: packed `@t3tools/contracts` imports cleanly on Effect `4.2.0` + exact sizing of `mcpServers` (27 sites) & install ownership; gates `st-t3` | `ts/apps/host/src/engine/` |
+| `a1-webview-lib` | 0.1 (Day 1) | Windows desk | New `dotnet/Pe.Revit.WebView/*`, `Pe.Tools.slnx`, 9 `PaletteThreading` call sites (`AppCore.cs:86`, `Toolbar/`, 4 host op files, `BridgeDocumentWireTests`), `Pe.Revit.FamilyFoundry.csproj:25` | `T-A1`: `dotnet build` (`net48` + `net8.0`) green, zero `PaletteThreading` refs, `Pe.Revit.WebView` has zero product project refs | `dotnet/Pe.Revit.WebView/`, `dotnet/Pe.App/` |
+| `a2-fast-caches` | 0.1 (Day 1) | Windows desk | `dotnet/Pe.Shared.HostContracts/Transport/HostEndpoint.cs`, `dotnet/Pe.Revit.Global/Ui/Ribbon.cs`, `dotnet/Pe.App/Host/CapabilityCatalogClient.cs` | `T-A2`: cached host discovery (invalidates on error/restart) + indexed ribbon lookup pass deterministic tests; zero per-call `HttpClient` alloc or full ribbon walk | `dotnet/Pe.Shared.HostContracts/Transport/HostEndpoint.cs`, `dotnet/Pe.Revit.Global/Ui/Ribbon.cs` |
+| `b1-kit-lock` | 0.1 (Day 1) | Linux workbench | `ts/packages/kit/package.json`, delete 5 dead files (`index-tabs`, `activity`, `surface`, `theme-toggle`, `pane-strip`) + their specimens, new export-allowlist repo guard in `ts/tests/repo-guards/` | `T-B1`: repo guard fails when an unlisted `@pe/kit/lang/*` export is added; `gate.ts --fast` green | `ts/packages/kit/`, `ts/tests/repo-guards/` |
+| `e1-aps-auth` | 0.1 (Day 1) | Windows / Linux | `dotnet/Pe.Aps/*` (+ tray/CLI verb), delete `ts/apps/host/src/aps-auth.ts`, update its 2 production callers + tests | `T-E1` + `J-E1-APS`: standalone APS sign-in & token read work with Revit closed; zero `aps-auth.ts` or PowerShell DPAPI refs | `dotnet/Pe.Aps/`, `ts/apps/host/src/` |
 
-Wave: 1 w1-1a-sdk-bridge w1-1b-cswin32 w1-1c-msi-text w1-1d-nuget-ver w1-1e-sln-trx w1-1f-client-pkg w1-2-sdk-publish w1-3a-bind-ops w1-3b-ts-cutover w1-3c-delete-ws
-Wave-Status: 1 ACTIVE
-Estimate: w1-1a-sdk-bridge 10h 850L +
-Estimate: w1-1b-cswin32 5h 400L -
-Estimate: w1-1c-msi-text 1.5h 60L +
-Estimate: w1-1d-nuget-ver 2.5h 120L -
-Estimate: w1-1e-sln-trx 4h 150L -
-Estimate: w1-1f-client-pkg 1.5h 30L +
-Estimate: w1-2-sdk-publish 1.5h 0L 0
-Estimate: w1-3a-bind-ops 3.5h 200L +
-Estimate: w1-3b-ts-cutover 7h 450L +
-Estimate: w1-3c-delete-ws 4h 3500L -
+Wave: 1 wa-1-fast-door wa-2-one-find wb-1-pods-verbs
+Wave-Status: 1 PENDING
+Estimate: wa-1-fast-door 6h 900L +
+Estimate: wa-2-one-find 8h 1400L +
+Estimate: wb-1-pods-verbs 4h 250L +
 
-| Slice | Stage | Repo | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+| Slice | Stage | Machine | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
 |---|---|---|---|---|---|
-| `w1-1a-sdk-bridge` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Loader/{OpAttempt,OpReceipt,ProductOperations,BridgeWire,JournalEvents}.cs`, `Pe.Revit.Bridge/{BridgeHttpServer,BridgeApplication,DocRoutes,StatusRoutes}.cs`, `Pe.Revit.Cli/{OpCommand,BridgeClient}.cs`, `Pe.Revit.Loader.Tests/*` | SDK bridge deterministic tests: `touched`/`evidence`, 16 MiB body stream, `/events?afterSeq=N` SSE + reconnect | `source/Pe.Revit.Bridge`, `source/Pe.Revit.Loader` |
-| `w1-1b-cswin32` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Seat.{Badges,Worker,Automation}/*`, `Pe.Revit.SessionCensus/{ProcessFacts,RevitProcess}.cs` + 4 `.csproj` *(keep `DialogFacts.cs` P/Invokes isolated from standalone `Pe.Revit.Bridge.csproj`)* | `T-W1-HYGIENE` (CsWin32): Seat/Census builds + tests green | `source/Pe.Revit.Seat.*`, `source/Pe.Revit.SessionCensus` |
-| `w1-1c-msi-text` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{MsiCommand,ProductManifest}.cs` + tests | `T-W1-HYGIENE` (MSI manifest text) | `source/Pe.Revit.Cli/MsiCommand.cs` |
-| `w1-1d-nuget-ver` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{Kernel,SdkCommand,UpdateCommand,SdkFeed,RepoContext}.cs`, `Pe.Revit.Cli.csproj` | `T-W1-HYGIENE` (`NuGet.Versioning` prerelease/casing parity tests) | `source/Pe.Revit.Cli` |
-| `w1-1e-sln-trx` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{Commands,CodeCommand,TestCommand,DepsCommand}.cs`, `Pe.Revit.Cli.csproj` | `T-W1-HYGIENE` (`vs-solutionpersistence` + TRX summary tests) | `source/Pe.Revit.Cli` |
-| `w1-2-sdk-publish` | 1.2 | `Pe.Revit.Sdk` | Merge 1A–1E, emit `clients/ts/generated/pe-revit-contract.ts`, test + pack + publish `0.1.0-beta.237` to local feed | SDK full deterministic suite + feed packages verified | `clients/ts`, `source/` |
-| `w1-3a-bind-ops` | 1.3 | `Pe.Tools` | `pe-revit sdk adopt 0.1.0-beta.237`, `dotnet/Pe.Revit.Global/Services/Host/SdkOperations.cs` (iterate `OpRegistry.All`), `ts/packages/host-contracts` contract sync | All 104 ops registered & callable via SDK `/op/run` | `dotnet/Pe.Revit.Global/Services/Host/SdkOperations.cs` |
-| `w1-3b-ts-cutover` | 1.4 | `Pe.Tools` | `ts/apps/host/src/{bridge,bridge-inventory,action-dispatch}.ts`, `ts/packages/host-internal/src/bridge.ts` | `RevitBridgeLive` passes host bridge tests over SDK HTTP+SSE | `ts/apps/host/src/bridge.ts` |
-| `w1-3c-delete-ws` | 1.5 | `Pe.Tools` | Delete 11 C# WS bridge files + 4 C# WS tests + `bridge-admission.ts` + `host-internal/src/dispatch.ts` + `bridge-protocol.ts` + 7 TS WS tests; rewire `AppCore.cs`, `Runtime.cs`, `CmdPeTools.cs`, `CmdProductLaunch.cs` | `T-W1-BRIDGE-DEL` + `J-W1-REVIT-DOOR` (live controlled Revit dev session) | `dotnet/Pe.App`, `dotnet/Pe.Revit.Global`, `ts/apps/host/src` |
+| `wa-1-fast-door` | 1.1 *(after `g0-s1-wv2`, `a1`, `a2`)* | Windows desk | C# op local-flag attribute, `dotnet/Pe.Revit.WebView/*` overlay host, `dotnet/Pe.App/Toolbar/*`, `dotnet/Pe.Revit.Global/Services/Host/RevitDataRequestService.cs` | `J-WA-FAST`: live Revit 2026 warm show `<30ms`, key → queue admit `<5ms`, `Esc` returns canvas focus, held commands refuse, async receipt arrives in Host | `dotnet/Pe.Revit.WebView/`, `dotnet/Pe.App/`, `dotnet/Pe.Revit.Global/Services/Host/` |
+| `wa-2-one-find` | 1.1 *(after `g0-s1-wv2`, `b1`)* | Linux workbench | `ts/apps/web/src/find/*` (One Find surface on `cmdk`), host snapshot push route, `ButtonRegistry.cs` single hotkey binding | `J-WA-FIND`: one hotkey opens One Find; empty state shows recent views; commands (`VG`), views, families (incl. "Place matching families"), and elements work end-to-end | `ts/apps/web/src/find/`, `ts/apps/host/src/` |
+| `wb-1-pods-verbs` | 1.1 *(parallel)* | Linux workbench + Windows verify | `ts/apps/web/src/pods/route.ts` (+ `Run` & `Capture` UI over `ScheduleBridgeOps` / `FamilyFoundryBridgeOps`), `dotnet/Pe.App/ButtonRegistry.cs:60-87` repointed to `CmdProductLaunch.cs:9` | `J-WB-PODS`: `/pods` runs Schedule create/capture and Family Foundry plan/apply; 4 ribbon buttons open web routes cleanly | `ts/apps/web/src/pods/`, `dotnet/Pe.App/ButtonRegistry.cs` |
+
+Wave: 2 wc-1-delete-wpf wc-2-kit-cuts wc-3-dockview
+Wave-Status: 2 PENDING
+Estimate: wc-1-delete-wpf 5h 11350L -
+Estimate: wc-2-kit-cuts 6h 5800L -
+Estimate: wc-3-dockview 6h 2500L -
+
+| Slice | Stage | Machine | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+|---|---|---|---|---|---|
+| `wc-1-delete-wpf` | 2.1 *(after Wave 1)* | Windows desk | Delete `dotnet/Pe.Revit.Ui/*`, `dotnet/Pe.App/Commands/Palette/*` (keeping pure Revit helpers moved in `wa-1`/`wa-2`), `dotnet/Pe.App/Commands/Schedules/Ui/*`, `dotnet/Pe.App/Commands/FamilyFoundry/FamilyFoundryUi/*`, WPF NuGet refs; confirm Revit 2023/2024 `net48` bridge-only build | `T-WC-WPF` + `J-WC-LIVE`: `dotnet build` (`net48` + `net8.0`) green with zero `Pe.Revit.Ui`/WPF refs; Revit 2026 full One Find + `VG` + `Esc` + `/pods` + Revit 2024 bridge script smoke pass | `dotnet/Pe.App/`, `dotnet/Pe.Revit.Ui/` |
+| `wc-2-kit-cuts` | 2.1 *(after `wa-2`)* | Linux workbench | Retire facet-pill search bar + duplicate pickers → `cmdk`, projection scrollbar marks → native scrollbars; relocate `cell`/`minimap`/`code` to owning routes; prune retired `/design-system` specimens; keep `teach*` intact | `T-WC-KIT` + `J-WC-SWATCH`: `pnpm verify` green; kit exports `<= ~20` + `teach*`; browser proof on `/design-system`, `/ducts`, `/fans`, `/pods`, `/pea` | `ts/packages/kit/`, `ts/apps/web/src/design-system/` |
+| `wc-3-dockview` | 2.2 *(only if `g0-s3-dockview` passed)* | Linux workbench | Replace bespoke `PaneSplit` docking & move choreography with `dockview` across routes; delete bespoke docking files & specimens | `J-WC-DOCK`: `pnpm verify` + route-chaos browser journey pass with draft preservation across pane moves/folds | `ts/packages/kit/`, `ts/apps/web/src/shell/` |
+
+Wave: 3 st-t3-fork
+Wave-Status: 3 PENDING
+Estimate: st-t3-fork 10h 3500L -
+
+| Slice | Stage | Machine | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+|---|---|---|---|---|---|
+| `st-t3-fork` | Side track *(only if `g0-s4-t3` passed; never blocks Wave 2 close)* | Linux workbench | Thin T3 fork + `ts/apps/host/src/engine/*` deletion of hand-copied wire/settings glue | `T-ST-T3` + `J-ST-T3`: multi-harness run + `RunRef <-> OpAttempt` receipt join green with clean rebase against upstream T3 | `ts/apps/host/src/engine/` |
 
 ## Deletion criteria
 
-- Delete `docs/features/substrate/MAP.md` after Wave 1 closes and the final `pulse.py` runs (promoting any `Tried & rejected` findings into `docs/features/substrate/LEDGER.md`).
-- Wave 0 closes only when `dotnet/Toon/`, `vendor/pe-service.ts`, `vendor/pe-service-host.ts`, and `Vendor/PeServiceDiscovery.cs` are deleted, `effect@4.2.0` passes `pnpm verify` + `J-W0-SEA`, and zero vendored SDK client copies remain.
-- Wave 1 closes only when `BridgeAgent.cs`, `BridgeConnectionSupervisor.cs`, `/api/bridge`, `bridge-admission.ts`, `dispatch.ts`, and `bridge-protocol.ts` are deleted AND `J-W1-REVIT-DOOR` is stamped `PROVEN` in a controlled Revit dev session.
+- Delete `docs/features/substrate/MAP.md` after Wave 2 closes (promoting any `Tried & rejected` findings into the owning feature ledgers: `toolbar`, `design-system`, `pods`, `host`).
+- Wave 2 closes **only** when all four hard falsifiers pass on live Revit 2026:
+  1. Warm hotkey → first frame accepting keystrokes **< 30 ms**
+  2. Keypress → Revit command queue admission **< 5 ms** (Revit's own dialog-open time reported separately)
+  3. `Esc` returns keyboard focus to the Revit canvas every time (`VV`/`VG` lands in Revit)
+  4. `dotnet/Pe.Revit.Ui/`, `Commands/Palette/` WPF UI, Schedule/FF WPF windows, `aps-auth.ts`, facet-pill search/duplicate pickers, and projection scrollbar marks are deleted in the same milestone (while `teach*` remains working and Revit 2023/2024 bridge scripting still compiles/connects).
+- Owner final visual/feel sign-off is strictly two checks: **the `/design-system` swatch route + a 30-second live Revit feel test**.
 
 ## Risk tier per surface
 
-- **High-Stakes Triad (require non-author `purger` review before landing):**
-  - `W0-B2` (`wrapToken` `Secret` redaction boundary — credential safety)
-  - `W0-B1` (`Pe.Revit.Client` + `Pe.Revit.Loader` coexistence in desktop payload — installed surface)
-  - `W0-D` (`Pe.Host.exe` SEA boot on `effect@4.2.0` — installed surface)
-  - `W1-1A`, `W1-3A`, `W1-3B`, `W1-3C` (public SDK receipt contract, Revit write custody, and parallel bridge deletion)
-- **Routine (post-merge tip scour by `purger`):**
-  - `W0-DOCS`, `W0-A`, `W0-C`, `W0-B-GUARDS`, `W1-1B..1E`
+- **High-Stakes Triad (non-author review before landing):**
+  - `wa-1-fast-door` (local command dispatch vs held-command refusal & Page principal boundary)
+  - `e1-aps-auth` (OAuth token custody & credential handling)
+  - `wc-1-delete-wpf` (installed desktop payload, `net48` vs `net8.0` compilation, startup/shutdown WebView2 safety)
+  - `st-t3-fork` (if active: `RunRef <-> OpAttempt` custody & payer/MCP boundary)
+- **Routine (trailing tip review):**
+  - `g0-*`, `a1-webview-lib`, `a2-fast-caches`, `b1-kit-lock`, `wa-2-one-find`, `wb-1-pods-verbs`, `wc-2-kit-cuts`, `wc-3-dockview`
 
 ## Decision log
 
-- **2026-12-06 (owner):** Approved stance (`>=50%` Neon, `~50%` Sol, selective Opus; no Muse/Astra), autonomous horizon through Wave 0 + Wave 1 (pause before Wave 2 UI), and background fix track for any pre-existing `base.sha` reds.
-- **2026-12-06 (root ruling on `P0-1..P0-10` + `B-W0-B1`):** Adopted all `purger` pre-code structural catches: (a) deferred C# `w0-b1` cleanly into Wave 1 (`0.1.0-beta.237` fixes `netstandard2.0`, `PeValidateSharedPurity` allowlist, and `internal` Loader `PeServiceDiscovery` -> `w1-3a` deletes `Vendor/PeServiceDiscovery.cs` with zero NuGet alias shim); (b) added `incarnation` to SSE resume wire (`P0-1`); (c) `w1-3a` extracts shared product dispatcher from `BridgeAgent.cs` proven across all 4 handler classes (`P0-2`); (d) `w0-d` moves Effect into pnpm `catalog:` (`P0-5`) and empirically tests/deletes `preserve-node-socket-context` (`P0-7`); (e) `w0-b2` owns all 5 credential release paths + proves Host-issued token redaction (`P0-3`); (f) `w1-3b` persists `requestId` before POST (`P0-8`) and decodes `touched`/`evidence` via generated schema (`P0-9`).
-- **2026-12-06 (owner):** Bold purger & test-LOC reduction mandate (`>= 2:1` prod:test, default to delete rather than adapt, non-negotiable tests only) + root autonomy to fix systemic/WSL repo tooling friction without slowing Wave 0–1 delivery.
+- **2026-12-07 (owner):** Approved **"One Surface, One Floor"** mega-crusade bundling `Pe.Revit.WebView`, local fast-verb door, One Find (1 hotkey/surface replacing 5 palettes + 6-entry switcher; recent views empty state), complete WPF retirement (`Pe.Revit.Ui` → 0 LOC, `/pods` gains `Run` + `Capture`, 4 ribbon buttons become browser launches), `kit/lang` floor freeze (~20 exports + one-in-one-out CI guard + `cmdk` + native scrollbars + spike-gated `dockview`), and `Pe.Aps` OAuth (`aps-auth.ts` deleted).
+- **2026-12-07 (owner):** **Revit 2023 & 2024 are browser-only** (confirmed with firm director: Pea connecting and running scripts over the bridge is all that's required; zero embedded WebView2 on 2023/2024; Spike S2 dropped).
+- **2026-12-07 (owner):** **Keep the help/teaching overlay (`teach*`)** — needed as the tutorial/instructional avenue toward an intuitive externally sellable product.
+- **2026-12-07 (verified & settled):** Dropped **3D scene swap** (`picking.ts` 135L + `orbit-controls.ts` 19L) and **`agent-browser` swap** (`v0.45.0` CLI-only Rust binary lacks raw `Domain.method` passthrough and typed TS CDP; keep `@pe/browser`, later slim toward `captivus/chrome-agent` typed CDP). T3 fork rides as a spike-gated side track (S4) that never blocks close; schema wave (beyond 1 op flag), Alchemy/SQLite durable store, and session-ID rename are deferred.
+- **2026-12-07 (verified):** Five sealed counsel briefs grounding every file anchor, line count, and clash resolution live in `.artifacts/runs/` / conversation scratch (`counsel-neon-1`, `counsel-muse`, `counsel-astra`, `counsel-neon-2`, plus Fable 5.2 cross-examination).
