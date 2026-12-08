@@ -105,7 +105,7 @@ No external issue tracker. Durable knowledge lives in feature ledgers (`docs/fea
 - **Windows `pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
 - **Minutes-scale commands:** Background and poll; read `status` before retrying.
 - **`preview_evaluate` 15 s limit:** Running past 15 s kills in-flight page JS (wedging React silently). Poll with short evaluates; never wait inside one.
-- **Never `git worktree remove` a worktree (critical on Windows):** Git for Windows follows the junctions in its `node_modules` into the shared pnpm store and empties those packages for every checkout on the machine (2026-12-03: 130 packages). New worktrees are locked against it; never override with `remove -f -f`. Always delete worktrees with `python tools/clean.py <path>` (works on Windows and POSIX, unlinks junctions without following them, and avoids inline delete approval prompts).
+- **Deleting worktrees:** use `python tools/clean.py <path>`: it refuses uncommitted work and commits no branch holds, returns at once, and avoids inline delete approval prompts. On Windows, `mise run doctor` blocks Git below 2.54.0, whose `git worktree remove` followed `node_modules` junctions and emptied the shared pnpm store (2026-12-03: 130 packages); `tools/test_clean.py` pins that.
 - **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
 
 ## Shared Language
