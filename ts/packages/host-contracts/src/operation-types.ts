@@ -708,6 +708,7 @@ export const builtinLocalSchemas = {
     response: apsPersistedTokenStatusSchema,
   },
   "aps.auth.logout": {
+    request: Schema.Struct({}),
     response: apsLogoutResultSchema,
   },
   "aps.auth.status": {

@@ -1,6 +1,14 @@
 import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, Layer } from "effect";
 import { expect, test, vi } from "vite-plus/test";
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { makeAutodeskSignIn } from "../src/autodesk-sign-in.ts";
+import { callRouteOver, detachedBridge, journalAt, testHostInputs } from "./effect-test.ts";
+import { serveRoutes } from "./real-server.ts";
 
 const status = {
   exists: false,
@@ -75,5 +83,41 @@ test("native auth failures retain their status and malformed replies never echo 
     expect(close).toHaveBeenCalledOnce();
   } finally {
     aps.close();
+  }
+});
+
+test("a human can submit Autodesk logout with an empty input through action admission", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-autodesk-action-"));
+  const local = vi.fn(() => Effect.succeed({ loggedOut: true }));
+  try {
+    const server = await serveRoutes(
+      callRouteOver(
+        journalAt(join(root, "journal.jsonl"), Date.now),
+        undefined,
+        {},
+        { local },
+      ).pipe(Layer.provide(testHostInputs)),
+      detachedBridge(),
+      undefined,
+      { kind: "human", via: "cli" },
+    );
+    try {
+      const id = randomUUID();
+      const submitted = await fetch(server.base + "/actions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, key: "aps.auth.logout", target: { kind: "host" }, input: {} }),
+      });
+      expect(submitted.ok).toBe(true);
+      const receipt = await fetch(`${server.base}/actions?id=${id}&wait=5000`);
+      expect(await receipt.json()).toEqual([
+        expect.objectContaining({ id, key: "aps.auth.logout", state: "succeeded" }),
+      ]);
+      expect(local).toHaveBeenCalledOnce();
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
