@@ -1,3 +1,4 @@
+using Pe.Revit.WebView;
 using NUnit.Framework;
 using Pe.App.Toolbar;
 using System.Windows;
@@ -27,17 +28,17 @@ public sealed class StripOverlayTests {
     [TestCase(true, true, false, false)]
     public void Input_requires_the_item_WPF_ancestors_and_native_windows_to_be_enabled(
         bool item, bool ancestors, bool native, bool enabled) =>
-        Assert.That(StripOverlay.EffectiveInputEnabled(item, ancestors, native), Is.EqualTo(enabled));
+        Assert.That(FrameChild.EffectiveInputEnabled(item, ancestors, native), Is.EqualTo(enabled));
 
     [TestCase(96u, 1)]
     [TestCase(192u, 2)]
     public void The_slot_maps_to_frame_client_pixels_at_the_current_dpi(uint dpi, int scale) {
-        var frame = new StripOverlay.Int32Point(-1000, 50);
+        var frame = new FrameChild.Int32Point(-1000, 50);
         var slot = new Int32Rect(-1000 + 12 * scale, 50 + 30 * scale, 340 * scale, 68 * scale);
 
-        Assert.That(StripOverlay.FrameBounds(slot, frame, 24, dpi, 0),
+        Assert.That(FrameChild.FrameBounds(slot, frame, 24, dpi, 0),
             Is.EqualTo(new Int32Rect(36 * scale, 30 * scale, 316 * scale, 68 * scale)));
-        Assert.That(StripOverlay.FrameBounds(slot, frame, 24, dpi, 252),
+        Assert.That(FrameChild.FrameBounds(slot, frame, 24, dpi, 252),
             Is.EqualTo(new Int32Rect(36 * scale, 30 * scale, 316 * scale, 252 * scale)));
     }
 
@@ -48,14 +49,14 @@ public sealed class StripOverlayTests {
     [TestCase(true, true, true, true, false)]    // Minimized frame.
     public void The_surface_requires_a_visible_slot_in_the_frame(
         bool ribbonVisible, bool slotVisible, bool inFrame, bool minimized, bool visible) =>
-        Assert.That(StripOverlay.EffectiveState(ribbonVisible, slotVisible, inFrame, minimized, true, true),
+        Assert.That(FrameChild.EffectiveState(ribbonVisible, slotVisible, inFrame, minimized, true, true),
             Is.EqualTo((visible, visible)));
 
     [TestCase(false, true)]
     [TestCase(true, false)]
     public void A_visible_slot_with_disabled_WPF_or_native_ancestors_disables_the_surface(
         bool anchorEnabled, bool nativeEnabled) =>
-        Assert.That(StripOverlay.EffectiveState(true, true, true, false, anchorEnabled, nativeEnabled),
+        Assert.That(FrameChild.EffectiveState(true, true, true, false, anchorEnabled, nativeEnabled),
             Is.EqualTo((true, false)));
 
     [Test]
@@ -77,7 +78,7 @@ public sealed class StripOverlayTests {
     [TestCase(true, true, 0x0014u)]
     [TestCase(true, false, 0x0010u)]
     public void Placement_changes_stacking_only_on_a_lift_or_drop(bool wasLifted, bool isLifted, uint flags) =>
-        Assert.That(StripOverlay.PositionFlags(wasLifted, isLifted), Is.EqualTo(flags));
+        Assert.That(FrameChild.PositionFlags(wasLifted, isLifted), Is.EqualTo(flags));
 
     [TestCase(-10, 68)]
     [TestCase(0, 68)]
@@ -88,13 +89,13 @@ public sealed class StripOverlayTests {
     [TestCase(double.NaN, 68)]
     [TestCase(double.PositiveInfinity, 68)]
     public void Extent_stays_between_the_resting_height_and_the_cap(double extent, double height) =>
-        Assert.That(StripOverlay.ClampExtent(extent), Is.EqualTo(height));
+        Assert.That(FrameChild.ClampExtent(extent), Is.EqualTo(height));
 
     [Test]
     public void Queue_applies_only_the_latest_extent_and_navigation_clears_it() {
         var queued = new Queue<Action>();
         var applied = new List<double>();
-        var extent = new StripOverlay.LatestExtent(queued.Enqueue, applied.Add);
+        var extent = new FrameChild.LatestExtent(queued.Enqueue, applied.Add);
 
         extent.Report(240);
         extent.Report(0);

@@ -37,7 +37,6 @@
         <Compile Include="..\Pe.App\Host\PeRoutes.generated.cs" Link="Product\PeRoutes.generated.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarOpening.cs" Link="Product\ToolbarOpening.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonHwndVisibility.cs" Link="Product\RibbonHwndVisibility.cs" />
-        <Compile Include="..\Pe.App\Toolbar\StripOverlay.cs" Link="Product\StripOverlay.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonStripSlots.cs" Link="Product\RibbonStripSlots.cs" />
         <Compile Include="..\Pe.App\Commands\Palette\CommandPalette\CapabilityIconDecoder.cs" Link="Product\CapabilityIconDecoder.cs" />
     </ItemGroup>
@@ -46,6 +45,7 @@
         <ProjectReference Include="..\Pe.Aps\Pe.Aps.csproj" />
         <ProjectReference Include="..\Pe.Dev.RevitAutomation\Pe.Dev.RevitAutomation.csproj" />
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
+        <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
         <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
         <ProjectReference Include="..\Pe.Revit.FamilyFoundry\Pe.Revit.FamilyFoundry.csproj" />
         <ProjectReference Include="..\Pe.Revit.Partition\Pe.Revit.Partition.csproj" />

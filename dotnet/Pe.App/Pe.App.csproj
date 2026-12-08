@@ -48,10 +48,11 @@
     </Target>
     <!-- The embedded Pages use Revit 2025+ WebView2. Older Revit uses the native Do palette and external browser. -->
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
-        <Compile Remove="Toolbar/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />
+        <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />
         <Compile Include="Toolbar/ToolbarPageNavigation.cs" />
     </ItemGroup>
     <ItemGroup Condition="'$(RevitVersion)' != '2023' And '$(RevitVersion)' != '2024'">
+        <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
         <!-- Revit supplies the managed assemblies and native WebView2 loader. -->
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' == '2025'" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' != '2025'" />

@@ -1,3 +1,4 @@
+using Pe.Revit.WebView;
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
 using Newtonsoft.Json;
@@ -8,13 +9,14 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Threading;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace Pe.App.Toolbar;
 
 internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
-    private const int StripHeight = StripOverlay.StripHeight;
+    private const int StripHeight = FrameChild.StripHeight;
     private const int StripWidth = 340;
 
     private readonly ToolbarWebViews _owner;
@@ -30,8 +32,8 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private ToolbarPageView? _page;
     private ToolbarFocusRequest? _focus;
     private int _flyoutPresentations;
-    private StripOverlay? _overlay;
-    private readonly StripOverlay.LatestExtent _extent;
+    private FrameChild? _overlay;
+    private readonly FrameChild.LatestExtent _extent;
     private bool _removed;
 
     internal RibbonStripHost(ToolbarWebViews owner, string title, string tier) {
@@ -43,7 +45,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         source.Items.Add(this);
         this._panel = new RibbonPanel { Source = source, IsVisible = false };
         this._slots = new RibbonStripSlots(owner.Dispatcher, this.BindCurrentSlot);
-        this._extent = new StripOverlay.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
+        this._extent = new FrameChild.LatestExtent(apply => owner.Dispatcher.BeginInvoke(apply), this.ApplyExtent);
     }
 
     internal ToolbarPageView? Page => this._page;
@@ -96,9 +98,9 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     internal Task<bool> FocusPageAsync(UIApplication app, CapabilityTarget target, nint revitWindow) {
         this._owner.Dispatcher.VerifyAccess();
         var ct = this._owner.BeginFocus();
-        if (this._flyoutPresentations != 0 || this._destination is not { } destination || !StripPageFocus.IsForeground(revitWindow))
+        if (this._flyoutPresentations != 0 || this._destination is not { } destination || !CanvasFocus.IsForeground(revitWindow))
             return Task.FromResult(false);
-        var origin = StripPageFocus.CaptureOrigin();
+        var origin = CanvasFocus.CaptureOrigin();
         return this._owner.Dispatcher.InvokeAsync<Task<bool>>(
             () => this.FocusWhenReadyAsync(app, target, destination, revitWindow, origin, ct)).Task.Unwrap();
     }
@@ -107,23 +109,23 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         nint revitWindow, nint origin, CancellationToken ct) {
         if (this._flyoutPresentations != 0 || !this._owner.IsContentTarget(target) || this._tab is not { } tab ||
             !ToolbarPageNavigation.MatchesDestination(this._destination, destination) || !this._panel.IsVisible ||
-            ct.IsCancellationRequested || !StripPageFocus.IsForeground(revitWindow) ||
-            origin != StripPageFocus.CaptureOrigin()) return false;
+            ct.IsCancellationRequested || !CanvasFocus.IsForeground(revitWindow) ||
+            origin != CanvasFocus.CaptureOrigin()) return false;
         var focus = this._focus = new ToolbarFocusRequest(destination);
         try {
             tab.IsActive = true;
-            origin = StripPageFocus.CaptureOrigin();
+            origin = CanvasFocus.CaptureOrigin();
             this.UpdatePage();
             this.ObserveFocusReadiness();
             if (!await focus.Ready.WaitAsync(ct)) return false;
             var current = await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(app), ct: ct);
             if (focus.IsCancelled || ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
-                !StripPageFocus.IsForeground(revitWindow) || origin != StripPageFocus.CaptureOrigin() ||
+                !CanvasFocus.IsForeground(revitWindow) || origin != CanvasFocus.CaptureOrigin() ||
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
                 !ToolbarPageNavigation.MatchesDestination(this._destination, destination) ||
                 this._page is not { IsVisible: true } page || !page.IsReadyFor(destination) ||
                 this._overlay is not { CanInteract: true } overlay) return false;
-            return await StripPageFocus.FocusPageAsync(page, overlay.Handle);
+            return await FocusPageAsync(page, overlay.Handle);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return false;
         } finally {
@@ -218,7 +220,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         if (this._overlay is null) {
             var page = new ToolbarPageView(this._owner, this._tier);
             try {
-                this._overlay = new StripOverlay(this._owner.MainWindowHandle, page, this.RibbonVisible, this.CanLift,
+                this._overlay = new FrameChild(this._owner.MainWindowHandle, page, this.RibbonVisible, this.CanLift,
                     error => Log.Warning(error, "Could not place the toolbar Page")) {
                     Background = slot.Layout.Background
                 };
@@ -239,9 +241,32 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         this._page!.Navigate(destination);
     }
 
+    private static async Task<bool> FocusPageAsync(ToolbarPageView page, nint surfaceWindow) {
+        if (page.CoreWebView2 is not { } core || !page.IsCurrentPage(core.Source)) return false;
+        try {
+            CanvasFocus.Focus(surfaceWindow);
+            // WebView2 implements the WPF keyboard sink by moving focus into its controller.
+            if (!((IKeyboardInputSink)page).TabInto(new TraversalRequest(FocusNavigationDirection.First)))
+                return false;
+            var focused = await core.ExecuteScriptAsync("""
+                (() => {
+                    if (!document.hasFocus()) return false;
+                    const target = document.querySelector('[data-pe-focus]') ?? document.body;
+                    if (!target) return false;
+                    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+                    target.focus();
+                    return document.hasFocus() && document.activeElement === target;
+                })()
+                """);
+            return focused == "true";
+        } catch (Exception error) {
+            Log.Debug(error, "Could not move focus to the Revit toolbar Page");
+            return false;
+        }
+    }
+
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
-        if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source) ||
-            !page.IsCurrentPage(core.Source)) return;
+        if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source)) return;
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
@@ -254,7 +279,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
         }
         if (this._overlay is not { CanInteract: true }) return;
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
-            this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);
+            this._owner.Focus.Restore(page.Handle);
             return;
         }
         if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
@@ -296,7 +321,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     private bool CanLift() =>
         this._page is { CoreWebView2: { } core } page && page.IsCurrentPage(core.Source) &&
-        StripPageFocus.IsForeground(this._owner.MainWindowHandle) && StripPageFocus.HoldsKeyboard(page.Handle);
+        CanvasFocus.IsForeground(this._owner.MainWindowHandle) && CanvasFocus.HoldsKeyboard(page.Handle);
 
     private void ApplyExtent(double height) => this._overlay?.SetExtent(height);
 
@@ -304,7 +329,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private void OnPageLostFocus(object sender, RoutedEventArgs args) =>
         _ = this._owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, () => {
             if (this._page is { } page && ReferenceEquals(page, sender) &&
-                !StripPageFocus.HoldsKeyboard(page.Handle)) this._overlay?.SetExtent(0);
+                !CanvasFocus.HoldsKeyboard(page.Handle)) this._overlay?.SetExtent(0);
         });
 
     private void ReleasePage() {
