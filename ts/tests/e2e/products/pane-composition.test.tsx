@@ -9,6 +9,12 @@ import { systemCode } from "@pe/ducts-web/identity";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
 import sheetFixture from "@pe/ducts-web/fixtures/fan-sheet.json";
 
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 const leaves = vi.hoisted(() => ({ tree: vi.fn(), picture: vi.fn(), inbox: vi.fn() }));
 vi.mock("@pe/duct-systems-web/screen/tree-sidebar", () => ({
   SystemTree: () => {
@@ -67,7 +73,15 @@ test("Q2a keeps kind and colour editors on ducts and fan settings on fans", asyn
   );
   expect(screen.queryByRole("region", { name: "System colours" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Fan inputs" })).toBeNull();
-  expect(screen.getByRole("combobox", { name: "Search systems" })).toBeTruthy();
+  const systemsList = screen.getByRole("listbox", { name: "systems" });
+  expect(systemsList).toBeTruthy();
+  expect(within(systemsList).getByRole("option", { selected: true })).toBeTruthy();
+  const search = screen.getByRole("searchbox", { name: "Search systems" });
+  expect(search).toBeTruthy();
+  fireEvent.change(search, { target: { value: "zzzz-no-match" } });
+  expect(within(systemsList).queryAllByRole("option")).toHaveLength(0);
+  fireEvent.change(search, { target: { value: "" } });
+  expect(within(systemsList).getByRole("option", { selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Duct settings" }));
   expect(await screen.findByRole("region", { name: "System colours" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Fan inputs" }).getAttribute("href")).toMatch(
