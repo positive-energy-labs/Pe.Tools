@@ -55,9 +55,12 @@ const scheduleApplyResSchema = z.object({
   warnings: z.array(z.string()),
   receiptPath: z.string().nullish(),
 });
+const absent = z.nullish(z.never());
 const scheduleApplyOutcomeSchema = z.union([
-  z.object({ applied: scheduleApplyResSchema, error: z.nullish(z.never()) }),
-  z.object({ applied: z.nullish(z.never()), error: z.string() }),
+  z.object({ applied: scheduleApplyResSchema, error: absent, uncertain: absent, notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: absent, notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: z.literal(true), notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: absent, notRun: z.literal(true) }),
 ]);
 const scheduleCaptureResSchema = z.object({ scheduleName: z.string(), specJson: z.string() });
 const batchJsonSchema = z.looseObject({
@@ -219,22 +222,33 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
           const outcomes = z
             .object({ items: z.array(scheduleApplyOutcomeSchema).length(items.length) })
             .parse(raw);
-          members = outcomes.items.map(({ applied, error }, index) => {
+          members = outcomes.items.map(({ applied, error, uncertain, notRun }, index) => {
             const path = items[index].source.root.path;
             return applied
               ? { pod, path, success: true, ...applied }
-              : { pod, path, success: false, error };
+              : {
+                  pod,
+                  path,
+                  success: false,
+                  error,
+                  ...(uncertain ? { uncertain } : {}),
+                  ...(notRun ? { notRun } : {}),
+                };
           });
         } else {
           members = [{ pod, path, success: true, ...scheduleApplyResSchema.parse(raw) }];
         }
         const succeeded = members.filter((m) => m.success).length;
+        const uncertain = members.filter((m) => m.uncertain).length;
+        const notRun = members.filter((m) => m.notRun).length;
         return {
           executionContext: lifetimeOf(ctx),
           batch: prepared.kind === "schedule-batch",
           member: prepared.member,
           succeeded,
-          failed: members.length - succeeded,
+          failed: members.length - succeeded - uncertain - notRun,
+          uncertain,
+          notRun,
           members,
         };
       }),

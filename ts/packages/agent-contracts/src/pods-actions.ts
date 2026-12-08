@@ -31,6 +31,8 @@ export const scheduleMemberReceiptSchema = z.object({
   warnings: z.array(z.string()).optional(),
   receiptPath: z.string().nullish(),
   error: z.string().optional(),
+  uncertain: z.literal(true).optional(),
+  notRun: z.literal(true).optional(),
 });
 export type ScheduleMemberReceipt = z.infer<typeof scheduleMemberReceiptSchema>;
 
@@ -40,6 +42,8 @@ export const scheduleApplyResultSchema = z.object({
   member: podMemberSchema,
   succeeded: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
+  uncertain: z.number().int().nonnegative().default(0),
+  notRun: z.number().int().nonnegative().default(0),
   members: z.array(scheduleMemberReceiptSchema),
 });
 export type ScheduleApplyResult = z.infer<typeof scheduleApplyResultSchema>;

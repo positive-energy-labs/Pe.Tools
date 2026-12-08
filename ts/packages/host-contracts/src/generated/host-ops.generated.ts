@@ -11749,6 +11749,8 @@ export namespace ScheduleApply {
     export interface ScheduleSpecApplyOutcome {
       applied?: null | ScheduleSpecAppliedData;
       error?: null | string;
+      uncertain?: boolean | null;
+      notRun?: boolean | null;
     }
     export interface ScheduleSpecAppliedData {
       scheduleId: number;

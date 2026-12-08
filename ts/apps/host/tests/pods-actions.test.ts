@@ -256,7 +256,7 @@ test("/pods single schedule plan seals the Work's member and applies its native 
   });
 });
 
-async function scheduleBatch(failMiddle = false) {
+async function scheduleBatch(middle: "applied" | "failed" | "uncertain" = "applied") {
   const batch: PodMember = { pod: "test-pod", path: "settings/batch/all.json" };
   const { root, podDir } = await makeTempPod({
     "settings/schedules/a.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched A" },
@@ -267,7 +267,7 @@ async function scheduleBatch(failMiddle = false) {
       ScheduleFiles: [
         "schedules/a.json",
         "schedules\\b.json",
-        ...(failMiddle ? ["schedules/c.json"] : []),
+        ...(middle === "applied" ? [] : ["schedules/c.json"]),
       ],
     },
   });
@@ -284,9 +284,17 @@ async function scheduleBatch(failMiddle = false) {
         if (!request.items) throw new Error("Expected a schedule batch");
         const items = request.items.map(({ specJson }) => {
           const name = (JSON.parse(specJson) as { Name: string }).Name;
-          if (failMiddle && name === "Sched B") return { error: "Missing category for Sched B" };
+          if (middle === "failed" && name === "Sched B")
+            return { error: "Missing category for Sched B" };
+          if (middle === "uncertain" && name === "Sched C")
+            return {
+              notRun: true,
+              error: "Not run: a previous member's commit could not be confirmed",
+            };
           created.push(name);
           memberCommitted();
+          if (middle === "uncertain" && name === "Sched B")
+            return { uncertain: true, error: "Receipt could not be read" };
           return {
             applied: {
               scheduleId: created.length,
@@ -339,7 +347,7 @@ test("/pods creates both schedules in one native dispatch even as commits move t
 });
 
 test("/pods keeps the successful members and their receipts through a batch member failure", async () => {
-  const { batch, created, natives, send } = await scheduleBatch(true);
+  const { batch, created, natives, send } = await scheduleBatch("failed");
   const applied = await planThenApply(send);
   const result = scheduleApplyResultSchema.parse(resultOf(applied));
   expect(result.members.map((m) => [m.path, m.success, m.scheduleName ?? m.error])).toEqual([
@@ -350,6 +358,41 @@ test("/pods keeps the successful members and their receipts through a batch memb
   expect(natives).toEqual(["schedule.apply"]);
   expect(created).toEqual(["Sched A", "Sched C"]);
   expect(result).toMatchObject({ batch: true, member: batch, succeeded: 2, failed: 1 });
+});
+
+test("/pods reports applied, uncertain and not-run members without counting them as failures", async () => {
+  const { batch, created, natives, send } = await scheduleBatch("uncertain");
+  const result = scheduleApplyResultSchema.parse(resultOf(await planThenApply(send)));
+  expect(natives).toEqual(["schedule.apply"]);
+  expect(created).toEqual(["Sched A", "Sched B"]);
+  expect(result).toMatchObject({
+    batch: true,
+    member: batch,
+    succeeded: 1,
+    failed: 0,
+    uncertain: 1,
+    notRun: 1,
+    members: [
+      {
+        path: "settings/schedules/a.json",
+        success: true,
+        scheduleId: 1,
+        receiptPath: "/runs/Sched A/receipt.json",
+      },
+      {
+        path: "settings/schedules/b.json",
+        success: false,
+        uncertain: true,
+        error: "Receipt could not be read",
+      },
+      {
+        path: "settings/schedules/c.json",
+        success: false,
+        notRun: true,
+        error: "Not run: a previous member's commit could not be confirmed",
+      },
+    ],
+  });
 });
 
 test("/pods refuses the whole schedule batch before dispatch when an edit lands after planning", async () => {

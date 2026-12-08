@@ -33,7 +33,12 @@ public sealed record ScheduleSpecApplyData(
         : this(applied.ScheduleId, applied.ScheduleName, applied.AppliedFieldCount, applied.Skipped, applied.Warnings, applied.ReceiptPath) { }
 }
 
-public sealed record ScheduleSpecApplyOutcome(ScheduleSpecAppliedData? Applied = null, string? Error = null);
+public sealed record ScheduleSpecApplyOutcome(
+    ScheduleSpecAppliedData? Applied = null,
+    string? Error = null,
+    bool? Uncertain = null,
+    bool? NotRun = null
+);
 
 public sealed record ScheduleSpecAppliedData(
     long ScheduleId,

@@ -53,17 +53,9 @@ internal static class ScheduleBridgeOps {
         if (request.Items is { } items) {
             if (request.SpecJson is not null || request.Source is not null || items.Count == 0 || items.Any(item => item is null))
                 throw BridgeOperationExceptions.BadRequest("Supply a non-empty list of schedule items by itself.");
-            var outcomes = new List<ScheduleSpecApplyOutcome>(items.Count);
-            foreach (var item in items) {
-                cancellationToken.ThrowIfCancellationRequested();
-                var mayHaveCommitted = false;
-                try {
-                    outcomes.Add(new(Applied: ApplySpec(document.Value, item.SpecJson, item.Source, commitRisk: value => mayHaveCommitted = value).Data));
-                } catch (Exception exception) when (!mayHaveCommitted && exception is not OperationCanceledException) {
-                    outcomes.Add(new(Error: exception.Message));
-                }
-            }
-            return new(Items: outcomes);
+            return new(Items: ScheduleBatchApply.Run(items,
+                (item, commitRisk) => ApplySpec(document.Value, item.SpecJson, item.Source, commitRisk: commitRisk).Data,
+                cancellationToken));
         }
         if (request.SpecJson is null || request.Source is null)
             throw BridgeOperationExceptions.BadRequest("Supply a schedule spec and its source.");
