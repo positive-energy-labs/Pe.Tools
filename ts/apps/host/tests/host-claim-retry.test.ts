@@ -2,11 +2,12 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Exit, Fiber, Layer, Cause } from "effect";
-import { HttpServer } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vite-plus/test";
@@ -161,6 +162,10 @@ for (const lane of ["installed", "dev"] as const satisfies readonly HostLane[]) 
  * 18s. `serverClosed` resolves when the node server finished closing; the finalizer only ends after
  * the test has seen that, so a socket close ordered after the routes would deadlock the test.
  */
+// Under 1MB, the platform ends a reply without waiting for its flush, so each handler completes
+// while its reply sits unflushed. `padCount` replies together exceed the loopback socket buffers.
+const padBytes = 900 * 1024;
+const padCount = 40;
 const slowRoutes = () => {
   let releaseRoutes!: () => void;
   const routesMayEnd = new Promise<void>((resolve) => (releaseRoutes = resolve));
@@ -172,7 +177,7 @@ const slowRoutes = () => {
       resolve();
     }),
   );
-  const routes = Layer.effectDiscard(
+  const finalizer = Layer.effectDiscard(
     Effect.addFinalizer(() =>
       Effect.promise(async () => {
         order.push("routes-teardown-started");
@@ -181,6 +186,10 @@ const slowRoutes = () => {
       }),
     ),
   );
+  // `/pad` replies are what back a paused client up.
+  const padBody = "x".repeat(padBytes);
+  const pad = HttpRouter.add("GET", "/pad", () => Effect.succeed(HttpServerResponse.text(padBody)));
+  const routes = Layer.mergeAll(finalizer, pad);
   return { nodeServer, serverClosed, routes, order, releaseRoutes };
 };
 
@@ -232,12 +241,18 @@ test("a failed claim closes the listener before a slow route finalizer finishes"
   ]);
 }, 15_000);
 
-test("graceful shutdown answers 200 and closes the listener before a slow route finalizer finishes", async () => {
+/**
+ * Launches the host on the real SDK claim (it issues the token the shutdown route checks) and runs
+ * `body` against it, then releases the route finalizer and unwinds the launch.
+ */
+const withClaimedHost = async (
+  fixture: ReturnType<typeof slowRoutes>,
+  body: (host: { readonly port: number; readonly token: string }) => Promise<void>,
+) => {
   const localAppData = mkdtempSync(join(tmpdir(), "pe-claim-retry-"));
   const previousLocalAppData = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = localAppData;
-  claim.script = null; // the real SDK claim issues the token the shutdown route checks
-  const fixture = slowRoutes();
+  claim.script = null;
   // effect-edge: island, phase 5
   const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
   // effect-edge: island, phase 5
@@ -246,10 +261,27 @@ test("graceful shutdown answers 200 and closes the listener before a slow route 
   try {
     // effect-edge: island, phase 5
     const acquired = await Effect.runPromise(Deferred.await(handle));
-    const base = `http://127.0.0.1:${acquired.serviceFile.port}`;
+    await body({
+      port: acquired.serviceFile.port,
+      token: reveal(acquired.serviceFile.token),
+    });
+  } finally {
+    fixture.releaseRoutes();
+    // effect-edge: island, phase 5
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
+    rmSync(localAppData, { recursive: true, force: true });
+  }
+};
+
+test("graceful shutdown answers 200 and closes the listener before a slow route finalizer finishes", async () => {
+  const fixture = slowRoutes();
+  await withClaimedHost(fixture, async ({ port, token }) => {
+    const base = `http://127.0.0.1:${port}`;
     const shutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { "x-pe-service-token": reveal(acquired.serviceFile.token) },
+      headers: { "x-pe-service-token": token },
       signal: AbortSignal.timeout(5_000),
     });
     expect(shutdown.status).toBe(200);
@@ -260,12 +292,87 @@ test("graceful shutdown answers 200 and closes the listener before a slow route 
     await expect(
       fetch(`${base}/host/status`, { signal: AbortSignal.timeout(2_000) }),
     ).rejects.toThrow();
-  } finally {
-    fixture.releaseRoutes();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.interrupt(fiber));
-    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
-    else process.env.LOCALAPPDATA = previousLocalAppData;
-    rmSync(localAppData, { recursive: true, force: true });
-  }
+  });
 }, 15_000);
+
+/**
+ * A raw client that pipelines `/pad` replies and `POST /admin/shutdown` while not reading. The
+ * server queues the shutdown reply behind the unread pad replies, so when teardown starts that
+ * response is ended but not flushed (`writableEnded && !writableFinished`).
+ */
+const pipelineWhilePaused = async (
+  fixture: ReturnType<typeof slowRoutes>,
+  host: { readonly port: number; readonly token: string },
+) => {
+  const responses = new Map<string, ServerResponse>();
+  fixture.nodeServer.on("request", (request, res) => responses.set(request.url ?? "", res));
+  const client: Socket = connect(host.port, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    client.once("connect", resolve);
+    client.once("error", reject);
+  });
+  client.pause();
+  const head = (line: string, extra = "") =>
+    `${line} HTTP/1.1\r\nHost: 127.0.0.1:${host.port}\r\n${extra}\r\n`;
+  client.write(
+    head("GET /pad").repeat(padCount) +
+      head("POST /admin/shutdown", `x-pe-service-token: ${host.token}\r\ncontent-length: 0\r\n`),
+  );
+  // The server has ended the shutdown reply but cannot flush it to the unread socket.
+  await vi.waitFor(() => expect(fixture.nodeServer.listening).toBe(false), { timeout: 5_000 });
+  const reply = responses.get("/admin/shutdown")!;
+  expect(reply.writableEnded).toBe(true);
+  expect(reply.writableFinished).toBe(false);
+  return client;
+};
+
+test("a shutdown reply stuck behind a backed-up client still arrives, and the port closes at once", async () => {
+  const fixture = slowRoutes();
+  await withClaimedHost(fixture, async (host) => {
+    const client = await pipelineWhilePaused(fixture, host);
+    // The listener is already gone while the reply is still unflushed: no 503s, no new peers.
+    await expect(
+      new Promise((resolve, reject) => {
+        const probe = connect(host.port, "127.0.0.1");
+        probe.once("connect", () => resolve(probe.destroy()));
+        probe.once("error", reject);
+      }),
+    ).rejects.toThrow();
+    let tail = "";
+    let bytes = 0;
+    let socketError: Error | undefined;
+    client.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      tail = (tail + chunk.toString("latin1")).slice(-512);
+    });
+    client.once("error", (error) => (socketError = error));
+    const clientClosed = new Promise<boolean>((resolve) => client.once("close", resolve));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Teardown has not reached the routes yet: it is waiting on this very reply.
+    expect(fixture.order).toEqual([]);
+    client.resume();
+    expect(await clientClosed).toBe(false);
+    expect(socketError).toBeUndefined();
+    expect(bytes).toBeGreaterThan(padCount * padBytes);
+    expect(tail).toContain('{"shuttingDown":true');
+    await fixture.serverClosed;
+    // The server closed while the route finalizer was still held open.
+    expect(fixture.order).toEqual(["routes-teardown-started", "server-closed"]);
+  });
+}, 20_000);
+
+test("a client that never reads is cut off after the flush timeout instead of stalling teardown", async () => {
+  const fixture = slowRoutes();
+  await withClaimedHost(fixture, async (host) => {
+    const client = await pipelineWhilePaused(fixture, host);
+    const startedAt = Date.now();
+    client.once("error", () => {});
+    // The client stays paused; only the safety timeout can end the wait.
+    await fixture.serverClosed;
+    client.destroy();
+    const waited = Date.now() - startedAt;
+    expect(waited).toBeGreaterThan(1_500);
+    expect(waited).toBeLessThan(6_000);
+    expect(fixture.order).toEqual(["routes-teardown-started", "server-closed"]);
+  });
+}, 20_000);
