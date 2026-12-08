@@ -5,13 +5,11 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { documentKeySchema } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { Command } from "@pe/kit/lang/command";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { findOp, findPage, runOp, type FindOp } from "./run-op";
 
 /** One Find's four Revit groups, each a plain facet chip. */
@@ -58,15 +56,9 @@ export function BareFind() {
     docKey: null,
   });
   const [query, setQuery] = useState("");
-  // Outside Pe.App's WebView (Revit 2023/2024 open `/find` in a browser) no `pe.find.show` comes.
-  const [browser, setBrowser] = useState(false);
-  const desk = deskDocument(useInventory(browser));
   useEffect(() => {
     const page = findPage();
-    if (!page) {
-      setBrowser(true);
-      return;
-    }
+    if (!page) return;
     const hear = ({ data }: { data: unknown }) => {
       const show = findShow.safeParse(data);
       if (!show.success) return;
@@ -79,11 +71,10 @@ export function BareFind() {
   }, []);
   return (
     <main className="flex h-dvh min-h-0 flex-col bg-(--pe-page) p-1">
-      {browser && desk.note && <p className="px-2 py-1 t-small text-ink-2">{desk.note}</p>}
       <OneFind
         label="Find in Revit"
         placeholder="Find a command, view, family, or element"
-        docKey={browser ? desk.key : shown.docKey}
+        docKey={shown.docKey}
         show={shown.seq}
         query={query}
         onQuery={setQuery}
@@ -93,32 +84,6 @@ export function BareFind() {
       />
     </main>
   );
-}
-
-/**
- * The browser page's document: the active one of the only Revit the Host reports. With several,
- * the page cannot tell which Revit opened it, so it reads none (the frame's find names its own).
- */
-function deskDocument(reading: ReturnType<typeof useInventory>) {
-  const seen = previousOf(reading);
-  if (!seen)
-    return {
-      key: null,
-      note:
-        reading.state === "failed"
-          ? `Could not read the open Revit documents: ${reading.message}`
-          : "Reading the open Revit documents…",
-    };
-  const active = inventoryOf(seen.sessions).flatMap((session) =>
-    (session.openDocuments ?? []).filter((doc) => doc.isActive),
-  );
-  if (active.length > 1)
-    return {
-      key: null,
-      note: "More than one Revit is open, so this page can't tell which document you mean. Use Find in the app instead.",
-    };
-  const key = documentKeySchema.safeParse(active[0]?.key).data ?? null;
-  return { key, note: key ? null : "Open a document in Revit to find in it." };
 }
 
 /**

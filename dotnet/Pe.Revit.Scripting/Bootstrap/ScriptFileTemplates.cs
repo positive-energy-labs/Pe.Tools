@@ -113,7 +113,7 @@ internal static class ScriptFileTemplates {
         | run an entrypoint from a Page | `pe.script(key, { mode })` |
         | follow a workflow Pea already knows | `.agents/skills/` beside this file |
 
-        `/pods` runs no entrypoint. It browses and edits members, applies and captures schedules, plans and applies Family Foundry specs, and links to the product route for the rest.
+        `/pods` runs no entrypoint. It browses and edits members, runs and captures schedules, and hands a Family Foundry member to the `/families` route.
 
         ## What a script may reference
 

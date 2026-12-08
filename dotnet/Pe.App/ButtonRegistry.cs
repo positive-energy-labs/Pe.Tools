@@ -22,11 +22,15 @@ public sealed class ButtonRegistry {
             ToolTip = "Open the Pe.Tools product directory in your browser.",
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
+#if REVIT2025_OR_GREATER
         Register(new ButtonRegistration<CmdOneFind> {
             Text = "One Find",
             ToolTip = "Find views, sheets, schedules, families, and Revit commands.",
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
+#endif
+        // Revit 2023/2024 have no One Find (no WebView2 there): Home, Pea and Pods open the framed web
+        // shell in the browser, whose finder owns document selection.
         Register(new ButtonRegistration<CmdPea> {
             Text = "Pea",
             SmallImage = "square-terminal16.png",

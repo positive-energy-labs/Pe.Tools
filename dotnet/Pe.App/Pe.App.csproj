@@ -46,9 +46,9 @@
             <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
         </ItemGroup>
     </Target>
-    <!-- The embedded Pages and One Find overlay use Revit 2025+ WebView2. Older Revit opens the same routes in the external browser. -->
+    <!-- The embedded Pages and One Find overlay use Revit 2025+ WebView2. Older Revit opens the framed web shell in the external browser. -->
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
-        <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />
+        <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdOneFind.cs;Commands/PeTools/CmdToolbarFocus.cs" />
         <Compile Include="Toolbar/ToolbarPageNavigation.cs" />
     </ItemGroup>
     <ItemGroup Condition="'$(RevitVersion)' != '2023' And '$(RevitVersion)' != '2024'">

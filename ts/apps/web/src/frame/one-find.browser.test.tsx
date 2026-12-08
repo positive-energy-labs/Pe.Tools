@@ -1,18 +1,29 @@
 // @vitest-environment jsdom
 /**
- * Bare `/find` in an external browser (Revit 2023/2024 open it from the ribbon): no
- * `chrome.webview`, so no `pe.find.show`. The page reads the document from the Host's inventory
- * and its reads go to the Host door.
+ * Bare `/find` is Pe.App's embedded overlay only (Revit 2025+). Opened in a plain browser it has no
+ * `chrome.webview` and so no `pe.find.show`: it must read nothing, even when the Host reports exactly
+ * one active Revit document, because that document is not proof of who opened the page.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
 vi.mock("#/shell/host-call", () => host);
-const desk = vi.hoisted(() => ({ inventory: { state: "absent" } as unknown }));
 vi.mock("#/host/resource-state", async (real) => ({
   ...(await real<typeof import("#/host/resource-state")>()),
-  useInventory: () => desk.inventory,
+  useInventory: () => ({
+    state: "ready",
+    observation: {
+      sessions: [
+        {
+          sessionId: "s1",
+          connected: true,
+          openDocumentCount: 1,
+          openDocuments: [{ key: "k", title: "A", isActive: true, isFamilyDocument: false }],
+        },
+      ],
+    },
+  }),
 }));
 
 globalThis.ResizeObserver ??= class {
@@ -22,47 +33,18 @@ globalThis.ResizeObserver ??= class {
 };
 const { BareFind } = await import("./one-find");
 
-const reads: Record<string, unknown> = {
-  "revit.read.commands.list": { rows: [{ id: "ID_LEVEL", title: "Level", canPost: true }] },
-  "revit.catalog.project-browser": { items: [] },
-  "revit.catalog.loaded-families": { families: [] },
-  "revit.context.recent-views": {
-    views: [{ viewId: 9, title: "Mech Level 2", viewType: "FloorPlan" }],
-  },
-};
-const KEY = "path:c:/models/a.rvt";
-const session = (sessionId: string, docs: { key: string; isActive: boolean }[]) => ({
-  sessionId,
-  connected: true,
-  openDocumentCount: docs.length,
-  openDocuments: docs.map((doc) => ({ ...doc, title: doc.key, isFamilyDocument: false })),
-});
-const ready = (...sessions: unknown[]) => ({ state: "ready", observation: { sessions } });
-
 beforeEach(() => {
   delete (window as unknown as { chrome?: unknown }).chrome;
-  host.readOp.mockImplementation(async (key: string) => reads[key]);
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-test("in a browser, the one active Revit document drives the reads and the rows show", async () => {
-  desk.inventory = ready(session("s1", [{ key: KEY, isActive: true }]));
+test("bare /find outside the WebView reads nothing, even with one active document reported", async () => {
   render(<BareFind />);
-  expect(await screen.findByText("Mech Level 2")).toBeTruthy();
-  const keys = host.readOp.mock.calls.map(([key, , doc]) => [key, doc]);
-  expect(keys).toContainEqual(["revit.context.recent-views", KEY]);
-  expect(keys).toContainEqual(["revit.read.commands.list", KEY]);
-});
-
-test("in a browser, two Revits with active documents read nothing and say why", async () => {
-  desk.inventory = ready(
-    session("s1", [{ key: KEY, isActive: true }]),
-    session("s2", [{ key: "path:c:/models/b.rvt", isActive: true }]),
-  );
-  render(<BareFind />);
-  expect(await screen.findByText(/More than one Revit is open/)).toBeTruthy();
+  // Past the element search's 150 ms pause and any read a mount would start.
+  await act(() => new Promise((done) => setTimeout(done, 300)));
   expect(host.readOp).not.toHaveBeenCalled();
+  expect(host.admitOp).not.toHaveBeenCalled();
 });
