@@ -3,7 +3,8 @@ import { authorSchema } from "@pe/agent-contracts";
 import { openAct } from "./read-fences.ts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
-import { Cause, Effect } from "effect";
+import { NodeFileSystem } from "@effect/platform-node";
+import { Cause, Effect, type FileSystem } from "effect";
 import {
   sameCaller,
   familyActions,
@@ -74,20 +75,36 @@ import {
 import { z } from "zod";
 import { consumedSchema, type Consumed as Dependency, type WorkHandle } from "@pe/agent-contracts";
 import type { NativeProcess } from "./native-receipts.ts";
-import { readMember } from "./settings.ts";
+import { readMember, type PodContext } from "./settings.ts";
 import {
   createPodNativeRuntime,
   digest,
   familyMember,
   familyPatchSchema,
-  familySpec,
-  runPods,
-  sourceRunDirectory,
+  familySpecEffect,
+  sourceRunDirectoryEffect,
   writeCaptureRun,
   writeMemberOnce,
   type PodDependencies,
 } from "./pod-command-helpers.ts";
-export { runPods, sourceRunDirectory, type PodDependencies };
+export type { PodDependencies };
+
+/** Pod I/O runs against the product Pods root unless an owner (the demo lane) supplies its own. */
+export const runPods = <A, E>(
+  deps: PodDependencies,
+  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+  options?: { signal?: AbortSignal },
+) =>
+  deps.runPods
+    ? deps.runPods(effect, options)
+    : // effect-edge: island, phase 5
+      Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)), options);
+
+export const sourceRunDirectory = (
+  pod: string | null | undefined,
+  deps: PodDependencies,
+  pods: PodContext = { podsRoot: deps.podsRoot },
+) => runPods(deps, sourceRunDirectoryEffect(pod, pods));
 import type { FamiliesReader } from "./families-reader.ts";
 import { nativeInputSchema } from "./native-input.ts";
 
@@ -272,7 +289,7 @@ type DraftSource = {
   familyNames?: string[];
   executionOptions?: z.infer<typeof familyExecutionOptionsSchema>;
 };
-type Sealed = Awaited<ReturnType<typeof familySpec>>;
+type Sealed = Effect.Success<ReturnType<typeof familySpecEffect>>;
 type Composed = Omit<DraftSource, "source"> & Sealed & { locator: Source };
 type Preview = Pick<ActionReceipt, "prepared"> & { result?: unknown };
 const leaves = <T>(prepared: T | { kind: "batch"; items: T[] }): T[] =>
@@ -333,16 +350,17 @@ export function familyExecutors(
 ) {
   const {
     podsFor,
+    podsForEffect,
     targetOf,
     lifetimeOf,
     nativeBinding,
     invokeNative: native,
-  } = createPodNativeRuntime(bridge, deps);
+  } = createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
   const compose = async (ctx: CommandContext, sources: readonly DraftSource[]) => {
     const consumes: Dependency[] = [];
     const sealed = await Promise.all(
       sources.map(async (item) => {
-        const value = await familySpec(deps, item.source, await podsFor(ctx));
+        const value = await runPods(deps, familySpecEffect(item.source, await podsFor(ctx)));
         for (const member of [value.source.root, ...value.source.dependencies])
           if ((!("origin" in member) || member.origin === "SavedMember") && member.id)
             consumes.push({
@@ -886,6 +904,7 @@ export function familyExecutors(
     Effect.gen(function* () {
       const members: PodMemberWritten[] = [],
         runs = new Map<number, string>();
+      const pods = yield* podsForEffect(ctx);
       for (const spec of specs) {
         const request = {
           pod: prepared.pod!,
@@ -893,16 +912,14 @@ export function familyExecutors(
           content: spec.content,
         };
         const written = yield* execution.step("file", "pod.member.write", request, () =>
-          io(async () => writeMemberOnce(deps, request, await podsFor(ctx))),
+          writeMemberOnce(request, pods),
         );
         members.push(written);
         runs.set(
           spec.familyId,
-          yield* io(async () =>
-            writeCaptureRun(deps, await podsFor(ctx), prepared.at, written, operation, {
-              "unmodeled.json": `${JSON.stringify(spec.unmodeled, null, 2)}\n`,
-            }),
-          ),
+          yield* writeCaptureRun(pods, prepared.at, written, operation, {
+            "unmodeled.json": `${JSON.stringify(spec.unmodeled, null, 2)}\n`,
+          }),
         );
       }
       return { members, runs };
@@ -1032,11 +1049,12 @@ export function familyExecutors(
     run: (ctx, execution) =>
       Effect.gen(function* () {
         const p = execution.prepared,
+          pods = yield* podsForEffect(ctx),
           written = yield* execution.step(
             "file",
             "expectedSha256" in p.request ? "pod.member.save" : "pod.member.write",
             p.request,
-            () => io(async () => writeMemberOnce(deps, p.request, await podsFor(ctx))),
+            () => writeMemberOnce(p.request, pods),
           );
         if (p.destination) return { file: written };
         const handle = handleOf(ctx);
@@ -1068,11 +1086,12 @@ export function familyExecutors(
     },
     run: (ctx, execution) =>
       Effect.gen(function* () {
-        const members = [];
+        const members = [],
+          pods = yield* podsForEffect(ctx);
         for (const member of execution.prepared.members)
           members.push(
             yield* execution.step("file", "pod.member.write", member, () =>
-              io(async () => writeMemberOnce(deps, member, await podsFor(ctx))),
+              writeMemberOnce(member, pods),
             ),
           );
         return { saved: members.length, members };

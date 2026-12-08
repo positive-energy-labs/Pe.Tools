@@ -15,12 +15,10 @@ import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generate
 import { commands } from "@pe/mcps/product-actions";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { command, refused } from "@pe/host-internal/command-executor";
-import type { FamilyActionDependencies } from "./family-actions.ts";
+import { runPods, sourceRunDirectory, type FamilyActionDependencies } from "./family-actions.ts";
 import {
   createPodNativeRuntime,
-  familySpec,
-  runPods,
-  sourceRunDirectory,
+  familySpecEffect,
   type PodDependencies,
 } from "./pod-command-helpers.ts";
 import { readMember, type PodContext } from "./settings.ts";
@@ -96,7 +94,10 @@ const composeScheduleMember = async (
   const read = await runPods(deps, readMember(member, pods)).catch((error) => {
     throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
   });
-  const value = await familySpec(deps, { ...member, sha256: read.sha256 }, pods).catch((error) => {
+  const value = await runPods(
+    deps,
+    familySpecEffect({ ...member, sha256: read.sha256 }, pods),
+  ).catch((error) => {
     throw refused(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`);
   });
   const consumes: Dependency[] = [];
@@ -144,7 +145,7 @@ const parseBatchSchedulePaths = (
 
 export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyActionDependencies = {}) {
   const { podsFor, lifetimeOf, nativeBinding, invokeNative, captureBind, fileCapturedMember } =
-    createPodNativeRuntime(bridge, deps);
+    createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
 
   const scheduleApply = command(commands["schedule.apply"], preparedScheduleApplySchema, {
     seal: (p) => ({
