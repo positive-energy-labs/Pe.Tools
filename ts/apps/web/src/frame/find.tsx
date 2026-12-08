@@ -64,6 +64,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const documents = line.allDocuments.filter(
     ({ key }) => line.allDocuments.filter((doc) => doc.key === key).length === 1,
   );
+  const document = documents.find((doc) => doc.key === line.document?.key);
   const options: FindRow[] = [
     ...verbs.map(
       (verb): FindRow => ({
@@ -252,7 +253,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         <OneFind
           label="Find across the app"
           placeholder="Find a Place, tool, document, thread, Revit view, or paste a link"
-          docKey={line.document?.key ?? null}
+          target={document ?? null}
           rows={link ? [linkRow] : options}
           ranked={!link}
           show={select}

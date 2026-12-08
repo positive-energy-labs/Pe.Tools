@@ -5,7 +5,7 @@
  * browser-only), goes through the shell's Host door: reads on `/call`, the rest journaled on
  * `/actions`.
  */
-import { invocationOutcome } from "@pe/agent-contracts";
+import { invocationOutcome, type OpenFence } from "@pe/agent-contracts";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import type {
   HostOperationKey,
@@ -72,21 +72,22 @@ export const findPage = () => {
 };
 
 /** A row's verb: typed where the row is built, run when the person picks it. */
-export type FindOp = (docKey: string | null) => Promise<OpOutcome>;
+export type FindTarget = { key: string; fence?: OpenFence | null; session?: string | null };
+export type FindOp = (target: FindTarget | null) => Promise<OpOutcome>;
 export const findOp =
   <K extends HostOperationKey>(key: K, request: OpRequestOf<K>): FindOp =>
-  (docKey) =>
-    runOp(key, request, docKey);
+  (target) =>
+    runOp(key, request, target);
 
 export function runOp<K extends HostOperationKey>(
   key: K,
   request: OpRequestOf<K>,
-  docKey: string | null,
+  target: FindTarget | null,
 ): Promise<OpOutcome<OpResponseOf<K>>>;
 export async function runOp(
   key: HostOperationKey,
   request: object,
-  docKey: string | null,
+  target: FindTarget | null,
 ): Promise<OpOutcome> {
   const page = findPage();
   const { effect, allowsFind } = hostOpSafety[key];
@@ -97,13 +98,19 @@ export async function runOp(
         ok: true,
         outcome: "ok",
         verdict: "ok",
-        result: await readOp(key, request, docKey),
+        result: await readOp(key, request, target?.key ?? null, target?.session),
       };
     } catch (error) {
       return unknown("HostError", error instanceof Error ? error.message : String(error));
     }
   }
-  if (!docKey) return refused("NoDocument", "Open a Revit document to run this here.");
+  if (!target?.key) return refused("NoDocument", "Open a Revit document to run this here.");
+  const { fence, session, key: documentKey } = target;
+  if (!fence)
+    return refused(
+      "NoDocumentFence",
+      "Revit has not identified this document's open session. Reopen Find and try again.",
+    );
   // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
   try {
     page?.postMessage({ kind: "pe.focus-return" });
@@ -111,7 +118,7 @@ export async function runOp(
     return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
   }
   try {
-    const action = await admitOp(key, request, docKey);
+    const action = await admitOp(key, request, { key: documentKey, fence, session });
     if (action.state === "detached")
       return unknown("Detached", "Revit did not settle in time; the operation may have run.");
     const { state, reason } = invocationOutcome(action);

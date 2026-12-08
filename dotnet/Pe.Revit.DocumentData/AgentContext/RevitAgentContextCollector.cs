@@ -8,6 +8,8 @@ namespace Pe.Revit.DocumentData.AgentContext;
 
 public static class RevitAgentContextCollector {
     private static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
+    private const int ActiveViewReferenceScanLimit = 1000;
+    private const int DocumentFamilyReferenceScanLimit = 500;
 
     private sealed record VisibleContextView(
         View View,
@@ -462,9 +464,9 @@ public static class RevitAgentContextCollector {
             Log.Debug("RevitAgentContext resolve skipped active-view source because requested handle kinds excluded views and sheets");
 
         if (!request.RequirePrintedContext && (!filterByKind || allowedKinds.Contains(RevitAgentContextHandleKind.Element)))
-            candidates.AddRange(TimePhase("selection", () => CreateSelectionCandidates(document, currentSelection, tokens).ToList()));
+            candidates.AddRange(TimePhase("elements", () => CreateElementCandidates(document, activeView, currentSelection, tokens, issues)));
         else
-            Log.Debug("RevitAgentContext resolve skipped selection source because printed context or handle kind filters excluded elements");
+            Log.Debug("RevitAgentContext resolve skipped element sources because printed context or handle kind filters excluded elements");
 
         if (!filterByKind || allowedKinds.Overlaps([RevitAgentContextHandleKind.View, RevitAgentContextHandleKind.Sheet, RevitAgentContextHandleKind.Family]))
             candidates.AddRange(TimePhase("browser", () => CreateBrowserCandidates(document, tokens, allowedKinds, request.RequirePrintedContext).ToList()));
@@ -479,19 +481,14 @@ public static class RevitAgentContextCollector {
             .Where(candidate => !request.RequirePrintedContext || IsPrintedContextCandidate(candidate));
         var dedupedCandidates = filteredCandidates
             .GroupBy(candidate => $"{candidate.Handle.Kind}:{candidate.Handle.DocumentKey}:{candidate.Handle.ElementId}:{candidate.Handle.UniqueId}")
-            .Select(group => group.OrderByDescending(candidate => candidate.Score).First());
+            .Select(group => RankCandidates(group).First());
         if (maxPerHandleKind != null) {
             dedupedCandidates = dedupedCandidates
                 .GroupBy(candidate => candidate.Handle.Kind)
-                .SelectMany(group => group
-                    .OrderByDescending(candidate => candidate.Score)
-                    .ThenBy(candidate => candidate.Label, IgnoreCase)
-                    .Take(maxPerHandleKind.Value));
+                .SelectMany(group => RankCandidates(group).Take(maxPerHandleKind.Value));
         }
 
-        var results = dedupedCandidates
-            .OrderByDescending(candidate => candidate.Score)
-            .ThenBy(candidate => candidate.Label, IgnoreCase)
+        var results = RankCandidates(dedupedCandidates)
             .Take(maxResults)
             .Select(candidate => request.Compact ? CompactCandidate(candidate) : candidate)
             .ToList();
@@ -508,6 +505,11 @@ public static class RevitAgentContextCollector {
         Log.Debug("RevitAgentContext resolve completed in {ElapsedMilliseconds} ms with {CandidateCount} raw candidate(s) and {ResultCount} result(s)", totalStopwatch.ElapsedMilliseconds, candidates.Count, results.Count);
         return new RevitAgentContextResolveData(PeDocumentIdentity.KeyOf(document).Value, referenceText, results.Count, results, issues);
     }
+
+    private static IOrderedEnumerable<RevitAgentContextCandidate> RankCandidates(IEnumerable<RevitAgentContextCandidate> candidates) =>
+        candidates.OrderByDescending(candidate => candidate.Score)
+            .ThenByDescending(candidate => candidate.Provenance.Any(item => item.Kind == RevitAgentContextProvenanceKind.CurrentSelection))
+            .ThenBy(candidate => candidate.Label, IgnoreCase);
 
     // Shared with GlanceAttentionCollector (same assembly).
     internal static RevitAgentActiveViewContext CreateActiveViewContext(Document document, View view) =>
@@ -994,15 +996,108 @@ public static class RevitAgentContextCollector {
         }
     }
 
+    private static List<RevitAgentContextCandidate> CreateElementCandidates(
+        Document document,
+        View? activeView,
+        IReadOnlyCollection<ElementId>? currentSelection,
+        IReadOnlyList<string> tokens,
+        List<RevitDataIssue> issues
+    ) {
+        var search = new ElementReferenceSearch(tokens);
+        var exact = search.ExactIds
+            .Distinct()
+            .Select(id => document.GetElement(id.ToElementId()))
+            .OfType<Element>()
+            .Where(element => element is not (ElementType or View))
+            .Select(element => {
+                var selected = currentSelection?.Contains(element.Id) == true;
+                var label = CreateElementLabel(element, element as FamilyInstance);
+                return new RevitAgentContextCandidate(
+                    CreateHandle(document, element, RevitAgentContextHandleKind.Element, label),
+                    label,
+                    search.ExactScore,
+                    selected
+                        ? [new(RevitAgentContextProvenanceKind.ExplicitReference, "Exact element ID."),
+                            new(RevitAgentContextProvenanceKind.CurrentSelection, "Element is in the current Revit selection.")]
+                        : [new(RevitAgentContextProvenanceKind.ExplicitReference, "Exact element ID.")],
+                    []
+                );
+            })
+            .ToList();
+        if (search.ExactIds.Count == tokens.Count && exact.Count == search.ExactIds.Distinct().Count())
+            return exact;
+
+        var matches = CreateSelectionCandidates(document, currentSelection, tokens).Concat(exact).ToList();
+        if (activeView != null && FilteredElementCollector.IsViewValidForElementIteration(document, activeView.Id)) {
+            using var inView = new FilteredElementCollector(document, activeView.Id);
+            ScanElementReferences(document, inView, ActiveViewReferenceScanLimit, search, matches, issues,
+                new(RevitAgentContextProvenanceKind.VisibleInActiveView, $"Element matched in the active view '{activeView.Title}'."));
+        }
+        if (matches.Count == 0) {
+            using var instances = new FilteredElementCollector(document).OfClass(typeof(FamilyInstance));
+            ScanElementReferences(document, instances, DocumentFamilyReferenceScanLimit, search, matches, issues,
+                new(RevitAgentContextProvenanceKind.SearchMatch, "Family instance matched in the document."));
+        }
+        return matches;
+    }
+
+    private static void ScanElementReferences(
+        Document document,
+        FilteredElementCollector collector,
+        int limit,
+        ElementReferenceSearch search,
+        List<RevitAgentContextCandidate> matches,
+        List<RevitDataIssue> issues,
+        RevitAgentContextProvenance provenance
+    ) {
+        var count = 0;
+        foreach (var element in collector.WhereElementIsNotElementType()) {
+            if (++count > limit) {
+                issues.Add(new RevitDataIssue(
+                    "AgentContextElementSearchTruncated",
+                    RevitDataIssueSeverity.Info,
+                    $"Element search scanned the first {limit} candidates from {provenance.Kind}.",
+                    TypeName: nameof(RevitAgentContextCandidate)
+                ));
+                break;
+            }
+
+            if (element is View || element.Category is not { } category)
+                continue;
+
+            var type = document.GetElement(element.GetTypeId());
+            var name = TryRead(() => element.Name);
+            var mark = ReadMark(element);
+            var text = $"{category.Name} {(type as ElementType)?.FamilyName} {type?.Name} {name} {mark} {element.Id.Value()}";
+            var score = search.TextScore(text);
+            if (score == 0)
+                continue;
+
+            var label = CreateElementLabel(element, type as ElementType, mark, name);
+            matches.Add(new RevitAgentContextCandidate(
+                CreateHandle(document, element, RevitAgentContextHandleKind.Element, label),
+                label,
+                score,
+                [provenance],
+                []
+            ));
+        }
+    }
+
     private static IEnumerable<RevitAgentContextCandidate> CreateSelectionCandidates(
         Document document,
         IReadOnlyCollection<ElementId>? currentSelection,
         IReadOnlyList<string> tokens
     ) {
-        var entries = CreateSelectionContext(document, currentSelection, 50).Entries;
+        var entries = (currentSelection ?? [])
+            .Select(document.GetElement)
+            .OfType<Element>()
+            .Where(element => element is not (ElementType or View))
+            .Take(50)
+            .Select(element => CreateSelectionEntry(document, element));
         var selectionIntent = tokens.Any(token => token is "selected" or "selection" or "equipment") ? 4 : 0;
         foreach (var entry in entries) {
-            var score = selectionIntent + ScoreText($"{entry.Handle.Label} {entry.Handle.CategoryName} {entry.FamilyName} {entry.TypeName} {entry.Mark} {entry.LevelName}", tokens);
+            var score = selectionIntent + ScoreText($"{entry.Handle.Label} {entry.Handle.CategoryName} {entry.FamilyName} {entry.TypeName} {entry.Mark} {entry.LevelName} {entry.Handle.ElementId}", tokens);
             if (score <= 0)
                 continue;
 
@@ -1160,12 +1255,15 @@ public static class RevitAgentContextCollector {
         element.Category?.Name
     );
 
-    private static string CreateElementLabel(Element element, FamilyInstance? family) {
+    private static string CreateElementLabel(Element element, FamilyInstance? family) =>
+        CreateElementLabel(element, family?.Symbol, ReadMark(element), TryRead(() => element.Name));
+
+    private static string CreateElementLabel(Element element, ElementType? type, string? mark, string? name) {
         var parts = new[] {
-                family?.Symbol?.Family?.Name,
-                family?.Symbol?.Name,
-                ReadMark(element),
-                element.Name
+                type?.FamilyName,
+                ((Element?)type)?.Name,
+                mark,
+                name
             }
             .Where(part => !string.IsNullOrWhiteSpace(part))
             .Distinct(IgnoreCase)
@@ -1179,7 +1277,8 @@ public static class RevitAgentContextCollector {
         return null;
     }
 
-    private static string? ReadMark(Element element) => TryRead(() => element.LookupParameter("Mark")?.AsString());
+    private static string? ReadMark(Element element) => TryRead(() =>
+        (element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK) ?? element.LookupParameter("Mark"))?.AsString());
 
     private static string? TryReadViewTemplateName(Document document, View view) => TryRead(() =>
         view.ViewTemplateId != ElementId.InvalidElementId && document.GetElement(view.ViewTemplateId) is View template
@@ -1251,7 +1350,7 @@ public static class RevitAgentContextCollector {
         .ToLowerInvariant()
         .Split(value.Select(character => char.IsLetterOrDigit(character) ? ' ' : character).Distinct().Where(character => !char.IsLetterOrDigit(character)).ToArray(), StringSplitOptions.RemoveEmptyEntries)
         .Select(token => token.Trim())
-        .Where(token => token.Length > 1)
+        .Where(token => token.Length > 1 || char.IsDigit(token[0]))
         .Where(token => token is not "the" and not "this" and not "that" and not "with" and not "from")
         .ToList();
 }

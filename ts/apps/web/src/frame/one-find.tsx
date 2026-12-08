@@ -5,12 +5,13 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
+import { documentKeySchema, openFenceSchema } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { Command } from "@pe/kit/lang/command";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { findOp, findPage, runOp, type FindOp } from "./run-op";
+import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
 
 /** One Find's four Revit groups, each a plain facet chip. */
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;
@@ -47,14 +48,13 @@ export type FindRow = {
 const findShow = z.object({
   kind: z.literal("pe.find.show"),
   seq: z.number(),
-  docKey: z.string().nullable(),
+  docKey: documentKeySchema.nullable(),
+  session: z.string().min(1).nullish(),
+  fence: openFenceSchema.nullish(),
 });
 
 export function BareFind() {
-  const [shown, setShown] = useState<{ seq: number; docKey: string | null }>({
-    seq: 0,
-    docKey: null,
-  });
+  const [shown, setShown] = useState<z.infer<typeof findShow> | null>(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
     const page = findPage();
@@ -74,8 +74,10 @@ export function BareFind() {
       <OneFind
         label="Find in Revit"
         placeholder="Find a command, view, family, or element"
-        docKey={shown.docKey}
-        show={shown.seq}
+        target={
+          shown?.docKey ? { key: shown.docKey, fence: shown.fence, session: shown.session } : null
+        }
+        show={shown?.seq ?? 0}
         query={query}
         onQuery={setQuery}
         onEscape={() => findPage()?.postMessage({ kind: "pe.focus-return" })}
@@ -94,7 +96,7 @@ export function BareFind() {
 export function OneFind(props: {
   label: string;
   placeholder: string;
-  docKey: string | null;
+  target: FindTarget | null;
   rows?: readonly FindRow[];
   /** False keeps the caller's rows as given (a pasted link). */
   ranked?: boolean;
@@ -105,7 +107,7 @@ export function OneFind(props: {
   onEscape: () => void;
   onDone: () => void;
 }) {
-  const { docKey, query, show } = props;
+  const { target, query, show } = props;
   const text = query.trim();
   const [facets, setFacets] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<FindNotice | null>(null);
@@ -117,21 +119,46 @@ export function OneFind(props: {
     input?.focus({ preventScroll: true });
     input?.select();
   }, [show]);
-  const revit = useRevitRows(docKey, show, text);
+  const revit = useRevitRows(target, show, text, !facets.size || facets.has("Elements"));
+  const familyCount = revit.snapshot?.familyTypeCount;
+  const placeMatchingFamilies: FindRow = {
+    key: "action:place-matching-families",
+    group: "Families",
+    title: "Place matching families",
+    sub:
+      familyCount == null
+        ? null
+        : `${familyCount} loaded family type${familyCount === 1 ? "" : "s"}`,
+    words: "family families type place matching",
+    open: () => {
+      setFacets(new Set(["Families"]));
+      setNotice(null);
+      props.onQuery("");
+      box.current?.querySelector("input")?.focus({ preventScroll: true });
+    },
+  };
   const narrowed = (rows: readonly FindRow[]) =>
     facets.size ? rows.filter((row) => facets.has(row.group)) : rows;
   const rows =
     props.ranked === false
       ? (props.rows ?? [])
-      : rank(
-          narrowed([...(props.rows ?? []), ...(text || facets.size ? revit.all : revit.recent)]),
-          text,
-        );
+      : [
+          ...rank(
+            narrowed([
+              ...(props.rows ?? []),
+              ...(target && text ? [placeMatchingFamilies] : []),
+              ...(text || facets.size ? (revit.snapshot?.rows ?? []) : revit.recent),
+            ]),
+            text,
+          ),
+          // The resolver already matched and ranked these rows using metadata beyond the labels.
+          ...narrowed(revit.elements),
+        ];
   const cap = text ? 8 : 5;
-  const said = notice ?? revit.notice;
+  const said = notice ?? revit.snapshot?.notice;
   const pick = async (row: FindRow) => {
     if (row.open) return row.open();
-    const outcome = await row.op(docKey);
+    const outcome = await row.op(target);
     switch (outcome.outcome) {
       case "ok":
         props.onDone();
@@ -176,11 +203,11 @@ export function OneFind(props: {
           items: rows
             .filter((row) => row.group === group)
             .slice(0, cap)
-            .map((row) => ({
+            .map(({ sub, ...row }) => ({
               ...row,
               value: row.key,
               label: row.title,
-              aside: row.sub ?? undefined,
+              aside: sub ?? undefined,
               meta:
                 row.mark ??
                 (row.aside?.startsWith("Ctrl+") ? <KeyHint>{row.aside}</KeyHint> : row.aside),
@@ -215,12 +242,17 @@ export function OneFind(props: {
 }
 
 /**
- * Revit's rows for one document: the catalog snapshot once per document (cached by `docKey` across
- * mount/unmount so reopening browser Find avoids repeat catalog fetches — W1-P1), recent views on
+ * Revit's rows for one document: the catalog snapshot cached for the document's open lifetime
+ * across mount/unmount so reopening browser Find avoids repeat catalog fetches (W1-P1), recent views on
  * every show, elements per query. Without a document there are none.
  */
 type FindNotice = { kind: "refused" | "error"; message: string };
-type SnapshotRows = { doc: string; rows: FindRow[]; notice: FindNotice | null };
+type SnapshotRows = {
+  scope: string;
+  rows: FindRow[];
+  notice: FindNotice | null;
+  familyTypeCount: number | null;
+};
 const snapshotCache = new Map<string, SnapshotRows>();
 const snapshotFlight = new Map<string, Promise<SnapshotRows>>();
 
@@ -229,79 +261,96 @@ export function clearFindSnapshotCache() {
   snapshotFlight.clear();
 }
 
-function cachedSnapshot(doc: string): Promise<SnapshotRows> {
-  const hit = snapshotCache.get(doc);
+function cachedSnapshot(scope: string, target: FindTarget): Promise<SnapshotRows> {
+  const hit = snapshotCache.get(scope);
   if (hit) return Promise.resolve(hit);
-  const active = snapshotFlight.get(doc);
+  const active = snapshotFlight.get(scope);
   if (active) return active;
-  const flight = readSnapshot(doc)
+  const flight = readSnapshot(scope, target)
     .then((next) => {
       if (!next.notice) {
         if (snapshotCache.size >= 16) {
           const oldest = snapshotCache.keys().next().value;
           if (oldest !== undefined) snapshotCache.delete(oldest);
         }
-        snapshotCache.set(doc, next);
+        snapshotCache.set(scope, next);
       }
       return next;
     })
     .finally(() => {
-      snapshotFlight.delete(doc);
+      snapshotFlight.delete(scope);
     });
-  snapshotFlight.set(doc, flight);
+  snapshotFlight.set(scope, flight);
   return flight;
 }
 
-function useRevitRows(docKey: string | null, show: number, text: string) {
-  type Rows = { doc: string; text?: string; rows: FindRow[]; notice?: FindNotice | null };
-  const [snapshot, setSnapshot] = useState<Rows | null>(() =>
-    docKey ? (snapshotCache.get(docKey) ?? null) : null,
+function useRevitRows(
+  target: FindTarget | null,
+  show: number,
+  text: string,
+  searchElements: boolean,
+) {
+  const key = target?.key;
+  const session = target?.session;
+  const scope = key
+    ? JSON.stringify([
+        key,
+        session,
+        target?.fence?.incarnationId,
+        target?.fence?.openId,
+        target?.fence?.keyEpoch,
+      ])
+    : null;
+  type Rows = { scope: string; show: number; rows: FindRow[] };
+  const [snapshot, setSnapshot] = useState<SnapshotRows | null>(() =>
+    scope ? (snapshotCache.get(scope) ?? null) : null,
   );
   const [recent, setRecent] = useState<Rows | null>(null);
-  const [elements, setElements] = useState<Rows | null>(null);
+  const [elements, setElements] = useState<(Rows & { text: string }) | null>(null);
   useEffect(
     () =>
       guarded((live) => {
-        if (!docKey) return;
-        const hit = snapshotCache.get(docKey);
+        if (!scope || !key) return;
+        const hit = snapshotCache.get(scope);
         if (hit) {
           setSnapshot(hit);
           return;
         }
-        void cachedSnapshot(docKey).then((next) => live() && setSnapshot(next));
+        void cachedSnapshot(scope, { key, session }).then((next) => live() && setSnapshot(next));
       }),
-    [docKey],
+    [scope, key, session],
   );
   useEffect(
     () =>
-      guarded(
-        (live) => docKey && void readRecent(docKey).then((next) => live() && setRecent(next)),
-      ),
-    [docKey, show],
+      guarded((live) => {
+        if (!scope || !key) return;
+        void readRecent({ key, session }).then(
+          (rows) => live() && setRecent({ scope, show, rows }),
+        );
+      }),
+    [scope, key, session, show],
   );
-  useEffect(
-    () =>
-      guarded((live) =>
-        // A pause between keys sends one search, not one per key.
-        setTimeout(
-          () =>
-            docKey &&
-            text.length > 1 &&
-            live() &&
-            void readElements(docKey, text).then((next) => live() && setElements(next)),
-          150,
-        ),
-      ),
-    [docKey, text],
-  );
-  const mine = (rows: Rows | null) => (rows?.doc === docKey ? rows : null);
+  useEffect(() => {
+    if (!scope || !key || !searchElements || (text.length < 2 && !/^\d$/.test(text))) return;
+    let current = true;
+    // A pause between keys sends one search, not one per key.
+    const timer = setTimeout(() => {
+      void readElements({ key, session }, text).then(
+        (rows) => current && setElements({ scope, show, text, rows }),
+      );
+    }, 150);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [scope, key, session, show, text, searchElements]);
   return {
-    all: [
-      ...(mine(snapshot)?.rows ?? []),
-      ...(elements?.doc === docKey && elements.text === text ? elements.rows : []),
-    ],
-    recent: mine(recent)?.rows ?? [],
-    notice: mine(snapshot)?.notice ?? null,
+    snapshot: snapshot?.scope === scope ? snapshot : null,
+    recent: recent?.scope === scope && recent.show === show ? recent.rows : [],
+    elements:
+      elements?.scope === scope && elements.show === show && elements.text === text
+        ? elements.rows
+        : [],
   };
 }
 
@@ -314,19 +363,20 @@ function guarded(run: (live: () => boolean) => unknown) {
   };
 }
 
-async function readSnapshot(doc: string): Promise<SnapshotRows> {
+async function readSnapshot(scope: string, target: FindTarget): Promise<SnapshotRows> {
   const [commands, browser, families] = await Promise.all([
-    runOp("revit.read.commands.list", {}, doc),
-    runOp("revit.catalog.project-browser", { view: "Items", budget: { maxEntries: 5000 } }, doc),
+    runOp("revit.read.commands.list", {}, target),
+    runOp("revit.catalog.project-browser", { view: "Items", budget: { maxEntries: 5000 } }, target),
     runOp(
       "revit.catalog.loaded-families",
       { projection: { view: "Full" }, budget: { maxEntries: 5000 } },
-      doc,
+      target,
     ),
   ]);
   const failed = [commands, browser, families].find((read) => !read.ok);
   return {
-    doc,
+    scope,
+    familyTypeCount: families.ok ? families.result.summary.totalTypes : null,
     notice:
       failed && !failed.ok
         ? {
@@ -366,16 +416,13 @@ async function readSnapshot(doc: string): Promise<SnapshotRows> {
   };
 }
 
-async function readRecent(doc: string) {
-  const read = await runOp("revit.context.recent-views", {}, doc);
+async function readRecent(target: FindTarget) {
+  const read = await runOp("revit.context.recent-views", {}, target);
   const views = read.ok ? read.result.views : [];
-  return {
-    doc,
-    rows: views.map((view) => viewRow("Recent views", view.viewId, view.title, view.viewType)),
-  };
+  return views.map((view) => viewRow("Recent views", view.viewId, view.title, view.viewType));
 }
 
-async function readElements(doc: string, text: string) {
+async function readElements(target: FindTarget, text: string) {
   const read = await runOp(
     "revit.resolve.references",
     {
@@ -384,9 +431,9 @@ async function readElements(doc: string, text: string) {
       maxResults: 8,
       compact: true,
     },
-    doc,
+    target,
   );
-  const rows = (read.ok ? read.result.candidates : []).flatMap(({ handle, label }): FindRow[] =>
+  return (read.ok ? read.result.candidates : []).flatMap(({ handle, label }): FindRow[] =>
     handle.elementId
       ? [
           {
@@ -394,13 +441,11 @@ async function readElements(doc: string, text: string) {
             group: "Elements",
             title: label,
             sub: handle.categoryName,
-            words: "element select",
             op: findOp("revit.context.navigate", { elementIds: [handle.elementId] }),
           },
         ]
       : [],
   );
-  return { doc, text, rows };
 }
 
 const viewRow = (group: string, viewId: number, title: string, sub: string): FindRow => ({

@@ -38,6 +38,8 @@
         <Compile Include="..\Pe.App\Toolbar\ToolbarOpening.cs" Link="Product\ToolbarOpening.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonHwndVisibility.cs" Link="Product\RibbonHwndVisibility.cs" />
         <Compile Include="..\Pe.App\Toolbar\RibbonStripSlots.cs" Link="Product\RibbonStripSlots.cs" />
+        <Compile Include="..\Pe.App\Find\FindShowMessage.cs" Link="Product\FindShowMessage.cs" />
+        <Compile Include="..\Pe.Revit.DocumentData\AgentContext\ElementReferenceSearch.cs" Link="Operations\ElementReferenceSearch.cs" />
     </ItemGroup>
 
     <ItemGroup>

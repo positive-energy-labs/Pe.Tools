@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeyCodec,
+  openFenceSchema,
   navigationSnapshotSchema,
   routeOf,
   placePolicy,
@@ -76,6 +77,7 @@ function useLineValue(compact: boolean) {
         ? [
             {
               key,
+              fence: openFenceSchema.safeParse(doc.fence).data,
               title: doc.title,
               family: doc.isFamilyDocument,
               front: doc.isActive,
