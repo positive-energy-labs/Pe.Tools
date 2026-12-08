@@ -67,7 +67,7 @@ internal static class PalettePerformanceProbe {
                     "Alpha", output, verify);
             }
         } finally {
-            await PaletteThreading.RunRevitAsync(() => doc.Close(false), CancellationToken.None);
+            await AppCore.ApiQueue.Run(_ => doc.Close(false));
         }
     }
 

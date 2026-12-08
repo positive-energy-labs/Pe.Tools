@@ -103,10 +103,9 @@ public class CmdPltCommands : IExternalCommand {
             this._probing = true;
             try {
                 // Poll for bridge startup, reconnect, and scope changes that do not activate a view.
-                await PaletteThreading.RunRevitAsync(() => {
+                await AppCore.ApiQueue.Run(_ => {
                     if (this._palette.IsVisible) this.ObserveTarget(CapabilityTarget.Capture(uiapp));
-                    return true;
-                }, CancellationToken.None);
+                });
             } catch (Exception ex) {
                 Log.Debug(ex, "Could not observe the Do palette target.");
             } finally {
@@ -225,7 +224,7 @@ public class CmdPltCommands : IExternalCommand {
 
         private async Task<bool> IsCurrentAsync(CapabilityTarget target, CancellationToken ct) {
             if (ct.IsCancellationRequested) return false;
-            var active = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(uiapp), ct);
+            var active = await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(uiapp), ct: ct);
             return !ct.IsCancellationRequested && this._palette.IsVisible && target == active;
         }
 

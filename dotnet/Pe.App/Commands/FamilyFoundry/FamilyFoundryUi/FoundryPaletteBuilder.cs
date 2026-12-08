@@ -72,9 +72,9 @@ public sealed class FoundryPaletteBuilder(string displayName, Document doc, UIDo
         try {
             if (item.Kind == FoundryFileKind.Patch) {
                 var patch = item.Member.Load<FamilyPatch>(item.Pod).Spec;
-                var families = await PaletteThreading.RunRevitAsync<List<FamilyInfo>>(() => context.Doc.IsFamilyDocument
+                var families = await AppCore.ApiQueue.Run<List<FamilyInfo>>(_ => context.Doc.IsFamilyDocument
                     ? []
-                    : context.Doc.FamiliesMatching(patch.Select).Select(f => new FamilyInfo(f.Name, f.FamilyCategory?.Name ?? "?")).ToList(), ct);
+                    : context.Doc.FamiliesMatching(patch.Select).Select(f => new FamilyInfo(f.Name, f.FamilyCategory?.Name ?? "?")).ToList(), ct: ct);
                 return data with { Patch = patch, IsValid = true, Families = families, Sections = ((Newtonsoft.Json.Linq.JObject)patch.Patch).Properties().Select(p => $"{p.Name}: {p.Value.Type}").ToList() };
             }
             var composed = item.Member.Load<FamilyModel>(item.Pod).Spec;

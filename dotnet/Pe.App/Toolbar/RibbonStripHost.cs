@@ -3,7 +3,6 @@ using Microsoft.Web.WebView2.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
-using Pe.Revit.Ui.Core;
 using Serilog;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -117,7 +116,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             this.UpdatePage();
             this.ObserveFocusReadiness();
             if (!await focus.Ready.WaitAsync(ct)) return false;
-            var current = await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct);
+            var current = await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(app), ct: ct);
             if (focus.IsCancelled || ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
                 !StripPageFocus.IsForeground(revitWindow) || origin != StripPageFocus.CaptureOrigin() ||
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
@@ -283,12 +282,11 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
         if (this._owner.Opening is not { } opening) return;
         try {
-            await PaletteThreading.RunRevitAsync(() => {
+            await AppCore.ApiQueue.Run(_ => {
                 if (!this._owner.IsContentTarget(opening.Target) || !isCurrent())
-                    return false;
+                    return;
                 this._owner.Pane.Show(opening.App, destination);
-                return true;
-            }, CancellationToken.None);
+            });
         } catch (Exception error) {
             Log.Debug(error, "Could not open the Revit pane from the toolbar");
         }

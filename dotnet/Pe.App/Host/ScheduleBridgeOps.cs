@@ -13,7 +13,6 @@ using Pe.Revit.SettingsRuntime.Json;
 using Pe.Revit.SettingsRuntime.Json.ContractResolvers;
 using Pe.Revit.SettingsRuntime.Modules;
 using Pe.Revit.SettingsRuntime.Modules.Schedules;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.StorageRuntime.Modules;
@@ -26,12 +25,12 @@ namespace Pe.App.Host;
 /// <summary>Schedule definitions (capture one as a spec, apply a spec as a new schedule) and reviewed cell values (`schedule.cells.apply`).</summary>
 internal static class ScheduleBridgeOps {
     [Op("schedule.capture", OpSubject.View, OpTouches.Metadata, Does = "Capture one schedule's definition (fields, sort/group, filters, header groups, view template) as a schedule spec. Never captures cell values.", Title = "Capture Schedule", Finds = ["schedule", "capture", "spec", "definition"], Cost = OpCost.Bounded)]
-    private static Task<ScheduleSpecCaptureData> Capture(ScheduleSpecCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitAsync(() => {
-            if (!document.Value.TryGetUserSchedule(request.ScheduleId.ToElementId(), out var schedule))
-                throw BridgeOperationExceptions.BadRequest($"Element id {request.ScheduleId} is not a schedule.");
-            return new ScheduleSpecCaptureData(schedule.Name, CaptureSpec(schedule));
-        }, cancellationToken);
+    private static ScheduleSpecCaptureData Capture(ScheduleSpecCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!document.Value.TryGetUserSchedule(request.ScheduleId.ToElementId(), out var schedule))
+            throw BridgeOperationExceptions.BadRequest($"Element id {request.ScheduleId} is not a schedule.");
+        return new ScheduleSpecCaptureData(schedule.Name, CaptureSpec(schedule));
+    }
 
     /// <summary>
     ///     The one reviewed-cell write edge. The domain compares every reviewed target against a fresh read inside its
@@ -39,24 +38,25 @@ internal static class ScheduleBridgeOps {
     ///     The host journal seals this exact request as the step input before dispatch.
     /// </summary>
     [Op("schedule.cells.apply", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write reviewed schedule cells by their exact reviewed bindings (target element id, parameter id, storage, read-only, hasValue, raw value) in one transaction. Stale, missing, blocked, or conflicting evidence refuses per cell; results keep the request cell index and each cell's own target index. CurrentBinding targets carry native element label, UniqueId, parameter name, instance/type scope and formatted before value for write review.", Title = "Apply Schedule Cells", Finds = ["schedule", "cells", "apply", "binding", "reviewed", "write"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
-    private static Task<ScheduleCellApplyData> ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
-        EngineEdge.RunDocumentEffectAsync(document.Value, target => {
-            if (!request.DryRun && target.IsReadOnly)
-                throw BridgeOperationExceptions.Conflict("The document is read-only.");
-            EngineEdge.RequireReachableCentral(target);
-            try { return target.ApplyReviewedScheduleCells(request, cancellationToken); }
-            catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
-        }, cancellationToken);
+    private static ScheduleCellApplyData ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        var target = document.Value;
+        if (!request.DryRun && target.IsReadOnly)
+            throw BridgeOperationExceptions.Conflict("The document is read-only.");
+        EngineEdge.RequireReachableCentral(target);
+        try { return target.ApplyReviewedScheduleCells(request, cancellationToken); }
+        catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
+    }
 
     [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create a new schedule from a saved schedule spec and write the run receipt into the source pod. Never edits an existing schedule.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
-    private static Task<ScheduleSpecApplyData> Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
-        EngineEdge.RunDocumentEffectAsync(document.Value, target => {
-            try {
-                return ApplySpec(target, request.SpecJson, request.Source).Data;
-            } catch (JsonValidationException exception) {
-                throw BridgeOperationExceptions.BadRequest(string.Join(Environment.NewLine, exception.ValidationErrors));
-            }
-        }, cancellationToken);
+    private static ScheduleSpecApplyData Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        try {
+            return ApplySpec(document.Value, request.SpecJson, request.Source).Data;
+        } catch (JsonValidationException exception) {
+            throw BridgeOperationExceptions.BadRequest(string.Join(Environment.NewLine, exception.ValidationErrors));
+        }
+    }
 
     /// <summary>The spec a capture writes: the authored profile plus the `$schema` that says what it is.</summary>
     internal static string CaptureSpec(ViewSchedule schedule) {
