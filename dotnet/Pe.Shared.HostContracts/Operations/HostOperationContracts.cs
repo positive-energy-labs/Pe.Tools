@@ -104,6 +104,9 @@ public sealed record HostOperationDefinition(
     public IReadOnlyList<string> Writes { get; init; } = [];
     /// <summary>Includes rolled-back previews and transactions in disposable documents.</summary>
     public bool UsesTransactions => this.Effect is OpEffect.TransactRead or OpEffect.SessionWrite or OpEffect.ModelWrite;
+    /// <summary>Admitted on One Find's in-process door: mechanically transaction-free effects.</summary>
+    public bool AllowsFind => AllowsFindEffect(this.Effect);
+    public static bool AllowsFindEffect(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
 
     public HostOperationAgentMetadata AgentMetadata => EnrichMetadata(
         this.Key,

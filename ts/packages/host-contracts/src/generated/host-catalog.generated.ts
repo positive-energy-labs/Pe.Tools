@@ -153,7 +153,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "document.temporary.release",
@@ -178,7 +179,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "document.temporary.status",
@@ -203,7 +205,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.apply",
@@ -239,7 +242,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "ducts.apply.plan",
@@ -265,7 +269,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.assign-fan",
@@ -299,7 +304,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "ducts.assign-fan.preview",
@@ -323,7 +329,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "ducts.family-patch",
@@ -357,7 +364,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.heal",
@@ -392,7 +400,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "ducts.heal.preview",
@@ -416,7 +425,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "ducts.ports",
@@ -449,7 +459,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.snapshot.roster",
@@ -484,7 +495,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.snapshot.walk",
@@ -516,7 +528,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "ducts.tables",
@@ -549,7 +562,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "families.apply",
@@ -576,7 +590,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "families.capture",
@@ -602,7 +617,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "families.plan",
@@ -629,7 +645,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.apply",
@@ -655,7 +672,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "family.build",
@@ -690,7 +708,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.capture",
@@ -716,7 +735,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "family.loadTest",
@@ -743,7 +763,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.look",
@@ -769,7 +790,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.open",
@@ -795,7 +817,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.plan",
@@ -821,7 +844,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "family.temporary.acquire",
@@ -846,7 +870,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "host.ops.catalog",
@@ -870,7 +895,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "mep.segment.sizes",
@@ -902,7 +928,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "mep.system.members",
@@ -936,7 +963,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "op.cancel",
@@ -962,7 +990,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "pod.member.compose",
@@ -989,7 +1018,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "project.home.get",
@@ -1012,7 +1042,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "project.home.set",
@@ -1037,7 +1068,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.apply.command.execute",
@@ -1062,7 +1094,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Handoff",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": true
   },
   {
     "key": "revit.apply.family.place",
@@ -1087,7 +1120,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.apply.parameter-links",
@@ -1123,7 +1157,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "revit.apply.parameter-links.preview",
@@ -1148,7 +1183,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.apply.parameter-values",
@@ -1183,7 +1219,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "revit.apply.parameters-service-cache.refresh",
@@ -1208,7 +1245,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.catalog.concept-evidence",
@@ -1241,7 +1279,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.electrical-circuits.roster",
@@ -1276,7 +1315,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.electrical-load-classifications",
@@ -1301,7 +1341,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.electrical-panels",
@@ -1335,7 +1376,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.field-options",
@@ -1368,7 +1410,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.loaded-families",
@@ -1399,7 +1442,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.parameter-bindings",
@@ -1433,7 +1477,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.parameter-evidence",
@@ -1466,7 +1511,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.project-browser",
@@ -1501,7 +1547,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.project-index",
@@ -1537,7 +1584,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.schedules",
@@ -1572,7 +1620,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.catalog.warnings",
@@ -1605,7 +1654,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.document-session",
@@ -1629,7 +1679,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.journal",
@@ -1665,7 +1716,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.lens",
@@ -1702,7 +1754,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.context.navigate",
@@ -1733,7 +1786,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Navigate",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.recent-views",
@@ -1756,7 +1810,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.show-elements",
@@ -1796,7 +1851,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.context.summary",
@@ -1824,7 +1880,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.view-image",
@@ -1869,7 +1926,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.view-image.focus",
@@ -1914,7 +1972,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.context.view-rendering-state",
@@ -1952,7 +2011,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.context.visible-summary",
@@ -1987,7 +2047,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.data-tables",
@@ -2021,7 +2082,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.electrical-circuits.walk",
@@ -2056,7 +2118,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.electrical-panel-schedules",
@@ -2092,7 +2155,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.element-digest-diff",
@@ -2124,7 +2188,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.elements",
@@ -2164,7 +2229,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.parameter-links",
@@ -2198,7 +2264,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Topology",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.parameter-values",
@@ -2230,7 +2297,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.schedules",
@@ -2262,7 +2330,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.sheets",
@@ -2297,7 +2366,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-census",
@@ -2323,7 +2393,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-probe",
@@ -2349,7 +2420,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-rows",
@@ -2375,7 +2447,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-scene",
@@ -2409,7 +2482,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-slice",
@@ -2435,7 +2509,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-status",
@@ -2461,7 +2536,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-sweep",
@@ -2487,7 +2563,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.detail.space-tree",
@@ -2512,7 +2589,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.glance.attention",
@@ -2540,7 +2618,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.glance.model",
@@ -2570,7 +2649,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.matrix.loaded-families",
@@ -2603,7 +2683,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "TransactRead",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "revit.matrix.parameter-coverage",
@@ -2635,7 +2716,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.matrix.schedule-coverage",
@@ -2671,7 +2753,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.matrix.schedule-profiles",
@@ -2703,7 +2786,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.read.commands.list",
@@ -2727,7 +2811,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": true
   },
   {
     "key": "revit.resolve.family-instances",
@@ -2761,7 +2846,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.resolve.references",
@@ -2795,7 +2881,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "revit.resolve.unit-value",
@@ -2829,7 +2916,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "rooms.draw",
@@ -2855,7 +2943,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "rooms.merge",
@@ -2881,7 +2970,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "rooms.partition",
@@ -2907,7 +2997,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata, Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "rooms.roster",
@@ -2937,7 +3028,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "rooms.snapshot",
@@ -2963,7 +3055,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "rooms.trace",
@@ -2990,7 +3083,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "rooms.write",
@@ -3016,7 +3110,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "schedule.apply",
@@ -3042,7 +3137,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "schedule.capture",
@@ -3067,7 +3163,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "schedule.cells.apply",
@@ -3094,7 +3191,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "scripting.execute",
@@ -3120,7 +3218,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "scripting.workspace.bootstrap",
@@ -3146,7 +3245,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "SessionWrite",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": false
   },
   {
     "key": "settings.schema",
@@ -3173,7 +3273,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "settings.validate",
@@ -3198,7 +3299,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "takeoffs.adopt",
@@ -3224,7 +3326,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "takeoffs.candidates",
@@ -3250,7 +3353,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   },
   {
     "key": "takeoffs.partition",
@@ -3276,7 +3380,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "takeoffs.record-replacements",
@@ -3300,7 +3405,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": true
   },
   {
     "key": "takeoffs.rhvac-links",
@@ -3326,7 +3432,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "ModelWrite",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": false
   },
   {
     "key": "takeoffs.rhvac-links.preflight",
@@ -3350,7 +3457,8 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Metadata",
     "effect": "Read",
     "cardinality": "One",
-    "internal": true
+    "internal": true,
+    "allowsFind": true
   },
   {
     "key": "takeoffs.snapshot",
@@ -3376,6 +3484,7 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "touches": "Geometry",
     "effect": "Read",
     "cardinality": "One",
-    "internal": false
+    "internal": false,
+    "allowsFind": true
   }
 ];

@@ -439,7 +439,8 @@ public sealed record HostOpsCatalogEntry(
     bool UsesTransactions,
     string? ArtifactSchemaJson = null,
     string Subject = "None", string Touches = "Metadata", string Effect = "Read",
-    string Cardinality = "One", bool Internal = false, bool RollsBack = false
+    string Cardinality = "One", bool Internal = false, bool RollsBack = false,
+    bool AllowsFind = false
 ) {
     /// <summary>The offline catalog row projected by Pe.Dev.Catalog. A live session reports keys only.</summary>
     public static HostOpsCatalogEntry FromDefinition(HostOperationDefinition definition) {
@@ -467,7 +468,8 @@ public sealed record HostOpsCatalogEntry(
             definition.UsesTransactions,
             definition.ArtifactMetadataType is { } artifact ? BridgeOpSchemaGenerator.GetResponseSchemaJson(artifact) : null,
             definition.Subject.ToString(), definition.Touches.ToString(), definition.Effect.ToString(),
-            definition.Cardinality.ToString(), definition.Internal, definition.RollsBack
+            definition.Cardinality.ToString(), definition.Internal, definition.RollsBack,
+            definition.AllowsFind
         );
     }
 }

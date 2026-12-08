@@ -108,11 +108,11 @@ export function OneFind(props: {
   const { docKey, query, show } = props;
   const text = query.trim();
   const [facets, setFacets] = useState<ReadonlySet<string>>(new Set());
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [notice, setNotice] = useState<FindNotice | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setFacets(new Set());
-    setRefusal(null);
+    setNotice(null);
     const input = box.current?.querySelector("input");
     input?.focus({ preventScroll: true });
     input?.select();
@@ -128,12 +128,21 @@ export function OneFind(props: {
           text,
         );
   const cap = text ? 8 : 5;
-  const said = refusal ?? revit.refusal;
+  const said = notice ?? revit.notice;
   const pick = async (row: FindRow) => {
     if (row.open) return row.open();
     const outcome = await row.op(docKey);
-    if (outcome.ok) props.onDone();
-    else setRefusal(outcome.error.message);
+    switch (outcome.outcome) {
+      case "ok":
+        props.onDone();
+        return;
+      case "refused":
+        setNotice({ kind: "refused", message: outcome.error.message });
+        return;
+      case "unknown":
+        setNotice({ kind: "error", message: outcome.error.message });
+        return;
+    }
   };
   return (
     <div
@@ -148,7 +157,7 @@ export function OneFind(props: {
         query={query}
         onQueryChange={(value) => {
           props.onQuery(value);
-          setRefusal(null);
+          setNotice(null);
         }}
         onEscape={props.onEscape}
         onPick={(row) => void pick(row)}
@@ -177,7 +186,7 @@ export function OneFind(props: {
             })),
         }))}
       />
-      {said && <OutcomeLine kind="refused" label={said} />}
+      {said && <OutcomeLine kind={said.kind} label={said.message} />}
       <div className="flex flex-wrap items-center gap-1 px-1" role="group" aria-label="Show only">
         {FACETS.map((facet) => (
           <Button
@@ -209,7 +218,8 @@ export function OneFind(props: {
  * mount/unmount so reopening browser Find avoids repeat catalog fetches — W1-P1), recent views on
  * every show, elements per query. Without a document there are none.
  */
-type SnapshotRows = { doc: string; rows: FindRow[]; refusal: string | null };
+type FindNotice = { kind: "refused" | "error"; message: string };
+type SnapshotRows = { doc: string; rows: FindRow[]; notice: FindNotice | null };
 const snapshotCache = new Map<string, SnapshotRows>();
 const snapshotFlight = new Map<string, Promise<SnapshotRows>>();
 
@@ -225,7 +235,7 @@ function cachedSnapshot(doc: string): Promise<SnapshotRows> {
   if (active) return active;
   const flight = readSnapshot(doc)
     .then((next) => {
-      if (!next.refusal) {
+      if (!next.notice) {
         if (snapshotCache.size >= 16) {
           const oldest = snapshotCache.keys().next().value;
           if (oldest !== undefined) snapshotCache.delete(oldest);
@@ -242,7 +252,7 @@ function cachedSnapshot(doc: string): Promise<SnapshotRows> {
 }
 
 function useRevitRows(docKey: string | null, show: number, text: string) {
-  type Rows = { doc: string; text?: string; rows: FindRow[]; refusal?: string | null };
+  type Rows = { doc: string; text?: string; rows: FindRow[]; notice?: FindNotice | null };
   const [snapshot, setSnapshot] = useState<Rows | null>(() =>
     docKey ? (snapshotCache.get(docKey) ?? null) : null,
   );
@@ -290,7 +300,7 @@ function useRevitRows(docKey: string | null, show: number, text: string) {
       ...(elements?.doc === docKey && elements.text === text ? elements.rows : []),
     ],
     recent: mine(recent)?.rows ?? [],
-    refusal: mine(snapshot)?.refusal ?? null,
+    notice: mine(snapshot)?.notice ?? null,
   };
 }
 
@@ -303,7 +313,7 @@ function guarded(run: (live: () => boolean) => unknown) {
   };
 }
 
-async function readSnapshot(doc: string) {
+async function readSnapshot(doc: string): Promise<SnapshotRows> {
   const [commands, browser, families] = await Promise.all([
     runOp("revit.read.commands.list", {}, doc),
     runOp("revit.catalog.project-browser", { view: "Items", budget: { maxEntries: 5000 } }, doc),
@@ -316,7 +326,13 @@ async function readSnapshot(doc: string) {
   const failed = [commands, browser, families].find((read) => !read.ok);
   return {
     doc,
-    refusal: failed && !failed.ok ? failed.error.message : null,
+    notice:
+      failed && !failed.ok
+        ? {
+            kind: failed.outcome === "unknown" ? "error" : "refused",
+            message: failed.error.message,
+          }
+        : null,
     rows: [
       ...(commands.ok ? commands.result.rows : []).map(
         (row): FindRow => ({

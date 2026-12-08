@@ -181,7 +181,40 @@ test("a native refusal stays on the sheet", async () => {
       );
   };
   await user.keyboard("{Enter}");
-  expect(await screen.findByText("Revit holds Thin Lines right now.")).toBeTruthy();
+  const alert = await screen.findByRole("alert");
+  expect(alert.getAttribute("data-kind")).toBe("refused");
+  expect(alert.textContent).toContain("Revit holds Thin Lines right now.");
+});
+
+test("an unknown outcome renders as an error alert, not a refusal", async () => {
+  const { user, field } = await shown();
+  await user.type(field, "thin");
+  await screen.findByText("Thin Lines");
+  const post = window.chrome!.webview as unknown as {
+    postMessage: (m: { kind: string; id?: string }) => void;
+  };
+  const send = post.postMessage;
+  post.postMessage = (message) => {
+    send(message);
+    if (message.kind === "pe.op")
+      queueMicrotask(() =>
+        listeners.forEach((hear) =>
+          hear({
+            data: {
+              kind: "pe.op.result",
+              id: message.id,
+              ok: false,
+              verdict: "unknown",
+              error: { code: "ReceiptUnavailable", message: "Revit may have run the operation." },
+            },
+          }),
+        ),
+      );
+  };
+  await user.keyboard("{Enter}");
+  const alert = await screen.findByRole("alert");
+  expect(alert.getAttribute("data-kind")).toBe("error");
+  expect(alert.textContent).toContain("Revit may have run the operation.");
 });
 
 test("Esc posts pe.focus-return and never touches the URL", async () => {
