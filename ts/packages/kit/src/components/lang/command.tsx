@@ -159,6 +159,32 @@ export function Command<T extends CommandItem>({
     return () => owner.removeEventListener("keydown", onKeyDown);
   }, [owner]);
 
+  // The owner is the combobox the person types in, so it carries the listbox link that `cmdk`'s own
+  // input would: mirror the list's id and active option onto it while an option is active, and
+  // clear both when none is or the list goes away.
+  useEffect(() => {
+    const list = rootRef.current?.querySelector("[cmdk-list]");
+    if (!owner || !list) return;
+    const mirror = () => {
+      const activeId = list.getAttribute("aria-activedescendant");
+      if (activeId) {
+        owner.setAttribute("aria-controls", list.id);
+        owner.setAttribute("aria-activedescendant", activeId);
+      } else {
+        owner.removeAttribute("aria-controls");
+        owner.removeAttribute("aria-activedescendant");
+      }
+    };
+    mirror();
+    const watch = new MutationObserver(mirror);
+    watch.observe(list, { attributes: true, attributeFilter: ["aria-activedescendant", "id"] });
+    return () => {
+      watch.disconnect();
+      owner.removeAttribute("aria-controls");
+      owner.removeAttribute("aria-activedescendant");
+    };
+  }, [owner]);
+
   const detailNode = activeItem && detail ? detail(activeItem) : null;
   const controlledFilter = !ranked && initialQuery !== undefined;
 

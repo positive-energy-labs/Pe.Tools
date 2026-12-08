@@ -200,3 +200,88 @@ describe("Command aria-activedescendant (D-B2-1)", () => {
     expectActiveOption(host, "String");
   });
 });
+
+const SLASH: readonly CommandItem[] = ["open", "context", "model"].map((name) => ({
+  value: name,
+  label: `/${name}`,
+}));
+
+/** The Pea slash menu's shape: a textarea keeps focus and owns the query; the list mounts only
+ *  while open and has matches. */
+function OwnerHarness({ area, query }: { area: HTMLTextAreaElement; query: string }) {
+  const [dismissed, setDismissed] = useState(false);
+  const items = SLASH.filter((item) => item.value.includes(query));
+  if (dismissed || items.length === 0) return null;
+  return (
+    <Command
+      label="Commands"
+      owner={area}
+      groups={[{ key: "composer", label: "Composer", items }]}
+      onPick={() => {}}
+      onEscape={() => setDismissed(true)}
+      empty="No matching commands"
+    />
+  );
+}
+
+describe("Command owner combobox link (D-WC-1)", () => {
+  let host: HTMLDivElement;
+  let area: HTMLTextAreaElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    area = document.createElement("textarea");
+    host = document.createElement("div");
+    document.body.append(area, host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    area.remove();
+  });
+
+  const render = (query: string) =>
+    act(async () => root.render(<OwnerHarness area={area} query={query} />));
+  const press = (key: string) =>
+    act(async () => {
+      area.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+  const expectLinked = (value: string | null) => {
+    if (value === null) {
+      expect(area.hasAttribute("aria-controls")).toBe(false);
+      expect(area.hasAttribute("aria-activedescendant")).toBe(false);
+      return;
+    }
+    const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+    const option = host.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')!;
+    expect(option.textContent).toBe(`/${value}`);
+    expect(area.getAttribute("aria-controls")).toBe(list.id);
+    expect(area.getAttribute("aria-activedescendant")).toBe(option.id);
+  };
+
+  it("links the focused owner to the listbox and active option, and clears on empty and Escape", async () => {
+    area.focus();
+    await render("");
+    expectLinked("open");
+
+    await press("ArrowDown");
+    expectLinked("context");
+    await press("ArrowUp");
+    expectLinked("open");
+
+    await render("mod");
+    expectLinked("model");
+
+    await render("zzz");
+    expectLinked(null);
+
+    await render("");
+    expectLinked("open");
+    await press("Escape");
+    expectLinked(null);
+    expect(document.activeElement).toBe(area);
+  });
+});
