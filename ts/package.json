@@ -45,8 +45,5 @@
   "overrides": {
     "vite": "catalog:"
   },
-  "engines": {
-    "node": ">=22.19.0"
-  },
   "packageManager": "pnpm@11.13.1"
 }

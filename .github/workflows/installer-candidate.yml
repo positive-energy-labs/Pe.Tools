@@ -36,9 +36,9 @@ jobs:
         with:
           package_json_file: ts/package.json
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml; the SEAs embed this Node.
         with:
-          node-version: "26.1.0" # The pack verb needs Node's direct --build-sea support.
+          node-version-file: mise.toml
 
       - name: Install WiX and its Util extension
         working-directory: ${{ runner.temp }}

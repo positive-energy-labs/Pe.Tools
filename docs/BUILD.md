@@ -154,6 +154,12 @@ Verified mechanics:
 
 The default feed is `%USERPROFILE%\source\feeds\pe-revit-sdk`, with each release in `<feed>/<version>/`. `product.payloads.json` sets `sdk.feed` to override the feed and `sdk.clientDir` to name the generated client directory. Pe.Tools uses a null feed and `ts/packages/host-contracts/src/vendor/generated`. `eng/sdk-feed` is no longer a package source; its copied nupkgs are gitignored and disposable. Fresh worktrees use the same feed folder.
 
+## Node pin
+
+The root [mise.toml](../mise.toml) `[tools] node` entry is the one Node version, exact `26.14.0`; mise owns Node on every machine. `mise run setup` installs it and `mise run doctor` blocks on any other version. CI reads the same entry through `actions/setup-node` `node-version-file: mise.toml` (v7.1+), and the offload workflow runs `mise install` directly. No workflow, `package.json`, or `.node-version` file carries a second Node version.
+
+Installers ship this Node: the `pack` verb builds `pea.exe` and `Pe.Host.exe` as Node SEAs from the `node` first on PATH, and `CreateInstallerModule` refuses to pack when that Node differs from the pin. The real floor is the SEA build: tsdown's `exe` option refuses Node below 25.7.0, and the installer rebuild calls Node's own `--build-sea`. Moving the pin changes what installers ship, so it gets a non-author review.
+
 ## Session launch decision
 
 **No IDE is part of a session's lifecycle.** `pe-revit session` starts, converges, restarts, and stops every Revit this repo drives; there is no Rider plugin, no run/debug configuration in the launch contract, and no bridge to install. The durable model is:
@@ -471,7 +477,7 @@ Artifact proof for `pack pea` touches no Revit. It proves archive shape and port
 The clean source-linked CLI model is:
 
 - Bare `pea` launches the Pea Revit/operator agent TUI from `ts/apps/pea/src/main.ts`.
-- The source-linked `pea` package script uses `vp exec jiti src/main.ts`. This keeps the runtime under Vite+'s managed Node while letting `jiti` handle the repo's TypeScript/NodeNext source graph. Raw `vp exec node src/main.ts` is not enough for this source graph because Node's built-in TypeScript support is still strip/transform limited and does not resolve the repo's `.js` source specifiers back to `.ts`.
+- The source-linked `pea` package script uses `vp exec jiti src/main.ts`. This runs on the mise-pinned Node while letting `jiti` handle the repo's TypeScript/NodeNext source graph. Raw `vp exec node src/main.ts` is not enough for this source graph because Node's built-in TypeScript support is still strip/transform limited and does not resolve the repo's `.js` source specifiers back to `.ts`.
 - `vp run dev` from `ts` starts the checkout's host and its separately owned Vite frontend.
 - `pea <subcommand> ...` stays available for product/operator commands such as `host` and `script`.
 - `pea --prompt "..." [--thread <id>] [--json]` runs one headless Pea turn and prints `{ threadId, response }` — the black-box product probe lane.

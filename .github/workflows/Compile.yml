@@ -98,9 +98,9 @@ jobs:
           package_json_file: ts/package.json
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml
         with:
-          node-version: 24
+          node-version-file: mise.toml
 
       - name: Prepare Chrome's Windows uninstall registry
         # Chrome needs this parent on a fresh user profile before it can register an installed web app.
