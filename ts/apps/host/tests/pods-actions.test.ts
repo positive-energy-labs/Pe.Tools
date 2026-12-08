@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NodeFileSystem } from "@effect/platform-node";
 import { Effect } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
@@ -9,14 +8,21 @@ import {
   SCHEDULE_PROFILE_SCHEMA,
   scheduleApplyResultSchema,
   scheduleCaptureResultSchema,
+  memberWork,
+  settingsRouteState,
+  type ActionReceipt,
   type PodMember,
 } from "@pe/agent-contracts";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
-import { StepFailure, type CommandContext } from "@pe/host-internal/command-executor";
 import { commandLeafRefusal } from "../src/bridge.ts";
-import { podsExecutors } from "../src/pods-actions.ts";
+import { bindCommandRuntime } from "../src/command-registry.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
-import { detachedBridge, sessionView, settle } from "./effect-test.ts";
+import {
+  detachedBridge,
+  sessionView,
+  testDocumentMarks,
+  testJournal,
+  testOffer,
+} from "./effect-test.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import {
   fixtureDocumentKey,
@@ -120,58 +126,64 @@ function makeBridge(
   return { bridge, fence };
 }
 
-async function runPodCommand(
-  executors: ReturnType<typeof podsExecutors>,
-  key: keyof ReturnType<typeof podsExecutors>,
+const sha = "a".repeat(64);
+/**
+ * The /pods request boundary as the web sends it: the Work handle (plus `readWorks` on plan and
+ * apply), admitted by the real journal and command registry, so the Work boundary derives the input.
+ */
+function podsHost(
+  root: string,
+  bridge: ReturnType<typeof makeBridge>["bridge"],
   docKey: ReturnType<typeof fixtureDocumentKey>,
   fence: ReturnType<typeof fixtureFence>,
-  input: Record<string, unknown>,
+  ref: PodMember,
+  stage: Record<string, unknown> = {},
 ) {
-  const ctx: CommandContext = {
-    caller: crossingOf().caller,
-    admission: {
-      id: `adm-${key}`,
-      key,
-      target: { kind: "document", key: docKey, fence, session: "S1" },
-      input,
-    },
-    act: () => ({ key: docKey, fence }),
-    basis: null,
-    work: {
-      read: () => {
-        throw Error("unused");
-      },
-      view: () => {
-        throw Error("unused");
-      },
-      publish: () => {
-        throw Error("unused");
-      },
-    },
-    consumed: [],
-    selectWork: async () => {
-      throw Error("unused");
-    },
-    read: { receipts: () => [] },
-    clock: { now: () => "2026-12-08T00:00:00.000Z" },
-    ids: { mint: () => "id-1" },
-  };
-  const executor = executors[key];
-  const bound = await executor.bind(ctx);
-  const prepared = await bound.prepare?.();
-  const execution: ActionExecution = {
-    prepared,
-    step: (_kind, _key, _input, execute) => execute("step-1"),
-    effect: () => Effect.void,
-    publishWork: () => Effect.fail(Error("unused")),
-    recorded: () => undefined,
-  };
-  return settle(
-    executor.run(ctx, execution).pipe(Effect.provide(NodeFileSystem.layer)) as Effect.Effect<
-      unknown,
-      unknown
-    >,
+  const doc = settingsRouteState.schema.parse({
+    basis: { member: ref, rawContent: "{}", sha256: sha },
+    writeIntent: Object.fromEntries(
+      Object.entries(stage).map(([key, value]) => [key, { edit: { by: "human", value } }]),
+    ),
+  });
+  const view = async () => ({ doc, revision: 3 });
+  const journal = testJournal();
+  bindCommandRuntime(
+    journal,
+    bridge,
+    testOffer(),
+    {
+      podsRoot: root,
+      sdk: sdkSessions,
+      marks: testDocumentMarks(bridge),
+      workReads: () => ({ read: view, view }),
+      workspace: { publish: () => Promise.reject(Error("unused")) },
+    } as never,
+    () => Effect.fail(Error("unused")),
   );
+  const work = {
+    key: { route: "pods", target: null, work: memberWork(ref), binding: "workspace" },
+    revision: 3,
+  };
+  const target = { kind: "document" as const, key: docKey, fence, session: "S1" };
+  return async (label: string, key: string, input: Record<string, unknown>) => {
+    const id = `${label}:${crypto.randomUUID()}`;
+    await journal.invoke({ id, key, target, input: { work, ...input } }, crossingOf());
+    const receipt = await journal.wait(id);
+    expect(receipt.target).toEqual(target);
+    return receipt;
+  };
+}
+/** A succeeded receipt's result; any other state fails the test with the receipt's own words. */
+const resultOf = (receipt: ActionReceipt) => {
+  if (receipt.state !== "succeeded")
+    throw Error(`${receipt.key} ${receipt.state}: ${"error" in receipt ? receipt.error : ""}`);
+  return receipt.result;
+};
+/** Plan then apply, as the /pods Run button does: both send the sealed Work, never the member. */
+async function planThenApply(send: ReturnType<typeof podsHost>) {
+  const plan = await send("plan", "schedule.apply.preview", { readWorks: {} });
+  expect(resultOf(plan)).toMatchObject({ previewOnly: true });
+  return send("apply", "schedule.apply", { readWorks: {} });
 }
 
 test("raw internal leaf schedule.apply is refused without owning command", () => {
@@ -181,198 +193,172 @@ test("raw internal leaf schedule.apply is refused without owning command", () =>
   expect(commandLeafRefusal("schedule.apply", "schedule.apply")).toBeNull();
 });
 
-test("schedule.apply batch runs members sequentially and reports per-member receipts", async () => {
-  const { root, podId, podDir } = await makeTempPod({
+test("/pods single schedule plan seals the Work's member and applies its native request", async () => {
+  const ref: PodMember = { pod: "test-pod", path: "settings/schedules/a.json" };
+  const { root, podDir } = await makeTempPod({
+    [ref.path]: { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched A" },
+  });
+  const docKey = fixtureDocumentKey("proj-single");
+  const natives: string[] = [];
+  const { bridge, fence } = makeBridge(
+    docKey,
+    (key, input) => {
+      natives.push(`${key}:${JSON.parse((input as { specJson: string }).specJson).Name}`);
+      return Effect.succeed({
+        requestId: "req-a",
+        value: {
+          scheduleId: 7,
+          scheduleName: "Sched A",
+          appliedFieldCount: 3,
+          skipped: [],
+          warnings: [],
+        },
+      });
+    },
+    podDir,
+  );
+  const send = podsHost(root, bridge, docKey, fence, ref);
+  const plan = await send("plan", "schedule.apply.preview", { readWorks: {} });
+  expect(resultOf(plan)).toMatchObject({
+    previewOnly: true,
+    authoredIntent: { member: ref },
+    seal: { work: { handle: { revision: 3 } } },
+  });
+  expect(natives).toEqual([]);
+  const applied = await send("apply", "schedule.apply", { readWorks: {} });
+  expect(natives).toEqual(["schedule.apply:Sched A"]);
+  expect(scheduleApplyResultSchema.parse(resultOf(applied))).toMatchObject({
+    batch: false,
+    member: ref,
+    executionContext: { key: docKey, fence },
+    members: [{ path: ref.path, success: true, scheduleId: 7 }],
+  });
+});
+
+test("/pods batch runs members sequentially and keeps each member's receipt through a partial failure", async () => {
+  const batch: PodMember = { pod: "test-pod", path: "settings/batch/all.json" };
+  const { root, podDir } = await makeTempPod({
     "settings/schedules/a.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched A" },
     "settings/schedules/b.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched B" },
     "settings/schedules/c.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched C" },
-    "settings/batch/all.json": {
+    [batch.path]: {
       $schema: SCHEDULE_BATCH_SCHEMA,
       ScheduleFiles: ["schedules/a.json", "schedules\\b.json", "schedules/c.json"],
     },
   });
   const docKey = fixtureDocumentKey("proj-batch");
   const events: string[] = [];
-  let activeCalls = 0;
-  let maxConcurrent = 0;
-
+  let active = 0;
   const { bridge, fence } = makeBridge(
     docKey,
     (key, input) => {
       expect(key).toBe("schedule.apply");
       const name = (JSON.parse((input as { specJson: string }).specJson) as { Name: string }).Name;
-      return Effect.promise(async () => {
-        activeCalls++;
-        maxConcurrent = Math.max(maxConcurrent, activeCalls);
-        events.push(`start:${name}`);
+      const ran = Effect.promise(async () => {
+        expect(++active).toBe(1);
+        events.push(name);
         await new Promise((resolve) => setTimeout(resolve, 10));
-        events.push(`end:${name}`);
-        activeCalls--;
-        return {
-          requestId: `req-${name}`,
-          value: {
-            scheduleId: events.length * 10,
-            scheduleName: name,
-            appliedFieldCount: 3,
-            skipped: [],
-            warnings: [],
-            receiptPath: `/runs/${name}/receipt.json`,
-          },
-        };
+        active--;
       });
+      // Revit's refusal of one member is a typed native failure, not an ambiguous transport fault.
+      return name === "Sched B"
+        ? Effect.flatMap(ran, () => Effect.fail(new Error("Missing category for Sched B")))
+        : Effect.map(ran, () => ({
+            requestId: `req-${name}`,
+            value: {
+              scheduleId: events.length,
+              scheduleName: name,
+              appliedFieldCount: 2,
+              skipped: [],
+              warnings: [],
+              receiptPath: `/runs/${name}/receipt.json`,
+            },
+          }));
     },
     podDir,
   );
-
-  const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  const batchMember: PodMember = { pod: podId, path: "settings/batch/all.json" };
-  const result = scheduleApplyResultSchema.parse(
-    await runPodCommand(executors, "schedule.apply", docKey, fence, { member: batchMember }),
-  );
-
-  expect(maxConcurrent).toBe(1);
-  expect(events).toEqual([
-    "start:Sched A",
-    "end:Sched A",
-    "start:Sched B",
-    "end:Sched B",
-    "start:Sched C",
-    "end:Sched C",
-  ]);
-  expect(result.batch).toBe(true);
-  expect(result.succeeded).toBe(3);
-  expect(result.failed).toBe(0);
-  expect(result.members.map((m) => [m.path, m.success, m.scheduleName])).toEqual([
+  const applied = await planThenApply(podsHost(root, bridge, docKey, fence, batch));
+  const result = scheduleApplyResultSchema.parse(resultOf(applied));
+  expect(events).toEqual(["Sched A", "Sched B", "Sched C"]);
+  expect(result).toMatchObject({ batch: true, member: batch, succeeded: 2, failed: 1 });
+  expect(result.members.map((m) => [m.path, m.success, m.scheduleName ?? m.error])).toEqual([
     ["settings/schedules/a.json", true, "Sched A"],
-    ["settings/schedules/b.json", true, "Sched B"],
+    ["settings/schedules/b.json", false, "Missing category for Sched B"],
     ["settings/schedules/c.json", true, "Sched C"],
   ]);
 });
 
-test("schedule.apply batch reports partial failure honestly and continues remaining members", async () => {
-  const { root, podId, podDir } = await makeTempPod({
-    "settings/schedules/a.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched A" },
-    "settings/schedules/b.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched B" },
-    "settings/schedules/c.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched C" },
-    "settings/batch/partial.json": {
-      $schema: SCHEDULE_BATCH_SCHEMA,
-      ScheduleFiles: ["schedules/a.json", "schedules/b.json", "schedules/c.json"],
-    },
+test("/pods plan refuses before sealing when the Work's member is unreadable", async () => {
+  const { root, podDir } = await makeTempPod({});
+  const docKey = fixtureDocumentKey("proj-none");
+  const { bridge, fence } = makeBridge(docKey, () => Effect.die("no native call"), podDir);
+  const ref: PodMember = { pod: "test-pod", path: "settings/schedules/a.json" };
+  const send = podsHost(root, bridge, docKey, fence, ref, {
+    "schedule.apply": { member: { pod: "test-pod", path: "settings/schedules/missing.json" } },
   });
-  const docKey = fixtureDocumentKey("proj-partial");
-  const { bridge, fence } = makeBridge(
-    docKey,
-    (_key, input) => {
-      const name = (JSON.parse((input as { specJson: string }).specJson) as { Name: string }).Name;
-      if (name === "Sched B") {
-        return Effect.fail(new Error("Missing category for Sched B"));
-      }
-      return Effect.succeed({
-        requestId: `req-${name}`,
-        value: {
-          scheduleId: name === "Sched A" ? 101 : 103,
-          scheduleName: name,
-          appliedFieldCount: 2,
-          skipped: [],
-          warnings: [],
-          receiptPath: `/runs/${name}/receipt.json`,
-        },
-      });
-    },
-    podDir,
-  );
-
-  const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  const result = scheduleApplyResultSchema.parse(
-    await runPodCommand(executors, "schedule.apply", docKey, fence, {
-      member: { pod: podId, path: "settings/batch/partial.json" },
-    }),
-  );
-
-  expect(result.batch).toBe(true);
-  expect(result.succeeded).toBe(2);
-  expect(result.failed).toBe(1);
-  expect(result.members[0]).toMatchObject({
-    path: "settings/schedules/a.json",
-    success: true,
-    scheduleName: "Sched A",
-  });
-  expect(result.members[1]).toMatchObject({
-    path: "settings/schedules/b.json",
-    success: false,
-    error: "Missing category for Sched B",
-  });
-  expect(result.members[2]).toMatchObject({
-    path: "settings/schedules/c.json",
-    success: true,
-    scheduleName: "Sched C",
-  });
+  const plan = await send("plan", "schedule.apply.preview", { readWorks: {} });
+  expect(plan).toMatchObject({ state: "failed", notDispatched: true });
+  expect(plan.state === "failed" && plan.error).toContain("Could not read test-pod:");
 });
 
-test("schedule.capture writes the captured spec into the pod and records a run", async () => {
+test("/pods capture files the captured schedule into the Pod and returns its member", async () => {
   const { root, podId, podDir } = await makeTempPod({});
   const docKey = fixtureDocumentKey("proj-capture");
-  const specJson = JSON.stringify(
-    { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Fan Schedule" },
-    null,
-    2,
-  );
+  const specJson = JSON.stringify({ $schema: SCHEDULE_PROFILE_SCHEMA, Name: "HRU" }, null, 2);
+  const natives: unknown[] = [];
   const { bridge, fence } = makeBridge(docKey, (key, input) => {
-    expect(key).toBe("schedule.capture");
-    expect(input).toEqual({ scheduleId: 555 });
-    return Effect.succeed({
-      requestId: "req-cap",
-      value: { scheduleName: "Fan Schedule", specJson },
-    });
+    natives.push([key, input]);
+    return Effect.succeed({ requestId: "req-cap", value: { scheduleName: "HRU", specJson } });
   });
-
-  const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  const result = scheduleCaptureResultSchema.parse(
-    await runPodCommand(executors, "schedule.capture", docKey, fence, {
-      pod: podId,
-      scheduleId: 555,
-      path: "settings/schedules/fan-schedule.json",
-    }),
+  const path = "settings/schedules/hru.json";
+  const send = podsHost(
+    root,
+    bridge,
+    docKey,
+    fence,
+    { pod: podId, path: "settings/batch/HVAC.json" },
+    {
+      "schedule.capture": { pod: podId, scheduleId: 1488968, path },
+    },
   );
-
-  expect(result.scheduleName).toBe("Fan Schedule");
-  expect(result.member).toMatchObject({
-    pod: podId,
-    path: "settings/schedules/fan-schedule.json",
+  const captured = await send("capture", "schedule.capture", {});
+  const result = scheduleCaptureResultSchema.parse(resultOf(captured));
+  expect(natives).toEqual([["schedule.capture", { scheduleId: 1488968 }]]);
+  expect(result).toMatchObject({
+    executionContext: { key: docKey, fence },
+    scheduleName: "HRU",
+    member: { pod: podId, path },
   });
-  const written = await readFile(join(podDir, "settings/schedules/fan-schedule.json"), "utf8");
-  expect(written).toBe(specJson);
+  expect(await readFile(join(podDir, path), "utf8")).toBe(specJson);
 });
 
-test("schedule.capture turns a 409 member collision into a clean StepFailure refused (WB1-2)", async () => {
-  const existingPath = "settings/schedules/existing.json";
-  const { root, podId } = await makeTempPod({
-    [existingPath]: { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Existing" },
+test("/pods capture refuses a member collision with 409 and leaves the member (WB1-2)", async () => {
+  const existing = "settings/schedules/existing.json";
+  const { root, podId, podDir } = await makeTempPod({
+    [existing]: { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Existing" },
   });
+  const before = await readFile(join(podDir, existing), "utf8");
   const docKey = fixtureDocumentKey("proj-capture-409");
-  const specJson = JSON.stringify(
-    { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Fan Schedule" },
-    null,
-    2,
-  );
   const { bridge, fence } = makeBridge(docKey, () =>
     Effect.succeed({
       requestId: "req-cap-409",
-      value: { scheduleName: "Fan Schedule", specJson },
+      value: { scheduleName: "HRU", specJson: JSON.stringify({ Name: "HRU" }) },
     }),
   );
-
-  const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  let caught: unknown;
-  try {
-    await runPodCommand(executors, "schedule.capture", docKey, fence, {
-      pod: podId,
-      scheduleId: 555,
-      path: existingPath,
-    });
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(StepFailure);
-  expect(caught).toMatchObject({ status: 409, outcome: "refused" });
+  const send = podsHost(
+    root,
+    bridge,
+    docKey,
+    fence,
+    { pod: podId, path: existing },
+    {
+      "schedule.capture": { pod: podId, scheduleId: 555, path: existing },
+    },
+  );
+  // Revit answered before the file refused, so the journal keeps that step: incomplete, not failed.
+  expect(await send("capture", "schedule.capture", {})).toMatchObject({
+    state: "incomplete",
+    status: 409,
+  });
+  expect(await readFile(join(podDir, existing), "utf8")).toBe(before);
 });

@@ -5,8 +5,6 @@ import {
   SCHEDULE_MEMBER_DIR,
   nativeProcessSchema,
   podMemberSchema,
-  scheduleApplyInputSchema,
-  scheduleCaptureInputSchema,
   type Consumed as Dependency,
   type PodMember,
   type ScheduleMemberReceipt,
@@ -151,10 +149,11 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
     seal: (p) => ({
       request: p.kind === "schedule-batch" ? p.items.map((i) => i.input) : p.input,
     }),
+    // The Work boundary admits this input: derived from Work, parsed by the authored schema, plus
+    // its Work handle. Never re-parse it with the authored (strict) schema here.
     bind: async (ctx) => {
-      const parsed = scheduleApplyInputSchema.parse(ctx.admission.input);
-      if (!parsed.member) throw refused("Choose a Pod schedule member first.");
-      const member = parsed.member;
+      const { member } = ctx.admission.input;
+      if (!member) throw refused("Choose a Pod schedule member first.");
       const [bound, pods] = await Promise.all([nativeBinding(ctx, "project"), podsFor(ctx)]);
       const rootRead = await runPods(deps, readMember(member, pods)).catch((error) => {
         throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
@@ -265,7 +264,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
 
   const scheduleCapture = command(commands["schedule.capture"], preparedScheduleCaptureSchema, {
     bind: async (ctx) => {
-      const input = scheduleCaptureInputSchema.parse(ctx.admission.input);
+      const input = ctx.admission.input;
       const bound = await captureBind(ctx, "project", input.pod, input.path);
       return {
         consumes: bound.consumes,
