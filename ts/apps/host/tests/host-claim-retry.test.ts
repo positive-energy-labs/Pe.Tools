@@ -3,7 +3,7 @@ import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
-import { connect, type Socket } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Deferred, Effect, Exit, Fiber, Layer, Cause } from "effect";
@@ -167,6 +167,9 @@ for (const lane of ["installed", "dev"] as const satisfies readonly HostLane[]) 
 const padBytes = 900 * 1024;
 const padCount = 40;
 const slowRoutes = () => {
+  let releaseBuild!: () => void;
+  // Holds the route graph's build open, the window between the listener binding and the handler attaching.
+  const buildMayEnd = new Promise<void>((resolve) => (releaseBuild = resolve));
   let releaseRoutes!: () => void;
   const routesMayEnd = new Promise<void>((resolve) => (releaseRoutes = resolve));
   const order: string[] = [];
@@ -190,10 +193,24 @@ const slowRoutes = () => {
   const padBody = "x".repeat(padBytes);
   const pad = HttpRouter.add("GET", "/pad", () => Effect.succeed(HttpServerResponse.text(padBody)));
   const routes = Layer.mergeAll(finalizer, pad);
-  return { nodeServer, serverClosed, routes, order, releaseRoutes };
+  // Only the startup-window test builds the gated graph; every other test uses the ungated `routes`.
+  const gate = Layer.effectDiscard(Effect.promise(() => buildMayEnd));
+  return {
+    nodeServer,
+    serverClosed,
+    routes,
+    gatedRoutes: Layer.mergeAll(routes, gate),
+    order,
+    releaseRoutes,
+    releaseBuild,
+  };
 };
 
-const launchHost = (fixture: ReturnType<typeof slowRoutes>, lifecycle: HostLifecycle["Service"]) =>
+const launchHost = (
+  fixture: ReturnType<typeof slowRoutes>,
+  lifecycle: HostLifecycle["Service"],
+  routes: Layer.Layer<never> = fixture.routes as never,
+) =>
   // effect-edge: island, phase 5
   Effect.runFork(
     // The launch root's shape: the shutdown latch ends the launch, which unwinds the scope.
@@ -202,8 +219,7 @@ const launchHost = (fixture: ReturnType<typeof slowRoutes>, lifecycle: HostLifec
         makeHttpLive({
           inputs: testInputContext(),
           capabilities: { revit: true },
-          revitCompositionFactory: () =>
-            ({ provider: RevitBridgeLive, routes: fixture.routes }) as never,
+          revitCompositionFactory: () => ({ provider: RevitBridgeLive, routes }) as never,
           lifecycle,
           nodeServer: fixture.nodeServer,
           port: 0,
@@ -303,9 +319,14 @@ test("graceful shutdown answers 200 and closes the listener before a slow route 
 const pipelineWhilePaused = async (
   fixture: ReturnType<typeof slowRoutes>,
   host: { readonly port: number; readonly token: string },
+  // Node dispatches `Expect: 100-continue` requests through `checkContinue`, never `request`.
+  { expectContinue = false }: { readonly expectContinue?: boolean } = {},
 ) => {
   const responses = new Map<string, ServerResponse>();
-  fixture.nodeServer.on("request", (request, res) => responses.set(request.url ?? "", res));
+  const record = (request: { readonly url?: string }, res: ServerResponse) =>
+    responses.set(request.url ?? "", res);
+  fixture.nodeServer.on("request", record);
+  fixture.nodeServer.on("checkContinue", record);
   const client: Socket = connect(host.port, "127.0.0.1");
   await new Promise<void>((resolve, reject) => {
     client.once("connect", resolve);
@@ -314,9 +335,16 @@ const pipelineWhilePaused = async (
   client.pause();
   const head = (line: string, extra = "") =>
     `${line} HTTP/1.1\r\nHost: 127.0.0.1:${host.port}\r\n${extra}\r\n`;
+  // Only the shutdown carries the expectation. Node closes a connection after replying to an
+  // `Expect: 100-continue` request whose body was never acknowledged, so expecting padding requests
+  // would cut the padding short instead of backing the client up.
+  const expect100 = expectContinue ? "expect: 100-continue\r\n" : "";
   client.write(
     head("GET /pad").repeat(padCount) +
-      head("POST /admin/shutdown", `x-pe-service-token: ${host.token}\r\ncontent-length: 0\r\n`),
+      head(
+        "POST /admin/shutdown",
+        `${expect100}x-pe-service-token: ${host.token}\r\ncontent-length: 0\r\n`,
+      ),
   );
   // The server has ended the shutdown reply but cannot flush it to the unread socket.
   await vi.waitFor(() => expect(fixture.nodeServer.listening).toBe(false), { timeout: 5_000 });
@@ -326,10 +354,10 @@ const pipelineWhilePaused = async (
   return client;
 };
 
-test("a shutdown reply stuck behind a backed-up client still arrives, and the port closes at once", async () => {
+const shutdownReplyArrivesAfterResume = async (options: { readonly expectContinue: boolean }) => {
   const fixture = slowRoutes();
   await withClaimedHost(fixture, async (host) => {
-    const client = await pipelineWhilePaused(fixture, host);
+    const client = await pipelineWhilePaused(fixture, host, options);
     // The listener is already gone while the reply is still unflushed: no 503s, no new peers.
     await expect(
       new Promise((resolve, reject) => {
@@ -359,7 +387,20 @@ test("a shutdown reply stuck behind a backed-up client still arrives, and the po
     // The server closed while the route finalizer was still held open.
     expect(fixture.order).toEqual(["routes-teardown-started", "server-closed"]);
   });
-}, 20_000);
+};
+
+test(
+  "a shutdown reply stuck behind a backed-up client still arrives, and the port closes at once",
+  () => shutdownReplyArrivesAfterResume({ expectContinue: false }),
+  20_000,
+);
+
+// Node dispatches these through `checkContinue`, which a `request` listener never sees.
+test(
+  "an Expect: 100-continue shutdown stuck behind a backed-up client still arrives intact",
+  () => shutdownReplyArrivesAfterResume({ expectContinue: true }),
+  20_000,
+);
 
 test("a client that never reads is cut off after the flush timeout instead of stalling teardown", async () => {
   const fixture = slowRoutes();
@@ -376,3 +417,54 @@ test("a client that never reads is cut off after the flush timeout instead of st
     expect(fixture.order).toEqual(["routes-teardown-started", "server-closed"]);
   });
 }, 20_000);
+
+test("a request arriving while the routes are still building gets 503 at once instead of hanging", async () => {
+  const localAppData = mkdtempSync(join(tmpdir(), "pe-claim-retry-"));
+  const previousLocalAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = localAppData;
+  claim.script = null;
+  const fixture = slowRoutes();
+  // effect-edge: island, phase 5
+  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
+  // effect-edge: island, phase 5
+  const latch = Effect.runSync(Deferred.make<void>());
+  const fiber = launchHost(fixture, { handle, latch }, fixture.gatedRoutes as never);
+  try {
+    // The listener is bound, but the route graph (and so the request handler) is held unbuilt.
+    await vi.waitFor(() => expect(fixture.nodeServer.listening).toBe(true), { timeout: 5_000 });
+    expect(fixture.nodeServer.listenerCount("request")).toBe(1);
+    const startedAt = Date.now();
+    const response = await fetch(
+      `http://127.0.0.1:${(fixture.nodeServer.address() as AddressInfo).port}/pad`,
+      {
+        signal: AbortSignal.timeout(3_000),
+      },
+    );
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("service unavailable");
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+  } finally {
+    fixture.releaseBuild();
+    fixture.releaseRoutes();
+    // effect-edge: island, phase 5
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
+    rmSync(localAppData, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("the teardown tracker adds no request listener to the server", async () => {
+  const fixture = slowRoutes();
+  const added: string[] = [];
+  const on = fixture.nodeServer.on.bind(fixture.nodeServer);
+  fixture.nodeServer.on = ((event: string, listener: (...args: never[]) => void) => {
+    added.push(event);
+    return on(event, listener);
+  }) as typeof fixture.nodeServer.on;
+  await withClaimedHost(fixture, async () => {
+    // The platform's own 503 fallback and its handler are the only two: any more silences the 503.
+    expect(added.filter((event) => event === "request")).toHaveLength(2);
+    expect(fixture.nodeServer.listenerCount("request")).toBe(2);
+  });
+}, 15_000);

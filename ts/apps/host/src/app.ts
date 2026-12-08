@@ -21,9 +21,10 @@ import { type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { Context, Deferred, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { readFileSync } from "node:fs";
 import { Server as NetServer } from "node:net";
-import { createServer, maxHeaderSize, type Server, type ServerResponse } from "node:http";
+import { createServer, maxHeaderSize, ServerResponse, type Server } from "node:http";
 import { join } from "node:path";
 import { hostLoadedFamilies } from "../../../packages/mcps/src/pea/families-admission.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -288,6 +289,16 @@ const responsesFlushed = (pending: ReadonlySet<ServerResponse>, timeoutMs: numbe
     return Effect.sync(settle);
   });
 
+const requestStartChannel = "http.server.request.start";
+const isRequestStart = (
+  message: unknown,
+): message is { readonly server: unknown; readonly response: ServerResponse } =>
+  typeof message === "object" &&
+  message !== null &&
+  "server" in message &&
+  "response" in message &&
+  message.response instanceof ServerResponse;
+
 /**
  * Closes the listener and every socket the moment `HttpServer.serve` detaches its handler, BEFORE
  * the route graph's own finalizers run. `HttpRouter.serve` builds its app layer, then attaches the
@@ -303,10 +314,13 @@ const responsesFlushed = (pending: ReadonlySet<ServerResponse>, timeoutMs: numbe
  * immediately ({@link stopAccepting}, which leaves connections alone), waits (bounded) for replies
  * still flushing, then drops every socket.
  *
- * The response tracker is a `request` listener that only records the response and never writes to
- * it. It is removed first thing in teardown: the platform's `unavailable` listener stays silent
- * while more than one `request` listener is attached, so a lingering tracker would turn its 503
- * into an unanswered request.
+ * The response tracker is a `diagnostics_channel` subscription, not a `request` listener. Node
+ * publishes `http.server.request.start` from its HTTP parser for every dispatch path (`request`,
+ * `checkContinue`, `checkExpectation`), so an `Expect: 100-continue` upload is tracked too, and
+ * subscribing attaches nothing to the server's `EventEmitter`. That matters because the platform's
+ * startup `503 "service unavailable"` listener stays silent while more than one `request` listener
+ * is attached, which would leave requests arriving during startup unanswered. The subscription only
+ * records the response, never writes to it, and is removed first thing in teardown.
  */
 const socketsClosedAfter =
   (server: Server) =>
@@ -314,16 +328,18 @@ const socketsClosedAfter =
     Layer.effectDiscard(
       Effect.gen(function* () {
         const pending = new Set<ServerResponse>();
-        const track = (_request: unknown, res: ServerResponse) => {
+        const onRequestStart = (message: unknown) => {
+          if (!isRequestStart(message) || message.server !== server) return;
+          const res = message.response;
           pending.add(res);
           const forget = () => pending.delete(res);
           res.once("finish", forget);
           res.once("close", forget);
         };
-        server.on("request", track);
+        subscribe(requestStartChannel, onRequestStart);
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            server.off("request", track);
+            unsubscribe(requestStartChannel, onRequestStart);
             yield* Effect.sync(() => stopAccepting(server));
             yield* responsesFlushed(pending, responseFlushTimeoutMs);
             yield* closeServerSockets(server);
