@@ -86,6 +86,52 @@ test("native auth failures retain their status and malformed replies never echo 
   }
 });
 
+test("Host status and token finish while the one-shot Autodesk login is waiting", async () => {
+  const loginReply = Promise.withResolvers<string>();
+  const statusReply = JSON.stringify({ exitCode: 0, result: status });
+  const login = { exchange: vi.fn(() => loginReply.promise), close: vi.fn() };
+  const serve = {
+    exchange: vi
+      .fn()
+      .mockResolvedValueOnce(statusReply)
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          exitCode: 0,
+          result: {
+            flowKind: status.flowKind,
+            scopeProfile: status.scopeProfile,
+            expiresAtUtc: "2030-01-01T00:00:00Z",
+            accessToken: "fixture-access-concurrent",
+          },
+        }),
+      ),
+    close: vi.fn(),
+  };
+  const start = vi.fn((mode) => (mode === "login" ? login : serve));
+  const aps = makeAutodeskSignIn(start);
+  const signingIn = aps.login({});
+  try {
+    await expect(aps.status({})).resolves.toEqual(status);
+    await expect(aps.token({})).resolves.toMatchObject({
+      accessToken: "fixture-access-concurrent",
+    });
+    expect(start.mock.calls).toEqual([["login"], ["serve"]]);
+    expect(login.exchange).toHaveBeenCalledExactlyOnceWith("login", {});
+    expect(serve.exchange.mock.calls).toEqual([
+      ["status", {}],
+      ["token", {}],
+    ]);
+  } finally {
+    loginReply.resolve(statusReply);
+    try {
+      await expect(signingIn).resolves.toEqual(status);
+    } finally {
+      aps.close();
+    }
+  }
+  expect(login.close).toHaveBeenCalledOnce();
+});
+
 test("a human can submit Autodesk logout with an empty input through action admission", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-autodesk-action-"));
   const local = vi.fn(() => Effect.succeed({ loggedOut: true }));

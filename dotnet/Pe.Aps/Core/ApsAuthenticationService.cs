@@ -15,7 +15,8 @@ internal sealed class ApsAuthenticationService(
     IApsCredentialProvider credentialProvider,
     bool allowInteractiveAuthorization = true,
     PersistedApsTokenStore? store = null,
-    Func<string, string, string, IReadOnlyList<string>, ThreeLeggedToken>? refresh = null
+    Func<string, string, string, IReadOnlyList<string>, ThreeLeggedToken>? refresh = null,
+    Func<string, string, IReadOnlyList<string>, PersistedTokenRecord>? authorize = null
 ) {
     private static readonly IReadOnlyDictionary<string, Scopes> ScopeMap =
         new Dictionary<string, Scopes>(StringComparer.OrdinalIgnoreCase) {
@@ -78,7 +79,8 @@ internal sealed class ApsAuthenticationService(
 
         var scopes = request.ResolveScopes();
         var clientSecret = RequireClientSecret(this._credentialProvider.GetClientSecret(), request);
-        return this._store.GetOrUpdate(TokenKey(clientId, request, scopes), current => {
+        var key = TokenKey(clientId, request, scopes);
+        var token = this._store.GetOrUpdate(key, current => {
             if (current != null && current.ExpiresAtUtc > DateTime.UtcNow.AddSeconds(ExpirationBufferSeconds))
                 return current;
 
@@ -102,8 +104,12 @@ internal sealed class ApsAuthenticationService(
             if (!allowInteractiveAuthorization)
                 throw new ApsSignInRequiredException();
 
-            return PerformInteractiveAuthorizationFlow(clientId, clientSecret, scopes);
+            return null;
         });
+        if (token is not null) return token;
+
+        var interactiveToken = (authorize ?? PerformInteractiveAuthorizationFlow)(clientId, clientSecret, scopes);
+        return this._store.PublishInteractiveToken(key, interactiveToken);
     }
 
     private static PersistedTokenRecord PerformClientCredentialsFlow(

@@ -2,6 +2,7 @@ using Pe.Aps.Auth;
 using Pe.Aps.Core;
 using Pe.Shared.ApsAuth;
 using Autodesk.Authentication.Model;
+using System.Diagnostics;
 using static Pe.Aps.Aps;
 
 namespace Pe.Revit.Tests;
@@ -111,6 +112,51 @@ public sealed class ApsAuthBoundaryTests {
             });
         } finally {
             TryDeleteDirectory(rootPath);
+        }
+    }
+
+    [Test]
+    public async Task Status_completes_during_interactive_login_and_login_preserves_a_fresher_saved_token() {
+        var rootPath = Directory.CreateTempSubdirectory("pe-aps-login-").FullName;
+        var path = Path.Combine(rootPath, "tokens.json");
+        var request = ApsTokenRequest.ForParameterService();
+        var key = $"client|{request.FlowKind}|{string.Join(" ", request.ResolveScopes())}";
+        var credentials = new StaticAuthTokenProvider("client", "fixture");
+        var store = new PersistedApsTokenStore(path);
+        var browserOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishBrowser = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var browserExpiry = DateTime.UtcNow.AddHours(1);
+        var authorizing = new ApsAuthenticationService(credentials, true, store, authorize: (_, _, _) => {
+            browserOpened.SetResult();
+            finishBrowser.Task.GetAwaiter().GetResult();
+            return new PersistedTokenRecord { AccessToken = "browser-access", ExpiresAtUtc = browserExpiry };
+        });
+        var readerStore = new PersistedApsTokenStore(path);
+        var reader = new ApsAuthenticationService(credentials, false, readerStore);
+        var login = Task.Run(() => authorizing.Login(request));
+        try {
+            var deadline = TimeSpan.FromSeconds(5);
+            await browserOpened.Task.WaitAsync(deadline);
+            var readTime = Stopwatch.StartNew();
+            var status = await Task.Run(() => reader.GetStatus(request)).WaitAsync(deadline);
+            Assert.That(readTime.Elapsed, Is.LessThan(deadline));
+            Assert.That(status.Exists, Is.False);
+            Assert.That(login.IsCompleted, Is.False);
+            TestContext.Progress.WriteLine($"Status completed in {readTime.Elapsed.TotalMilliseconds:F1} ms while login was waiting.");
+
+            var fresherExpiry = browserExpiry.AddHours(1);
+            readerStore.GetOrUpdate(key, _ => new PersistedTokenRecord {
+                AccessToken = "fresher-access",
+                ExpiresAtUtc = fresherExpiry
+            });
+            finishBrowser.SetResult();
+
+            Assert.That((await login.WaitAsync(deadline)).ExpiresAtUtc, Is.EqualTo(fresherExpiry));
+            Assert.That(readerStore.Load(key)?.AccessToken, Is.EqualTo("fresher-access"));
+        } finally {
+            finishBrowser.TrySetResult();
+            try { await login; }
+            finally { TryDeleteDirectory(rootPath); }
         }
     }
 

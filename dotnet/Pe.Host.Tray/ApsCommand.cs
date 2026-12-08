@@ -15,12 +15,11 @@ internal static class ApsCommand {
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
     };
 
-    internal static int Run(string[] args, TextReader input, TextWriter output) {
+    internal static int Run(ProductLane lane, string root, string[] args, TextReader input, TextWriter output) {
         string operation;
         try {
-            var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
-            if (rest.Length != 2) throw new ArgumentException();
-            operation = rest[1];
+            if (args.Length != 2) throw new ArgumentException();
+            operation = args[1];
             ProductRuntimeLayout.Configure(lane, root);
         } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) {
             return Write(output, Failure(2, "invalidRequest"));
@@ -32,14 +31,15 @@ internal static class ApsCommand {
 
         // The caller closes stdin to retire this child. An admitted refresh finishes its store write first.
         while (input.ReadLine() is { } line)
-            Write(output, Execute(() => JsonSerializer.Deserialize<Request>(line, Json)));
+            Write(output, Execute(() => JsonSerializer.Deserialize<Request>(line, Json), allowLogin: false));
         return 0;
     }
 
-    private static Reply Execute(Func<Request?> read) {
+    private static Reply Execute(Func<Request?> read, bool allowLogin = true) {
         try {
             var request = read();
-            if (request?.Operation is not ("status" or "login" or "logout" or "token"))
+            if (request?.Operation is not ("status" or "login" or "logout" or "token") ||
+                (request.Operation == "login" && !allowLogin))
                 return Failure(2, "invalidRequest");
             var input = request.RequestBody ?? new ApsTokenRequest();
             var credentials = new ApsCredentialSource().ReadCredentialsFile();

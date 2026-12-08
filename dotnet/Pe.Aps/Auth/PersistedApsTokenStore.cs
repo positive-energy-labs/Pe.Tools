@@ -8,6 +8,8 @@ namespace Pe.Aps.Auth;
 internal sealed class PersistedApsTokenStore {
     // Every process holds this from reading a refresh token through publishing its replacement.
     private const string MutexName = @"Global\Pe.Tools.AutodeskSignIns";
+    // Allow the 15-second APS HTTP request and the subsequent protected file write to finish.
+    private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(25);
     private readonly string _filePath;
 
     public PersistedApsTokenStore(string? filePathOverride = null) {
@@ -18,12 +20,12 @@ internal sealed class PersistedApsTokenStore {
 
     public PersistedTokenRecord? Load(string key) => WithLock(() => Load(this.ReadFile(), key));
 
-    public PersistedTokenRecord GetOrUpdate(string key, Func<PersistedTokenRecord?, PersistedTokenRecord> update) =>
+    public PersistedTokenRecord? GetOrUpdate(string key, Func<PersistedTokenRecord?, PersistedTokenRecord?> update) =>
         WithLock(() => {
             var file = this.ReadFile();
             var current = Load(file, key);
             var token = update(current);
-            if (!ReferenceEquals(token, current)) {
+            if (token is not null && !ReferenceEquals(token, current)) {
                 file.Entries.RemoveAll(row => row.Key == key);
                 file.Entries.Add(new PersistedTokenFileEntry {
                     Key = key,
@@ -33,6 +35,11 @@ internal sealed class PersistedApsTokenStore {
             }
             return token;
         });
+
+    public PersistedTokenRecord PublishInteractiveToken(string key, PersistedTokenRecord token) =>
+        this.GetOrUpdate(key, current => current is not null && current.ExpiresAtUtc >= token.ExpiresAtUtc
+            ? current
+            : token)!;
 
     private static string Protect(PersistedTokenRecord token) {
         var plaintext = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(token));
@@ -72,7 +79,7 @@ internal sealed class PersistedApsTokenStore {
     private static T WithLock<T>(Func<T> operation) {
         using var mutex = new Mutex(false, MutexName);
         try {
-            if (!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new IOException("Autodesk sign-ins are in use.");
+            if (!mutex.WaitOne(LockTimeout)) throw new IOException("Autodesk sign-ins are in use.");
         } catch (AbandonedMutexException) {
             // The OS granted ownership after the previous writer exited.
         }
