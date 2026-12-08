@@ -242,19 +242,6 @@ public sealed class PodTests {
     }
 
     [Test]
-    public void Member_write_creates_and_refuses_an_existing_path() {
-        this.WritePod("Office", "office");
-
-        var sha = this._service.WriteSettingsMember("office", "settings/captured.json", "{}");
-
-        var saved = this._service.Compose("office", "settings/captured.json", null).Source;
-        Assert.That((saved.Content, saved.Sha256, saved.Origin), Is.EqualTo(("{}", sha, PodRunOrigin.SavedMember)));
-        Assert.Throws<IOException>(() => this._service.WriteSettingsMember("office", "settings/captured.json", "{\"x\":1}"));
-        Assert.Throws<InvalidDataException>(() => this._service.WriteSettingsMember("office", "output/x.json", "{}"));
-        Assert.Throws<InvalidDataException>(() => this._service.WriteSettingsMember("office", "settings/../pod.json", "{}"));
-    }
-
-    [Test]
     public void Run_input_keeps_the_exact_composed_root_and_ordered_dependency_bytes() {
         var global = this.WritePod("Global", "global", new() { ["settings/Header.json"] = "placeholder" });
         var office = this.WritePod("Office", "office", new() { ["settings/family.json"] = "placeholder" });
@@ -438,15 +425,12 @@ public sealed class PodTests {
     // Mutant, run red once: resolve by name under the user home (`ResolveFolder` to
     // `ScriptingWorkspaceLocations.ResolveWorkspaceRoot(capture.Folder)`) fails the folder assert and the write.
     [Test]
-    public void A_pod_in_a_shared_home_is_found_and_written_where_the_host_says() {
+    public void A_pod_in_a_shared_home_is_found_where_the_host_says() {
         var folder = this.WriteSharedPod("Shared Office", "shared-office");
 
         Assert.That(this._service.ResolveFolder("shared-office"), Is.EqualTo(folder));
         Assert.That(this._service.ResolveBootstrapFolder("Shared Office"), Is.EqualTo(folder), "bootstrap seeds the admitted pod, by folder name");
         Assert.That(this._service.ResolveBootstrapFolder("shared-office"), Is.EqualTo(folder), "and by id, so it never mints a second pod with that id");
-        var sha = this._service.WriteSettingsMember("shared-office", "settings/captured.json", "{}");
-        Assert.That(File.ReadAllText(Path.Combine(folder, "settings", "captured.json")), Is.EqualTo("{}"));
-        Assert.That(sha, Is.EqualTo(ScriptPodPreparationService.Sha256(Encoding.UTF8.GetBytes("{}"))));
 
         // The host's word is checked only for shape: an id that disagrees, or a folder that is not absolute, refuses.
         ScriptPodPreparationService Answering(object capture) => new((_, _) => JObject.FromObject(capture));

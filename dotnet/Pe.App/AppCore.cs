@@ -14,7 +14,6 @@ using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Tasks;
 using Pe.Revit.SettingsRuntime.Modules;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -85,7 +84,6 @@ public sealed class AppCore : IPePayload {
 
         var revitTaskQueue = new RevitTaskQueue(app);
         _revitTaskQueue = revitTaskQueue;
-        RevitTaskAccessor.RunAsync = action => revitTaskQueue.Run(_ => action());
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
@@ -112,18 +110,6 @@ public sealed class AppCore : IPePayload {
 #if REVIT2025_OR_GREATER
         Toolbar = new ToolbarWebViews(app, ribbonTab);
 #endif
-
-        // Every palette gets the switcher for free: the UI layer reads this provider slot.
-        PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;
-
-        // Shell pane for dockable palettes; registration can no-op if WPF is not ready or the shell already exists.
-        try {
-            var registered = PaletteDock.Register(app);
-            Log.Information("Palette dock pane registration: {Outcome}",
-                registered ? "registered" : "skipped (no WPF Application yet)");
-        } catch (Exception ex) {
-            Log.Warning(ex, "Palette dock pane registration failed; dock buttons will be hidden.");
-        }
 
         // The live reader of a fitting family's own loss coefficient (pressure-drop ledger, 2026-10-08). Revit hands
         // the server an element id with no document, so it resolves across the SDK tracker's open documents.
@@ -185,7 +171,6 @@ public sealed class AppCore : IPePayload {
         HostRuntime.Shutdown();
         this._sdkOperations?.Dispose();
         this._sdkOperations = null;
-        RevitTaskAccessor.RunAsync = null;
         var queue = _revitTaskQueue;
         _revitTaskQueue = null;
         queue?.Dispose();

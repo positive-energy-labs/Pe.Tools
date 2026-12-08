@@ -2,7 +2,7 @@
 
 ## Scope
 
-Owns the Revit add-in entrypoint, ribbon/command exposure, command palettes, and the Revit-side bootstrap for host
+Owns the Revit add-in entrypoint, ribbon/command exposure, the One Find overlay, and the Revit-side bootstrap for host
 bridge/runtime services.
 
 ## Purpose

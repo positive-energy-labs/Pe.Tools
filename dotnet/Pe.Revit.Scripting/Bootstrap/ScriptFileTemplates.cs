@@ -87,11 +87,11 @@ internal static class ScriptFileTemplates {
 
         Preparation gates `{{ProductPathNames.PodManifestFileName}}` structure and entrypoint source only. Members validate one at a time, when used, so a bad member never hides its siblings.
 
-        ## Entrypoints are buttons
+        ## Entrypoints
 
-        Revit's Do palette reads declared entrypoints from the connected host. On the Scripts tab, run safe to discard document changes or run full to use the declared mode (WriteTransaction when undeclared). A declared ReadOnly entrypoint discards changes in both modes.
+        The connected host's catalog lists declared entrypoints. A Page runs one with `pe.script(key, { mode })`: `safe` discards document changes and `full` uses the declared mode (WriteTransaction when undeclared). A declared ReadOnly entrypoint discards changes in both modes.
 
-        The entrypoint `name` and `description` are the button's label and subtitle; the pod `name` is the filter pill. Write all three for the practitioner who presses the button. An entrypoint with no `name` shows its raw id, and a pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation shows no buttons at all.
+        The entrypoint `name` and `description` label it for the practitioner who runs it; write both. An entrypoint with no `name` shows its raw id, and a pod whose `{{ProductPathNames.PodManifestFileName}}` fails validation contributes no entrypoints at all.
 
         ## Output and receipts
 
@@ -110,10 +110,10 @@ internal static class ScriptFileTemplates {
         | the same across loaded families | the `/families` route |
         | capture and apply a schedule, push cell values | the `/schedules` route |
         | run an entrypoint from a terminal or a non-Pea agent | `pea script execute --source-path src/YourScript.cs` |
-        | run an entrypoint inside Revit | the Do palette, Scripts tab |
+        | run an entrypoint from a Page | `pe.script(key, { mode })` |
         | follow a workflow Pea already knows | `.agents/skills/` beside this file |
 
-        `/pods` performs no Revit action. It browses, edits, runs entrypoints, and links to the product route that does.
+        `/pods` runs no entrypoint. It browses and edits members, runs and captures schedules, and hands a Family Foundry member to the `/families` route.
 
         ## What a script may reference
 
@@ -157,8 +157,8 @@ internal static class ScriptFileTemplates {
         Authoring contract:
 
         - Put durable scripts under `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` as normal C# files and declare each runnable one in `{{ProductPathNames.PodManifestFileName}}` under `entrypoints`.
-        - Every declared entrypoint is a row on the Scripts tab of Revit's Do palette, with a safe action (changes discarded) and a full action (uses the declared mode, or WriteTransaction if undeclared). Its `name` and `description` are the label and subtitle. The host catalog includes entrypoints from admitted Pods.
-        - Outside the palette, run an entrypoint with `pea script execute --source-path src/MyScript.cs`.
+        - Every declared entrypoint is in the host catalog with a safe run (changes discarded) and a full run (uses the declared mode, or WriteTransaction if undeclared). Its `name` and `description` are its label and subtitle.
+        - Run an entrypoint with `pea script execute --source-path src/MyScript.cs`, or from a Page with `pe.script(key, { mode })`.
         - Each entrypoint source file must contain exactly one non-abstract `PeScriptContainer`; helper `src/**/*.cs` files compile alongside but are not runnable.
         - Inline snippets may be Execute-body statements with optional leading `using` directives, or a full `PeScriptContainer` class.
         - Inside `Execute()`, use `doc`, `uidoc`, `app`, `selection`, `revitVersion`, `ct`, `Artifacts`, `Result(...)`, `WriteLine(...)`, and `Notify(...)` (progress messages pushed to the caller mid-run).

@@ -76,7 +76,7 @@ public sealed class OpScopeProofTests {
     }
 
     /// <summary>
-    ///     The synchronous TransactRead ops. <c>family.plan</c> and <c>families.plan</c> hop through the palette's
+    ///     The synchronous TransactRead ops. <c>family.plan</c> and <c>families.plan</c> hop through an
     ///     external event and cannot be awaited from this thread; they are driver rows through the bridge.
     ///     A refusal is a fine outcome here: the claim is only that nothing the runner calls unauthorized was committed.
     /// </summary>

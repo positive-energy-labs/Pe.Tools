@@ -51,9 +51,6 @@ internal static class RevitReceipts {
             Submit(ReceiptEventIds.Usage(ReceiptEventIds.RibbonClick, new JObject { ["commandCode"] = command.Name }));
     }
 
-    internal static void PaletteAction(ReceiptPaletteTab tab, bool? ok = null, ReceiptPaletteMode? mode = null) =>
-        Submit(ReceiptEventIds.Palette(tab, ok, mode));
-
     internal static void Fault(LogEvent logEvent) {
         var code = logEvent.Level == LogEventLevel.Fatal ? "process.uncaught" : "native.failed";
         Submit(new JObject { ["kind"] = "diagnostic", ["code"] = code }, RevitReceiptTransport.CurrentRequestId);

@@ -37,22 +37,6 @@ public sealed class ReceiptEnvelopeTests {
     }
 
     [Test]
-    public void Script_click_has_closed_labels_and_no_execution_success() {
-        var body = ReceiptEventIds.Palette(ReceiptPaletteTab.Scripts, null, ReceiptPaletteMode.ReadOnly);
-        Assert.That(body["counters"], Is.EqualTo(JObject.Parse("""
-            { "palette":"do", "tab":"scripts", "itemKind":"script", "mode":"read-only" }
-            """)));
-    }
-
-    [Test]
-    public void Posted_command_is_not_execution_success() {
-        var body = ReceiptEventIds.Palette(ReceiptPaletteTab.Commands, true, null);
-        Assert.That(body["counters"], Is.EqualTo(JObject.Parse("""
-            { "palette":"do", "tab":"commands", "itemKind":"command", "outcome":"incomplete" }
-            """)));
-    }
-
-    [Test]
     public void Overflow_is_bounded_and_retry_keeps_the_drop_receipt_identity() {
         var buffer = new NativeReceiptBuffer();
         var facts = Enumerable.Range(0, 66).Select(_ => Produce(new JObject {
@@ -77,8 +61,6 @@ public sealed class ReceiptEnvelopeTests {
             Assert.That(source, Does.Not.Contain(forbidden), forbidden);
         var app = File.ReadAllText(Path.Combine(this._root, "dotnet/Pe.App/AppCore.cs"));
         Assert.That(app, Does.Not.Contain("CurrentDocumentTitle"));
-        var palette = File.ReadAllText(Path.Combine(this._root, "dotnet/Pe.App/Commands/Palette/CmdPltCommands.cs"));
-        Assert.That(palette, Does.Not.Contain("CaptureAction("));
     }
 
     private static JObject Produce(JObject body, string? requestId = null) => ReceiptEventIds.Producer(body, new JObject {

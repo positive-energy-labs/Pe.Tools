@@ -18,20 +18,11 @@ public sealed class StateStorage {
     public JsonReadWriter<T> Json<T>(string filename, StoredPolicy policy, string place) where T : class, new() =>
         new LocalDiskJsonFile<T>(this.GetJsonPath(filename), policy, place);
 
-    public CsvReadWriter<T> Csv<T>() where T : class, new() =>
-        new Csv<T>(this.GetCsvPath(DefaultName), "Palette command usage");
-
-    public CsvReadWriter<T> Csv<T>(string filename) where T : class, new() =>
-        new Csv<T>(this.GetCsvPath(filename), "Palette command usage");
-
     public string ResolveSafeRelativeJsonPath(string relativePath) =>
         SettingsPathing.ResolveSafeRelativeJsonPath(this.DirectoryPath, relativePath, nameof(relativePath));
 
     private string GetJsonPath(string filename) =>
         Path.Combine(this.DirectoryPath, StorageFileUtils.EnsureExtension(filename, ".json"));
-
-    private string GetCsvPath(string filename) =>
-        Path.Combine(this.DirectoryPath, StorageFileUtils.EnsureExtension(filename, ".csv"));
 
     private StateStorage(string directoryPath, bool useExactDirectory) {
         _ = useExactDirectory;

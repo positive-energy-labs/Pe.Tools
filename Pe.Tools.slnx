@@ -82,17 +82,7 @@
         <Build Solution="Release.R24.Tests|*" Project="false" />
     </Project>
     <Project Path="dotnet/Pe.Revit.Takeoff/Pe.Revit.Takeoff.csproj" />
-    <Project Path="dotnet/Pe.Revit.Ui/Pe.Revit.Ui.csproj" />
-    <Project Path="dotnet/Pe.Revit.WebView/Pe.Revit.WebView.csproj">
-        <Build Solution="Debug.R23|*" Project="false" />
-        <Build Solution="Debug.R24|*" Project="false" />
-        <Build Solution="Debug.R23.Tests|*" Project="false" />
-        <Build Solution="Debug.R24.Tests|*" Project="false" />
-        <Build Solution="Release.R23|*" Project="false" />
-        <Build Solution="Release.R24|*" Project="false" />
-        <Build Solution="Release.R23.Tests|*" Project="false" />
-        <Build Solution="Release.R24.Tests|*" Project="false" />
-    </Project>
+    <Project Path="dotnet/Pe.Revit.WebView/Pe.Revit.WebView.csproj" />
     <Project Path="dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
     <Project Path="dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj" />
     <Project Path="dotnet/Pe.Shared.Product/Pe.Shared.Product.csproj" />
