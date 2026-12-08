@@ -5,8 +5,10 @@ import {
   FAMILY_PATCH_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
+  routeAddress,
   scheduleApplyResultSchema,
   scheduleCaptureResultSchema,
+  type DocumentKey,
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
 } from "@pe/agent-contracts";
@@ -52,6 +54,10 @@ export function parseBatchScheduleFiles(draft: string | undefined): string[] {
 export function parseScheduleApplyOutcome(raw: unknown): ScheduleApplyResult | null {
   const parsed = scheduleApplyResultSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+export function familyFoundryHref(docKey: DocumentKey | null): string {
+  return routeAddress("families").link({}, { target: docKey ?? undefined });
 }
 
 export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
@@ -168,7 +174,7 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
           )
         ) : null}
         {kind === "family" ? (
-          <a href="/families" className="underline text-ink-2">
+          <a href={familyFoundryHref(docKey)} className="underline text-ink-2">
             Run or capture in Family Foundry
           </a>
         ) : null}

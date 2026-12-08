@@ -379,12 +379,15 @@ async function readFamiliesProgressively(
       await publish("cancelled", "Cancelled");
       return latest!;
     }
-    await publish("reading", "Collecting project values and schedules");
+    await publish("reading", "Collecting project values");
+    // Temp placement opens a rolled-back DocumentSandbox transaction, which still emits
+    // DocumentChanged on OnIdling and invalidates this read's document-mark; type parameters and
+    // extracted family snapshots need no transaction.
     const final = await invoke(home, {
       filter,
       budget: { maxEntries: total || 1, maxSamplesPerEntry: 1000 },
       snapshots: [...records.values()],
-      includeTempPlacement: true,
+      includeTempPlacement: false,
     });
     if (run.cancelled) {
       message = undefined;

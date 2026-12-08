@@ -1,5 +1,31 @@
 import { expect, test, vi } from "vite-plus/test";
+import { Effect } from "effect";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { bindWork, familyCellKey, type DocumentKey } from "@pe/agent-contracts";
+import { tools } from "@pe/mcps/product-actions";
+import { memoryLanding, RouteWorkspace } from "@pe/runtime";
+import { STALE_READ } from "../src/document-marks.ts";
 import { familiesRecorded } from "./families-recorded.fixture.ts";
+import {
+  captureStore,
+  detachedBridge,
+  familiesReader,
+  sessionView,
+  testDocumentMarks,
+  testJournal,
+} from "./effect-test.ts";
+import { crossingOf, ownedSession } from "./callers.ts";
+import { familyExecutors } from "../src/family-actions.ts";
+import { sdkSessions } from "./native-receipt-fixture.ts";
+import { commandResources } from "../src/command-reads.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 
 test("recorded Families read traverses the real action declaration, enriches the actual cached records and publishes Work", async () => {
   const f = await familiesRecorded();
@@ -51,5 +77,384 @@ test("real Families cancellation owns the exact read and late recorded success c
     expect((await f.workspace.read(f.key, "families"))!.revision).toBe(1);
   } finally {
     await f.close();
+  }
+});
+
+async function makeReadToPlanHarness() {
+  const dir = await mkdtemp(join(tmpdir(), "pe-families-read-plan-"));
+  const docKey = fixtureDocumentKey("C:/models/probehvac.rvt");
+  const otherDocKey = fixtureDocumentKey("C:/models/other.rvt");
+  const fence = fixtureFence({ openId: "proj-open-1" });
+  const listeners = new Set<(event: HostBridgeEvent) => void>();
+  const emit = (event: HostBridgeEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+  const calls: { key: string; input: unknown }[] = [];
+  const familyRecord = {
+    familyId: 1537998,
+    familyUniqueId: "u-hru-1",
+    familyName: "HeatRecoveryUnit",
+    categoryName: "Mechanical Equipment",
+    placedInstanceCount: 1,
+    typeNames: ["Heat Recovery Unit (HRU)"],
+    parameters: [],
+    issues: [],
+    isPartial: false,
+  };
+  const bridge = detachedBridge({
+    list: Effect.succeed([
+      sessionView({
+        sessionId: "S1",
+        connected: true,
+        ...ownedSession,
+        processId: 42,
+        processStartUtcUnixMs: 1000,
+        state: {
+          openDocuments: [
+            {
+              openId: fence.openId,
+              key: docKey,
+              title: "ProbeHVAC",
+              isActive: true,
+              isFamilyDocument: false,
+              projectHome: null,
+              fence,
+            },
+          ],
+        },
+      }),
+    ]),
+    subscribe: (listener: (event: HostBridgeEvent) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    invoke: (key: string, input: unknown) => {
+      calls.push({ key, input });
+      const target = { documentKey: docKey, ranOn: "S1" };
+      if (key === "revit.matrix.loaded-families") {
+        const req = input as { phase?: string; includeTempPlacement?: boolean };
+        if (req.phase === "Prepare") {
+          return Effect.succeed({
+            requestId: "req-prepare",
+            target,
+            value: {
+              source: {
+                version: "v1",
+                revitVersion: "2026",
+                families: [
+                  {
+                    familyId: familyRecord.familyId,
+                    familyUniqueId: familyRecord.familyUniqueId,
+                    familyName: familyRecord.familyName,
+                    typeCount: 1,
+                    placedInstanceCount: 1,
+                  },
+                ],
+              },
+              families: [familyRecord],
+              issues: [],
+              page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+            },
+          });
+        }
+        // Reproduce live Revit 2026 + SDK beta.241: includeTempPlacement opens a rolled-back
+        // DocumentSandbox transaction, which still increments ChangeRevision and emits
+        // DocumentChanged asynchronously on Revit's next OnIdling.
+        if (req.includeTempPlacement) {
+          queueMicrotask(() =>
+            emit({
+              sessionId: "S1",
+              kind: "event",
+              eventName: "document-changed",
+              changedDocuments: [docKey],
+            }),
+          );
+        }
+        return Effect.succeed({
+          requestId: "req-final",
+          target,
+          value: {
+            families: [familyRecord],
+            issues: [],
+            page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+          },
+        });
+      }
+      if (key === "settings.schema") {
+        return Effect.succeed({
+          requestId: "req-schema",
+          target,
+          value: { schemaJson: JSON.stringify({ type: "object" }) },
+        });
+      }
+      if (key === "settings.validate") {
+        return Effect.succeed({
+          requestId: "req-validate",
+          target,
+          value: { isValid: true, issues: [] },
+        });
+      }
+      if (key === "revit.catalog.loaded-families") {
+        return Effect.succeed({
+          requestId: "req-catalog",
+          target,
+          value: {
+            families: [
+              {
+                familyId: familyRecord.familyId,
+                familyUniqueId: familyRecord.familyUniqueId,
+                familyName: familyRecord.familyName,
+                categoryName: familyRecord.categoryName,
+                placedInstanceCount: 1,
+                types: [{ typeId: 1365172, typeName: "Heat Recovery Unit (HRU)" }],
+              },
+            ],
+            summary: { truncated: false },
+            page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+          },
+        });
+      }
+      if (key === "families.plan") {
+        return Effect.succeed({
+          requestId: "req-plan",
+          target,
+          value: {
+            diagnostics: [],
+            families: [
+              {
+                familyId: familyRecord.familyId,
+                familyName: familyRecord.familyName,
+                planHash: "plan-hash-501",
+                changes: [
+                  {
+                    section: "types",
+                    key: "Heat Recovery Unit (HRU).Air Flow",
+                    kind: "Update",
+                    before: "500 CFM",
+                    after: "501 CFM",
+                  },
+                ],
+                runEffects: [],
+                refusals: [],
+                warnings: [],
+              },
+            ],
+          },
+        });
+      }
+      return Effect.fail(new Error(`Unexpected bridge call: ${key}`));
+    },
+  } as never);
+
+  const marks = testDocumentMarks(bridge);
+  const reader = await familiesReader();
+  const captures = captureStore(join(dir, "captures"));
+  let workState: unknown;
+  const workspace = new RouteWorkspace({
+    publicationActor: () => ({ kind: "human", via: "local" }),
+    registrations: [{ spec: tools.families.work }],
+    store: {
+      ...memoryLanding(),
+      moveState: async () => {
+        throw new Error("Unexpected Work move");
+      },
+      getState: async () => workState,
+      setState: async ({ value }) => {
+        workState = structuredClone(value);
+      },
+    },
+  });
+  const workKeyVal = bindWork("families", docKey);
+  await workspace.publish(
+    workKeyVal,
+    "families",
+    [
+      {
+        path: ["scope"],
+        value: {
+          edit: {
+            value: {
+              categoryNames: ["Mechanical Equipment"],
+              familyNames: ["HeatRecoveryUnit"],
+              placementScope: "AllLoaded",
+            },
+            at: new Date().toISOString(),
+            base: 0,
+            by: "human",
+          },
+        },
+      },
+    ],
+    0,
+  );
+
+  const journal = testJournal();
+  const executors = familyExecutors(captures, bridge, {
+    workspace,
+    marks,
+    families: reader,
+    sdk: sdkSessions,
+  });
+  journal.bindCommands({
+    ...commandResources(
+      bridge,
+      { workspace, marks, sdk: sdkSessions },
+      async (id) => (await journal.list(undefined, id))[0],
+    ),
+    resolve: (key) => {
+      if (!Object.hasOwn(executors, key)) throw new Error(`Unknown command: ${key}`);
+      return executors[key as keyof typeof executors];
+    },
+  });
+  const runAction = async (
+    id: string,
+    key: "families.read" | "families.plan",
+    input: Record<string, unknown>,
+    targetDoc: DocumentKey = docKey,
+    targetFence = fence,
+  ) => {
+    await journal.invoke(
+      {
+        id,
+        key,
+        target: { kind: "document", key: targetDoc, fence: targetFence },
+        input,
+      },
+      { caller: crossingOf().caller, basis: null },
+    );
+    return journal.wait(id);
+  };
+
+  return {
+    docKey,
+    otherDocKey,
+    fence,
+    workKeyVal,
+    workspace,
+    calls,
+    emitChanged: async (key: DocumentKey = docKey) => {
+      emit({
+        sessionId: "S1",
+        kind: "event",
+        eventName: "document-changed",
+        changedDocuments: [key],
+      });
+      await marks.settled!();
+    },
+    stageAirFlow: async () => {
+      const current = (await workspace.read(workKeyVal, "families"))!;
+      const cell = familyCellKey({
+        familyName: "HeatRecoveryUnit",
+        typeName: "Heat Recovery Unit (HRU)",
+        parameter: "Air Flow",
+      });
+      await workspace.publish(
+        workKeyVal,
+        "families",
+        [
+          {
+            path: ["cells", cell],
+            value: {
+              edit: {
+                value: {
+                  value: "501",
+                  unit: "CFM",
+                  display: "501 CFM",
+                  storageType: "Double",
+                },
+                at: new Date().toISOString(),
+                base: current.revision,
+                by: "human",
+              },
+            },
+          },
+        ],
+        current.revision,
+      );
+    },
+    runRead: async (id = crypto.randomUUID()) => {
+      const current = (await workspace.read(workKeyVal, "families"))!;
+      return runAction(id, "families.read", {
+        work: { key: workKeyVal, revision: current.revision },
+        readId: id,
+      });
+    },
+    runPlan: async (
+      id = crypto.randomUUID(),
+      targetDoc: DocumentKey = docKey,
+      targetFence = fence,
+    ) => {
+      const current = (await workspace.read(workKeyVal, "families"))!;
+      return runAction(
+        id,
+        "families.plan",
+        { work: { key: workKeyVal, revision: current.revision } },
+        targetDoc,
+        targetFence,
+      );
+    },
+    close: () => rm(dir, { recursive: true, force: true }),
+  };
+}
+
+test("scoped Families read does not self-invalidate via temp placement and seals a matching plan", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    const read = await h.runRead();
+    expect(read, JSON.stringify(read)).toMatchObject({ state: "succeeded" });
+    // Wait a tick so any microtask document-changed emitted by temp placement settles into marks.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await h.stageAirFlow();
+
+    const plan = await h.runPlan();
+    expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
+    expect(h.calls.some((c) => c.key === "families.plan")).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("genuinely stale document-changed after a Families read still refuses planning", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    const read = await h.runRead();
+    expect(read, JSON.stringify(read)).toMatchObject({ state: "succeeded" });
+    await h.stageAirFlow();
+    // Simulate a real Revit edit after the read completed.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await h.emitChanged(h.docKey);
+
+    const plan = await h.runPlan();
+    expect(plan).toMatchObject({
+      state: "failed",
+      status: 409,
+      notDispatched: true,
+      error: STALE_READ,
+    });
+    expect(h.calls.some((c) => c.key === "families.plan")).toBe(false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("cross-document target cannot plan against another document's Families read", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    const read = await h.runRead();
+    expect(read, JSON.stringify(read)).toMatchObject({ state: "succeeded" });
+    await h.stageAirFlow();
+
+    const plan = await h.runPlan(
+      crypto.randomUUID(),
+      h.otherDocKey,
+      fixtureFence({ openId: "other-open" }),
+    );
+    expect(plan).toMatchObject({
+      state: "failed",
+      notDispatched: true,
+    });
+    expect(h.calls.some((c) => c.key === "families.plan")).toBe(false);
+  } finally {
+    await h.close();
   }
 });

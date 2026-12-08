@@ -121,13 +121,19 @@ export const module = route({
       label: "Apply families",
       present: (_result, { doc: work }) => ({
         sentence: "Review family parameter changes",
-        rows: Object.entries(work.cells).flatMap(([key, cell]) => {
-          if (!cell.edit) return [];
-          const { familyName, typeName, parameter } = familyCellAddress(key);
-          return [
-            `${familyName} / ${typeName} / ${parameter}: observed value to ${showFamilyCell(cell.edit.value)}`,
-          ];
-        }),
+        rows: work.patch.edit
+          ? [
+              "pod" in work.patch.edit.value && work.patch.edit.value.pod
+                ? `Patch ${work.patch.edit.value.pod}:${work.patch.edit.value.path}`
+                : `Patch ${work.patch.edit.value.path}`,
+            ]
+          : Object.entries(work.cells).flatMap(([key, cell]) => {
+              if (!cell.edit) return [];
+              const { familyName, typeName, parameter } = familyCellAddress(key);
+              return [
+                `${familyName} / ${typeName} / ${parameter}: observed value to ${showFamilyCell(cell.edit.value)}`,
+              ];
+            }),
       }),
     },
   },
