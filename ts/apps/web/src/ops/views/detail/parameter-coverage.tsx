@@ -3,12 +3,12 @@ import type {
   RevitMatrixParameterCoverage,
   RevitMatrixScheduleCoverage,
 } from "@pe/host-contracts/generated";
-import { CoverageBar } from "@pe/kit/lang/coverage-bar";
+import { CoverageBar } from "#/ops/coverage-bar";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Provenance, Section } from "@pe/kit/lang/section";
 import { FactChip } from "@pe/kit/lang/chip";
-import { SubjectText } from "@pe/kit/lang/subject-text";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { SubjectText } from "@pe/kit/lang/revit-target";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { issueLine, pageNote } from "./schedules";

@@ -1,4 +1,4 @@
-import { TooltipHint } from "./tooltip";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 /**
  * The key to a drawing's encoding, small and on the page ground, in a corner of the drawing. A
  * `ramp` is a band of swatches with its breaks under the seams; `rows` are one stroke sample, a
@@ -6,7 +6,7 @@ import { TooltipHint } from "./tooltip";
  * blank reads as safe. The drawing owns the meaning (what a bin is, its stroke); this owns the look.
  */
 
-import { tokenRef } from "../../lib/token";
+import { tokenRef } from "@pe/kit/lib/token";
 
 const SWATCH_W = 64;
 
@@ -39,7 +39,7 @@ export interface LegendRow {
   says?: string;
 }
 
-export interface LegendStep {
+interface LegendStep {
   key: string;
   ink: string;
   says?: string;
@@ -140,11 +140,12 @@ export function Legend({
               {ramp.breaks.map((text, i, all) => (
                 <span
                   key={i}
-                  className="absolute top-0 whitespace-nowrap"
+                  className="absolute whitespace-nowrap"
                   style={
                     i === all.length - 1
-                      ? { right: 0 }
+                      ? { top: 0, right: 0 }
                       : {
+                          top: 0,
                           left: i * (SWATCH_W + 2) - (i ? 1 : 0),
                           transform: i ? "translateX(-50%)" : undefined,
                         }

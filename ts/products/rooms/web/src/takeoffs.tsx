@@ -1,8 +1,8 @@
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
-import { useList } from "@pe/kit/lang/collection";
+import { useList } from "@pe/kit/lang/list";
 import { Input } from "@pe/kit/lang/input";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { PlainList } from "@pe/kit/lang/list";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { captures, plans, type AdoptionContext } from "../routes/takeoffs/route.ts";
 import { PreviewAction } from "@pe/kit/lang/write-action";

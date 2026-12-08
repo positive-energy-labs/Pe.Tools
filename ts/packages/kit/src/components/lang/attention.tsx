@@ -287,3 +287,11 @@ export function useAttentionDocument(doc: string, selected: Atom.Atom<ReadonlySe
     };
   }, [doc, selected, registry]);
 }
+
+/** Set the hovered subject against the enclosing atom registry without importing `@effect/atom-react`. */
+export function useSetHovered() {
+  const registry = useContext(RegistryContext);
+  return (ref: Ref | null) => setHovered(registry, ref);
+}
+
+export * from "./reach";

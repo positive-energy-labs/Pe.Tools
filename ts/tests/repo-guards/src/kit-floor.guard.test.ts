@@ -1,8 +1,7 @@
-// Kit primitive floor (substrate MAP, Contract 3): `@pe/kit` package.json `exports` is a closed
-// allowlist. Every subpath sits in exactly one group below. Adding an export fails here until it is
-// listed; every group (and the root barrel) has a frozen maximum (CEILINGS), so a new entry needs
-// another in the same group to leave, or an explicit floor ruling. Slated lists should only shrink:
-// when an owner deletes or relocates an export, drop its row and lower its ceiling.
+// Kit primitive floor (substrate MAP, Contract 3, Wave 2 wc-2-kit-cuts):
+// `@pe/kit` package.json `exports` is a closed allowlist. Every subpath sits in exactly one group
+// below. Every group (and the root barrel) must match its exact frozen size in CEILINGS (B2-1: no
+// free slack — growing or shrinking a group requires an explicit floor update).
 // The root barrel is closed the same way: browser.ts hands it to standalone Pages as `window.pe.kit`,
 // so Pods reach its names at runtime where no import census can see them.
 import { readFileSync } from "node:fs";
@@ -16,98 +15,46 @@ const KIT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../packages/
 /** Styles, tokens, theme, keys, helpers and the master table: the floor's substrate, not primitives. */
 const FOUNDATION = [
   ".",
-  "./anatomy/press-content",
   "./base.css",
   "./design-lang.css",
   "./keys",
-  "./style.css",
-  "./theme",
   "./lang/lang.css",
   "./lib/token",
-  "./lib/tv",
-  "./lib/use-copy",
   "./lib/utils",
-  "./table/cell-navigation",
-  "./table/cells",
-  "./table/master-table-columns",
+  "./table",
   "./table/model",
-  "./table/query",
-  "./table/query-filters",
-  "./table/query-workbench",
-  "./table/table",
-  "./table/view",
+  "./theme",
 ] as const;
 
-/** The public UI primitive floor; `/design-system` is its visual authority. */
+/** The public UI primitive floor (<= 20); `/design-system` is its visual authority. */
 const CORE = [
-  "accordion",
-  "artifact-frame",
+  "attention",
   "button",
-  "button-group",
+  "cell",
   "chip",
-  "collection",
   "command",
   "dialog",
   "empty",
-  "hover-card",
   "input",
   "key-hint",
-  "list-view",
+  "list",
   "outcome",
+  "pane",
   "popover",
-  "row",
+  "revit-target",
+  "scroll",
   "section",
   "switch",
-  "switch-row",
   "switcher",
   "tooltip",
-  "value-diff",
   "write-action",
 ] as const;
 
 /** The help/teaching overlay: owned boundary, kept whole. */
-const TEACH = ["gesture-glyph", "list-teaching", "teach", "teaching-layout", "use-teach"] as const;
+const TEACH = ["teach", "teaching-layout", "use-teach"] as const;
 
-/** wc-2-kit-cuts: cut, relocate to the owning app/product folder, or promote into CORE by ruling. */
-const SLATED_FOR_WC2_CUT = [
-  "arming-strip",
-  "attention",
-  "cell",
-  "code",
-  "coverage-bar",
-  "declutter",
-  "edge-gauge",
-  "go-to",
-  "hover-grace",
-  "land",
-  "leader-diagram",
-  "legend",
-  "list-popup",
-  "live-orbit",
-  "minimap",
-  "move",
-  "page-map",
-  "reach",
-  "readout",
-  "revit-target",
-  "scroll",
-  "search-control",
-  "shed-words",
-  "subject-text",
-  "thumb",
-  "verdict",
-] as const;
-
-/** wc-3-dockview: bespoke pane docking, retired if dockview passes S3. */
-const SLATED_FOR_WC3_CUT = [
-  "floater",
-  "layout-graph",
-  "pane",
-  "pane-crumb",
-  "pane-resize",
-  "pane-reveal",
-  "work",
-] as const;
+/** Shared rich-content frames owned by kit (`artifact-frame`, `code` incl. Mermaid). */
+const CONTENT = ["artifact-frame", "code"] as const;
 
 /** `@pe/kit` root barrel names (src/index.tsx), the standalone Page surface. */
 const ROOT_BARREL = [
@@ -134,7 +81,6 @@ const ROOT_BARREL = [
   "ListView",
   "Mermaid",
   "PaneApi",
-  "Picker",
   "Popover",
   "PopoverClose",
   "PopoverDescription",
@@ -176,8 +122,7 @@ const GROUPS = {
   foundation: FOUNDATION,
   core: lang(CORE),
   teach: lang(TEACH),
-  "slated-for-wc2-cut": lang(SLATED_FOR_WC2_CUT),
-  "slated-for-wc3-cut": lang(SLATED_FOR_WC3_CUT),
+  content: lang(CONTENT),
 };
 
 const exported = Object.keys(
@@ -210,29 +155,28 @@ it("places each export in exactly one group", () => {
   expect([...seen].filter(([, groups]) => groups.length > 1)).toEqual([]);
 });
 
-/** Exact sizes: a deletion must lower its ceiling, so a freed slot cannot be refilled silently. Never raise without a ruling. */
+/** Exact frozen sizes (B2-1: zero free slack; CORE <= 20). Update only by explicit floor ruling. */
 const CEILINGS = {
-  foundation: 21,
-  // Contract 3 floor ruling (one-surface-20261208): `command` enters CORE ahead of its paired
-  // cuts; `wa-2-one-find` deleted `find-sheet` (slated-for-wc2-cut 27 -> 26) and `wc-2-kit-cuts`
-  // retires list-search/search-control/list-popup/go-to onto it, so the total export count is
-  // net-flat by wave 1 close. No other ceiling moves for it.
-  core: 23,
-  teach: 5,
-  "slated-for-wc2-cut": 26,
-  "slated-for-wc3-cut": 7,
-  "root-barrel": 58,
+  foundation: 10,
+  core: 20,
+  teach: 3,
+  content: 2,
+  "root-barrel": 57,
 } as const;
 
-it("holds every group at exactly its ceiling", () => {
-  const sizes = {
+it("holds every group at its exact frozen size (B2-1: no free slack)", () => {
+  expect(CORE.length, "CORE must stay <= 20").toBeLessThanOrEqual(20);
+  const sizes: Record<string, number> = {
     ...Object.fromEntries(Object.entries(GROUPS).map(([g, keys]) => [g, keys.length])),
     "root-barrel": ROOT_BARREL.length,
   };
+  const drifted = Object.entries(CEILINGS)
+    .filter(([g, expected]) => sizes[g] !== expected)
+    .map(([g, expected]) => ({ group: g, actual: sizes[g], expected }));
   expect(
-    sizes,
-    "group size moved off its ceiling: lower CEILINGS after a cut, or raise it only by ruling",
-  ).toEqual(CEILINGS);
+    drifted,
+    "group size drifted from CEILINGS (exact match required, no free slack): update CEILINGS by ruling",
+  ).toEqual([]);
 });
 
 const barrelNames = () => {

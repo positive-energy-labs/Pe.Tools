@@ -1,9 +1,8 @@
 import type { CSSProperties } from "react";
-import "./lang.css";
-import { Button } from "./button";
-import { Rail } from "./rail";
-import { PaneRailTitle } from "./pane-resize";
-import type { TeachRect } from "./teach";
+import "@pe/kit/lang/lang.css";
+import { Button } from "@pe/kit/lang/button";
+import { PaneRailTitle } from "@pe/kit/lang/pane";
+import type { TeachRect } from "@pe/kit/lang/teach";
 
 /** A page's measured or declared regions; selection operates this map, never the source page. */
 export function PageMap({
@@ -55,13 +54,11 @@ export function PageMap({
           {region.orientation ? (
             <PaneRailTitle title={region.label} orientation={region.orientation} />
           ) : (
-            <Rail
-              lead={
-                <h2 data-slot="pane-title">
-                  {region.ordinal ?? index + 1} {region.label}
-                </h2>
-              }
-            />
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h2 data-slot="pane-title">
+                {region.ordinal ?? index + 1} {region.label}
+              </h2>
+            </div>
           )}
         </Button>
       ))}

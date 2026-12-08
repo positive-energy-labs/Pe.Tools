@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { SwitchRow } from "@pe/kit/lang/switch-row";
+import { SwitchRow } from "@pe/kit/lang/switch";
 import { dirty } from "#/host/resource-stream";
 import { useAction } from "#/actions/use-action";
 import {

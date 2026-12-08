@@ -3,8 +3,8 @@ import { refuse } from "#/route/refusal";
 import { useMemo, useRef, useState } from "react";
 import { familyCellAddress } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
-import { ButtonGroup } from "@pe/kit/lang/button-group";
-import { List } from "@pe/kit/lang/list-popup";
+import { ButtonGroup } from "@pe/kit/lang/button";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import type { FamiliesDrawContext } from "./route";
 import { TypeGrid } from "./pivot-grid";
@@ -65,19 +65,39 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
         {scopeCell.refusal && (
           <OutcomeLine kind="refused" label="Family scope unavailable" says={scopeCell.refusal} />
         )}
-        {/* One kit list, one row anatomy (P1, N3): categories then families, searchable. */}
-        <List
-          aria-label="Family scope choices"
-          items={choices}
-          keyOf={(choice) => choice.key}
-          labelOf={(choice) => choice.name}
-          groupOf={(choice) => choice.group}
-          leadingGroups={["Categories", "Families"]}
-          // ponytail: 6 rows per group is a first guess (M1); "N more" and search reach the rest.
-          groupCap={6}
-          filter="substring"
-          searchPlaceholder="search categories and families…"
+        {/* One kit command list, one row anatomy (P1, N3): categories then families, searchable. */}
+        <Command<CommandItem & { group: "Categories" | "Families"; name: string }>
+          label="Family scope choices"
+          placeholder="search categories and families…"
           empty="no categories or families read yet"
+          groups={[
+            {
+              key: "Categories",
+              label: "Categories",
+              items: choices
+                .filter((c) => c.group === "Categories")
+                .map((c) => ({
+                  value: c.key,
+                  label: c.name,
+                  name: c.name,
+                  group: c.group,
+                  refusal: scopeCell.refusal,
+                })),
+            },
+            {
+              key: "Families",
+              label: "Families",
+              items: choices
+                .filter((c) => c.group === "Families")
+                .map((c) => ({
+                  value: c.key,
+                  label: c.name,
+                  name: c.name,
+                  group: c.group,
+                  refusal: scopeCell.refusal,
+                })),
+            },
+          ]}
           onPick={(choice) =>
             scopeCell.stage(
               choice.group === "Categories"
@@ -90,7 +110,6 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
               { label: "Choose families" },
             )
           }
-          row={(choice) => ({ label: choice.name, refusal: scopeCell.refusal })}
         />
       </div>
       {/* One verb shape (P1): the plain action button is framed (ledger 2026-10-12), like the plan

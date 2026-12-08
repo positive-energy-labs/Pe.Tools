@@ -11,7 +11,7 @@ import {
 
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine, type OutcomeLineProps } from "@pe/kit/lang/outcome";
-import { Row } from "@pe/kit/lang/row";
+import { Row } from "@pe/kit/lang/list";
 import { Composer } from "#/components/lang/conversation";
 import { sessionPorts } from "#/workbench/session-ports";
 import { createComposer } from "#/workbench/composer-controller";

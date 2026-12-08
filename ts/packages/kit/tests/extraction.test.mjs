@@ -38,7 +38,7 @@ test("the app consumes each instrument and stylesheet from its single kit owner"
   const moved = [
     "components/lang/artifact-frame.tsx",
     "components/lang/switcher.tsx",
-    "components/lang/list-popup.tsx",
+    "components/lang/command.tsx",
     "components/lang/input.tsx",
     "components/lang/code.tsx",
     "components/lang/button.tsx",

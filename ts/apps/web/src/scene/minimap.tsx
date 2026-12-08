@@ -1,8 +1,8 @@
-import "./lang.css";
-import { SvgTip } from "./tooltip";
+import "@pe/kit/lang/lang.css";
+import { SvgTip } from "@pe/kit/lang/tooltip";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { tokenRef } from "../../lib/token";
+import { tokenRef } from "@pe/kit/lib/token";
 
 import type { OrbitViewport, PlaneViewport, ScrollViewport } from "@pe/agent-contracts";
 export type { OrbitViewport, PlaneViewport, ScrollViewport };
@@ -197,7 +197,7 @@ const poleLabel = (v: Vec, elev: number) =>
 const stopTitle = (v: Vec, elev: number) =>
   elev === 90 ? "↑ plan" : elev < 0 ? "↓ floor" : `${bearing(v)} ${elev}°`;
 
-export function globeBody(yaw: number, elev: number, projection: Projection = "perspective") {
+function globeBody(yaw: number, elev: number, projection: Projection = "perspective") {
   const at = globeProjection(yaw, elev, projection);
   const eye = towards(yaw, elev);
   // A perspective eye sees the sphere only up to its tangent cone, dot = 1/EYE, not the equator.

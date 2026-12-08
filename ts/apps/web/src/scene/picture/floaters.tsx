@@ -5,11 +5,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@pe/kit/lang/button";
-import type { FloaterSpec } from "@pe/kit/lang/floater";
+import type { FloaterSpec } from "@pe/kit/lang/pane";
 import type { PicturePage } from "@pe/agent-contracts";
 import { StageGlobe } from "#/scene/stage-globe";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
-import type { LiveOrbit } from "@pe/kit/lang/live-orbit";
+import type { LiveOrbit } from "#/scene/live-orbit";
 import { Scene3D } from "#/scene/scene3d";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { PictureBounds } from "@pe/web-kernel/scene/framing";

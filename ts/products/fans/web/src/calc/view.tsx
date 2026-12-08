@@ -9,8 +9,8 @@ import { cellSource, espWord } from "@pe/agent-contracts/slots";
  * every live closer (`kind="commit"` when live).
  */
 import { Button } from "@pe/kit/lang/button";
-import { emptyListState, useList, type ListState } from "@pe/kit/lang/collection";
-import { ListView, PlainList, type ListRowParts } from "@pe/kit/lang/list-view";
+import { emptyListState, useList, type ListState } from "@pe/kit/lang/list";
+import { ListView, PlainList, type ListRowParts } from "@pe/kit/lang/list";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { Fragment, useMemo, useState } from "react";
@@ -108,7 +108,6 @@ export function Roster({ props }: { props: RosterProps }) {
         }
         list={list}
         row={row}
-        projection={(fan) => ({ weight: fan.blockerCount ?? 0 })}
         empty={{ message: "No fan ports on the roster", exit: "Read a model with air movers" }}
       />
     </Scroll>

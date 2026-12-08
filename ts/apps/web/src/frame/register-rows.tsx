@@ -6,7 +6,7 @@ import { RunMark, runState } from "@pe/kit/lang/outcome";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
-import { useCopy } from "@pe/kit/lib/use-copy";
+import { useCopy } from "@pe/kit/lib/utils";
 import { useRouter } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { sessionPorts } from "#/workbench/session-ports";

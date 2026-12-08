@@ -1,4 +1,4 @@
-import { useSearchKey } from "@pe/kit/lang/list-view";
+import { useSearchKey } from "@pe/kit/lang/list";
 /**
  * TABLE FRAME — a table's chrome, as a wrapper (the approved reshape): the box and one head line
  * holding the query box (every narrowing is a chip), summary, modes, select-all and actions. The
@@ -15,10 +15,10 @@ import { NarrowChip } from "@pe/kit/lang/chip";
 import { Button } from "@pe/kit/lang/button";
 import { actionScopeKeys, useScopeKeys } from "@pe/kit/keys";
 import type { Column, QueryCommand, QueryVocabulary, TableState } from "@pe/kit/table/model";
-import { QueryBox } from "@pe/kit/table/query";
-import { ColumnQuery, QueryWorkbench, queryCapabilities } from "@pe/kit/table/query-workbench";
-import { selectableKeys, type TableSelection } from "@pe/kit/table/table";
-import { visibleRows } from "@pe/kit/table/view";
+import { QueryBox } from "@pe/kit/table";
+import { ColumnQuery, QueryWorkbench, queryCapabilities } from "@pe/kit/table";
+import { selectableKeys, type TableSelection } from "@pe/kit/table";
+import { visibleRows } from "@pe/kit/table";
 
 export interface TableFrameProps<Row extends RowData> {
   /** The frame's accessible name; never drawn (round 12). */

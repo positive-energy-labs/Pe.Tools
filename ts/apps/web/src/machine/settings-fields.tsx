@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type {
   AgentSettingsAct,
   AgentSettingsField,
@@ -6,9 +7,10 @@ import type {
   AgentSettingsValue,
 } from "@pe/agent-contracts/agent-settings";
 import { Button } from "@pe/kit/lang/button";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Input, Label, Textarea } from "@pe/kit/lang/input";
-import { ListPopup } from "@pe/kit/lang/list-popup";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 export type ApplySetting = (act: AgentSettingsAct) => Promise<boolean>;
@@ -123,31 +125,77 @@ function SettingsField({
       </div>
     );
   if (field.type === "choice") {
-    const chosen = field.choices.find((choice) => choice.value === value);
     return (
-      <div className="hairline-b flex items-center justify-between gap-2 py-1">
-        <TooltipHint content={description}>
-          <span>{field.title}</span>
-        </TooltipHint>
-        <ListPopup
-          anchor="trigger"
-          aria-label={field.title}
-          triggerLabel={field.title}
-          trigger={chosen?.label ?? "Default"}
-          items={field.choices}
-          keyOf={(choice) => JSON.stringify(choice.value)}
-          labelOf={(choice) => choice.label}
-          selected={chosen ? [JSON.stringify(chosen.value)] : []}
-          row={(choice) => ({ label: choice.label })}
-          empty="No choices"
-          disabled={disabled}
-          onPick={(choice) => void save(choice.value)}
-        />
-      </div>
+      <ChoiceSetting
+        field={field}
+        value={value}
+        disabled={disabled}
+        description={description}
+        save={save}
+      />
     );
   }
   return (
     <TextSetting key={JSON.stringify(value)} {...{ field, value, disabled, save, id, label }} />
+  );
+}
+
+function ChoiceSetting({
+  field,
+  value,
+  disabled,
+  description,
+  save,
+}: {
+  field: AgentSettingsField;
+  value: AgentSettingsValue | undefined;
+  disabled: boolean;
+  description: string | undefined;
+  save: (next: AgentSettingsValue) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const chosen = field.choices.find((choice) => choice.value === value);
+  type ChoiceItem = CommandItem & { choiceValue: AgentSettingsValue };
+  const items: ChoiceItem[] = field.choices.map((choice) => ({
+    value: JSON.stringify(choice.value),
+    label: choice.label,
+    selected: choice.value === value,
+    choiceValue: choice.value,
+  }));
+  return (
+    <div className="hairline-b flex items-center justify-between gap-2 py-1">
+      <TooltipHint content={description}>
+        <span>{field.title}</span>
+      </TooltipHint>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          disabled={disabled}
+          aria-haspopup="listbox"
+          aria-label={field.title}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1 t-small"
+        >
+          <span className="min-w-0 truncate">{chosen?.label ?? "Default"}</span>
+          <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={field.title}
+          className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command<ChoiceItem>
+            label={field.title}
+            searchable={items.length > 7}
+            autoFocus
+            groups={[{ key: "choices", label: "", items }]}
+            empty="No choices"
+            onEscape={() => setOpen(false)}
+            onPick={(item) => {
+              setOpen(false);
+              void save(item.choiceValue);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 

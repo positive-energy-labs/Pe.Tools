@@ -22,7 +22,6 @@ export { Code } from "./components/lang/code";
 export { Button } from "./components/lang/button";
 export { Input } from "./components/lang/input";
 export { Table } from "./components/master-table/table";
-export { ListPopup as Picker } from "./components/lang/list-popup";
 export { KeyScope } from "./keys";
 export {
   useList,

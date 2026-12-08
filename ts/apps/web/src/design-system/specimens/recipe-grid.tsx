@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 
 import { Scroll } from "@pe/kit/lang/scroll";
 import { Section } from "@pe/kit/lang/section";
-import type { RecipeMetadata } from "@pe/kit/lib/tv";
+import type { RecipeMetadata } from "@pe/kit/lib/utils";
 
 type ImportPath =
   | `#/components/${"lang" | "work" | "master-table"}/${string}`
-  | `@pe/kit/${"lang" | "table"}/${string}`;
+  | `@pe/kit/${"lang" | "table"}/${string}`
+  | "@pe/kit/table";
 export type GridVariantProps = Record<string, string | boolean>;
 type Axis = readonly [name: string, values: readonly string[]];
 

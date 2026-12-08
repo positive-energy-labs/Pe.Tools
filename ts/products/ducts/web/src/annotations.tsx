@@ -1,4 +1,4 @@
-import { declutter } from "@pe/kit/lang/declutter";
+import { declutter } from "@pe/web-kernel/declutter";
 /**
  * The model picture's annotation layer: real DOM over the meshes, re-projected every frame the
  * camera moves (`Scene3D.onProject`, or a fit with no meshes). Labels, numbered finding marks, the
@@ -26,7 +26,7 @@ import {
 } from "./encoding.tsx";
 import type { Scene } from "./scene.ts";
 import { pathOf, SubjectLabels } from "./subject-labels.tsx";
-import { reachProps, SubjectTextContext } from "@pe/kit/lang/reach";
+import { reachProps, SubjectTextContext } from "@pe/kit/lang/attention";
 import { Footnotes, useFootnotes, type FootnoteProject } from "@pe/web-kernel/scene/footnotes";
 import { useElementAttention } from "@pe/web-kernel/attention";
 import { useMention } from "@pe/kit/lang/attention";

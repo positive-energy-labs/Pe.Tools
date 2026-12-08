@@ -1,7 +1,7 @@
 import { token } from "@pe/kit/lib/token";
 import type { ReactNode } from "react";
-import { useList } from "@pe/kit/lang/collection";
-import { ListView } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { ListView } from "@pe/kit/lang/list";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 export type VizIndex = 1 | 2 | 3 | 4 | 5 | 6;

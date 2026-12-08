@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { declutter, type Box } from "@pe/kit/lang/declutter";
+import { declutter, type Box } from "@pe/web-kernel/declutter";
 import { token } from "@pe/kit/lib/token";
 import type { Project } from "@pe/web-kernel/scene/projection";
 import { DASH_CLASS, inferredInk } from "./encoding.tsx";

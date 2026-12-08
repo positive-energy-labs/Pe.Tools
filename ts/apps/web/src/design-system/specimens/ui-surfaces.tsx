@@ -14,7 +14,7 @@ import {
   DialogTitle,
   dialogRecipe,
 } from "@pe/kit/lang/dialog";
-import { ValueDiff, valueDiffRecipe } from "@pe/kit/lang/value-diff";
+import { ValueDiff, valueDiffRecipe } from "@pe/kit/lang/outcome";
 import { Rail } from "../../../../../packages/kit/src/components/lang/rail";
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
@@ -59,7 +59,7 @@ export function UiSurfaceSpecimens() {
       />
       <RecipeGrid
         name="ValueDiff"
-        importPath="@pe/kit/lang/value-diff"
+        importPath="@pe/kit/lang/outcome"
         recipe={valueDiffRecipe}
         render={() => <ValueDiff from="100 VA" to="150 VA" />}
       />

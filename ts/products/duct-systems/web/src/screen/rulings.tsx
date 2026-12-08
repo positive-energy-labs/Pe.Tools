@@ -7,7 +7,7 @@ import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 
 import type { Priced } from "@pe/ducts-web/priced";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { Label, Ruling } from "@pe/ducts-web/annotations";
 import { FindingsList, ISSUE_KINDS } from "@pe/ducts-web/issues";
 import type { Scene } from "@pe/ducts-web/scene";

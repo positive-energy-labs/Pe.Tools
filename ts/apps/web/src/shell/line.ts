@@ -1,4 +1,4 @@
-import type { Move } from "@pe/kit/lang/move";
+import type { Move } from "@pe/kit/lang/pane";
 import type { SlotName } from "./sentence";
 
 export type LineState = Readonly<{

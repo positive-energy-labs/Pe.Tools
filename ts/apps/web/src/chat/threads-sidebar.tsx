@@ -3,11 +3,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import type { SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { emptyListState, useList } from "@pe/kit/lang/collection";
-import { ListView, type ListRowParts } from "@pe/kit/lang/list-view";
+import { emptyListState, useList } from "@pe/kit/lang/list";
+import { ListView, type ListRowParts } from "@pe/kit/lang/list";
 import { Scroll } from "@pe/kit/lang/scroll";
-import { Work } from "@pe/kit/lang/work";
-import { useRevealPane } from "@pe/kit/lang/pane-reveal";
+import { Work } from "@pe/kit/lang/pane";
+import { useRevealPane } from "@pe/kit/lang/pane";
 import { DateTime } from "effect";
 import type { ChatHandle } from "./owner-ports";
 import { useSessionAddress } from "./session-address";
@@ -32,11 +32,6 @@ const rosterSorts = {
   title: (row: SessionRow) => row.title.toLocaleLowerCase(),
   recent: (row: SessionRow) => -DateTime.toEpochMillis(row.updatedAt),
 };
-const working = (phase: SessionRow["phase"]) =>
-  phase === "queued" || phase === "starting" || phase === "running";
-
-const needsAttention = (row: SessionRow) =>
-  working(row.phase) || row.phase === "waiting" || row.phase === "failed";
 
 /** A row's lead mark. A read, settled chat is calm and draws nothing; the row prints no status word. */
 function rowState(row: SessionRow, unread: boolean) {
@@ -245,29 +240,6 @@ export function SessionList({
     },
     search: rosterSearch,
     sorts: rosterSorts,
-    fields: {
-      scope: {
-        kind: "text",
-        read: (row) => (row.archived ? "archived" : "all"),
-        values: ["all", "attention", "archived"],
-        match: (row, scope) =>
-          scope === "archived"
-            ? row.archived
-            : scope === "attention"
-              ? !row.archived && needsAttention(row)
-              : scope === "all" && (!row.archived || row.ref === selected),
-      },
-      state: {
-        kind: "text",
-        read: (row) =>
-          working(row.phase)
-            ? "working"
-            : row.phase === "waiting" || row.phase === "failed"
-              ? row.phase
-              : "idle",
-        values: ["working", "waiting", "failed", "idle"],
-      },
-    },
     state: { ...emptyListState<"recent" | "title">(), selected: selected ? [selected] : [] },
     onPick: (row) => onPick(row.ref),
   });

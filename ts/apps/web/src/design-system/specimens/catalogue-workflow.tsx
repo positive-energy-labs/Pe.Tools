@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Save } from "lucide-react";
 
-import { ArmingStrip } from "@pe/kit/lang/arming-strip";
+import { ArmingStrip } from "#/machine/arming-strip";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { Code, JsonEditor } from "@pe/kit/lang/code";
 import { StateCell, type CellHandle } from "@pe/kit/lang/cell";
 import { PreviewAction } from "@pe/kit/lang/write-action";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import type { CellLike } from "@pe/agent-contracts";
 import { FactChip, Tag } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

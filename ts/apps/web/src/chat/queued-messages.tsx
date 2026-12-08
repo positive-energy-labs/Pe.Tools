@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { emptyListState, useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { emptyListState, useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 import { Scroll } from "@pe/kit/lang/scroll";
 import type { useComposer } from "#/workbench/use-composer";
 

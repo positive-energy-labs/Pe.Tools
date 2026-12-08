@@ -1,10 +1,16 @@
+import { startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Virtualizer } from "@tanstack/react-virtual";
+import { emptyListSearch, type ListSearch, type Reading } from "@pe/agent-contracts";
+
 import { land } from "./land";
 import { rowRevit, rowUniqueIds } from "./revit-target";
 import type { Ref } from "./attention";
 import { rowDamage } from "../master-table/model";
-import type { Mark, Span } from "./scroll-project";
-import type { Virtualizer } from "@tanstack/react-virtual";
+import { wordMatches } from "../master-table/view";
 import { valueRows, type ValueItems } from "./value";
+import { useScopeKeys, actionScopeKeys, type ActionDefinition, type ScopeKey } from "../../keys";
+import type { RowState } from "./row";
+
 export { ValueScope, usePaneValue, valueRows, useValue } from "./value";
 export type { ValueHandle } from "./value";
 
@@ -25,47 +31,11 @@ export function overscanRows(
   const average = (last && count && last.getTotalSize() / count) || estimate;
   return Math.max(1, Math.ceil((OVERSCAN_VIEWPORTS * viewport) / average));
 }
-/** Every virtual row's span in scroller pixels: measured where drawn, estimated elsewhere. */
-export function virtualSpans(
-  virtual: Virtual,
-  count: number,
-  margin: number,
-  estimate: number,
-  mark: (index: number) => Mark,
-): Span[] {
-  return Array.from({ length: count }, (_, index) => {
-    const measured = virtual.measurementsCache[index];
-    return {
-      top: measured?.start ?? margin + index * estimate,
-      height: measured?.size ?? estimate,
-      mark: mark(index),
-    };
-  });
-}
-import { startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { useScopeKeys, actionScopeKeys, type ScopeKey } from "../../keys";
-import { LIST_ACTIONS } from "./list-teaching";
-import {
-  conditionValues,
-  passes,
-  readQuery,
-  wordMatches,
-  type QueryRead,
-} from "../master-table/view";
-import {
-  emptyListSearch,
-  listSearchRefusal,
-  pickListPill,
-  type ListSearch,
-  type Reading,
-} from "@pe/agent-contracts";
-import type { RowState } from "./row";
-
-type FilterMode = "none" | "substring" | "fuzzy" | "words";
 type SelectMode = "none" | "single" | "multi";
 /** Provenance supplied by the reading owner, never inferred from retained items. */
 export type ListReading = "ready" | "pending" | "failed";
+
 /** Keep the observation's lifecycle beside its rows, including the owner's retained previous read. */
 export function listOf<T, Item>(reading: Reading<T>, rows: (value: T) => readonly Item[]) {
   const value =
@@ -86,105 +56,72 @@ export function listOf<T, Item>(reading: Reading<T>, rows: (value: T) => readonl
     failure: reading.state === "failed" ? reading.message : undefined,
   };
 }
+
 export interface ReadingContext {
   reading: ListReading;
 }
 
-/** Empty (nothing in scope) is not no-match (the query hid everything): two exits. */
-type CollectionStatus = "ready" | "empty" | "no-match" | "pending" | "failed" | "refused";
-
-/** One ladder rung: its label, and its items given the path picked above it. */
-export interface Level<T> {
-  label: string;
-  items: (path: readonly T[]) => readonly T[];
-  /** The breadcrumb's word for this rung (its bound value); default: the path's pick, else `label`. */
-  crumb?: string;
-  /** A pick on this rung has its own effect (the Situation ladder binds each rung as it goes). */
-  onPick?: (item: T, context: ReadingContext) => void;
-  /** Many picks stay on this rung: the ladder does not advance. */
-  multi?: boolean;
-  /** This item has nothing below it: its pick ends the ladder here, as a last-rung pick does. */
-  ends?: (item: T) => boolean;
-  /** The items do not depend on the path: a query shows this rung's hits once, not per parent. */
-  independent?: boolean;
-  /** Present, the rung cannot list yet and says why. */
-  refusal?: string | null;
-  /** What an empty rung says instead of the list's `empty`. */
-  note?: string;
-  /** Typed text becomes a value on this rung only (the list's `onCreate` applies to every rung). */
-  onCreate?: (text: string, context: ReadingContext) => void;
-  createLabel?: (text: string) => string;
-}
+const LIST_ACTIONS = {
+  next: {
+    id: "list.next",
+    label: "Next row",
+    description: "move down the list",
+    bindings: ["ArrowDown"],
+  },
+  previous: {
+    id: "list.previous",
+    label: "Previous row",
+    description: "move up the list",
+    bindings: ["ArrowUp"],
+  },
+  first: {
+    id: "list.first",
+    label: "First row",
+    description: "jump to the first row",
+    bindings: ["Home"],
+  },
+  last: {
+    id: "list.last",
+    label: "Last row",
+    description: "jump to the last row",
+    bindings: ["End"],
+  },
+  pick: {
+    id: "list.pick",
+    label: "Choose",
+    description: "pick the highlighted row",
+    bindings: ["Enter"],
+  },
+  back: {
+    id: "list.back",
+    label: "Clear or close",
+    description: "clear search or selection",
+    bindings: ["Escape"],
+  },
+} satisfies Record<string, Omit<ActionDefinition, "invoke">>;
 
 export interface CollectionOptions<T> {
-  items?: readonly T[];
+  items: readonly T[];
   keyOf: (item: T) => string;
   labelOf: (item: T) => string;
-  groupOf?: (item: T) => string | undefined;
-  /** A group's words when its key is not them: two groups may share a title, never a key. */
-  groupLabelOf?: (group: string) => string;
-  /** Groups drawn first, in this order, whatever the query ranks; the rest follow by rank. */
-  leadingGroups?: readonly string[];
-  /** `words` only: secondary text (a description); a query word may match by starting one of its words. */
-  detailOf?: (item: T) => string;
-  /** A named group shows this many rows, then one "N more" row that opens the rest in place. */
-  groupCap?: number;
-  /** A row that reads, not a choice (a sentence beside its own buttons): never cursored or
-   *  picked, and never refused, since a refused row is aria-disabled and so are the buttons in it. */
-  noteOf?: (item: T) => boolean;
-  filter?: FilterMode;
   select?: SelectMode;
-  /** Long navigation lists activate on Enter/plain click; popup multi lists keep toggling. */
+  /** Long navigation lists activate on Enter/plain click; multi tables toggle. */
   multiAction?: "toggle" | "activate";
-  /** Controlled selection by key. */
   selected?: readonly string[];
   onSelectedChange?: (keys: string[], context: ReadingContext) => void;
-  /** Controlled cursor by key: a focus owned outside the list (a linked pane's hover) is its cursor. */
-  cursor?: string | null;
-  /** The cursor moved (a hover or a key); fires only on a change. */
-  onCursorChange?: (key: string | null) => void;
-  /** A pick: Enter or click on a row (a create row calls `onCreate` instead). */
-  onPick?: (item: T, path: readonly T[], context: ReadingContext) => void;
-  /** Present, a sentinel row offers the typed text as a new value. */
-  onCreate?: (text: string, context: ReadingContext) => void;
-  /** A ladder: the list walks these levels; Enter picks and advances. */
-  levels?: readonly Level<T>[];
-  /** The rung a ladder opens on (the first one still unbound). */
-  startLevel?: number;
-  /** Remote options: pending and failed are states of the list, not rows. */
+  onPick?: (item: T, context: ReadingContext) => void;
   status?: ListReading;
-  /** A row that refuses picks, and why: keys and clicks both skip it. */
   refusalOf?: (item: T) => string | null | undefined;
-  /** Escape with nothing to clear: the popup's close. */
   onEscape?: () => void;
-  /** Tab / Shift-Tab leave the list (the in-cell contract): true when the move was taken. */
-  onTab?: (back: boolean) => boolean;
-  /** A query owned outside the list (the composer's text after "/"). */
-  query?: string;
-  /** False, the cursor never lands on the top hit by itself: Enter keeps free text. Otherwise the
-   * top hit is cursored while typing, and on open when the query is owned outside the list. */
-  autoCursor?: boolean;
-  /** The query the list opens with (a cell opened by a printable key). */
-  initialQuery?: string;
-  /** The element the keys listen on: the list itself, or the input that owns it. */
   target: HTMLElement | null;
-  /** Virtual renderers mount and scroll the cursor themselves. */
   scrollCursor?: boolean;
 }
 
-export type VisibleRow<T> =
-  | { kind: "head"; key: string; label: string; count: number }
-  | { kind: "item"; key: string; item: T; path: readonly T[]; level: number }
-  | { kind: "create"; key: string; text: string }
-  /** A capped group's tail: `count` rows hidden; a pick shows them and cursors `next`. */
-  | { kind: "more"; key: string; group: string; label: string; count: number; next: string };
-
-/** A row control owns its native keys; an external query/combobox input still owns this list. */
+/** A row control owns its native keys; list keys ignore embedded inputs/buttons. */
 function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeKey {
   return {
     ...definition,
     callback: (event, context) => {
-      // IME confirmation belongs to the composition, never to a pick or a cursor move.
       if (event.isComposing || event.keyCode === 229) return;
       const control =
         event.target instanceof Element
@@ -193,8 +130,6 @@ function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeK
             )
           : null;
       const row = control?.closest(".dl-row");
-      // Space types into a query, including a popup's own search and an external owner.
-      // Navigation and explicit Enter choices still belong to that input's collection.
       if (
         event.key === " " &&
         control?.matches(
@@ -202,7 +137,6 @@ function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeK
         )
       )
         return;
-      // A list body ignores its search field; the field's own suggestion list (region === control) does not.
       if (control !== region && control?.closest("[data-list-search]") && region?.contains(control))
         return;
       if (row && region?.contains(row)) return;
@@ -210,7 +144,6 @@ function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeK
       if (definition.options?.stopPropagation !== false) event.stopPropagation();
       definition.callback(event, context);
     },
-    // Admission must precede native prevention; the hotkey manager otherwise cancels cell edits.
     options: {
       ...definition.options,
       ignoreInputs: false,
@@ -220,99 +153,17 @@ function collectionKey(definition: ScopeKey, region: HTMLElement | null): ScopeK
   };
 }
 
-/* ── ranking ─────────────────────────────────────────────────────────────────────────────── */
-
-/**
- * A small fuzzy ranker: every query character must appear in order. Score rewards consecutive
- * runs and word starts, and penalises the gap before the first hit. Null = no match.
- * ponytail: O(label × query) per item; fine for the few hundred rows any list here holds.
- */
-function fuzzyScore(label: string, query: string): number | null {
-  const text = label.toLowerCase();
-  const q = query.toLowerCase();
-  let score = 0;
-  let from = 0;
-  let previous = -2;
-  for (const char of q) {
-    const at = text.indexOf(char, from);
-    if (at < 0) return null;
-    if (at === previous + 1) score += 5;
-    if (at === 0 || /[\s\-_./›]/.test(text[at - 1]!)) score += 3;
-    if (previous < 0) score -= Math.min(at, 5);
-    previous = at;
-    from = at + 1;
-  }
-  return score;
-}
-
-export function filterItems<T>(
-  items: readonly T[],
-  labelOf: (item: T) => string,
-  mode: FilterMode,
-  query: string,
-  detailOf?: (item: T) => string,
-): T[] {
-  const q = query.trim();
-  if (mode === "none" || !q) return [...items];
-  if (mode === "substring" || mode === "words") {
-    const clauses = readQuery(q);
-    return items.filter((item) =>
-      passes(
-        item,
-        clauses,
-        new Map(),
-        (row, word) =>
-          wordMatches(labelOf(row), word) || (!!detailOf && wordMatches(detailOf(row), word)),
-      ),
-    );
-  }
-  return items
-    .map((item, index) => ({ item, index, score: fuzzyScore(labelOf(item), q) }))
-    .filter((hit): hit is { item: T; index: number; score: number } => hit.score !== null)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map((hit) => hit.item);
-}
-
-/* ── the hook ────────────────────────────────────────────────────────────────────────────── */
-
+/** Keyboard cursor and selection owner for virtualized lists and tables. */
 export function useCollection<T>(options: CollectionOptions<T>) {
-  const {
-    keyOf,
-    labelOf,
-    groupOf,
-    groupLabelOf,
-    leadingGroups = [],
-    detailOf,
-    groupCap,
-    filter = "none",
-    select = "none",
-    levels,
-    status: remote = "ready",
-  } = options;
-  // `status` projects a reading whose hook already registered its work; a renderer never re-draws it.
+  const { keyOf, select = "none", status: remote = "ready" } = options;
   const listId = useId();
-  const [ownQuery, setOwnQuery] = useState(options.initialQuery ?? "");
-  const query = options.query ?? ownQuery;
-  const setQuery = (next: string) => setOwnQuery(next);
-  const [ownCursor, setOwnCursor] = useState<string | null>(null);
-  const cursorKey = options.cursor !== undefined ? options.cursor : ownCursor;
-  // N1: a cursor the keys moved is followed into view; one the pointer moved never scrolls.
-  // `steer` counts key moves, so a virtual renderer scrolls on a key and on nothing else.
+  const [cursorKey, setOwnCursor] = useState<string | null>(null);
   const [steer, setSteer] = useState(0);
   const setCursorKey = (key: string | null, steered = false) => {
-    if (steered) {
-      setSteer((serial) => serial + 1);
-    }
-    if (key === cursorKey) return;
-    if (options.cursor === undefined) setOwnCursor(key);
-    options.onCursorChange?.(key);
+    if (steered) setSteer((serial) => serial + 1);
+    if (key !== cursorKey) setOwnCursor(key);
   };
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [path, setPath] = useState<T[]>([]);
-  // The rung is its own state, so a ladder can open below a path it did not walk (startLevel).
-  const [depth, setDepth] = useState(options.startLevel ?? 0);
-  // Capped groups the user opened with their "more" row.
-  const [expanded, setExpanded] = useState<readonly string[]>([]);
   const [ownSelection, setOwnSelection] = useState<string[]>([]);
   const selectedKeys = options.selected ?? ownSelection;
   const setSelected = (keys: string[]) => {
@@ -320,122 +171,12 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     options.onSelectedChange?.(keys, { reading: remote });
   };
 
-  const level = levels ? Math.min(depth, levels.length - 1) : 0;
-  const levelItems = levels ? levels[level]!.items(path) : (options.items ?? []);
-
-  const createOf = levels ? (levels[level]!.onCreate ?? options.onCreate) : options.onCreate;
-  const visible = useMemo((): VisibleRow<T>[] => {
-    const rows: VisibleRow<T>[] = [];
-    // A ladder with a query also shows hits one level down, under a "current › next" head.
-    const pools: { items: readonly T[]; path: readonly T[]; level: number; head?: string }[] = [
-      { items: levelItems, path, level },
-    ];
-    const rung = levels?.[level];
-    const next = levels?.[level + 1];
-    if (next?.independent && query.trim() && !rung?.refusal)
-      pools.push({
-        items: next.items(path),
-        path,
-        level: level + 1,
-        head: `${rung!.crumb ?? rung!.label} › ${next.label}`,
-      });
-    else if (levels && query.trim() && level + 1 < levels.length)
-      // A parent whose rung ends at it has nothing below it to search.
-      for (const parent of levelItems.filter((item) => !rung?.ends?.(item)))
-        pools.push({
-          items: levels[level + 1]!.items([...path, parent]),
-          path: [...path, parent],
-          level: level + 1,
-          head: `${labelOf(parent)} › ${levels[level + 1]!.label}`,
-        });
-    for (const pool of pools) {
-      const hits = filterItems(pool.items, labelOf, filter, query, detailOf);
-      if (!hits.length) continue;
-      const byGroup = new Map<string | undefined, T[]>();
-      for (const item of hits) {
-        const group = pool.head ?? groupOf?.(item);
-        byGroup.set(group, [...(byGroup.get(group) ?? []), item]);
-      }
-      const lead = (group: string | undefined) => {
-        const at = group === undefined ? -1 : leadingGroups.indexOf(group);
-        return at < 0 ? leadingGroups.length : at;
-      };
-      for (const [group, members] of [...byGroup].sort(([a], [b]) => lead(a) - lead(b))) {
-        if (group !== undefined)
-          rows.push({
-            kind: "head",
-            key: `head:${group}`,
-            label: groupLabelOf?.(group) ?? group,
-            count: members.length,
-          });
-        const capped =
-          group !== undefined &&
-          groupCap !== undefined &&
-          members.length > groupCap &&
-          !expanded.includes(group);
-        for (const item of capped ? members.slice(0, groupCap) : members)
-          rows.push({
-            kind: "item",
-            key: keyOf(item),
-            item,
-            path: pool.path,
-            level: pool.level,
-          });
-        if (capped)
-          rows.push({
-            kind: "more",
-            key: `more:${group}`,
-            group,
-            label: groupLabelOf?.(group) ?? group,
-            count: members.length - groupCap,
-            next: keyOf(members[groupCap]!),
-          });
-      }
-    }
-    const text = query.trim();
-    if (createOf && text && !rows.some((r) => r.kind === "item" && labelOf(r.item) === text))
-      rows.push({ kind: "create", key: `create:${text}`, text });
-    return rows;
-  }, [
-    keyOf,
-    labelOf,
-    detailOf,
-    groupOf,
-    groupLabelOf,
-    levelItems,
-    query,
-    filter,
-    path,
-    level,
-    levels,
-    createOf,
-    groupCap,
-    expanded,
-    leadingGroups.join("|"),
-  ]);
-
-  const pickable = visible.filter(
-    (row) =>
-      row.kind !== "head" &&
-      (row.kind !== "item" || !(options.refusalOf?.(row.item) || options.noteOf?.(row.item))),
+  const visible = useMemo(
+    () => options.items.map((item) => ({ kind: "item" as const, key: keyOf(item), item })),
+    [options.items, keyOf],
   );
-  const cursor =
-    pickable.find((row) => row.key === cursorKey) ??
-    // An owned query (a menu on a text input) opens with its top row cursored: Enter picks it.
-    (options.autoCursor !== false && (query.trim() || options.query !== undefined)
-      ? pickable[0]
-      : undefined);
-  const status: CollectionStatus = levels?.[level]?.refusal
-    ? "refused"
-    : remote === "pending"
-      ? "pending"
-      : remote === "failed"
-        ? "failed"
-        : levelItems.length === 0
-          ? "empty"
-          : pickable.length === 0
-            ? "no-match"
-            : "ready";
+  const pickable = visible.filter((row) => !options.refusalOf?.(row.item));
+  const cursor = pickable.find((row) => row.key === cursorKey);
 
   const moveBy = (step: number) => {
     if (!pickable.length) return;
@@ -448,9 +189,8 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     setSelected(
       selectedKeys.includes(key) ? selectedKeys.filter((k) => k !== key) : [...selectedKeys, key],
     );
-  /** Shift-range over the VISIBLE order, from the anchor to this row. */
   const range = (key: string) => {
-    const keys = pickable.filter((row) => row.kind === "item").map((row) => row.key);
+    const keys = pickable.map((row) => row.key);
     const from = keys.indexOf(anchor ?? cursor?.key ?? key);
     const to = keys.indexOf(key);
     if (from < 0 || to < 0) return setSelected([key]);
@@ -458,14 +198,8 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     setSelected([...new Set([...selectedKeys, ...span])]);
   };
 
-  const pick = (row: VisibleRow<T> | undefined, shift = false, toggling = false) => {
-    if (!row || row.kind === "head") return;
-    if (row.kind === "create") return createOf?.(row.text, { reading: remote });
-    if (row.kind === "more") {
-      setExpanded([...expanded, row.group]);
-      return setCursorKey(row.next, true);
-    }
-    if (options.noteOf?.(row.item)) return;
+  const pick = (row: (typeof visible)[number] | undefined, shift = false, toggling = false) => {
+    if (!row) return;
     setCursorKey(row.key);
     if (options.refusalOf?.(row.item)) return;
     if (select === "multi") {
@@ -480,76 +214,19 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       }
     }
     if (select === "single") setSelected([row.key]);
-    const rung = levels?.[row.level];
-    rung?.onPick?.(row.item, { reading: remote });
-    if (rung?.multi) return;
-    if (levels && row.level + 1 < levels.length && !rung?.ends?.(row.item)) {
-      // The ladder advances: the pick is a step, not the end.
-      setPath([...row.path, row.item]);
-      setDepth(row.level + 1);
-      setQuery("");
-      setCursorKey(null);
-      return;
-    }
-    options.onPick?.(row.item, row.path, { reading: remote });
-  };
-
-  const escape = () => {
-    // A query owned outside the list is not the list's to clear: Escape closes.
-    if (query && options.query === undefined) return setQuery("");
-    if (levels && depth > (options.startLevel ?? 0)) {
-      setPath(path.slice(0, depth - 1));
-      return setDepth(depth - 1);
-    }
-    options.onEscape?.();
+    options.onPick?.(row.item, { reading: remote });
   };
 
   const keys: ScopeKey[] = (
     [
       ...actionScopeKeys([
-        {
-          ...LIST_ACTIONS.next,
-          invoke: () => {
-            moveBy(1);
-          },
-        },
-        {
-          ...LIST_ACTIONS.previous,
-          invoke: () => {
-            moveBy(-1);
-          },
-        },
-        {
-          ...LIST_ACTIONS.first,
-          invoke: () => {
-            moveBy(-Infinity);
-          },
-        },
-        {
-          ...LIST_ACTIONS.last,
-          invoke: () => {
-            moveBy(Infinity);
-          },
-        },
+        { ...LIST_ACTIONS.next, invoke: () => void moveBy(1) },
+        { ...LIST_ACTIONS.previous, invoke: () => void moveBy(-1) },
+        { ...LIST_ACTIONS.first, invoke: () => void moveBy(-Infinity) },
+        { ...LIST_ACTIONS.last, invoke: () => void moveBy(Infinity) },
         { ...LIST_ACTIONS.pick, invoke: () => pick(cursor) },
-        { ...LIST_ACTIONS.back, invoke: escape },
+        { ...LIST_ACTIONS.back, invoke: () => options.onEscape?.() },
       ]),
-      ...(options.onTab
-        ? [
-            {
-              hotkey: "Tab" as const,
-              callback: () => options.onTab?.(false),
-              label: "next cell",
-              says: "leave the list for the next cell",
-            },
-            {
-              hotkey: "Shift+Tab" as const,
-              callback: () => options.onTab?.(true),
-              label: "previous cell",
-              says: "leave the list for the previous cell",
-            },
-          ]
-        : []),
       ...(select === "multi"
         ? [
             {
@@ -589,40 +266,20 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       requested: steer > 0 && options.scrollCursor !== false,
     });
   }, [steer]);
+
   return {
-    query,
-    /** Typing resets the cursor to the top hit. */
-    setQuery: (next: string) => {
-      setQuery(next);
-      setCursorKey(null);
-    },
     visible,
-    status,
     reading: remote,
-    hasItems: levelItems.length > 0,
     cursor: cursor?.key ?? null,
-    /** `steered`: the person's key moved it, so a renderer follows it into view. */
     setCursor: setCursorKey,
-    /** Counts key-driven cursor moves: the only cursor change a list scrolls for. */
     steer,
     selected: selectedKeys,
-    path,
-    level,
-    levelLabel: levels?.[level]?.label,
-    /** Breadcrumb: back to a rung of the ladder. */
-    backTo: (to: number) => {
-      setPath(path.slice(0, to));
-      setDepth(to);
-      setQuery("");
-      setCursorKey(null);
-    },
     pick: (key: string, shift = false, toggling = false) =>
       pick(
         visible.find((row) => row.key === key),
         shift,
         toggling,
       ),
-    /** The list element's props: a listbox, multi when selecting many. */
     listProps: {
       id: listId,
       "aria-busy": remote === "pending" || undefined,
@@ -630,14 +287,9 @@ export function useCollection<T>(options: CollectionOptions<T>) {
       role: "listbox",
       "aria-multiselectable": select === "multi" || undefined,
     },
-    /** For an input-owned list (combobox input, composer): the input points at the cursor. */
     inputProps: {
-      role: "combobox",
-      "aria-controls": listId,
-      "aria-expanded": true,
       "aria-activedescendant": cursor ? optionId(cursor.key) : undefined,
     },
-    /** A row's props: its id (for aria-activedescendant), role and state. */
     rowProps: (key: string) => ({
       id: optionId(key),
       role: "option",
@@ -675,7 +327,7 @@ export const emptyListState = <Sort extends string = string>(): ListState<Sort> 
   selected: [],
 });
 
-/** The shared address seam: the sink owns keywords, picked pills and ordering. */
+/** The shared address seam: the sink owns keywords and ordering. */
 export interface ListPersist<Sort extends string = string> {
   scope?: string;
   search: ListSearch;
@@ -683,31 +335,23 @@ export interface ListPersist<Sort extends string = string> {
   onChange: (search: ListSearch, sort: Sort | "") => void;
 }
 
-/** Keep projection readers stable to reuse the model across cursor moves. Changed readers
- * invalidate it, including closures over document names, field vocabulary or current scope. */
 interface ListOptionsBase<T, Sort extends string = string> {
   persist?: ListPersist<Sort>;
-  /** External selection opens context once; a manual collapse sticks until the next selection. */
   followSelection?: {
     key:
       | string
       | null
       | ((rows: readonly ListItem<T>[], selected: readonly string[]) => string | null);
     context?: string;
-    /** Context rows to open when the context changes, including their ancestors. */
     open?: readonly string[];
   };
   items: readonly T[];
   keyOf: (item: T) => string;
-  /** Keep this reader stable; its index is rebuilt when the data or reader changes. */
   search: (item: T) => {
     text: readonly (string | number | null | undefined)[];
     ids?: readonly number[];
   };
-  fields?: Readonly<Record<string, QueryRead<T> & { label?: string }>>;
-  /** Data identity shared by mounted rows and reach marks, without building row content. */
   subjectOf?: (item: T) => Ref | undefined;
-  /** Changes cancel pending writes and unfinished completion, even if the search stayed identical. */
   scope?: string;
   sorts?: Readonly<Record<Sort, (item: T) => string | number | undefined>>;
   groups?: {
@@ -721,7 +365,6 @@ interface ListOptionsBase<T, Sort extends string = string> {
   select?: SelectMode;
   state?: ListState<Sort>;
   initialState?: Partial<ListState<Sort>>;
-  /** Typing publishes after 250 ms idle; explicit selection, sort and facet changes publish immediately. */
   onState?: (state: ListState<Sort>, context: ReadingContext) => void;
   status?: ListReading;
   failure?: string;
@@ -743,7 +386,6 @@ export interface ListItem<T> extends Pick<RowState, "revit" | "uniqueIds" | "dam
   ancestors: readonly string[];
   section: string;
   branch: boolean;
-  /** Matched the search itself; a retained ancestor is not a hit. */
   hit: boolean;
 }
 
@@ -761,32 +403,7 @@ export function listWordMatches(searchable: ListSearchable, word: string): boole
 
 const wordsOf = (keywords: string) => keywords.toLowerCase().match(/\S+/g) ?? [];
 
-/** Typed conditions share the table evaluator, but literal keywords never pass through its parser. */
-function searchPasses<T>(
-  item: T,
-  search: ListSearch,
-  fields: ReadonlyMap<string, QueryRead<T>>,
-  word: (item: T, text: string) => boolean,
-) {
-  return (
-    wordsOf(search.keywords).every((text) => word(item, text)) &&
-    passes(
-      item,
-      search.pills.map((pill) => ({
-        kind: "field" as const,
-        label: pill.field,
-        op: "=" as const,
-        value: pill.value,
-        not: false,
-        text: "",
-      })),
-      fields,
-      word,
-    )
-  );
-}
-
-/** Query, sorting, sections and tree order share one data projection, independent of mounted rows. */
+/** Keyword filtering, sorting, sections and tree order for virtualized ListView. */
 export function listModel<T, Sort extends string>(
   options: ListOptionsBase<T, Sort>,
   state: ListState<Sort>,
@@ -818,32 +435,23 @@ export function listModel<T, Sort extends string>(
     }
   };
   visit(options.items, []);
-  const fields = new Map(Object.entries(options.fields ?? {}).map(([key, read]) => [key, read]));
-  if (options.stageOf)
-    fields.set("change", {
-      kind: "text",
-      read: (item) => options.stageOf!(item) ?? "clean",
-      values: ["clean", "proposed", "edit"],
-    });
   const sortKey = state.sort;
-  const refusal = listSearchRefusal(state.search, [...fields.keys()]);
-  const word = (item: T, text: string) => {
-    const searchable = searchIndex?.get(item) ?? options.search(item);
-    return listWordMatches(searchable, text);
-  };
-  const lowerFields = new Map([...fields].map(([key, read]) => [key.toLowerCase(), read]));
-  const matching = refusal
-    ? []
-    : all.filter((row) => searchPasses(row.item, state.search, lowerFields, word));
+  const words = wordsOf(state.search.keywords);
+  const matching =
+    words.length === 0
+      ? all
+      : all.filter((row) => {
+          const searchable = searchIndex?.get(row.item) ?? options.search(row.item);
+          return words.every((word) => listWordMatches(searchable, word));
+        });
   const included = new Set(matching.flatMap((row) => [row.key, ...row.ancestors]));
-  const filtering = !!state.search.keywords.trim() || state.search.pills.length > 0 || !!refusal;
+  const filtering = words.length > 0;
   const sort = sortKey ? options.sorts?.[sortKey] : undefined;
   const matched = new Set(matching.map((row) => row.key));
   const ordered = all
     .filter((row) => included.has(row.key))
     .map((row) => (filtering && matched.has(row.key) ? { ...row, hit: true } : row))
     .sort((a, b) => {
-      // Sorting siblings retains the tree's parent-before-child order below.
       if (!sort) return 0;
       const x = sort(a.item),
         y = sort(b.item);
@@ -897,32 +505,9 @@ export function listModel<T, Sort extends string>(
       };
     })
     .filter((section) => section.count > 0);
-  const facets = [...fields].map(([key, field]) => ({
-    key,
-    label: options.fields?.[key]?.label ?? key[0]!.toUpperCase() + key.slice(1),
-    labels: field.labels,
-  }));
-  // Candidate counts are paid only while a picker is open. The vocabulary is from the full scope,
-  // so narrowing never hides a zero-count choice.
-  const valuesFor = (key: string, candidate = state.search) => {
-    const field = fields.get(key);
-    if (!field) return [];
-    const search = { ...candidate, pills: candidate.pills.filter((pill) => pill.field !== key) };
-    const rows = all.map((row) => row.item);
-    const values = field.values ?? conditionValues(rows, field).map((each) => each.value);
-    return conditionValues(
-      listSearchRefusal(search, [...fields.keys()])
-        ? []
-        : rows.filter((item) => searchPasses(item, search, lowerFields, word)),
-      { ...field, values },
-    );
-  };
   return {
     all,
     sections,
-    facets,
-    valuesFor,
-    refusal,
     sort: sortKey,
     filtering,
     total: all.length,
@@ -932,7 +517,7 @@ export function listModel<T, Sort extends string>(
 
 const listRowKey = (row: { key: string }) => row.key;
 
-/** The long-list API grows the collection key owner; popups and ladders keep their existing API. */
+/** Virtualized list controller: keyword filter, sort, sections, tree, keyboard cursor, reveal. */
 export function useList<T, Sort extends string = string, Data = readonly T[]>(
   input: ListOptions<T, Sort, Data>,
 ) {
@@ -1016,7 +601,6 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
       options.items,
       options.keyOf,
       searchIndex,
-      options.fields,
       options.subjectOf,
       options.tree?.childrenOf,
       options.groups?.of,
@@ -1044,21 +628,14 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     status: options.status,
     keyOf: listRowKey,
     labelOf: labelOfRow,
-    query: "",
-    // I4: no phantom cursor on the first row; the cursor appears with the pointer or the keys, so
-    // it never reads as the open or selected item.
-    autoCursor: false,
-    filter: "none",
     select: options.select ?? "single",
     selected: state.selected,
     multiAction: "activate",
     onSelectedChange: (selected) => setState({ ...state, selected }),
     refusalOf: (row) => options.refusalOf?.(row.item),
-    onPick: (row, _path, context) => options.onPick?.(row.item, context),
+    onPick: (row, context) => options.onPick?.(row.item, context),
     onEscape: () => {
       if (state.search.keywords) setSearch({ ...state.search, keywords: "" });
-      else if (state.search.pills.length)
-        setSearch({ ...state.search, pills: state.search.pills.slice(0, -1) });
       else setState({ ...state, selected: [] });
     },
     target,
@@ -1148,7 +725,6 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
   }, [followKey, follow?.context]);
   useEffect(() => {
     const key = pendingReveal.current;
-    // Never erase authored search to follow a linked selection; wait until it is included.
     if (key && state.selected.includes(key) && rows.some((row) => row.key === key)) {
       pendingReveal.current = null;
       reveal(key);
@@ -1185,13 +761,6 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
         closed: state.closed.includes(key)
           ? state.closed.filter((each) => each !== key)
           : [...state.closed, key],
-      }),
-    pickPill: (field: string, value: string, search = state.search) =>
-      setSearch(pickListPill(search, field, value)),
-    removePill: (field: string) =>
-      setSearch({
-        ...state.search,
-        pills: state.search.pills.filter((pill) => pill.field !== field),
       }),
     reveal,
     tree: !!options.tree,

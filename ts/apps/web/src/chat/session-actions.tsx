@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { DateTime } from "effect";
 import type { RosterAct, SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
+import { ChevronLeft } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Dialog, DialogContent, DialogTitle } from "@pe/kit/lang/dialog";
 import { Input } from "@pe/kit/lang/input";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { exportSession, organizeSession } from "#/workbench/session-ports";
 
 export type SessionActionTarget = { session: SessionRef; anchor: HTMLElement };
@@ -171,36 +173,61 @@ function SessionMenu({
   close: () => void;
   pick: (item: MenuItem) => void;
 }) {
-  const [presets, setPresets] = useState<MenuItem[]>([]);
+  const [presets, setPresets] = useState<MenuItem[] | null>(null);
+  const source = presets ?? menuItems(target.row);
+  type ActionItem = CommandItem & { item: MenuItem };
+  const items: ActionItem[] = source.map((item) => ({
+    value: item.label,
+    label: item.label,
+    refusal: item.refusal,
+    aside: item.when?.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
+    item,
+  }));
   return (
-    <ListPopup
-      anchor="caret"
-      caret={target.anchor}
-      purpose="menu"
-      aria-label={`Actions for ${target.row.title}`}
+    <Popover
       open
       onOpenChange={(open) => {
         if (!open) close();
       }}
-      keyOf={(item) => item.label}
-      labelOf={(item) => item.label}
-      empty="No session actions"
-      levels={[
-        {
-          label: "Session actions",
-          items: () => menuItems(target.row),
-          onPick: (item) =>
-            item.act.kind === "snoozeMenu" ? setPresets(snoozePresets(new Date())) : pick(item),
-        },
-        { label: "Snooze until", items: () => presets },
-      ]}
-      row={(item) => ({
-        label: item.label,
-        refusal: item.refusal,
-        aside: item.when?.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
-      })}
-      onPick={pick}
-    />
+    >
+      <PopoverContent
+        anchor={target.anchor}
+        aria-label={`Actions for ${target.row.title}`}
+        className="flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
+        <Command<ActionItem>
+          key={presets ? "snooze" : "actions"}
+          label={`Actions for ${target.row.title}`}
+          searchable={false}
+          autoFocus
+          header={
+            presets ? (
+              <div className="flex items-center px-1 pb-0.5">
+                <Button
+                  kind="quiet"
+                  icon={ChevronLeft}
+                  label="Back to session actions"
+                  onClick={() => setPresets(null)}
+                >
+                  Snooze until
+                </Button>
+              </div>
+            ) : null
+          }
+          groups={[{ key: presets ? "snooze" : "actions", label: "", items }]}
+          empty="No session actions"
+          onEscape={() => (presets ? setPresets(null) : close())}
+          onPick={({ item }) => {
+            if (item.act.kind === "snoozeMenu") {
+              setPresets(snoozePresets(new Date()));
+              return;
+            }
+            pick(item);
+            close();
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

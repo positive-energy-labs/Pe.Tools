@@ -414,4 +414,8 @@ export function Pane({
   );
 }
 
-export { PaneSplit, type PaneRail, type PaneSide } from "./pane-resize";
+export * from "./pane-resize";
+export * from "./layout-graph";
+export * from "./floater";
+export * from "./move";
+export * from "./work";

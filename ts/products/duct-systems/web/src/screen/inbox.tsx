@@ -8,11 +8,11 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { Button, ButtonIcon } from "@pe/kit/lang/button";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { FactChip } from "@pe/kit/lang/chip";
-import { useList, emptyListState, type ListState, type ListPersist } from "@pe/kit/lang/collection";
-import { ListView, type ListRowParts } from "@pe/kit/lang/list-view";
+import { useList, emptyListState, type ListState, type ListPersist } from "@pe/kit/lang/list";
+import { ListView, type ListRowParts } from "@pe/kit/lang/list";
 
 import { useShowInRevit } from "@pe/web-kernel/revit/element-menu";
-import { SelectInRevitIcon } from "@pe/kit/lang/gesture-glyph";
+import { SelectInRevitIcon } from "@pe/kit/lang/key-hint";
 import {
   prepareElements,
   showElementsMessage,
@@ -34,8 +34,8 @@ import {
 } from "../inbox-rows.ts";
 import { inboxWriteRows, type WriteVerbs, type RulingRow } from "./inbox-write.tsx";
 
-import { SubjectText, citedReferences, subjectDocument } from "@pe/kit/lang/subject-text";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { SubjectText, citedReferences, subjectDocument } from "@pe/kit/lang/revit-target";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { encounterPatches } from "@pe/duct-systems-contract/ducts";
 
@@ -372,11 +372,6 @@ const RULING_READERS = {
   keyOf: (row: RulingRow) => row.key,
   search: rulingSearch,
   subjectOf: (row: RulingRow) => row.subject,
-  fields: {
-    kind: { kind: "text" as const, read: (row: RulingRow) => row.kind },
-    section: { kind: "text" as const, read: (row: RulingRow) => INBOX_LABELS[row.group] },
-    status: { kind: "text" as const, read: (row: RulingRow) => row.statusText },
-  },
   sorts: { name: (row: RulingRow) => row.title, status: (row: RulingRow) => row.statusText },
   groups: {
     of: (row: RulingRow) => INBOX_LABELS[row.group],

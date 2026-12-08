@@ -3,8 +3,10 @@
 // word is the word that control uses; an engine command or skill is text Pea receives.
 import type { LaneId } from "@pe/agent-contracts/pea-session";
 import { ComposerCommands } from "@pe/agent-contracts/pea-session";
-import { filterItems, listOf, type Collection } from "@pe/kit/lang/collection";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { listOf } from "@pe/kit/lang/list";
+import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { Schema } from "effect";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useEnvironmentReading } from "#/host/environment-state";
@@ -100,12 +102,14 @@ export function useComposerCommands({
   });
   const rows = commandRows(refusals, prefilled ? [] : engine.items);
   const [dismissed, setDismissed] = useState(false);
-  const collection = useRef<Collection<CommandRow> | null>(null);
+  const activeRow = useRef<CommandRow | null>(null);
   const query = /^\/(\S*)$/.exec(text)?.[1];
-  const open =
-    !dismissed &&
-    query !== undefined &&
-    filterItems(rows, ({ name }) => name, "substring", query).length > 0;
+  const needle = (query ?? "").toLowerCase();
+  const matched =
+    query !== undefined
+      ? rows.filter((row) => !needle || row.name.toLowerCase().includes(needle))
+      : [];
+  const open = !dismissed && query !== undefined && matched.length > 0;
   const typed = parseCommand(text);
   const pick = (row: CommandRow, query?: string) => {
     if (row.refusal) return;
@@ -148,47 +152,65 @@ export function useComposerCommands({
         return true;
       }
       if (!open) return false;
-      const cursor = collection.current?.cursor;
-      if (event.key === "Tab" && !event.shiftKey && cursor) {
+      if (event.key === "Tab" && !event.shiftKey && activeRow.current) {
         event.preventDefault();
-        collection.current?.pick(cursor);
+        pick(activeRow.current);
       }
       return true;
     },
     menu: (
-      <ListPopup<CommandRow>
-        anchor="caret"
-        caret={area?.form ?? null}
-        side="top"
-        owner={area}
+      <Popover
         open={open}
         onOpenChange={(next) => {
           if (!next) setDismissed(true);
         }}
-        query={query ?? ""}
-        onCollection={(next) => {
-          collection.current = next;
-        }}
-        aria-label="Commands"
-        items={rows}
-        status={lane && !prefilled ? engine.status : undefined}
-        failure={engine.failure}
-        keyOf={({ name }) => name}
-        labelOf={({ name }) => name}
-        groupOf={({ kind }) => GROUP[kind]}
-        groupCounts={false}
-        filter="substring"
-        empty="No matching commands"
-        maxHeight="min(20rem, 45dvh)"
-        onPick={(row) => pick(row)}
-        row={({ kind, name, description, refusal }) => ({
-          lead: kind === "skill" ? <SkillIcon aria-hidden /> : undefined,
-          label: <span className="face-mono">/{name}</span>,
-          aside: kind === "composer" ? description : undefined,
-          refusal,
-        })}
-        detail={({ kind, description }) => (kind === "composer" ? undefined : description)}
-      />
+      >
+        <PopoverContent
+          anchor={area?.form ?? undefined}
+          side="top"
+          initialFocus={false}
+          finalFocus={false}
+          aria-label="Commands"
+          className="flex w-[min(28rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command<CommandItem & { row: CommandRow }>
+            label="Commands"
+            owner={area}
+            maxHeight="min(20rem, 45dvh)"
+            header={
+              lane && !prefilled && engine.status === "pending" ? (
+                <OutcomeLine kind="busy" label="Reading engine commands…" />
+              ) : lane && !prefilled && engine.status === "failed" && engine.failure ? (
+                <OutcomeLine kind="error" label={engine.failure} />
+              ) : null
+            }
+            groups={(["composer", "command", "skill"] as const).map(
+              (kind): CommandGroup<CommandItem & { row: CommandRow }> => ({
+                key: kind,
+                label: GROUP[kind],
+                count: false,
+                items: matched
+                  .filter((row) => row.kind === kind)
+                  .map((row) => ({
+                    value: row.name,
+                    row,
+                    lead: row.kind === "skill" ? <SkillIcon aria-hidden /> : undefined,
+                    label: <span className="face-mono">/{row.name}</span>,
+                    aside: row.kind === "composer" ? row.description : undefined,
+                    refusal: row.refusal,
+                  })),
+              }),
+            )}
+            empty="No matching commands"
+            detail={({ row }) => (row.kind === "composer" ? undefined : row.description)}
+            onActiveChange={(item) => {
+              activeRow.current = item?.row ?? null;
+            }}
+            onEscape={() => setDismissed(true)}
+            onPick={({ row }) => pick(row)}
+          />
+        </PopoverContent>
+      </Popover>
     ),
   };
 }

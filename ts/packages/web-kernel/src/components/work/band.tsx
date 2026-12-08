@@ -17,7 +17,7 @@ import {
   type StateCellProps,
 } from "@pe/kit/lang/cell";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { Verdict } from "@pe/kit/lang/verdict";
+import { Verdict } from "@pe/web-kernel/verdict";
 
 interface WorkStandingProps {
   conflict?: boolean;

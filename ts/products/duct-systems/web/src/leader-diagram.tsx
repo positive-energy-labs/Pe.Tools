@@ -1,7 +1,7 @@
-import "./lang.css";
+import "@pe/kit/lang/lang.css";
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
-export interface LeaderItem {
+interface LeaderItem {
   key: string;
   /** Segment midpoints, as fractions of the track. Several segments can share one label. */
   at?: readonly number[];

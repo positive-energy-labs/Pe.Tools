@@ -10,7 +10,7 @@ import {
   shellWorkSchema,
   type Place,
 } from "@pe/agent-contracts";
-import { move } from "@pe/kit/lang/move";
+import { move } from "@pe/kit/lang/pane";
 import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { oneName } from "@pe/agent-contracts";

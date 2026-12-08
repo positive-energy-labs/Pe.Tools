@@ -10,8 +10,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
-import { ListPopup } from "@pe/kit/lang/list-popup";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import { useMention } from "@pe/kit/lang/attention";
 import type { Closer, PriceChoice } from "./closer.ts";
 import { CalcCell } from "./calc-cell.tsx";
@@ -188,21 +189,12 @@ export function BlockerRow({
               fixLink(closer.link)
             ) : closer.choices?.length ? (
               // "price with…": each table the fitting may read, named with the rule it reads under.
-              <ListPopup<PriceChoice>
+              <PriceChoiceMenu
                 key={`${blocker.id}:${closer.refusal}`}
-                anchor="trigger"
-                face="control"
-                trigger={<span>{closer.verb}</span>}
-                triggerLabel={`${closer.verb} for ${blocker.kind}`}
-                aria-label={`${closer.verb} for ${blocker.kind}`}
+                verb={closer.verb}
+                kind={blocker.kind}
                 disabled={closer.refusal != null}
-                items={[...closer.choices]}
-                keyOf={(choice) => `${choice.verb}|${choice.detail}`}
-                labelOf={(choice) => `${choice.verb} ${choice.detail}`}
-                empty="No tables"
-                select="single"
-                selected={[]}
-                row={(choice) => ({ label: choice.verb, sub: choice.detail, lines: 2 })}
+                choices={closer.choices}
                 onPick={(choice) =>
                   onClose({ ...closer, verb: choice.verb, action: choice.action, choices: null })
                 }
@@ -246,5 +238,58 @@ export function BlockerRow({
         </>
       )}
     </div>
+  );
+}
+
+function PriceChoiceMenu({
+  verb,
+  kind,
+  disabled,
+  choices,
+  onPick,
+}: {
+  verb: string;
+  kind: string;
+  disabled: boolean;
+  choices: readonly PriceChoice[];
+  onPick: (choice: PriceChoice) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = `${verb} for ${kind}`;
+  type ChoiceItem = CommandItem & { choice: PriceChoice };
+  const items: ChoiceItem[] = choices.map((choice) => ({
+    value: `${choice.verb}|${choice.detail}`,
+    label: choice.verb,
+    sub: choice.detail,
+    lines: 2,
+    keywords: [choice.detail],
+    choice,
+  }));
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger kind="framed" disabled={disabled} aria-haspopup="listbox" aria-label={label}>
+        <span>{verb}</span>
+        <span aria-hidden className="text-ink-2">
+          ▾
+        </span>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={label}
+        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
+        <Command<ChoiceItem>
+          label={label}
+          searchable={choices.length > 7}
+          autoFocus
+          groups={[{ key: "tables", label: "", items }]}
+          empty="No tables"
+          onEscape={() => setOpen(false)}
+          onPick={(item) => {
+            onPick(item.choice);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

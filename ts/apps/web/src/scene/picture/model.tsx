@@ -6,7 +6,7 @@ import type {
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { RegistryContext } from "@effect/atom-react";
 import { holdCitation } from "@pe/kit/lang/attention";
-import { useWork } from "@pe/kit/lang/work";
+import { useWork } from "@pe/kit/lang/pane";
 /** The subject's real meshes, section and completeness; a surface's marks arrive as layers and the
  * overlay. Camera policy belongs to useStage. */
 import {
@@ -56,7 +56,7 @@ import {
   type Immutable,
   type PlaneViewport,
 } from "@pe/agent-contracts";
-import { type LiveOrbit } from "@pe/kit/lang/live-orbit";
+import { type LiveOrbit } from "#/scene/live-orbit";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { PaneOverlay } from "@pe/kit/lang/pane";
 import { Switcher } from "@pe/kit/lang/switcher";

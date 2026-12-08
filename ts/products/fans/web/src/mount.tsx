@@ -8,7 +8,7 @@ import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { SubjectRefCode } from "@pe/agent-contracts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/kit/lang/attention";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { useMemo } from "react";
 import { calc as sheet, type FansDrawContext } from "../route.ts";
 import { valueOf } from "@pe/web-kernel/route/typed-route";

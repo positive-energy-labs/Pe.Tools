@@ -2,8 +2,8 @@
  * cell chips locate their grid cells. The route owns the tab, and apply remains separate. */
 import { useState, type ReactNode } from "react";
 import type { CellLike } from "@pe/agent-contracts";
-import { useList } from "@pe/kit/lang/collection";
-import { ListView, type ListRowParts } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { ListView, type ListRowParts } from "@pe/kit/lang/list";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";
 import { StateCell, type StateCellProps } from "@pe/kit/lang/cell";

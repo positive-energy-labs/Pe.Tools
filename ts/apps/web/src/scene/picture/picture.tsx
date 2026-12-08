@@ -18,12 +18,12 @@ import {
   type Members,
   type SubjectKey,
 } from "@pe/kit/lang/attention";
-import { ButtonGroup } from "@pe/kit/lang/button-group";
-import { land } from "@pe/kit/lang/land";
-import { useLiveOrbit } from "@pe/kit/lang/live-orbit";
+import { ButtonGroup } from "@pe/kit/lang/button";
+import { land } from "@pe/kit/lib/utils";
+import { useLiveOrbit } from "#/scene/live-orbit";
 import { PaneOverlay } from "@pe/kit/lang/pane";
-import { PictureReadout } from "@pe/kit/lang/readout";
-import { nameOrFallback } from "@pe/kit/lang/subject-text";
+import { PictureReadout } from "#/scene/readout";
+import { nameOrFallback } from "@pe/kit/lang/revit-target";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import type { TeachingPaneRender } from "@pe/kit/lang/teaching-layout";
 import { toggleLayer, type DocumentKey, type PicturePage } from "@pe/agent-contracts";

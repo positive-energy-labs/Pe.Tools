@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ArmingStrip } from "@pe/kit/lang/arming-strip";
+import { ArmingStrip } from "#/machine/arming-strip";
 import { StateCell } from "@pe/kit/lang/cell";
 import { FactChip } from "@pe/kit/lang/chip";
 import { Provenance } from "@pe/kit/lang/section";

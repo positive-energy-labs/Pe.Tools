@@ -182,3 +182,5 @@ export function OutcomeDetails({ detail }: { detail?: string | null }) {
     </details>
   );
 }
+
+export * from "./value-diff";

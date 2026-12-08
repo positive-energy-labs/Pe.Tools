@@ -1,7 +1,7 @@
 import { useAddressPress } from "#/route/address-transport";
 import { useState } from "react";
 import { Pane, PaneSplit, paneRecipe } from "@pe/kit/lang/pane";
-import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pane-resize";
+import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pane";
 import { Palette, Plus } from "lucide-react";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
@@ -58,7 +58,7 @@ export function UiLayoutSpecimens() {
       </SpecimenFrame>
       <RecipeGrid
         name="PaneSplit"
-        importPath="@pe/kit/lang/pane-resize"
+        importPath="@pe/kit/lang/pane"
         recipe={paneSplitRecipe}
         render={(props) => (
           <div className="h-24 w-64">
@@ -71,7 +71,7 @@ export function UiLayoutSpecimens() {
           </div>
         )}
       />
-      <SpecimenFrame name="Pane fold" importPath="@pe/kit/lang/pane-resize">
+      <SpecimenFrame name="Pane fold" importPath="@pe/kit/lang/pane">
         <div className="h-32 w-80">
           <PaneSplit
             axis="horizontal"
@@ -91,7 +91,7 @@ export function UiLayoutSpecimens() {
           />
         </div>
       </SpecimenFrame>
-      <SpecimenFrame name="Pane slots" importPath="@pe/kit/lang/pane-resize">
+      <SpecimenFrame name="Pane slots" importPath="@pe/kit/lang/pane">
         {/* Notes opens at the narrowest pane a route allows (240): its head items are icons. */}
         <div className="h-40 w-96">
           <PaneSplit

@@ -22,8 +22,8 @@ import type { Neighbour } from "@pe/ducts-domain/neighbours";
 import { noRunBranches } from "@pe/duct-systems-domain/no-runs";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 

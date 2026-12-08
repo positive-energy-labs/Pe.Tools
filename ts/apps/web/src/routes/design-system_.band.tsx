@@ -13,9 +13,9 @@ import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Section } from "@pe/kit/lang/section";
 import { ThemeToggle } from "@pe/kit";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import { TableFrame } from "#/components/master-table/table-frame";
-import { useTableState } from "@pe/kit/table/view";
+import { useTableState } from "@pe/kit/table";
 import { applyPatches, MATRIX, MATRIX_CELLS } from "#/design-system/band-matrix";
 import {
   ChatScale,

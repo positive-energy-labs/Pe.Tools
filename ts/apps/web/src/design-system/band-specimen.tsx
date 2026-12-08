@@ -15,7 +15,7 @@ import {
 import { cellFromDraft, StateCell, type StateCellProps } from "@pe/kit/lang/cell";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { Section } from "@pe/kit/lang/section";
-import { ReadCell } from "@pe/kit/table/cells";
+import { ReadCell } from "@pe/kit/table";
 import type { Column } from "@pe/kit/table/model";
 import { Gap } from "#/design-system/exhibit";
 

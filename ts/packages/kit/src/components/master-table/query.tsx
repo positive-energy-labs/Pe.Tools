@@ -9,11 +9,11 @@
  * chips follow the arrow chip, its tokens are offered for the word being typed, each complete word
  * (a space, Tab, or a paste) goes through its token, and Enter on an empty word runs the command.
  */
-import { CompletionGhost, Matched, SearchControl } from "../lang/search-control";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { NarrowChip } from "../lang/chip";
-import { ListPopup } from "../lang/list-popup";
+import { Command, type CommandItem } from "../lang/command";
+import { Popover, PopoverContent } from "../lang/popover";
 import type { QueryCommand, QueryVocabulary, TableState } from "./model";
 import {
   QUERY_OPS,
@@ -380,200 +380,183 @@ export function QueryBox({
     picks[0];
 
   return (
-    <SearchControl
+    <div
       data-slot="query-box"
-      className="min-w-0 flex-1"
-      lead={lead}
-      chips={
-        <>
-          {children}
-          {committed.map((word, index) => {
-            const chip = chipOf(readClause(word), vocabulary);
-            const rest = committed.filter((_, at) => at !== index).join(" ");
-            return (
-              <NarrowChip
-                key={`${index}:${word}`}
-                label={chip.label}
-                detail={chip.detail}
-                caution={chip.caution}
-                onRemove={() => write(join(rest, live ? draft : ""))}
-                onEdit={() => {
-                  setEditing(word);
-                  type(word, rest);
-                  focusQuiet(input);
-                }}
-                title={chip.title}
-              />
-            );
-          })}
-          {state.sorts.map((sort) => (
-            <NarrowChip
-              key={`sort:${sort.key}`}
-              label={sortLabel(sort.key)}
-              detail={sort.dir === "asc" ? "sort ↑" : "sort ↓"}
-              onRemove={() =>
-                onStateChange({ ...state, sorts: state.sorts.filter((each) => each !== sort) })
-              }
-              title="A sort, applied in chip order; removing it keeps the others."
-            />
-          ))}
-          {armed ? (
-            <NarrowChip
-              label="→"
-              onRemove={() => command!.onArmed(false)}
-              title={`${command!.says}. Removing the arrow drops the command and keeps the query.`}
-            />
-          ) : null}
-          {armed
-            ? command!.chips.map((chip) => (
-                <NarrowChip
-                  key={chip.key}
-                  label={chip.label}
-                  detail={chip.detail}
-                  onRemove={chip.onRemove}
-                  title={chip.title}
-                />
-              ))
-            : null}
-        </>
-      }
+      className="dl-control flex min-h-(--control-h) min-w-0 flex-1 flex-wrap items-center gap-1 px-(--control-pad-x)"
     >
-      <CompletionGhost
-        value={draft}
-        ghost={open && ghostPick ? ghostPick.label.slice(needle.length) : ""}
-      >
-        {/* Below the input: unfolded, the query's own chips wrap above it, and a hint on top
-            covered their remove presses (demo-lane /families History, narrow tool). */}
-        <TooltipHint
-          side="bottom"
-          content={
-            command
-              ? "Words search every field; a field name starts a condition; ! negates. An arrow (→ or ->) ends the query and names what to do with the rows it keeps."
-              : "Words search every field (4 finds the number 4, not 14). A field name starts a step-by-step condition or sort; ! negates."
-          }
-        >
-          <input
-            ref={(element) => {
-              setInput(element);
-              onInput?.(element);
+      {lead}
+      {children}
+      {committed.map((word, index) => {
+        const chip = chipOf(readClause(word), vocabulary);
+        const rest = committed.filter((_, at) => at !== index).join(" ");
+        return (
+          <NarrowChip
+            key={`${index}:${word}`}
+            label={chip.label}
+            detail={chip.detail}
+            caution={chip.caution}
+            onRemove={() => write(join(rest, live ? draft : ""))}
+            onEdit={() => {
+              setEditing(word);
+              type(word, rest);
+              focusQuiet(input);
             }}
-            role="combobox"
-            aria-label="table query"
-            aria-autocomplete="list"
-            aria-invalid={
-              field?.kind === "number" &&
-              clause.kind === "field" &&
-              clause.value.trim() !== "" &&
-              parseConditionNumber(clause.value) == null
-                ? true
-                : undefined
-            }
-            autoComplete="off"
-            className="t-small face-mono h-(--item-h) min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-2"
-            value={draft}
-            placeholder={
-              armed
-                ? command!.placeholder
-                : (placeholder ?? "search any field, or type a field name")
-            }
-            onChange={(event) => {
-              const value = event.target.value;
-              setOpen(true);
-              if (armed) return onDraft(value);
-              if (command && ARROW.test(value)) return arm(value);
-              const quoting = value.split('"').length % 2 === 0;
-              // "Item Na" is still naming a field across its space: it stays one draft.
-              if (quoting || !/\s/.test(value) || (!/[~=<>]/.test(value) && naming(value)))
-                return type(value);
-              const parts = queryWords(value);
-              const rest = /\s$/.test(value) ? "" : (parts.pop() ?? "");
-              setEditing(null);
-              type(rest, join(base, ...parts));
-            }}
-            onFocus={() => setOpen(true)}
-            onClick={() => setOpen(true)}
-            onBlur={() => setOpen(false)}
-            // Enter on an empty word after the arrow runs the command. Taken in the capture phase: the
-            // open list owns this input's keys through a native listener that stops propagation, so a
-            // bubble-phase handler would never hear it while tokens are still offered.
-            onKeyDownCapture={(event) => {
-              if (event.key !== "Enter" || !runs) return;
-              event.preventDefault();
-              event.stopPropagation();
-              command!.onCommit();
-            }}
-            onKeyDown={(event) => {
-              // → at the end of the word takes what the ghost shows, as Tab does.
-              if (
-                event.key === "ArrowRight" &&
-                open &&
-                ghostPick &&
-                event.currentTarget.selectionStart === draft.length
-              ) {
-                event.preventDefault();
-                return ghostPick.take();
-              }
-              // With the list closed, Escape still clears the word, then drops the command.
-              if (event.key === "Escape" && armed && !open)
-                return draft === "" ? command!.onArmed(false) : onDraft("");
-              if (event.key !== "Backspace" || draft !== "") return;
-              event.preventDefault();
-              // Backspace on an empty box takes the last chip back into the box, as text.
-              if (armed) {
-                const last = command!.chips.at(-1);
-                if (last) {
-                  last.onRemove();
-                  onDraft(last.label);
-                } else command!.onArmed(false);
-                return;
-              }
-              const last = committed.at(-1);
-              if (last) type(last, committed.slice(0, -1).join(" "));
-              else if (state.sorts.length)
-                onStateChange({ ...state, sorts: state.sorts.slice(0, -1) });
-            }}
+            title={chip.title}
           />
-        </TooltipHint>
-      </CompletionGhost>
-      <ListPopup<Pick>
-        anchor="caret"
-        // Suggestions are short facts (a field, an operator, a value): a picker's measure, not prose's.
-        purpose="picker"
-        caret={input}
-        owner={input}
-        open={open && picks.length > 0}
-        onOpenChange={setOpen}
-        query={draft}
-        aria-label="query suggestions"
-        autoCursor={!runs}
-        items={picks}
-        keyOf={(entry) => entry.key}
-        labelOf={(entry) => entry.label}
-        filter="none"
-        empty="no suggestions"
-        maxHeight="14rem"
-        // Escape cancels the draft through the list's one door (MAP ruling 24); after the arrow an
-        // empty draft's Escape drops the command.
-        onEscape={() => {
-          if (armed) return draft === "" ? command!.onArmed(false) : onDraft("");
-          return editing ? commit(editing) : type("");
-        }}
-        // Enter takes the highlighted suggestion, else the top one, at every step; after the arrow
-        // an empty word has no top one, so Enter runs the command.
-        cursor={cursored ? cursor : runs ? null : (picks[0]?.key ?? null)}
-        onCursorChange={setCursor}
-        // Tab completes to the first suggestion; the typed row is what Enter already keeps.
-        onTab={() => {
-          tabPick?.take();
-          return Boolean(tabPick);
-        }}
-        onPick={(entry) => entry.take()}
-        row={(entry) => ({
-          label: <Matched text={entry.label} needle={needle} />,
-          meta: entry.hint,
-        })}
-        detail={(entry) => entry.description}
-      />
-    </SearchControl>
+        );
+      })}
+      {state.sorts.map((sort) => (
+        <NarrowChip
+          key={`sort:${sort.key}`}
+          label={sortLabel(sort.key)}
+          detail={sort.dir === "asc" ? "sort ↑" : "sort ↓"}
+          onRemove={() =>
+            onStateChange({ ...state, sorts: state.sorts.filter((each) => each !== sort) })
+          }
+          title="A sort, applied in chip order; removing it keeps the others."
+        />
+      ))}
+      {armed ? (
+        <NarrowChip
+          label="→"
+          onRemove={() => command!.onArmed(false)}
+          title={`${command!.says}. Removing the arrow drops the command and keeps the query.`}
+        />
+      ) : null}
+      {armed
+        ? command!.chips.map((chip) => (
+            <NarrowChip
+              key={chip.key}
+              label={chip.label}
+              detail={chip.detail}
+              onRemove={chip.onRemove}
+              title={chip.title}
+            />
+          ))
+        : null}
+      {/* Below the input: unfolded, the query's own chips wrap above it, and a hint on top
+          covered their remove presses (demo-lane /families History, narrow tool). */}
+      <TooltipHint
+        side="bottom"
+        content={
+          command
+            ? "Words search every field; a field name starts a condition; ! negates. An arrow (→ or ->) ends the query and names what to do with the rows it keeps."
+            : "Words search every field (4 finds the number 4, not 14). A field name starts a step-by-step condition or sort; ! negates."
+        }
+      >
+        <input
+          ref={(element) => {
+            setInput(element);
+            onInput?.(element);
+          }}
+          role="combobox"
+          aria-label="table query"
+          aria-autocomplete="list"
+          aria-invalid={
+            field?.kind === "number" &&
+            clause.kind === "field" &&
+            clause.value.trim() !== "" &&
+            parseConditionNumber(clause.value) == null
+              ? true
+              : undefined
+          }
+          autoComplete="off"
+          className="t-small face-mono h-(--item-h) min-w-[8ch] flex-1 bg-transparent placeholder:text-ink-2"
+          value={draft}
+          placeholder={
+            armed ? command!.placeholder : (placeholder ?? "search any field, or type a field name")
+          }
+          onChange={(event) => {
+            const value = event.target.value;
+            setOpen(true);
+            if (armed) return onDraft(value);
+            if (command && ARROW.test(value)) return arm(value);
+            const quoting = value.split('"').length % 2 === 0;
+            // "Item Na" is still naming a field across its space: it stays one draft.
+            if (quoting || !/\s/.test(value) || (!/[~=<>]/.test(value) && naming(value)))
+              return type(value);
+            const parts = queryWords(value);
+            const rest = /\s$/.test(value) ? "" : (parts.pop() ?? "");
+            setEditing(null);
+            type(rest, join(base, ...parts));
+          }}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" || !runs) return;
+            event.preventDefault();
+            event.stopPropagation();
+            command!.onCommit();
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "ArrowRight" &&
+              open &&
+              ghostPick &&
+              event.currentTarget.selectionStart === draft.length
+            ) {
+              event.preventDefault();
+              return ghostPick.take();
+            }
+            if (event.key === "Escape" && armed && !open)
+              return draft === "" ? command!.onArmed(false) : onDraft("");
+            if (event.key !== "Backspace" || draft !== "") return;
+            event.preventDefault();
+            if (armed) {
+              const last = command!.chips.at(-1);
+              if (last) {
+                last.onRemove();
+                onDraft(last.label);
+              } else command!.onArmed(false);
+              return;
+            }
+            const last = committed.at(-1);
+            if (last) type(last, committed.slice(0, -1).join(" "));
+            else if (state.sorts.length)
+              onStateChange({ ...state, sorts: state.sorts.slice(0, -1) });
+          }}
+        />
+      </TooltipHint>
+      <Popover open={open && picks.length > 0} onOpenChange={setOpen}>
+        <PopoverContent
+          anchor={input ?? undefined}
+          initialFocus={false}
+          finalFocus={false}
+          aria-label="query suggestions"
+          className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command<CommandItem & { entry: Pick }>
+            label="query suggestions"
+            owner={input}
+            maxHeight="14rem"
+            groups={[
+              {
+                key: "suggestions",
+                label: "",
+                items: picks.map((entry) => ({
+                  value: entry.key,
+                  entry,
+                  label: entry.label,
+                  meta: entry.hint,
+                })),
+              },
+            ]}
+            empty="no suggestions"
+            detail={({ entry }) => entry.description}
+            onActiveChange={(item) => setCursor(item?.value ?? null)}
+            onEscape={() => {
+              if (armed) return draft === "" ? command!.onArmed(false) : onDraft("");
+              return editing ? commit(editing) : type("");
+            }}
+            onTab={() => {
+              tabPick?.take();
+              return Boolean(tabPick);
+            }}
+            onPick={({ entry }) => entry.take()}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }

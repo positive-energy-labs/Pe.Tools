@@ -5,8 +5,8 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { useCallback } from "react";
 import { ListTree } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { useList, type ListPersist, type ListOptions } from "@pe/kit/lang/collection";
-import { ListView, listColumns, type ListRowParts } from "@pe/kit/lang/list-view";
+import { useList, type ListPersist, type ListOptions } from "@pe/kit/lang/list";
+import { ListView, listColumns, type ListRowParts } from "@pe/kit/lang/list";
 import { tokenRef } from "@pe/kit/lib/token";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 
@@ -126,14 +126,7 @@ const childrenOf = (node: TreeNode) => node.children;
 const TREE_READERS = {
   keyOf: (node: TreeNode) => node.key,
   tree: { childrenOf },
-  fields: {
-    kind: {
-      kind: "text",
-      read: (node: TreeNode) => node.kind,
-      values: ["system", "run", "leg", "element"],
-    },
-  },
-} satisfies Pick<ListOptions<TreeNode>, "keyOf" | "tree" | "fields">;
+} satisfies Pick<ListOptions<TreeNode>, "keyOf" | "tree">;
 
 export function SystemTree({ ctx, address }: { ctx: TreeCtx; address?: ListPersist<"name"> }) {
   const observation = useNativeObservation();

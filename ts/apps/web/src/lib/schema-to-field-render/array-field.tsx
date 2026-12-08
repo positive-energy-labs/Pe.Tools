@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 import { Button } from "@pe/kit/lang/button";
-import { ListChips, ListPopup } from "@pe/kit/lang/list-popup";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { JsonEditor, stringify } from "@pe/kit/lang/code";
 import { FieldRenderer } from "./field-renderer";
@@ -21,6 +23,8 @@ export function ArrayField({
   isRequired,
   placeholder,
 }: ResolvedFieldRendererProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const field = useSettingsField(path);
   const rawItemNodeRef = effectiveNodeRef.item();
   const itemNodeRef = rawItemNodeRef?.effective() ?? rawItemNodeRef;
@@ -60,37 +64,94 @@ export function ArrayField({
         path={path}
       />
       {isPrimitiveArray ? (
-        <ListPopup<string>
-          anchor="trigger"
-          face="field"
-          triggerLabel={label}
-          trigger={
-            <ListChips
-              labels={values.map((value) => (
-                <span className="face-mono">{value}</span>
-              ))}
-              none={placeholder || "Search or type a value"}
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setQuery("");
+          }}
+        >
+          <PopoverTrigger
+            kind="framed"
+            aria-haspopup="listbox"
+            aria-label={label}
+            className="w-full justify-between"
+          >
+            {values.length ? (
+              <span className="flex min-w-0 flex-wrap items-center gap-1 py-0.5">
+                {values.map((value) => (
+                  <span
+                    key={value}
+                    className="face-mono rounded-sm bg-ink-2/10 px-1 whitespace-nowrap"
+                  >
+                    {value}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="truncate text-ink-2">{placeholder || "Search or type a value"}</span>
+            )}
+            <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+          </PopoverTrigger>
+          <PopoverContent
+            aria-label={label}
+            className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+          >
+            <Command<CommandItem & { entry: string; create?: boolean }>
+              label={label}
+              placeholder="search or type a value…"
+              autoFocus
+              query={query}
+              onQueryChange={setQuery}
+              groups={[
+                {
+                  key: "values",
+                  label: "",
+                  items: [
+                    ...choices
+                      .filter(
+                        (c) =>
+                          !query.trim() || c.toLowerCase().includes(query.trim().toLowerCase()),
+                      )
+                      .map((value) => ({
+                        value,
+                        entry: value,
+                        selected: values.includes(value),
+                        label: <span className="face-mono">{value}</span>,
+                      })),
+                    ...(query.trim() && !choices.includes(query.trim())
+                      ? [
+                          {
+                            value: `__create__:${query.trim()}`,
+                            entry: query.trim(),
+                            create: true,
+                            label: `add “${query.trim()}”`,
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              ]}
+              empty={
+                choices.length === 0 ? "no suggestions — type a value" : "no matching suggestions"
+              }
+              onEscape={() => setOpen(false)}
+              onPick={(item) => {
+                if (item.create) {
+                  field.change(
+                    [...values, item.entry].map((value) => coercePrimitive(value, itemType)),
+                  );
+                  setQuery("");
+                } else {
+                  const next = values.includes(item.entry)
+                    ? values.filter((v) => v !== item.entry)
+                    : [...values, item.entry];
+                  field.change(next.map((value) => coercePrimitive(value, itemType)));
+                }
+              }}
             />
-          }
-          aria-label={label}
-          items={choices}
-          keyOf={(value) => value}
-          labelOf={(value) => value}
-          filter="substring"
-          searchPlaceholder="search or type a value…"
-          select="multi"
-          selected={values}
-          onSelectedChange={(next) =>
-            field.change(next.map((value) => coercePrimitive(value, itemType)))
-          }
-          onCreate={(text) =>
-            field.change([...values, text].map((value) => coercePrimitive(value, itemType)))
-          }
-          createLabel={(text) => `add “${text}”`}
-          empty="no suggestions — type a value"
-          noMatch="no matching suggestions"
-          row={(value) => ({ label: <span className="face-mono">{value}</span> })}
-        />
+          </PopoverContent>
+        </Popover>
       ) : isObjectArray && itemNode?.properties ? (
         <div className="hairline-t">
           <div className="flex items-center justify-between px-2 py-1" data-surface="document">

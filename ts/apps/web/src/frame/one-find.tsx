@@ -205,19 +205,60 @@ export function OneFind(props: {
 }
 
 /**
- * Revit's rows for one document: the catalog snapshot once per document, recent views on every
- * show, elements per query. Without a document there are none.
+ * Revit's rows for one document: the catalog snapshot once per document (cached by `docKey` across
+ * mount/unmount so reopening browser Find avoids repeat catalog fetches — W1-P1), recent views on
+ * every show, elements per query. Without a document there are none.
  */
+type SnapshotRows = { doc: string; rows: FindRow[]; refusal: string | null };
+const snapshotCache = new Map<string, SnapshotRows>();
+const snapshotFlight = new Map<string, Promise<SnapshotRows>>();
+
+export function clearFindSnapshotCache() {
+  snapshotCache.clear();
+  snapshotFlight.clear();
+}
+
+function cachedSnapshot(doc: string): Promise<SnapshotRows> {
+  const hit = snapshotCache.get(doc);
+  if (hit) return Promise.resolve(hit);
+  const active = snapshotFlight.get(doc);
+  if (active) return active;
+  const flight = readSnapshot(doc)
+    .then((next) => {
+      if (!next.refusal) {
+        if (snapshotCache.size >= 16) {
+          const oldest = snapshotCache.keys().next().value;
+          if (oldest !== undefined) snapshotCache.delete(oldest);
+        }
+        snapshotCache.set(doc, next);
+      }
+      return next;
+    })
+    .finally(() => {
+      snapshotFlight.delete(doc);
+    });
+  snapshotFlight.set(doc, flight);
+  return flight;
+}
+
 function useRevitRows(docKey: string | null, show: number, text: string) {
   type Rows = { doc: string; text?: string; rows: FindRow[]; refusal?: string | null };
-  const [snapshot, setSnapshot] = useState<Rows | null>(null);
+  const [snapshot, setSnapshot] = useState<Rows | null>(() =>
+    docKey ? (snapshotCache.get(docKey) ?? null) : null,
+  );
   const [recent, setRecent] = useState<Rows | null>(null);
   const [elements, setElements] = useState<Rows | null>(null);
   useEffect(
     () =>
-      guarded(
-        (live) => docKey && void readSnapshot(docKey).then((next) => live() && setSnapshot(next)),
-      ),
+      guarded((live) => {
+        if (!docKey) return;
+        const hit = snapshotCache.get(docKey);
+        if (hit) {
+          setSnapshot(hit);
+          return;
+        }
+        void cachedSnapshot(docKey).then((next) => live() && setSnapshot(next));
+      }),
     [docKey],
   );
   useEffect(

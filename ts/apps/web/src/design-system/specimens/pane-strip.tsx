@@ -1,16 +1,16 @@
-import { useLiveOrbit, wiggle } from "@pe/kit/lang/live-orbit";
+import { useLiveOrbit, wiggle } from "#/scene/live-orbit";
 /**
  * The pane strip specimen (ledger 2026-10-21): one pane with two modes, two floaters (a plane
  * minimap over a stand-in 4000x3000 field, an orbit globe with a few painted segments) and three
  * layers. Every chord is the pane's (S, M, G, 1-3) and Help (Alt+/) lists them; no key card here.
  */
 import { useCallback, useState } from "react";
-import { PictureReadout } from "@pe/kit/lang/readout";
+import { PictureReadout } from "#/scene/readout";
 import { Button } from "@pe/kit/lang/button";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
 
-import { Floater } from "@pe/kit/lang/floater";
+import { Floater } from "@pe/kit/lang/pane";
 import { Pane, PaneOverlay } from "@pe/kit/lang/pane";
 import { PaneStrip } from "../../../../../packages/kit/src/components/lang/pane-strip";
 import {
@@ -20,7 +20,7 @@ import {
   type OrbitViewport,
   type PlaneViewport,
   type ScrollViewport,
-} from "@pe/kit/lang/minimap";
+} from "#/scene/minimap";
 
 import { SpecimenFrame } from "./recipe-grid";
 import { useTeaching } from "@pe/kit/lang/use-teach";
@@ -102,7 +102,7 @@ function PaneStripAnatomy() {
     render: () => "a corner surface; Esc inside closes it",
   };
   return (
-    <SpecimenFrame name="PaneStrip and Floater, alone" importPath="@pe/kit/lang/floater">
+    <SpecimenFrame name="PaneStrip and Floater, alone" importPath="@pe/kit/lang/pane">
       <div className="flex flex-wrap items-start gap-4">
         {/* No chords here: the pane above owns S, M, G and 1-3. */}
         <PaneStrip
@@ -282,7 +282,7 @@ export function PaneStripSpecimen() {
       <SpecimenFrame name="Mounted tutorial" importPath="@pe/kit/lang/teach">
         <MountedTutorial />
       </SpecimenFrame>
-      <SpecimenFrame name="Tutorial foldout · declared Families" importPath="@pe/kit/lang/page-map">
+      <SpecimenFrame name="Tutorial foldout · declared Families" importPath="@pe/kit/lang/teach">
         <HelpWorld facts={referenceTeaching("/families")} />
       </SpecimenFrame>
     </>

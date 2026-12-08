@@ -1,4 +1,4 @@
-import { verdictInk } from "@pe/kit/table/cells";
+import { verdictInk } from "@pe/kit/table";
 import type { Tier } from "@pe/ducts-web/calc/model";
 export { TIERS, type Tier } from "@pe/ducts-web/calc/model";
 export * from "@pe/fans-domain/calc/tiers";

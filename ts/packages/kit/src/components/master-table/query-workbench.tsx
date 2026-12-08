@@ -7,16 +7,15 @@
  * `QueryWorkbench` is the table's Filters button (hover, click or keyboard); `ColumnMenu` is a
  * header's button over the same panel, fixed to its own field.
  */
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Funnel, ListFilter } from "lucide-react";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, Funnel, ListFilter } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../lang/button";
 import { NarrowChip } from "../lang/chip";
-import type { Collection, Level } from "../lang/collection";
+import { Command, type CommandGroup, type CommandItem } from "../lang/command";
 import { HoverCard, HoverCardTrigger } from "../lang/hover-card";
-import { List, PopupFrame } from "../lang/list-popup";
-import { Popover, PopoverTrigger } from "../lang/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "../lang/popover";
 import { resolveStateColumn } from "./master-table-columns";
 import type { Column, QueryVocabulary, TableState } from "./model";
 import { chipOf, fieldSaid } from "./query";
@@ -119,16 +118,14 @@ function QueryPicker({
   const [not, setNot] = useState(false);
   // A chip being edited opens on its value rung; it stays in the query until replaced.
   const [edit, setEdit] = useState<{ label: string; op: QueryOp; editing: string }>();
-  const [epoch, setEpoch] = useState(0);
-  // The workbench's field pick, so an enumerated field's second rung is named `value`.
-  const [picked, setPicked] = useState<string>();
-  const live = useRef<Collection<Item> | null>(null);
-  const write = (query: string) => onStateChange({ ...state, query });
+  const [path, setPath] = useState<Item[]>([]);
+  const [query, setQuery] = useState("");
+  const write = (nextQuery: string) => onStateChange({ ...state, query: nextQuery });
   const done = () => {
     setNot(false);
     setEdit(undefined);
-    setPicked(undefined);
-    setEpoch((each) => each + 1);
+    setPath([]);
+    setQuery("");
     onCommit();
   };
   const words = queryWords(state.query);
@@ -256,174 +253,211 @@ function QueryPicker({
       take: () => commit(at.label, at.op, each.value),
     }));
   };
-  const valid = (path: readonly Item[], text: string) => {
-    const kind = fieldNamed(target(path)?.label)?.kind;
+  const valid = (atPath: readonly Item[], text: string) => {
+    const kind = fieldNamed(target(atPath)?.label)?.kind;
     return text.trim() !== "" && (kind === "text" || parseConditionNumber(text) != null);
   };
-  const final = (item: Item) => item.take?.();
-  const skips = Boolean(fieldNamed(only ?? picked)?.enumerated);
-  const ladder: Level<Item>[] = [
-    {
-      label: "field",
-      crumb: edit?.label,
-      items: fieldItems,
-      onPick: (item) => {
-        setPicked(item.field);
-        final(item);
-      },
-    },
-    // An implied `is` draws no crumb: the band reads `Shared › value`.
-    skips
-      ? { label: "", crumb: "", items: opItems, onPick: final }
-      : { label: "operator", items: opItems, onPick: final },
-    {
-      label: "value",
-      items: valueItems,
-      onPick: final,
-      onCreate: (text) => {
-        const path = live.current?.path ?? [];
-        const at = target(path);
-        if (!at || !valid(path, text)) return;
-        const known = valueItems(path).find(
-          (item) => item.label.toLowerCase() === text.trim().toLowerCase(),
-        );
-        commit(at.label, at.op, known?.key ?? text.trim());
-      },
-      createLabel: (text) =>
-        valid(live.current?.path ?? [], text) ? `use “${text}”` : `“${text}” is not a number`,
-    },
-  ];
-  // A column's trigger already names its field: its ladder carries no words, so no heading.
-  const levels = only ? ladder.map((rung) => ({ ...rung, label: "", crumb: "" })) : ladder;
+  const level = edit ? 2 : only ? (path.length === 0 ? 1 : 2) : Math.min(2, path.length);
+  const currentItems = level === 0 ? fieldItems() : level === 1 ? opItems(path) : valueItems(path);
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? currentItems.filter((item) =>
+        `${item.label} ${item.description ?? ""} ${item.hint}`.toLowerCase().includes(needle),
+      )
+    : currentItems;
+  type PickRow = CommandItem & { item?: Item; createText?: string };
+  const groups = ((): CommandGroup<PickRow>[] => {
+    const byGroup = new Map<string, PickRow[]>();
+    for (const item of filtered) {
+      const group = item.group ?? "";
+      byGroup.set(group, [
+        ...(byGroup.get(group) ?? []),
+        { value: item.key, label: item.label, meta: item.hint, item },
+      ]);
+    }
+    const list: CommandGroup<PickRow>[] = [...byGroup].map(([group, items]) => ({
+      key: group || "items",
+      label: group,
+      count: false,
+      items,
+    }));
+    if (level === 2 && query.trim()) {
+      const text = query.trim();
+      const ok = valid(path, text);
+      if (!filtered.some((item) => item.label.toLowerCase() === needle)) {
+        list.push({
+          key: "typed",
+          label: "",
+          count: false,
+          items: [
+            {
+              value: `__create__:${text}`,
+              label: ok ? `use “${text}”` : `“${text}” is not a number`,
+              refusal: ok ? undefined : `“${text}” is not a number`,
+              createText: ok ? text : undefined,
+            },
+          ],
+        });
+      }
+    }
+    return list;
+  })();
+  const currentOp = level === 2 ? target(path)?.op : undefined;
+  const currentField = fieldNamed(level === 1 ? (path[0]?.field ?? only) : target(path)?.label);
+  const canBack = Boolean(edit || path.length > 0);
+  const stepBack = () => {
+    setQuery("");
+    if (edit) {
+      setEdit(undefined);
+      return;
+    }
+    if (path.length > 0) setPath((prev) => prev.slice(0, -1));
+    else onClose();
+  };
 
   return (
-    <List<Item>
-      key={epoch}
-      levels={levels}
-      startLevel={edit ? 2 : only ? 1 : 0}
-      keyOf={(item) => item.key}
-      labelOf={(item) => item.label}
-      groupOf={(item) => item.group}
-      detailOf={(item) => item.description ?? item.hint}
-      filter="fuzzy"
-      aria-label={only ? `${only} filter and sort` : "filter workbench"}
-      searchPlaceholder="search or type a value"
-      searchTrail={(level) => {
-        const op = level === 2 ? target(live.current?.path ?? [])?.op : undefined;
-        return level < 2 || op === "~" || op === "=" ? (
-          <Button label="negate" pressed={not} onClick={() => setNot(!not)}>
-            not
-          </Button>
-        ) : null;
-      }}
-      empty="nothing to pick"
-      noMatch="no match"
+    <Command<PickRow>
+      label={only ? `${only} filter and sort` : "filter workbench"}
+      placeholder="search or type a value"
+      autoFocus
       maxHeight="14rem"
-      detail={vocabulary.filters?.length ? (item) => item.description : undefined}
-      onCollection={(collection) => {
-        live.current = collection;
+      query={query}
+      onQueryChange={setQuery}
+      header={
+        <div className="flex items-center justify-between gap-1 px-0.5">
+          {canBack ? (
+            <Button kind="quiet" icon={ChevronLeft} label="Back" onClick={stepBack}>
+              {edit?.label ?? path.at(-1)?.label ?? "Back"}
+            </Button>
+          ) : (
+            <span />
+          )}
+          {(level < 2 || currentOp === "~" || currentOp === "=") && (
+            <Button label="negate" pressed={not} onClick={() => setNot(!not)}>
+              not
+            </Button>
+          )}
+        </div>
+      }
+      groups={groups}
+      empty={currentItems.length === 0 ? "nothing to pick" : "no match"}
+      detail={vocabulary.filters?.length ? (row) => row.item?.description : undefined}
+      onEscape={stepBack}
+      onPick={(row) => {
+        if (row.createText) {
+          const createText = row.createText;
+          const at = target(path);
+          if (!at) return;
+          const known = valueItems(path).find(
+            (item) => item.label.toLowerCase() === createText.toLowerCase(),
+          );
+          commit(at.label, at.op, known?.key ?? createText);
+          return;
+        }
+        const item = row.item;
+        if (!item) return;
+        if (item.take) {
+          item.take();
+          return;
+        }
+        setPath((prev) => [...prev, item]);
+        setQuery("");
       }}
-      onEscape={onClose}
-      footer={(level) => {
-        const path = live.current?.path ?? [];
-        const field = fieldNamed(level === 1 ? (path[0]?.field ?? only) : target(path)?.label);
-        return (
-          <div className="flex flex-col gap-1 pb-1">
-            {!only &&
-              level === 0 &&
-              vocabulary.filters?.some(
-                (filter) => filter.default && !hasQueryFilter(state.query, filter),
-              ) && (
-                <Button
-                  label="Restore default filters"
-                  onClick={() => {
-                    write(restoreQueryFilters(state.query, vocabulary.filters!));
-                    done();
-                  }}
-                >
-                  Restore defaults
-                </Button>
-              )}
-            {level === 2 && field?.kind === "number" && (
-              <p className="t-small text-ink-2">
-                A number: pick a suggestion, or type one and press Enter.
-              </p>
-            )}
-            {(scoped.length > 0 || sorts.length > 0) && (
-              <div
-                className={cn(
-                  "flex flex-col gap-1",
-                  level === 2 && field?.kind === "number" && "pt-1 hairline-t",
-                )}
+      footer={
+        <div className="flex flex-col gap-1 pb-1">
+          {!only &&
+            level === 0 &&
+            vocabulary.filters?.some(
+              (filter) => filter.default && !hasQueryFilter(state.query, filter),
+            ) && (
+              <Button
+                label="Restore default filters"
+                onClick={() => {
+                  write(restoreQueryFilters(state.query, vocabulary.filters!));
+                  done();
+                }}
               >
-                <div className="flex flex-wrap items-center gap-1">
-                  {scoped.map((word) => {
-                    const clause = readClause(word);
-                    const chip = chipOf(clause, vocabulary);
-                    const rest = join(...words.filter((each) => each !== word));
-                    return (
-                      <NarrowChip
-                        key={word}
-                        label={chip.label}
-                        detail={chip.detail}
-                        caution={chip.caution}
-                        title={chip.title}
-                        onRemove={() => write(rest)}
-                        onEdit={
-                          clause.kind === "field"
-                            ? () => {
-                                const [wop, negated] = unwire(clause.op, clause.not);
-                                setNot(negated);
-                                setEdit({ label: clause.label, op: wop, editing: word });
-                                setEpoch((each) => each + 1);
-                              }
-                            : undefined
-                        }
-                      />
-                    );
-                  })}
-                  {sorts.map((sort) => (
+                Restore defaults
+              </Button>
+            )}
+          {level === 2 && currentField?.kind === "number" && (
+            <p className="t-small text-ink-2">
+              A number: pick a suggestion, or type one and press Enter.
+            </p>
+          )}
+          {(scoped.length > 0 || sorts.length > 0) && (
+            <div
+              className={cn(
+                "flex flex-col gap-1",
+                level === 2 && currentField?.kind === "number" && "pt-1 hairline-t",
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1">
+                {scoped.map((word) => {
+                  const clause = readClause(word);
+                  const chip = chipOf(clause, vocabulary);
+                  const rest = join(...words.filter((each) => each !== word));
+                  return (
                     <NarrowChip
-                      key={sort.key}
-                      label={
-                        vocabulary.fields.find((each) => each.sort === sort.key)?.label ?? sort.key
-                      }
-                      detail={`${sort.dir === "asc" ? "sort ↑" : "sort ↓"}${
-                        state.sorts.length > 1 ? ` ${state.sorts.indexOf(sort) + 1}` : ""
-                      }`}
-                      title="A sort, applied in chip order; removing it keeps the others."
-                      onRemove={() =>
-                        onStateChange({
-                          ...state,
-                          sorts: state.sorts.filter((each) => each !== sort),
-                        })
+                      key={word}
+                      label={chip.label}
+                      detail={chip.detail}
+                      caution={chip.caution}
+                      title={chip.title}
+                      onRemove={() => write(rest)}
+                      onEdit={
+                        clause.kind === "field"
+                          ? () => {
+                              const [wop, negated] = unwire(clause.op, clause.not);
+                              setNot(negated);
+                              setEdit({ label: clause.label, op: wop, editing: word });
+                              setQuery("");
+                            }
+                          : undefined
                       }
                     />
-                  ))}
-                </div>
-                <Button
-                  label={only ? `clear ${only}` : "clear conditions and sorts"}
-                  onClick={() => {
-                    onStateChange(
-                      only
-                        ? {
-                            ...state,
-                            query: join(...words.filter((word) => !fieldOf(word, only))),
-                            sorts: state.sorts.filter((sort) => sort.key !== onlySort),
-                          }
-                        : { ...state, query: "", sorts: [] },
-                    );
-                    onCommit();
-                  }}
-                >
-                  {only ? `clear ${only}` : "clear all"}
-                </Button>
+                  );
+                })}
+                {sorts.map((sort) => (
+                  <NarrowChip
+                    key={sort.key}
+                    label={
+                      vocabulary.fields.find((each) => each.sort === sort.key)?.label ?? sort.key
+                    }
+                    detail={`${sort.dir === "asc" ? "sort ↑" : "sort ↓"}${
+                      state.sorts.length > 1 ? ` ${state.sorts.indexOf(sort) + 1}` : ""
+                    }`}
+                    title="A sort, applied in chip order; removing it keeps the others."
+                    onRemove={() =>
+                      onStateChange({
+                        ...state,
+                        sorts: state.sorts.filter((each) => each !== sort),
+                      })
+                    }
+                  />
+                ))}
               </div>
-            )}
-          </div>
-        );
-      }}
-      row={(item) => ({ label: item.label, meta: item.hint })}
+              <Button
+                label={only ? `clear ${only}` : "clear conditions and sorts"}
+                onClick={() => {
+                  onStateChange(
+                    only
+                      ? {
+                          ...state,
+                          query: join(...words.filter((word) => !fieldOf(word, only))),
+                          sorts: state.sorts.filter((sort) => sort.key !== onlySort),
+                        }
+                      : { ...state, query: "", sorts: [] },
+                  );
+                  onCommit();
+                }}
+              >
+                {only ? `clear ${only}` : "clear all"}
+              </Button>
+            </div>
+          )}
+        </div>
+      }
     />
   );
 }
@@ -455,9 +489,12 @@ export function QueryWorkbench(props: QueryControl) {
           <ChevronDown aria-hidden className="size-2.5 shrink-0" />
         </span>
       </HoverCardTrigger>
-      <PopupFrame hover label="Filter workbench">
+      <PopoverContent
+        aria-label="Filter workbench"
+        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
         <QueryPicker {...props} onCommit={() => setOpen(false)} onClose={() => setOpen(false)} />
-      </PopupFrame>
+      </PopoverContent>
     </HoverCard>
   );
 }
@@ -503,14 +540,17 @@ export function ColumnMenu({
           </span>
         )}
       </PopoverTrigger>
-      <PopupFrame label={`${label} filter and sort`}>
+      <PopoverContent
+        aria-label={`${label} filter and sort`}
+        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
         <QueryPicker
           {...context}
           only={label}
           onCommit={() => setOpen(false)}
           onClose={() => setOpen(false)}
         />
-      </PopupFrame>
+      </PopoverContent>
     </Popover>
   );
 }

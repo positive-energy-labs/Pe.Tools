@@ -1,9 +1,9 @@
 // The composer box's edge gauges, from the session's own facts: the context window on the top edge,
 // the subagents on the left. Each opens its detail at its own mark.
 import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
-import { EdgeGauge, type GaugePip } from "@pe/kit/lang/edge-gauge";
-import { emptyListState, useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { EdgeGauge, type GaugePip } from "#/chat/edge-gauge";
+import { emptyListState, useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 import { Scroll } from "@pe/kit/lang/scroll";
 
 /** The context window in words; no window means no share, never a guessed one. */

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Dialog, DialogContent } from "@pe/kit/lang/dialog";
 import { Button } from "@pe/kit/lang/button";
-import { useCopy } from "@pe/kit/lib/use-copy";
+import { useCopy } from "@pe/kit/lib/utils";
 import { toolImageSrc, type ToolImage } from "./transcript";
 
 /** The clipboard takes PNG only: anything else is redrawn through a canvas. */

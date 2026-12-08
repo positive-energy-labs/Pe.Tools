@@ -20,7 +20,7 @@ import remarkGfm from "remark-gfm";
 import { createContext, isValidElement, memo, useContext, useMemo, type ReactNode } from "react";
 
 import { Code } from "@pe/kit/lang/code";
-import { proseIds } from "@pe/kit/lang/subject-text";
+import { proseIds } from "@pe/kit/lang/revit-target";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
 import { ProseImage, ProseLink } from "./prose-links";

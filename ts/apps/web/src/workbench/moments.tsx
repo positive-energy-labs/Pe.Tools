@@ -37,12 +37,12 @@ import { ActionLine, PageLine, ProposedLine } from "./record-lines";
 import { InlinePicture } from "./picture";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
-import { PressContent } from "@pe/kit/anatomy/press-content";
+import { PressContent } from "@pe/kit/lang/button";
 import { FactChip, FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { mentionWord } from "#/workbench/mention-kind";
 import { isPdf, openPdf } from "./open-pdf";
 import { Thumbnail } from "./thumbnail";
-import { useCopy } from "@pe/kit/lib/use-copy";
+import { useCopy } from "@pe/kit/lib/utils";
 import { startFeedback } from "#/components/feedback-picker";
 import { reportFault } from "#/host/diagnostics";
 import {

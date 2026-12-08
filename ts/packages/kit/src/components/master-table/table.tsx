@@ -9,7 +9,6 @@ import { Tag } from "../lang/chip";
 import { useCollection } from "../lang/collection";
 import type { ListReading } from "../lang/collection";
 import { valueRows, type ValueHandle } from "../lang/value";
-import { StatusLine } from "../lang/list-popup";
 import { EmptyState } from "../lang/empty";
 import { Scroll } from "../lang/scroll";
 import { MasterTableBody } from "./master-table-body";
@@ -260,9 +259,18 @@ export function Table<Row extends RowData, Data = readonly Row[]>({
           />
         </table>
         {status !== "ready" && (
-          <StatusLine tone={status === "failed" ? "caution" : undefined}>
-            {status === "failed" ? (failure ?? "Reading failed") : "Reading…"}
-          </StatusLine>
+          <div
+            className="dl-row"
+            role="status"
+            data-tone={status === "failed" ? "caution" : undefined}
+            data-pending={status === "failed" ? undefined : ""}
+          >
+            <span className="dl-row-label">
+              <span className="truncate">
+                {status === "failed" ? (failure ?? "Reading failed") : "Reading…"}
+              </span>
+            </span>
+          </div>
         )}
         {shownRows.length === 0 && status === "ready" && (
           <div className="mx-auto max-w-md p-6 text-center">

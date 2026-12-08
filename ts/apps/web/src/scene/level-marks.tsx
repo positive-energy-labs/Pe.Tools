@@ -1,6 +1,8 @@
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { ChevronDown } from "lucide-react";
+import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { token } from "@pe/kit/lib/token";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { levelExtents, levelNames, type SceneLevels } from "./levels";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { Project, Size } from "@pe/web-kernel/scene/projection";
@@ -93,44 +95,63 @@ export function LevelReadout({
         ) ?? [],
     [levels, bounds],
   );
+  const [open, setOpen] = useState(false);
+  const groups = useMemo<CommandGroup<CommandItem>[]>(() => {
+    const map = new Map<string, CommandItem[]>();
+    for (const r of rows) {
+      const list = map.get(r.source) ?? [];
+      list.push({
+        value: r.key,
+        label: r.name,
+        keywords: [r.source],
+        meta:
+          r.status === "loaded" ? (
+            <span className="face-mono">{r.elevation.toFixed(2)} ft</span>
+          ) : (
+            r.status
+          ),
+        sub: r.outside ? "Outside picture height" : undefined,
+        lines: r.outside ? 2 : 1,
+      });
+      map.set(r.source, list);
+    }
+    return [...map].map(([source, items]) => ({ key: source, label: source, items }));
+  }, [rows]);
   const unloaded = levels?.sources.filter((s) => s.status === "unloaded").length ?? 0;
   const unavailable = levels?.sources.filter((s) => s.status === "unavailable").length ?? 0;
   const unread = levels?.sources.reduce((n, s) => n + s.unavailableLevelIds.length, 0) ?? 0;
   return (
     <div className="flex flex-col items-start gap-1" data-level-readout="">
-      <ListPopup
-        anchor="trigger"
-        face="control"
-        trigger={
-          levels
-            ? `Levels · ${levels.planes.reduce((n, p) => n + p.members.length, 0)}`
-            : pending
-              ? "Reading levels…"
-              : "Levels unavailable"
-        }
-        disabled={!levels}
-        aria-label="Model levels"
-        triggerLabel="Model levels"
-        items={rows}
-        filter="words"
-        keyOf={(r) => r.key}
-        labelOf={(r) => r.name}
-        detailOf={(r) => r.source}
-        groupOf={(r) => r.source}
-        select="single"
-        empty="No levels in the model"
-        row={(r) => ({
-          label: r.name,
-          meta:
-            r.status === "loaded" ? (
-              <span className="face-mono">{r.elevation.toFixed(2)} ft</span>
-            ) : (
-              r.status
-            ),
-          sub: r.outside ? "Outside picture height" : undefined,
-          lines: r.outside ? 2 : 1,
-        })}
-      />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          kind="framed"
+          disabled={!levels}
+          aria-haspopup="listbox"
+          aria-label="Model levels"
+        >
+          <span>
+            {levels
+              ? `Levels · ${levels.planes.reduce((n, p) => n + p.members.length, 0)}`
+              : pending
+                ? "Reading levels…"
+                : "Levels unavailable"}
+          </span>
+          <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label="Model levels"
+          className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command
+            label="Model levels"
+            autoFocus
+            groups={groups}
+            empty="No levels in the model"
+            onEscape={() => setOpen(false)}
+            onPick={() => setOpen(false)}
+          />
+        </PopoverContent>
+      </Popover>
       {!!(unloaded || unavailable || unread) && (
         <span className="t-small text-ink-2">
           {[

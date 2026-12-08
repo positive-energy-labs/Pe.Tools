@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from "react";
-import { ListPopup } from "../lang/list-popup";
+import { Command, type CommandItem } from "../lang/command";
+import { Popover, PopoverContent } from "../lang/popover";
 import { ColumnQuery } from "./query-workbench";
 import { clauseText, type QueryOp } from "./view";
 import type { ResolvedColumn } from "./master-table-columns";
@@ -121,57 +122,71 @@ export function CellContextMenu<Row>({
       {open && (
         <>
           <MenuKeys actions={actions} onDone={() => setOpen(false)} />
-          <ListPopup<Action>
-            anchor="caret"
-            purpose="menu"
-            caret={cell}
+          <Popover
             open
             onOpenChange={(next) => {
               if (!next) setOpen(false);
             }}
-            aria-label={`${column.label} cell actions`}
-            items={actions}
-            keyOf={(item) => item.key}
-            labelOf={(item) => item.label}
-            filter="none"
-            select="single"
-            empty="no actions"
-            footer={
-              <details className="px-2 py-1">
-                <summary className="cursor-pointer">Table keys</summary>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 pt-1">
-                  {createTableActions({
-                    getCell: () => (cell.isConnected ? cell : null),
-                    moveFrom,
-                    copy,
-                    edit: (current) => editCell(current),
-                    openContext: () => false,
-                  })
-                    .filter((action) => action.available?.() !== false)
-                    .flatMap((action) =>
-                      (action.bindings ?? []).map((binding, index) => (
-                        <div key={`${action.id}:${index}`} className="contents">
-                          <dt>
-                            <KeyHint hotkey={binding} />
-                          </dt>
-                          <dd>{action.description}</dd>
-                        </div>
+          >
+            <PopoverContent
+              anchor={cell}
+              data-list-popup=""
+              data-purpose="menu"
+              aria-label={`${column.label} cell actions`}
+              className="flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden p-1"
+            >
+              <Command<CommandItem & { action: Action }>
+                label={`${column.label} cell actions`}
+                searchable={false}
+                autoFocus
+                groups={[
+                  {
+                    key: "actions",
+                    label: "",
+                    items: actions.map((action) => ({
+                      value: action.key,
+                      action,
+                      label: action.label,
+                      meta: action.bindings?.map((binding, index) => (
+                        <KeyHint key={index} hotkey={binding} />
                       )),
-                    )}
-                </dl>
-              </details>
-            }
-            row={(item) => ({
-              label: item.label,
-              meta: item.bindings?.map((binding, index) => (
-                <KeyHint key={index} hotkey={binding} />
-              )),
-            })}
-            onPick={(item) => {
-              invokeAction(item);
-              setOpen(false);
-            }}
-          />
+                    })),
+                  },
+                ]}
+                empty="no actions"
+                footer={
+                  <details className="px-2 py-1">
+                    <summary className="cursor-pointer">Table keys</summary>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 pt-1">
+                      {createTableActions({
+                        getCell: () => (cell.isConnected ? cell : null),
+                        moveFrom,
+                        copy,
+                        edit: (current) => editCell(current),
+                        openContext: () => false,
+                      })
+                        .filter((action) => action.available?.() !== false)
+                        .flatMap((action) =>
+                          (action.bindings ?? []).map((binding, index) => (
+                            <div key={`${action.id}:${index}`} className="contents">
+                              <dt>
+                                <KeyHint hotkey={binding} />
+                              </dt>
+                              <dd>{action.description}</dd>
+                            </div>
+                          )),
+                        )}
+                    </dl>
+                  </details>
+                }
+                onEscape={() => setOpen(false)}
+                onPick={({ action }) => {
+                  invokeAction(action);
+                  setOpen(false);
+                }}
+              />
+            </PopoverContent>
+          </Popover>
         </>
       )}
     </>
