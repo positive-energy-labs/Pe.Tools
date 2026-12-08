@@ -73,9 +73,9 @@ public sealed class CanvasFocus {
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsChild(nint parent, nint window);
+    internal static extern bool IsChild(nint parent, nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint window);
+    internal static extern bool IsWindowVisible(nint window);
 }

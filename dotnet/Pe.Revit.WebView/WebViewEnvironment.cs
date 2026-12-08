@@ -1,5 +1,4 @@
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace Pe.Revit.WebView;
 
@@ -10,7 +9,10 @@ public sealed class WebViewEnvironment {
     public WebViewEnvironment(string userDataFolder) =>
         _shared ??= new(() => CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder));
 
-    public async Task InitializeAsync(WebView2 view) => await view.EnsureCoreWebView2Async(await _shared!.Value);
+    public async Task InitializeAsync(HostedPageControl view) {
+        var environment = await _shared!.Value;
+        if (!view.Released) await view.EnsureCoreWebView2Async(environment);
+    }
 
     internal async Task<CoreWebView2Controller> AttachAsync(nint window) =>
         await (await _shared!.Value).CreateCoreWebView2ControllerAsync(window);

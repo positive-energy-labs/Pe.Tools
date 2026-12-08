@@ -266,8 +266,7 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
-        if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source) ||
-            !page.IsCurrentPage(core.Source)) return;
+        if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source)) return;
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }

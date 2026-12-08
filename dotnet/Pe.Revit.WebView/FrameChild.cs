@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using static Pe.Revit.WebView.CanvasFocus;
 using Point = System.Windows.Point;
 using Visibility = System.Windows.Visibility;
 
@@ -87,16 +88,19 @@ public sealed class FrameChild : IDisposable {
         }
     }
 
-    public bool ShowCanvas() {
-        if (this._controller is not { } controller || !CanvasFocus.IsForeground(this._frame) ||
-            !GetClientRect(this._frame, out var client)) return false;
-        var scale = GetDpiForWindow(this._frame) / 96d;
-        var width = Math.Min(client.Right, (int)(640 * scale));
-        var height = Math.Min(client.Bottom, (int)(420 * scale));
-        if (width <= 0 || height <= 0 ||
-            !SetWindowPos(this.Handle, 0, (client.Right - width) / 2, client.Bottom / 6, width, height, NoActivate))
+    public System.Drawing.SizeF ClientSize => GetClientRect(this._frame, out var client)
+        ? new(client.Right / this.Scale, client.Bottom / this.Scale) : default;
+    private float Scale => GetDpiForWindow(this._frame) / 96f;
+
+    public bool ShowCanvas(System.Drawing.RectangleF clientDips) {
+        if (this._controller is not { } controller || !CanvasFocus.IsForeground(this._frame)) return false;
+        var scale = this.Scale;
+        var bounds = System.Drawing.Rectangle.FromLTRB((int)MathF.Round(clientDips.Left * scale), (int)MathF.Round(clientDips.Top * scale),
+            (int)MathF.Round(clientDips.Right * scale), (int)MathF.Round(clientDips.Bottom * scale));
+        if (bounds.Width <= 0 || bounds.Height <= 0 ||
+            !SetWindowPos(this.Handle, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, NoActivate))
             return false;
-        controller.Bounds = new System.Drawing.Rectangle(0, 0, width, height);
+        controller.Bounds = new System.Drawing.Rectangle(System.Drawing.Point.Empty, bounds.Size);
         controller.NotifyParentWindowPositionChanged();
         _ = ShowWindow(this.Handle, 4); // SW_SHOWNOACTIVATE
         controller.IsVisible = true;
@@ -265,7 +269,7 @@ public sealed class FrameChild : IDisposable {
         return true;
     }
 
-    public static uint PositionFlags(bool wasLifted, bool isLifted) =>
+    internal static uint PositionFlags(bool wasLifted, bool isLifted) =>
         NoActivate | (wasLifted == isLifted ? NoZOrder : 0);
 
     private void HideAnchor() {
@@ -277,16 +281,16 @@ public sealed class FrameChild : IDisposable {
         this._root.Visibility = Visibility.Hidden;
     }
 
-    public static (bool Visible, bool Enabled) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
+    internal static (bool Visible, bool Enabled) EffectiveState(bool ribbonVisible, bool slotVisible, bool inFrame,
         bool frameMinimized, bool anchorEnabled, bool nativeEnabled) {
         var visible = ribbonVisible && slotVisible && inFrame && !frameMinimized;
         return (visible, visible && EffectiveInputEnabled(true, anchorEnabled, nativeEnabled));
     }
 
-    public static double ClampExtent(double extent) =>
+    internal static double ClampExtent(double extent) =>
         double.IsFinite(extent) ? Math.Clamp(extent, StripHeight, MaxHeight) : StripHeight;
 
-    public static Int32Rect FrameBounds(Int32Rect slot, Int32Point frameOrigin, double inset, uint dpi, double extent) {
+    internal static Int32Rect FrameBounds(Int32Rect slot, Int32Point frameOrigin, double inset, uint dpi, double extent) {
         var scale = dpi / 96d;
         var insetPixels = Math.Clamp((int)Math.Round(inset * scale, MidpointRounding.AwayFromZero), 0, slot.Width);
         return new(slot.X - frameOrigin.X + insetPixels, slot.Y - frameOrigin.Y, slot.Width - insetPixels,
@@ -301,10 +305,14 @@ public sealed class FrameChild : IDisposable {
     }
 
     private void Release() {
-        this._controller?.Close();
-        if (this._windowEvents != 0) _ = UnhookWinEvent(this._windowEvents);
-        this.AnchorTo(null, null);
-        this._window.Dispose();
+        var controller = this._controller;
+        this._controller = null;
+        try { controller?.Close(); }
+        finally {
+            if (this._windowEvents != 0) _ = UnhookWinEvent(this._windowEvents);
+            this.AnchorTo(null, null);
+            this._window.Dispose();
+        }
     }
 
     // The dispatcher reads the latest height. A queued open followed by a close never lifts.
@@ -326,10 +334,10 @@ public sealed class FrameChild : IDisposable {
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct Int32Point {
+    internal struct Int32Point {
         public int X, Y;
 
-        public Int32Point(int x, int y) => (this.X, this.Y) = (x, y);
+        internal Int32Point(int x, int y) => (this.X, this.Y) = (x, y);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -356,10 +364,6 @@ public sealed class FrameChild : IDisposable {
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsChild(nint parent, nint window);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint window, out NativeRect rect);
 
     [DllImport("user32.dll")]
@@ -368,10 +372,6 @@ public sealed class FrameChild : IDisposable {
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

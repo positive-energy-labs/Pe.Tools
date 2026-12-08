@@ -109,7 +109,8 @@ internal sealed class ToolbarWebViews : IDisposable {
         if (sender is UIApplication app) {
             this._app = app;
             this.MainWindowHandle = app.MainWindowHandle;
-            this.Focus.ObserveDrawingWindow(app.MainWindowHandle);
+            if (app.ActiveUIDocument is null) this.Focus.ClearDrawingWindow();
+            else this.Focus.ObserveDrawingWindow(app.MainWindowHandle);
             this.Find ??= new(this);
             this.Find.Prewarm();
             var target = CapabilityTarget.Capture(app);
@@ -223,7 +224,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
     }
 
     private bool IsCurrentPane(object? sender, NativeView view, string source, ulong navigation) =>
-        !this.Released && this.IsVisible && this.IsEnabled &&
+        !this._disposed && this.IsVisible && this.IsEnabled &&
         this._view == view && view.Generation == HostRuntime.ConnectionGeneration &&
         this._page is { Ready: true } page && page.IsCurrent(sender, source, navigation);
 
@@ -231,7 +232,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
         if (this._page is not { } page) return;
         page.Reset();
         var version = page.NavigationVersion;
-        this._navigating = true;
         this.IsEnabled = false;
         try {
             if (this._owner.Opening?.Target is not { Session: { } session } target)
@@ -246,7 +246,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
                 }
                 view = await this._registering;
             }
-            if (this.Released || version != this.NavigationVersion ||
+            if (this._disposed || version != this.NavigationVersion ||
                 (this.IsStrip && !this._owner.IsContentTarget(target)) || generation != HostRuntime.ConnectionGeneration) return;
             if (!this.IsStrip && !view.Origins.Contains(destination.GetLeftPart(UriPartial.Authority))) {
                 destination = new(view.Host, destination.PathAndQuery + destination.Fragment);
@@ -256,7 +256,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
                 throw new InvalidOperationException("The destination is outside this Revit view's Host origins.");
             this.CoreWebView2.Navigate(destination.AbsoluteUri);
         } catch (Exception error) {
-            if (this.Released || version != this.NavigationVersion) return;
+            if (this._disposed || version != this.NavigationVersion) return;
             if (this._registering?.IsFaulted == true || this._registering?.IsCanceled == true)
                 this._registering = null;
             this._navigating = false;
@@ -275,7 +275,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
         var view = new NativeView(host, (string?)answer["credential"] ?? throw new InvalidDataException("Missing view credential."),
             answer["origins"]!.Values<string>().OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase),
             session, generation);
-        if (this.Released || this._registeringSession != session || this._registeringGeneration != generation)
+        if (this._disposed || this._registeringSession != session || this._registeringGeneration != generation)
             this.Retire(view);
         else {
             this.Retire(this._view);
@@ -302,24 +302,24 @@ internal sealed class ToolbarPageView : HostedPageControl {
         try {
             // Let the visual acquire its HWND before starting the WPF WebView2 controller.
             await Dispatcher.Yield(DispatcherPriority.Loaded);
-            if (this.Released) return;
+            if (this._disposed) return;
             await this._owner.Environment.InitializeAsync(this);
-            if (this.Released) return;
+            if (this._disposed) return;
             var core = this.CoreWebView2;
             this._page = new(core, uri =>
                 this._view is { } view && view.Generation == HostRuntime.ConnectionGeneration &&
                 view.Origins.Contains(uri.GetLeftPart(UriPartial.Authority)) &&
-                (!this.IsStrip || this.MatchesCurrentPage(uri)));
-            this._page.NavigationAccepted += () => this.NavigationAccepted?.Invoke();
+                (!this.IsStrip || this.MatchesCurrentPage(uri)), this.IsStrip ? null : this.OnPaneMessage);
+            this._page.NavigationAccepted += () => {
+                this._navigating = true;
+                this.NavigationAccepted?.Invoke();
+            };
             this._page.NavigationSettled += ready => {
                 this._navigating = false;
                 this.IsEnabled = ready;
                 this.NavigationSettled?.Invoke(ready);
             };
             this.FollowRevitTheme();
-            if (!this.IsStrip) {
-                core.WebMessageReceived += this.OnPaneMessage;
-            }
 #if REVIT2026_OR_GREATER
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.Document);
@@ -331,7 +331,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
         } catch (Exception error) {
             this._navigating = false;
             this.NavigationSettled?.Invoke(false);
-            if (!this.Released) Log.Error(error, "Could not initialize the Revit toolbar WebView");
+            if (!this._disposed) Log.Error(error, "Could not initialize the Revit toolbar WebView");
         }
     }
 
@@ -352,7 +352,7 @@ internal sealed class ToolbarPageView : HostedPageControl {
     // Each live view sets its own profile's scheme; no profile handle outlives its view.
     internal void FollowRevitTheme() {
         try {
-            if (!this.Released) this._page?.SetTheme(ToolbarWebViews.RevitColorScheme);
+            if (!this._disposed) this._page?.SetTheme(ToolbarWebViews.RevitColorScheme);
         } catch (Exception error) {
             Log.Debug(error, "Could not apply Revit's theme to a toolbar WebView");
         }
@@ -363,7 +363,6 @@ internal sealed class ToolbarPageView : HostedPageControl {
         this.Retire(this._view);
         this._view = null;
         if (this._page is { } page) {
-            page.Core.WebMessageReceived -= this.OnPaneMessage;
             page.Core.WebResourceRequested -= this.Stamp;
             page.Dispose();
             this._page = null;

@@ -7,6 +7,7 @@
         <UseWPF>true</UseWPF>
     </PropertyGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="Pe.Shared.Tests" />
         <!-- Compile against the oldest Core API Revit supplies. Revit loads Core and its native loader. -->
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
         <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="false" />
