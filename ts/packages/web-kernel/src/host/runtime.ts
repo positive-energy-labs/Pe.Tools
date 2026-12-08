@@ -35,6 +35,18 @@ export function requestHostReload() {
   }
 }
 
+function reloadForBuildMismatch(clientBuild: string, hostBuild: string) {
+  const key = "pe.build-reload-pair";
+  const pair = `${clientBuild}->${hostBuild}`;
+  try {
+    if (sessionStorage.getItem(key) === pair) return;
+    sessionStorage.setItem(key, pair);
+    reloadSystemAddress();
+  } catch (error) {
+    console.warn("Host reload could not be throttled", error);
+  }
+}
+
 export const isMissingHostContext = async (response: Response) =>
   response.status === 403 &&
   contextRefusal.safeParse(
@@ -94,7 +106,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   if (browserHasWindow() && webBuildStamp?.build) {
     const hostWebBuild = response.headers.get("x-pe-web-build");
     if (hostWebBuild && hostWebBuild !== webBuildStamp.build) {
-      requestHostReload();
+      reloadForBuildMismatch(webBuildStamp.build, hostWebBuild);
       return response;
     }
   }

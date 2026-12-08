@@ -22,6 +22,12 @@ import { readMember } from "../src/settings.ts";
 import { servePeRoute } from "@pe/mcps/product-catalog";
 import { exportPod, writeZip } from "../src/pod-transfer.ts";
 import { importPod } from "./pod-import.ts";
+import { scratchPageDescriptors } from "../src/page-libraries.ts";
+
+vi.mock("../src/page-libraries.ts", async (original) => {
+  const actual = await original<typeof import("../src/page-libraries.ts")>();
+  return { ...actual, scratchPageDescriptors: vi.fn(actual.scratchPageDescriptors) };
+});
 
 let root = "";
 afterEach(async () => {
@@ -79,6 +85,65 @@ test("unchanged unreadable Pods do not revalidate personal content", async () =>
     await content.lifecycle.refresh();
     await content.settled();
     expect(changed).not.toHaveBeenCalled();
+  } finally {
+    await content.close();
+  }
+});
+
+test("an unchanged scratch Page recovers after a transient projection failure", async () => {
+  root = await mkdtemp(join(tmpdir(), "pe-plugin-page-recovery-"));
+  const folder = join(root, "Pages", "hello");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "index.html"), "<title>Hello</title>");
+  vi.mocked(scratchPageDescriptors).mockRejectedValueOnce(
+    new Error("Page temporarily unavailable"),
+  );
+  const content = createContributionContent({
+    worldRoot: stateFixture(root),
+    homeRoot: root,
+    decisionsMachine: stateMachine(root),
+    packages: async () => ({ packages: [], unreadable: [] }),
+  });
+  try {
+    expect((await content.read()).sources?.pages).toEqual({
+      state: "unknown",
+      reason: "Page temporarily unavailable",
+    });
+    await content.lifecycle.refresh();
+    const recovered = await content.settled();
+    expect(recovered.sources?.pages).toEqual({ state: "ready" });
+    expect(recovered.pages).toEqual([expect.objectContaining({ title: "Hello" })]);
+  } finally {
+    await content.close();
+  }
+});
+
+test("an unchanged personal Skill recovers after a transient projection failure", async () => {
+  root = await mkdtemp(join(tmpdir(), "pe-plugin-skill-recovery-"));
+  const home = join(root, "home");
+  const skill = join(home, "Skills", "personal");
+  await mkdir(skill, { recursive: true });
+  await writeFile(
+    join(skill, "SKILL.md"),
+    "---\nname: personal\ndescription: Personal skill\n---\n",
+  );
+  const world = stateFixture(root);
+  const projection = join(world.path, ".agents", "skills");
+  await mkdir(join(world.path, ".agents"), { recursive: true });
+  await writeFile(projection, "temporarily blocks the projection directory");
+  const content = createContributionContent({
+    worldRoot: world,
+    homeRoot: home,
+    decisionsMachine: stateMachine(root),
+    packages: async () => ({ packages: [], unreadable: [] }),
+  });
+  try {
+    expect((await content.read()).sources?.skills?.state).toBe("unknown");
+    await rm(projection);
+    await content.lifecycle.refresh();
+    const recovered = await content.settled();
+    expect(recovered.sources?.skills?.state).toBe("ready");
+    expect(recovered.skills).toContainEqual(expect.objectContaining({ name: "personal" }));
   } finally {
     await content.close();
   }

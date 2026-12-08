@@ -34,14 +34,16 @@ function invalidShell() {
   };
 }
 
-test("invalid shell snapshots get one delayed retry before requesting a reload", () => {
+test("a burst of invalid shell snapshots preserves the delayed retry before requesting a reload", () => {
   vi.useFakeTimers();
   const shell = invalidShell();
   try {
     shell.fail();
+    vi.advanceTimersByTime(500);
+    shell.fail();
     expect(shell.dirty).not.toHaveBeenCalled();
     expect(requestHostReload).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(500);
     expect(shell.dirty).toHaveBeenCalledExactlyOnceWith({ kind: "shell" }, "subject");
 
     shell.fail();

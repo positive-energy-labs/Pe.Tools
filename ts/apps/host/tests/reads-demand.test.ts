@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import type { Machine } from "@pe/agent-contracts";
 import type { ClockStamp } from "@pe/runtime";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 import { HomeFiles } from "@pe/host-internal/home-files";
@@ -11,7 +12,7 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { MachineOwner, unavailableShare } from "../src/machine.ts";
+import { MachineOwner, unavailableShare, type MachineSources } from "../src/machine.ts";
 import { buildRuns } from "../src/runs.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
@@ -91,6 +92,77 @@ test("a Machine sampling tick moves only the sample; an actionable change moves 
     const again = await at();
     expect(again.revision).toBe(failed.revision);
     expect(again.sample).toBeGreaterThan(failed.sample);
+  } finally {
+    stop();
+  }
+});
+
+test("update events publish on the last Revit census basis and request a new census", async () => {
+  const legs = sources({ failing: false });
+  const originalSession = {
+    case: "observed-active",
+    custody: "observed",
+    execution: null,
+    process: { pid: 42, processStartUtc: "2026-12-07T00:00:00.000Z", executable: "Revit.exe" },
+    bridge: { bridge: "missing-endpoint" },
+    observedAtUtc: "2026-12-07T00:00:00.000Z",
+    shape: {
+      payload: "installed",
+      reload: "none",
+      posture: "foreground",
+      quarantine: false,
+      purpose: "interactive",
+    },
+    year: 2026,
+  } as const;
+  let sessions = [originalSession];
+  legs.sessions = async () => sessions;
+  let currentUpdate = update;
+  let emitUpdate!: Parameters<MachineSources["update"]["observe"]>[0];
+  legs.update.current = () => currentUpdate;
+  legs.update.observe = (accept) => {
+    emitUpdate = accept;
+    return () => {};
+  };
+  let basis = 0;
+  const firstCensus = Promise.withResolvers<void>();
+  const nextCensus = Promise.withResolvers<void>();
+  const published = vi.fn();
+  const shellPublication = vi.fn(() => {
+    const captured = basis;
+    return (value: Machine) => {
+      if (captured !== basis) return;
+      published(value);
+      if (basis === 0) firstCensus.resolve();
+      else nextCensus.resolve();
+    };
+  });
+  const machine = machineOwner(legs, { shellPublication, periodMs: 60_000 });
+  const stop = machine.observe(() => {});
+  try {
+    await firstCensus.promise;
+    expect(shellPublication).toHaveBeenCalledTimes(1);
+    currentUpdate = { ...update, automatic: true };
+    emitUpdate(currentUpdate);
+    expect(published).toHaveBeenCalledTimes(2);
+    expect(published.mock.lastCall?.[0]).toMatchObject({
+      update: currentUpdate,
+      revit: { sessions: [expect.objectContaining({ row: originalSession })] },
+    });
+    expect(shellPublication).toHaveBeenCalledTimes(1);
+
+    basis++;
+    sessions = [];
+    currentUpdate = { ...currentUpdate, showUpdateResult: true };
+    emitUpdate(currentUpdate);
+    expect(published).toHaveBeenCalledTimes(2);
+    expect(shellPublication).toHaveBeenCalledTimes(1);
+
+    await nextCensus.promise;
+    expect(published.mock.lastCall?.[0]).toMatchObject({
+      update: currentUpdate,
+      revit: { sessions: [] },
+    });
   } finally {
     stop();
   }

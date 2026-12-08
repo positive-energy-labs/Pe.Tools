@@ -299,3 +299,49 @@ test.each(["metadata", "capture"])(
     }
   },
 );
+
+test("a request metadata timeout leaves a background capture able to publish its Pod", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-home-background-join-"));
+  roots.push(root);
+  const directory = join(root, "slow");
+  await fs.mkdir(directory);
+  await fs.writeFile(join(directory, "pod.json"), '{"id":"slow"}');
+  const captureEntered = Promise.withResolvers<void>();
+  const metadataEntered = Promise.withResolvers<void>();
+  const releaseCapture = Promise.withResolvers<void>();
+  const releaseMetadata = Promise.withResolvers<void>();
+  let blockMetadata = false;
+  const readdir = fs.readdir;
+  vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+    if (String(args[0]) === directory) {
+      const typed = !!(args[1] && typeof args[1] === "object" && args[1].withFileTypes);
+      if (typed) {
+        captureEntered.resolve();
+        await releaseCapture.promise;
+      } else if (blockMetadata) {
+        metadataEntered.resolve();
+        await releaseMetadata.promise;
+      }
+    }
+    return readdir(...args);
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const background = listPackages({ podsRoots: root, wait: "background" });
+  try {
+    await captureEntered.promise;
+    blockMetadata = true;
+    const foreground = expect(listPackages({ podsRoots: root })).rejects.toThrow(
+      /Pod discovery exceeded/,
+    );
+    await metadataEntered.promise;
+    await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs);
+    await foreground;
+    releaseCapture.resolve();
+    expect(onePackage(await background, "slow").id).toBe("slow");
+    expect(() => requireIndexedPackageAvailable("slow", root)).not.toThrow();
+  } finally {
+    releaseMetadata.resolve();
+    releaseCapture.resolve();
+    await background;
+  }
+});

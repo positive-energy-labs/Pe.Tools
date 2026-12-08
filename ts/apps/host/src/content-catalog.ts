@@ -137,6 +137,8 @@ export function createContributionContent(options: {
   };
   let personalSkills: string | undefined;
   let scratchPages: string | undefined;
+  let personalSkillsFailed = false;
+  let scratchPagesFailed = false;
   const scanPersonal = async () => {
     const [skills, pages] = await Promise.all([
       signature(() => skillSignature(homeRoot())),
@@ -145,7 +147,7 @@ export function createContributionContent(options: {
     const different = skills !== personalSkills || pages !== scratchPages;
     personalSkills = skills;
     scratchPages = pages;
-    return different;
+    return different || personalSkillsFailed || (!building && scratchPagesFailed);
   };
   const lifecycle = createPackageLifecycle({
     machine: options.decisionsMachine,
@@ -213,9 +215,9 @@ export function createContributionContent(options: {
   async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
     if (!options.pages) return readPages(pods, roots);
     try {
-      return { rows: await options.pages(pods), errors: [] };
+      return { rows: await options.pages(pods), errors: [], scratchFailed: false };
     } catch (error) {
-      return { rows: [], errors: [message(error)] };
+      return { rows: [], errors: [message(error)], scratchFailed: false };
     }
   }
   function projectInventory() {
@@ -280,7 +282,8 @@ export function createContributionContent(options: {
         publish({ ...snapshot, ...part, sources: { ...snapshot.sources, ...sources } });
     };
     const [pages, skills] = await Promise.all([
-      collectPages(pods, pagesRoots()).then(({ rows, errors }) => {
+      collectPages(pods, pagesRoots()).then(({ rows, errors, scratchFailed }) => {
+        scratchPagesFailed = scratchFailed;
         const { descriptors, diagnostics } = projectPages(rows);
         const part = {
           pages: pageCapabilityRows(descriptors),
@@ -291,6 +294,7 @@ export function createContributionContent(options: {
         return { ...part, descriptors };
       }),
       readSkills().then(({ skills, notices, problem }) => {
+        personalSkillsFailed = problem !== undefined;
         const part = {
           skills,
           sources: { skills: problem ? sourceStatus([problem], true) : sourceStatus(notices) },
@@ -536,6 +540,7 @@ async function readPages(pods: readonly AdmittedPackage[], roots: readonly strin
     packagePageDescriptors(pods),
   ]);
   return {
+    scratchFailed: results[0].status === "rejected",
     rows: results.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
     errors: results.flatMap((result) =>
       result.status === "rejected" ? [message(result.reason)] : [],

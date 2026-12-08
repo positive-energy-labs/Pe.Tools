@@ -30,6 +30,7 @@ import {
   podOperation,
 } from "./pod-discovery-log.ts";
 import {
+  incompletePackageDiskSignature,
   observedPackageDirectories,
   packageDiskFailure,
   packageDiskFiles,
@@ -259,6 +260,7 @@ export async function listPackages({
         (signature, previous) => observedPackageDirectories(signature, [root], previous),
         { current, changed, generation },
         samePackageDiskSignature,
+        incompletePackageDiskSignature,
       ),
     packageId,
   );

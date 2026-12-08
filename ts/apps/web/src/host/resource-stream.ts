@@ -613,17 +613,22 @@ function createShellSubscription(source: Readings) {
         release = source.subscribe(shellRequest, (frame) => {
           if (frame.kind === "snapshot" && !frame.stale) {
             const transfer = shellTransferSchema.safeParse(frame.value);
-            clearTimeout(retry);
             if (!transfer.success) {
+              if (retry !== undefined) return;
               fresh = false;
               if (++parseFailures === 1) {
-                retry = setTimeout(() => source.dirty(shellRequest, "subject"), 1_000);
+                retry = setTimeout(() => {
+                  retry = undefined;
+                  source.dirty(shellRequest, "subject");
+                }, 1_000);
               } else {
                 requestHostReload();
               }
               publish();
               return;
             }
+            clearTimeout(retry);
+            retry = undefined;
             parseFailures = 0;
             // The stream may replay its last delta to a new listener; acquisition starts with full.
             const next =
@@ -647,6 +652,7 @@ function createShellSubscription(source: Readings) {
         listeners.delete(accept);
         if (listeners.size) return;
         clearTimeout(retry);
+        retry = undefined;
         parseFailures = 0;
         release?.();
         release = undefined;

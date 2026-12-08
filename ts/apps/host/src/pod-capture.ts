@@ -217,6 +217,7 @@ export function requireIndexedPackageAvailable(
 }
 
 type DiscoveryScan = {
+  wait: "request" | "background";
   home?: HomePublication;
   authorized?: boolean;
   stop: AbortController;
@@ -542,6 +543,8 @@ export async function discoverPackages(
   ) => ReadonlySet<string>,
   home?: HomePublication,
   signaturesEqual = (a: string | undefined, b: string | undefined) => a === b,
+  signatureIncomplete: (signature: string | undefined) => boolean = (signature) =>
+    signature === undefined,
 ): Promise<PackageListing> {
   const key = rootsKey(roots);
   let selected: DiscoveryScan | undefined;
@@ -551,14 +554,30 @@ export async function discoverPackages(
   const choose = (signature: string | undefined) => {
     validation.signal.throwIfAborted();
     const cached = completedCensuses.get(key);
+    let scan = discovery.get(key);
+    const tooOld = scan && !scan.completed && Date.now() - scan.startedAt >= packageScanMaxAgeMs;
+    if (
+      scan &&
+      !scan.completed &&
+      scan.wait === "background" &&
+      !tooOld &&
+      wait === "request" &&
+      signatureIncomplete(signature)
+    ) {
+      // Carry publication to the current home generation without replacing the background
+      // witness or letting the request's deadline mark the background capture as expired.
+      if (home?.current()) {
+        scan.home = home;
+        scan.authorized = true;
+      }
+      return scan.promise;
+    }
     const version = ++observationSequence;
     const observed = observedDirectories?.(signature, cached);
     const observations =
       observed && new Map([...observed].map((directory) => [directory, version]));
     if (signature !== undefined && resolveSignature)
       signature = resolveSignature(signature, cached);
-    let scan = discovery.get(key);
-    const tooOld = scan && !scan.completed && Date.now() - scan.startedAt >= packageScanMaxAgeMs;
     // Validate joins and late answers too. Unknown metadata never authorizes reuse.
     const changed =
       scan &&
@@ -637,6 +656,7 @@ export async function discoverPackages(
     }
     const stop = new AbortController();
     const current: DiscoveryScan = {
+      wait,
       home,
       authorized: !home || home.current(),
       stop,

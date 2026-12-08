@@ -341,6 +341,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   const stamp = machineClock();
   let clock = stamp(latest);
   let published = false;
+  let lastPublishShell: ((value: Machine) => void) | undefined;
 
   /** Bound one source by the leg deadline; a stall is a typed failure, not an unsettled frame. */
   const deadline = <A, E>(effect: Effect.Effect<A, E>, key: string) =>
@@ -720,6 +721,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       share,
       legs: { ...legs },
     });
+    lastPublishShell = publishShell;
     publishShell?.(value);
     return value;
   });
@@ -867,9 +869,9 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       const unshare = sources.share.subscribe?.(notify);
       // Admission and handoff have to reach observers even while a census is busy or the host is exiting.
       const unupdate = sources.update.observe((update) => {
-        const publishShell = options.shellPublication?.();
         const value = publish({ ...latest, update });
-        publishShell?.(value);
+        lastPublishShell?.(value);
+        notify();
       });
       release = () => {
         unwatch?.();

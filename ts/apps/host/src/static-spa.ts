@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect, Layer } from "effect";
 import {
+  Headers,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
@@ -50,11 +51,31 @@ export function staticSpaLayer(
             }),
           );
       const serveWeb = (request: HttpServerRequest.HttpServerRequest) =>
-        Effect.map(serve, (response) => {
+        Effect.gen(function* () {
+          const response = yield* serve;
+          const asset = request.url.startsWith("/assets/");
+          // The static server omits Content-Type on 304. Resolve the same representation
+          // without preconditions to distinguish an asset from an HTML file or SPA fallback.
+          const representation =
+            asset && response.status === 304
+              ? yield* Effect.provideService(
+                  serve,
+                  HttpServerRequest.HttpServerRequest,
+                  request.modify({
+                    headers: Headers.removeMany(request.headers, [
+                      "if-match",
+                      "if-unmodified-since",
+                      "if-none-match",
+                      "if-modified-since",
+                      "range",
+                    ]),
+                  }),
+                )
+              : response;
           const immutable =
-            request.url.startsWith("/assets/") &&
-            (response.status === 200 || response.status === 206) &&
-            !response.headers["content-type"]?.startsWith("text/html");
+            asset &&
+            (representation.status === 200 || representation.status === 206) &&
+            !representation.headers["content-type"]?.startsWith("text/html");
           return HttpServerResponse.setHeader(
             response,
             "cache-control",

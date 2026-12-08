@@ -59,6 +59,12 @@ export function resolvePackageDiskSignature(
   );
 }
 
+export function incompletePackageDiskSignature(signature: string | undefined): boolean {
+  if (signature === undefined) return true;
+  const rows: unknown[] = JSON.parse(signature);
+  return rows.some((row) => Array.isArray(row) && row[1] === "unavailable");
+}
+
 export function packageDiskFailure(
   signature: string | undefined,
   directory: string,

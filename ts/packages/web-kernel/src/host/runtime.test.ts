@@ -10,7 +10,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("a different host build reloads a stale page without readmission", async () => {
+test("each host build mismatch reloads once without readmission", async () => {
   vi.stubEnv("PE_RUNTIME_SERVICE", "host-test");
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-07T00:00:00Z"));
@@ -28,11 +28,12 @@ test("a different host build reloads a stale page without readmission", async ()
       { refusal: { code: "context.missing" } },
       { status: 403, headers: { "x-pe-web-build": "current-web" } },
     );
+  let hostBuild = "current-web";
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(refused())
     .mockImplementation(async () =>
-      Response.json({}, { headers: { "x-pe-web-build": "current-web" } }),
+      Response.json({}, { headers: { "x-pe-web-build": hostBuild } }),
     );
   vi.stubGlobal("fetch", fetch);
   const { hostFetch } = await import("./runtime.ts");
@@ -43,7 +44,22 @@ test("a different host build reloads a stale page without readmission", async ()
   expect(fetch).toHaveBeenCalledTimes(1);
   expect((await hostFetch("/pe/history")).status).toBe(200);
   expect(reload).toHaveBeenCalledTimes(1);
-  vi.advanceTimersByTime(30_000);
+  vi.advanceTimersByTime(31_000);
+  await hostFetch("/pe/history");
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(storage.get("pe.build-reload-pair")).toBe("old-web->current-web");
+
+  hostBuild = "next-web";
+  await hostFetch("/pe/history");
   await hostFetch("/pe/history");
   expect(reload).toHaveBeenCalledTimes(2);
+  expect(storage.get("pe.build-reload-pair")).toBe("old-web->next-web");
+
+  const { requestHostReload } = await import("./runtime.ts");
+  requestHostReload();
+  requestHostReload();
+  expect(reload).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(30_000);
+  requestHostReload();
+  expect(reload).toHaveBeenCalledTimes(4);
 });

@@ -8,7 +8,7 @@ import { expect, test } from "vite-plus/test";
 import { staticSpaLayer } from "../src/static-spa.ts";
 
 test.each(["live", "recorded"])(
-  "only successful, non-HTML assets are immutable (%s)",
+  "non-HTML assets keep their immutable policy on revalidation (%s)",
   async (lane) => {
     const root = mkdtempSync(join(tmpdir(), "pe-static-spa-"));
     const web = HttpRouter.toWebHandler(
@@ -22,6 +22,7 @@ test.each(["live", "recorded"])(
       writeFileSync(join(root, "index.html"), "<title>SPA</title>");
       writeFileSync(join(root, "manifest.json"), "{}");
       writeFileSync(join(root, "assets", "chunk.js"), "export const n = 1;");
+      writeFileSync(join(root, "assets", "document.html"), "<title>Document</title>");
       const immutable = "public, max-age=31536000, immutable";
       const requests = [
         { path: "/", status: 200, cache: "no-cache" },
@@ -39,6 +40,22 @@ test.each(["live", "recorded"])(
         expect(response.status, path).toBe(status);
         expect(response.headers.get("cache-control"), path).toBe(cache);
         await response.arrayBuffer();
+      }
+      for (const [path, cache] of [
+        ["/assets/chunk.js", immutable],
+        ["/assets/document.html", "no-cache"],
+        ["/assets/route", "no-cache"],
+      ]) {
+        const url = `http://host${path}`;
+        const headers = new Headers({ accept: "text/html" });
+        const initial = await web.handler(new Request(url, { headers }));
+        const etag = initial.headers.get("etag");
+        expect(etag, path).toBeTruthy();
+        await initial.arrayBuffer();
+        headers.set("if-none-match", etag!);
+        const unchanged = await web.handler(new Request(url, { headers }));
+        expect(unchanged.status, path).toBe(304);
+        expect(unchanged.headers.get("cache-control"), path).toBe(cache);
       }
     } finally {
       await web.dispose();
