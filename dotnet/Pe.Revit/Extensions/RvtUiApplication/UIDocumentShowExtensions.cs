@@ -3,7 +3,7 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
 
-/// <summary>Show elements to the person: one path for host ops and palettes.</summary>
+/// <summary>Show elements to the person: one path for every host op.</summary>
 public static class UIDocumentShowExtensions {
     public sealed record ShowTargets(List<ElementId> Resolved, List<long> Missing,
         List<long> IdentityVerified, List<RevitShowElementsIssue> Issues);

@@ -1,7 +1,6 @@
 using Autodesk.Revit.DB;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Pe.App.Pods;
 using Pe.Revit.DocumentData.Schedules;
 using Pe.Revit.DocumentData.Schedules.Apply;
 using Pe.Revit.Failures;
@@ -66,7 +65,7 @@ internal static class ScheduleBridgeOps {
     }
 
     /// <summary>
-    ///     The one apply edge for bridge op and palette: new schedule, then the run in the source pod. The profile is
+    ///     The one apply edge for bridge ops: new schedule, then the run in the source pod. The profile is
     ///     read here from the exact JSON the run records, so the recorded input is what the engine consumed.
     /// </summary>
     internal static (ScheduleSpecApplyData Data, ScheduleCreationResult Result) ApplySpec(Document document, string specJson, PodComposedSource composed, ScriptPodPreparationService? pods = null) {

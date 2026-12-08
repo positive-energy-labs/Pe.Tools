@@ -4,7 +4,6 @@ using Pe.Revit.Failures;
 using Autodesk.Revit.DB;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Pe.App.Pods;
 using Pe.Revit;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.FamilyFoundry;
@@ -92,7 +91,7 @@ internal static class FamilyFoundryBridgeOps {
     private const string CancelledCode = "Cancelled";
 
     /// <summary>
-    ///     The one build edge: bridge op and palette both land here, and both leave a run in machine state,
+    ///     The one build edge: every bridge op lands here and leaves a run in machine state,
     ///     keyed on the source pod's id (ADR 0037 rule 6: a pod may be shared, so a run writes nothing into it).
     ///     The run folder is the output folder — a build never writes outside its own fresh run, so there
     ///     is nothing to overwrite and no path to validate.
@@ -161,7 +160,7 @@ internal static class FamilyFoundryBridgeOps {
         return read;
     }
 
-    /// <summary>The one apply edge: bridge ops and palettes both land here, and both leave a run in the source pod.</summary>
+    /// <summary>The one apply edge: every bridge op lands here and leaves a run in the source pod.</summary>
     internal static FamilyFoundryApplyData ApplyWithReceipt(string operation, string specJson, PodComposedSource composed,
         IReadOnlyDictionary<long, string> expectedPlanHashes, Document document, ExecutionOptions? executionOptions, LoadAndSaveOptions? loadAndSave = null,
         IReadOnlyDictionary<long, string>? familyNames = null, string? plan = null, CancellationToken cancellationToken = default, ScriptPodPreparationService? pods = null) {

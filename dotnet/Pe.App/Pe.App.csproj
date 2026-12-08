@@ -46,7 +46,7 @@
             <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
         </ItemGroup>
     </Target>
-    <!-- The embedded Pages use Revit 2025+ WebView2. Older Revit uses the native Do palette and external browser. -->
+    <!-- The embedded Pages and One Find overlay use Revit 2025+ WebView2. Older Revit opens the same routes in the external browser. -->
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
         <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdToolbarFocus.cs" />
         <Compile Include="Toolbar/ToolbarPageNavigation.cs" />
@@ -63,10 +63,8 @@
         <!-- ponytail: 2025.2.4 adds long.ToElementId() ambiguous with Pe.Revit.Compat (CS0121); unpin when one owner is chosen -->
         <PackageReference Include="Nice3point.Revit.Extensions" Version="2025.2.4" Condition="'$(RevitVersion)' == '2025'"/>
         <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'"/>
-        <PackageReference Include="RevitExplorer.API" Version="2.6.0" />
         <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-        <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
         <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
         <!-- IPePayload contract + self-hosted context. Ships in the output too: the dev lane
              loads Pe.App directly and needs the dll beside it; in the installed lane the loader
@@ -139,6 +137,5 @@
         <ProjectReference Include="..\Pe.Revit.Space\Pe.Revit.Space.csproj" />
         <ProjectReference Include="..\Pe.Revit.Takeoff\Pe.Revit.Takeoff.csproj" />
         <ProjectReference Include="..\Pe.Shared.HostContracts\Pe.Shared.HostContracts.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Ui\Pe.Revit.Ui.csproj" />
     </ItemGroup>
 </Project>

@@ -17,4 +17,18 @@ public sealed class OneFindContractTests {
         Assert.That((string?)frame["verdict"], Is.EqualTo("refused"));
         Assert.That(forward, Is.False);
     }
+
+    [TestCase(true, "a", "a")]
+    public async Task Find_runs_when_the_document_fence_matches(bool hasDocument, string? openId, string? expectedOpenId) {
+        var ran = false;
+        var (frame, forward) = await ProductOpDispatcher.ExecuteFindAsync(
+            hasDocument, openId, expectedOpenId, () => {
+                ran = true;
+                return Task.FromResult((new JObject { ["verdict"] = "ok" }, true));
+            });
+
+        Assert.That(ran, Is.True);
+        Assert.That((string?)frame["verdict"], Is.EqualTo("ok"));
+        Assert.That(forward, Is.True);
+    }
 }

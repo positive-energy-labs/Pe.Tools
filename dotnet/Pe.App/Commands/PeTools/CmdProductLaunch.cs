@@ -9,7 +9,10 @@ namespace Pe.App.Commands.PeTools;
 public abstract class ProductLaunchCommand : IExternalCommand {
     protected abstract string Route { get; }
 
-    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) {
+    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+        Launch(this.Route, ref message);
+
+    internal static Result Launch(string route, ref string message) {
         try {
             var launch = TsHostLauncher.EnsureRunning();
             if (!launch.Success && !launch.WatcherOwnsStartup) {
@@ -17,15 +20,15 @@ public abstract class ProductLaunchCommand : IExternalCommand {
                 return Result.Failed;
             }
 
-            if (!PeToolsBrowser.TryLaunchRoute(this.Route)) {
+            if (!PeToolsBrowser.TryLaunchRoute(route)) {
                 message = "Could not open Pe.Tools in your browser. Use Connection / Setup to inspect the host.";
                 return Result.Failed;
             }
 
-            Log.Information("Opened Pe.Tools product route {Route}; the product owns target selection", this.Route);
+            Log.Information("Opened Pe.Tools product route {Route}; the product owns target selection", route);
             return Result.Succeeded;
         } catch (Exception ex) {
-            Log.Error(ex, "Pe.Tools product launch failed for {Route}", this.Route);
+            Log.Error(ex, "Pe.Tools product launch failed for {Route}", route);
             message = ex.Message;
             return Result.Failed;
         }

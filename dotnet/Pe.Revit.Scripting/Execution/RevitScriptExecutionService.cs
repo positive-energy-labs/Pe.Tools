@@ -47,9 +47,9 @@ public sealed class RevitScriptExecutionService(
     private readonly ScriptReferenceResolver _referenceResolver = referenceResolver;
     private readonly Func<UIApplication?> _uiApplicationAccessor = uiApplicationAccessor;
 
-    private const string AuthoringShapeHint = "Inline scriptContent accepts Execute-body statements such as WriteLine(\"...\"), with optional leading using directives, or a full container class: public sealed class Script : PeScriptContainer { public override void Execute() { WriteLine(\"...\"); } }. Execute() returns void. Pod scripts are normal C# files with one PeScriptContainer; pod.json entrypoints expose palette buttons. Inside Execute(), use doc, uidoc, app, selection, revitVersion, ct, Artifacts, Result(...), and WriteLine(...).";
+    private const string AuthoringShapeHint = "Inline scriptContent accepts Execute-body statements such as WriteLine(\"...\"), with optional leading using directives, or a full container class: public sealed class Script : PeScriptContainer { public override void Execute() { WriteLine(\"...\"); } }. Execute() returns void. Pod scripts are normal C# files with one PeScriptContainer; pod.json entrypoints are runnable by key. Inside Execute(), use doc, uidoc, app, selection, revitVersion, ct, Artifacts, Result(...), and WriteLine(...).";
 
-    /// <summary>Standard wiring shared by the bridge transport and the in-process palette runner.</summary>
+    /// <summary>Standard wiring for the bridge transport.</summary>
     public static RevitScriptExecutionService CreateDefault(
         Func<UIApplication?> uiApplicationAccessor,
         Action<string>? notificationSink = null
@@ -889,7 +889,7 @@ public sealed class RevitScriptExecutionService(
         var threw = true;
         // The one dialog lane (RevitDialogs, in Pe.Revit, which this package already references), for an agent's
         // run only: no person is there to answer, so a Revit dialog or TaskDialog is answered and recorded. A
-        // person's run (the palette, a human caller) shows its dialogs: a Pod may ask Yes or No and act on it.
+        // person's run (a Page or other human caller) shows its dialogs: a Pod may ask Yes or No and act on it.
         // DialogBoxShowing does not cover a window the script builds itself (WPF, WinForms).
         var dialogs = new List<(bool IsError, string Message)>();
         void Work() => fence.Run(() => this.ExecuteWithTransactionPolicy(container, context, plan, diagnostics, run));

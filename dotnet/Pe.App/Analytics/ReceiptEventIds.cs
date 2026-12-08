@@ -7,25 +7,11 @@ internal static class ReceiptEventIds {
     internal const string AppBoot = "app_boot";
     internal const string VersionMismatch = "version_mismatch";
     internal const string RibbonClick = "ribbon_click";
-    internal const string PaletteAction = "palette_action";
     internal const string TelemetryDropped = "telemetry_dropped";
 
     internal static JObject Usage(string eventId, JObject counters) => new() {
         ["kind"] = "usage", ["event"] = eventId, ["counters"] = counters,
     };
-
-    internal static JObject Palette(ReceiptPaletteTab tab, bool? ok, ReceiptPaletteMode? mode) {
-        var counters = new JObject {
-            ["palette"] = "do",
-            ["tab"] = tab.ToString().ToLowerInvariant(),
-            ["itemKind"] = tab == ReceiptPaletteTab.Commands ? "command" : "script",
-        };
-        // PostCommand only queues intent; scripts have not run yet. Neither certifies execution success.
-        if (ok.HasValue && tab == ReceiptPaletteTab.Commands)
-            counters["outcome"] = ok.Value ? "incomplete" : "failed";
-        if (mode.HasValue) counters["mode"] = mode == ReceiptPaletteMode.ReadOnly ? "read-only" : "write";
-        return Usage(PaletteAction, counters);
-    }
 
     internal static JObject Producer(JObject body, JObject emitter, string? requestId = null) => new() {
         ["schema"] = 1, ["id"] = Guid.NewGuid().ToString(), ["at"] = DateTime.UtcNow.ToString("o"),
@@ -33,9 +19,6 @@ internal static class ReceiptEventIds {
         ["body"] = body, ["emitter"] = emitter,
     };
 }
-
-internal enum ReceiptPaletteTab { Commands, Scripts }
-internal enum ReceiptPaletteMode { ReadOnly, Write }
 
 /// <summary>No durable delivery queue. An unavailable host costs at most 64 pending facts.</summary>
 internal sealed class NativeReceiptBuffer {

@@ -163,7 +163,7 @@ public sealed class PodManifestValidatorTests {
                 .Replace("\"sourcePath\": \"src/Main.cs\"", $"\"sourcePath\": \"src/Main.cs\", \"mode\": \"{mode}\"")).Success, Is.False, mode);
     }
 
-    // The palette's two runs. Mutant, run red once: make `RunMode(full: true)` answer WriteTransaction whatever
+    // The safe and full runs. Mutant, run red once: make `RunMode(full: true)` answer WriteTransaction whatever
     // the entrypoint declares (the ReadOnly and NoTransaction rows fail).
     [TestCase(null, false, "ReadOnly")]
     [TestCase(null, true, "WriteTransaction")]

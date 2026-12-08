@@ -2,11 +2,7 @@ using Autodesk.Revit.UI;
 using Pe.App.Commands;
 using Pe.Revit.Loader;
 using Pe.App.Commands.AutoTag;
-using Pe.App.Commands.Palette;
 using Pe.App.Commands.PeTools;
-#if REVIT2025_OR_GREATER
-using Pe.App.Find;
-#endif
 
 namespace Pe.App;
 
@@ -26,13 +22,11 @@ public sealed class ButtonRegistry {
             ToolTip = "Open the Pe.Tools product directory in your browser.",
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
-#if REVIT2025_OR_GREATER
         Register(new ButtonRegistration<CmdOneFind> {
             Text = "One Find",
             ToolTip = "Find views, sheets, schedules, families, and Revit commands.",
             Container = new ButtonContainer.Panel("Pe.Tools")
         }),
-#endif
         Register(new ButtonRegistration<CmdPea> {
             Text = "Pea",
             SmallImage = "square-terminal16.png",
@@ -84,77 +78,6 @@ public sealed class ButtonRegistry {
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
             ToolTip = "Open Pods filtered to Family Foundry specs in your browser.",
-            Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
-        }),
-        Register(new ButtonRegistration<CmdPltCommands> {
-            Text = "Cmd Palette",
-            SmallImage = "square-terminal16.png",
-            LargeImage = "square-terminal32.png",
-            ToolTip =
-                "Search and execute Revit commands quickly without looking through Revit's tabs, ribbons, and panels. Not all commands are guaranteed to run.",
-            Container = new ButtonContainer.Panel("Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltViews> {
-            Text = "All",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Search and open all views, schedules, and sheets in the current document.",
-            Container = new ButtonContainer.Split("Project Palette", "Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltViewsOnly> {
-            Text = "Views",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Search and open views in the current document.",
-            Container = new ButtonContainer.Split("Project Palette", "Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltSchedules> {
-            Text = "Schedules",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Search and open schedules in the current document.",
-            Container = new ButtonContainer.Split("Project Palette", "Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltSheets> {
-            Text = "Sheets",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Search and open sheets in the current document.",
-            Container = new ButtonContainer.Split("Project Palette", "Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltMruViews> {
-            Text = "MRU Views",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Open recently visited views in MRU (Most Recently Used) order.",
-            Container = new ButtonContainer.Panel("Revit Tools")
-        }),
-        Register(new ButtonRegistration<CmdPltFamilies> {
-            Text = "Families",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Browse families in the current document.",
-            Container = new ButtonContainer.Split("Family Palette", "Family Foundry")
-        }),
-        Register(new ButtonRegistration<CmdPltFamilyTypes> {
-            Text = "Types",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Browse family types in the current document.",
-            Container = new ButtonContainer.Split("Family Palette", "Family Foundry")
-        }),
-        Register(new ButtonRegistration<CmdPltFamilyInstances> {
-            Text = "Instances",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Select and zoom to placed instances; shows family elements in family documents.",
-            Container = new ButtonContainer.Split("Family Palette", "Family Foundry")
-        }),
-        Register(new ButtonRegistration<CmdPltFamilyElements> {
-            Text = "Family Elements",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Select and zoom to elements in the current document: family elements in family docs, placed instances in projects.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
         Register(new ButtonRegistration<CmdTapMaker> {
@@ -398,8 +321,8 @@ public sealed class ButtonRegistry {
                 }
 
                 // Two-arg overload: the single-arg one generates a GUID internal name, and the
-                // internal name is the container segment in child command ids — the palette
-                // parses it back out as the group prefix ("General: APS Auth").
+                // internal name is the container segment in child command ids, read back as the
+                // group prefix ("General: APS Auth").
                 pulldown = panel.AddPullDownButton(pullDownContainer.PullDownName, pullDownContainer.PullDownName);
                 pulldowns[key] = pulldown;
             }
