@@ -247,38 +247,24 @@ public sealed class DeploymentRuntimeContractTests {
     }
 
     [Test]
-    public void Vendored_service_discovery_reads_current_schema_three_receipts() {
+    public void Sdk_service_discovery_reads_live_schema_three_receipts() {
         var appBase = Path.Combine(Path.GetTempPath(), $"pe-service-discovery-{Guid.NewGuid():N}");
         const string serviceName = "host-source-test";
         var serviceFile = PeServiceDiscovery.ServiceFilePath(appBase, serviceName);
 
         try {
-            Directory.CreateDirectory(Path.GetDirectoryName(serviceFile)!);
-            File.WriteAllText(
-                serviceFile,
-                $$"""
-                {
-                  "schemaVersion": 3,
-                  "instanceId": "discovery-test",
-                  "processStartUtc": "{{System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime():O}}",
-                  "pid": {{Environment.ProcessId}},
-                  "port": 58040,
-                  "version": "dev",
-                  "lane": "dev",
-                  "health": "/host/status",
-                  "sessionId": "tooling-proof"
-                }
-                """
-            );
+            using (var receipt = new ServiceReceiptFixture(serviceFile)) {
+                receipt.Write("discovery-test", 58040, health: "/host/status", sessionId: "tooling-proof");
+                var discovered = PeServiceDiscovery.TryDiscover(appBase, serviceName);
 
-            var discovered = PeServiceDiscovery.TryDiscover(appBase, serviceName);
-
-            Assert.Multiple(() => {
                 Assert.That(discovered, Is.Not.Null);
-                Assert.That(discovered!.Port, Is.EqualTo(58040));
-                Assert.That(discovered.Health, Is.EqualTo("/host/status"));
-                Assert.That(discovered.SessionId, Is.EqualTo("tooling-proof"));
-            });
+                Assert.Multiple(() => {
+                    Assert.That(discovered!.Port, Is.EqualTo(58040));
+                    Assert.That(discovered.Health, Is.EqualTo("/host/status"));
+                    Assert.That(discovered.SessionId, Is.EqualTo("tooling-proof"));
+                });
+            }
+            Assert.That(PeServiceDiscovery.TryDiscover(appBase, serviceName), Is.Null, "A receipt left after the owner exits is stale.");
         } finally {
             TryDeleteDirectory(appBase);
         }
