@@ -23,7 +23,7 @@ namespace Pe.Revit.Global.Services.Host;
 internal static class ProductOpDispatcher {
     // Process lifetime is deliberate: uncertain in-flight operations remain tracked until late settlement.
     internal static readonly BridgeRequestEvidence RequestEvidence = new();
-    internal static bool AllowsFind(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
+    internal static bool AllowsFind(OpEffect effect) => HostOperationDefinition.AllowsFindEffect(effect);
 
     /// <summary>Queue an authenticated Person request. The admission callback runs before control returns to Revit.</summary>
     internal static async Task<(JObject Frame, bool Forward)> RunFindAsync(

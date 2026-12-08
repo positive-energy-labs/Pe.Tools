@@ -8,16 +8,19 @@ vi.mock("#/shell/host-call", () => host);
 const { runOp } = await import("./run-op");
 
 const posted: { kind: string; id?: string; key?: string }[] = [];
-function embed() {
+function embed(options?: { reply?: boolean; throwOnPost?: Error; throwOnListen?: Error }) {
   const listeners: ((event: { data: unknown }) => void)[] = [];
   (window as unknown as { chrome: unknown }).chrome = {
     webview: {
-      addEventListener: (_: string, hear: (event: { data: unknown }) => void) =>
-        listeners.push(hear),
+      addEventListener: (_: string, hear: (event: { data: unknown }) => void) => {
+        if (options?.throwOnListen) throw options.throwOnListen;
+        listeners.push(hear);
+      },
       removeEventListener: () => {},
       postMessage: (message: { kind: string; id?: string; key?: string }) => {
         posted.push(message);
-        if (message.kind === "pe.op")
+        if (options?.throwOnPost) throw options.throwOnPost;
+        if (message.kind === "pe.op" && options?.reply !== false)
           queueMicrotask(() =>
             listeners.forEach((hear) =>
               hear({
@@ -41,6 +44,7 @@ beforeEach(() => {
   host.readOp.mockResolvedValue({ rows: [] });
 });
 afterEach(() => {
+  vi.useRealTimers();
   delete (window as { chrome?: unknown }).chrome;
   vi.clearAllMocks();
 });
@@ -72,6 +76,20 @@ test("embedded ModelWrite leaves the overlay and journals on Host", async () => 
   expect(host.admitOp).toHaveBeenCalledWith("revit.apply.family.place", { symbolId: 7 }, "doc-1");
 });
 
+test("embedded SessionWrite leaves the overlay and journals on Host", async () => {
+  embed();
+  expect(await runOp("revit.apply.parameters-service-cache.refresh", {}, "doc-1")).toMatchObject({
+    ok: true,
+    outcome: "ok",
+  });
+  expect(posted).toEqual([{ kind: "pe.focus-return" }]);
+  expect(host.admitOp).toHaveBeenCalledWith(
+    "revit.apply.parameters-service-cache.refresh",
+    {},
+    "doc-1",
+  );
+});
+
 test("in a browser, reads go to /call and every other effect to /actions", async () => {
   await runOp("revit.read.commands.list", {}, "doc-1");
   expect(host.readOp).toHaveBeenCalledWith("revit.read.commands.list", {}, "doc-1");
@@ -83,6 +101,8 @@ test("in a browser, reads go to /call and every other effect to /actions", async
 test("a write with no document refuses before any door", async () => {
   expect(await runOp("revit.apply.family.place", { symbolId: 7 }, null)).toMatchObject({
     ok: false,
+    outcome: "refused",
+    verdict: "refused",
     error: { code: "NoDocument" },
   });
   expect(host.admitOp).not.toHaveBeenCalled();
@@ -92,7 +112,86 @@ test("a failed journal row comes back as a refusal", async () => {
   host.admitOp.mockResolvedValue({ state: "failed", error: "Revit is busy" });
   expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toEqual({
     ok: false,
+    outcome: "refused",
     verdict: "failed",
     error: { code: "failed", message: "Revit is busy" },
   });
+});
+
+test("30 s NoReply timeout on the page door returns unknown, not refused", async () => {
+  vi.useFakeTimers();
+  embed({ reply: false });
+  const pending = runOp("revit.context.navigate", { viewId: 3 }, "doc-1");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await pending).toMatchObject({
+    ok: false,
+    outcome: "unknown",
+    verdict: "unknown",
+    error: { code: "NoReply" },
+  });
+});
+
+test("post-send exceptions return unknown, not refused", async () => {
+  host.admitOp.mockRejectedValueOnce(new Error("connection reset"));
+  expect(await runOp("revit.apply.family.place", { symbolId: 7 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "unknown",
+    verdict: "unknown",
+    error: { code: "HostError", message: "connection reset" },
+  });
+
+  host.readOp.mockRejectedValueOnce(new Error("socket closed"));
+  expect(await runOp("revit.read.commands.list", {}, "doc-1")).toEqual({
+    ok: false,
+    outcome: "unknown",
+    verdict: "unknown",
+    error: { code: "HostError", message: "socket closed" },
+  });
+
+  embed({ throwOnPost: new Error("webview detached") });
+  expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "unknown",
+    verdict: "unknown",
+    error: { code: "PostFailed", message: "webview detached" },
+  });
+});
+
+test("a detached Host action returns unknown, not refused", async () => {
+  host.admitOp.mockResolvedValueOnce({
+    state: "detached",
+    id: "act-1",
+    key: "revit.apply.family.place",
+    acceptance: "unknown",
+  });
+  expect(await runOp("revit.apply.family.place", { symbolId: 7 }, "doc-1")).toMatchObject({
+    ok: false,
+    outcome: "unknown",
+    verdict: "unknown",
+    error: { code: "Detached" },
+  });
+});
+
+test("pre-send pe.focus-return throw returns refused and never calls admitOp", async () => {
+  embed({ throwOnPost: new Error("webview detached") });
+  expect(await runOp("revit.apply.family.place", { symbolId: 7 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "refused",
+    verdict: "refused",
+    error: { code: "FocusReturnFailed", message: "webview detached" },
+  });
+  expect(host.admitOp).not.toHaveBeenCalled();
+});
+
+test("pre-send listener setup failure in viaPage returns refused and leaves no timer", async () => {
+  vi.useFakeTimers();
+  embed({ throwOnListen: new Error("webview unavailable") });
+  expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "refused",
+    verdict: "refused",
+    error: { code: "DoorUnavailable", message: "webview unavailable" },
+  });
+  expect(posted).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
 });

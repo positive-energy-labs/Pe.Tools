@@ -34,6 +34,7 @@ type CatalogEntry = {
   effect: string;
   cardinality: string;
   internal: boolean;
+  allowsFind: boolean;
   displayName?: string | null;
   costTier: string;
   description: string;
@@ -202,9 +203,9 @@ chunks.push(
   "export const hostOpSafety = {",
   ...operations.map(
     (op) =>
-      `  ${JSON.stringify(op.key)}: ${JSON.stringify({ costTier: op.costTier, subject: op.subject, touches: op.touches, effect: op.effect, cardinality: op.cardinality, internal: op.internal })},`,
+      `  ${JSON.stringify(op.key)}: ${JSON.stringify({ costTier: op.costTier, subject: op.subject, touches: op.touches, effect: op.effect, cardinality: op.cardinality, internal: op.internal, allowsFind: op.allowsFind })},`,
   ),
-  "} as const satisfies Record<keyof HostOps, { costTier: string; subject: string; touches: string; effect: string; cardinality: string; internal: boolean }>;",
+  "} as const satisfies Record<keyof HostOps, { costTier: string; subject: string; touches: string; effect: string; cardinality: string; internal: boolean; allowsFind: boolean }>;",
   "",
 );
 

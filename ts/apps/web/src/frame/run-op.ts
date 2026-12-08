@@ -1,8 +1,9 @@
 /**
- * One Find's one op transport. Inside Revit's WebView an op whose effect cannot open a transaction
- * (`Read`, `Navigate`, `Handoff`) goes to Pe.App in process as `pe.op`; anything else, and every op
- * in a browser (Revit 2023/2024 are browser-only), goes through the shell's Host door: reads on
- * `/call`, the rest journaled on `/actions`. The effect comes from the generated op catalog.
+ * One Find's one op transport. Inside Revit's WebView an op admitted by the generated catalog
+ * (`hostOpSafety[key].allowsFind`, derived from C# `HostOperationDefinition.AllowsFindEffect`) goes
+ * to Pe.App in process as `pe.op`; anything else, and every op in a browser (Revit 2023/2024 are
+ * browser-only), goes through the shell's Host door: reads on `/call`, the rest journaled on
+ * `/actions`.
  */
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import type {
@@ -13,18 +14,28 @@ import type {
 import { z } from "zod";
 import { admitOp, readOp } from "#/shell/host-call";
 
-/** The `pe.op.result` frame, the same whichever door answered. */
+/**
+ * What an op attempt settled to, whichever door answered:
+ * - `"ok"` — Revit or Host confirmed success.
+ * - `"refused"` — refused before running, or explicitly reported by the door/Host as not run/failed.
+ * - `"unknown"` — the request was sent and may already have run (timeout, detached, or post-send error).
+ */
 export type OpOutcome<T = unknown> =
-  | { ok: true; verdict: string; result: T }
-  | { ok: false; verdict: string; error: { code: string; message: string } };
+  | { ok: true; outcome: "ok"; verdict: string; result: T }
+  | { ok: false; outcome: "refused"; verdict: string; error: { code: string; message: string } }
+  | { ok: false; outcome: "unknown"; verdict: "unknown"; error: { code: string; message: string } };
 const refused = (code: string, message: string): OpOutcome => ({
   ok: false,
+  outcome: "refused",
   verdict: "refused",
   error: { code, message },
 });
-
-/** Mechanically transaction-free: the only effects Pe.App admits on One Find's in-process door. */
-const IN_PROCESS = new Set(["Read", "Navigate", "Handoff"]);
+const unknown = (code: string, message: string): OpOutcome => ({
+  ok: false,
+  outcome: "unknown",
+  verdict: "unknown",
+  error: { code, message },
+});
 
 const opResult = z.object({
   kind: z.literal("pe.op.result"),
@@ -70,44 +81,87 @@ export async function runOp(
   docKey: string | null,
 ): Promise<OpOutcome> {
   const page = findPage();
-  const effect = hostOpSafety[key].effect;
-  if (page && IN_PROCESS.has(effect)) return viaPage(page, key, request);
+  const { effect, allowsFind } = hostOpSafety[key];
+  if (page && allowsFind) return viaPage(page, key, request);
+  if (effect === "Read") {
+    try {
+      return {
+        ok: true,
+        outcome: "ok",
+        verdict: "ok",
+        result: await readOp(key, request, docKey),
+      };
+    } catch (error) {
+      return unknown("HostError", error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (!docKey) return refused("NoDocument", "Open a Revit document to run this here.");
+  // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
   try {
-    if (effect === "Read")
-      return { ok: true, verdict: "ok", result: await readOp(key, request, docKey) };
-    if (!docKey) return refused("NoDocument", "Open a Revit document to run this here.");
-    // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
     page?.postMessage({ kind: "pe.focus-return" });
+  } catch (error) {
+    return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
+  }
+  try {
     const action = await admitOp(key, request, docKey);
     if (action.state === "succeeded")
-      return { ok: true, verdict: "ok", result: "result" in action ? action.result : null };
+      return {
+        ok: true,
+        outcome: "ok",
+        verdict: "ok",
+        result: "result" in action ? action.result : null,
+      };
+    if (action.state === "detached")
+      return unknown("Detached", "Revit did not settle in time; the operation may have run.");
     const message = "error" in action && action.error ? String(action.error) : action.state;
-    return { ok: false, verdict: action.state, error: { code: action.state, message } };
+    return {
+      ok: false,
+      outcome: "refused",
+      verdict: action.state,
+      error: { code: action.state, message },
+    };
   } catch (error) {
-    return refused("HostRefused", error instanceof Error ? error.message : String(error));
+    return unknown("HostError", error instanceof Error ? error.message : String(error));
   }
 }
 
 function viaPage(page: FindWebView, key: string, request: object): Promise<OpOutcome> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (outcome: OpOutcome) => {
-      clearTimeout(timer);
-      page.removeEventListener("message", hear);
+      if (timer !== undefined) clearTimeout(timer);
+      try {
+        page.removeEventListener("message", hear);
+      } catch {
+        // Detached WebView may throw on teardown; outcome is already decided.
+      }
       resolve(outcome);
     };
     const hear: Listener = ({ data }) => {
       const reply = opResult.safeParse(data);
       if (!reply.success || reply.data.id !== id) return;
       const { ok, verdict, result, error } = reply.data;
-      done(
-        ok
-          ? { ok, verdict, result }
-          : { ok, verdict, error: error ?? { code: verdict, message: `Revit said ${verdict}.` } },
-      );
+      if (ok) return done({ ok: true, outcome: "ok", verdict, result });
+      const detail = error ?? { code: verdict, message: `Revit said ${verdict}.` };
+      if (verdict === "unknown") return done(unknown(detail.code, detail.message));
+      done({ ok: false, outcome: "refused", verdict, error: detail });
     };
-    const timer = setTimeout(() => done(refused("NoReply", "Revit did not answer.")), 30_000);
-    page.addEventListener("message", hear);
-    page.postMessage({ kind: "pe.op", id, key, request });
+    try {
+      page.addEventListener("message", hear);
+    } catch (error) {
+      return done(
+        refused("DoorUnavailable", error instanceof Error ? error.message : String(error)),
+      );
+    }
+    timer = setTimeout(
+      () => done(unknown("NoReply", "Revit did not answer; the operation may have run.")),
+      30_000,
+    );
+    try {
+      page.postMessage({ kind: "pe.op", id, key, request });
+    } catch (error) {
+      done(unknown("PostFailed", error instanceof Error ? error.message : String(error)));
+    }
   });
 }

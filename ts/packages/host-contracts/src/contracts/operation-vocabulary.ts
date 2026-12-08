@@ -64,6 +64,7 @@ export const hostOperationDefinitionSchema = Schema.Struct({
   cardinality: Schema.String,
   internal: Schema.optional(Schema.Boolean),
   rollsBack: Schema.optional(Schema.Boolean),
+  allowsFind: Schema.optional(Schema.Boolean),
   requestTypeName: Schema.optional(Schema.String),
   responseTypeName: Schema.optional(Schema.String),
   displayName: Schema.optional(Schema.String),
