@@ -4,94 +4,79 @@
 
 This is the repo-level orientation for how Pe.Tools product surfaces connect and how they should converge. It is intentionally target-oriented: it records the direction the repo is moving toward without pretending every package already has that final shape.
 
-[ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md) sets the standing **~105K–135K LOC** capability-core compass, the five non-overlapping target layers, and the sequenced cutover to **Effect 4.2.0**, **Alchemy** (`@alchemy.run/domain` + `EffectUI` on local `node:sqlite` WAL), one unified SDK Revit door, WebView2-only Revit surfaces, and a spike-gated headless T3 fork. Waves 0–1 (Effect 4.2.0, canonical SDK clients, `parse5`, One Revit Door) are merged; active Wave 2 ("One Surface, One Floor") slices live in [docs/features/substrate/MAP.md](features/substrate/MAP.md).
+[ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md) supersedes layers 2–5 of [ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md) and sets the standing foundational target while preserving **100% of MEP product capabilities** (`Fans`, `Ducts`, `Duct-Systems`, `Takeoffs/Space/Partition/RHVAC`, `Family Foundry`, `Pods`, `One Find`, shared Human+Pea `Work`, `revit.js`, `teach*`, `host-world`/TLA+, and `@pe/browser`):
+
+- **Completed:** Waves 0–1 (Effect 4.2.0, canonical SDK clients, One Revit Door) and Wave 2 ("One Surface, One Floor": `Pe.Revit.Ui` and WPF palettes/windows retired, pre-warmed WebView2 `One Find` + local fast-verb door on Revit 2025/2026, Revit 2023/2024 browser-only, `Pe.Aps` sole OAuth owner).
+- **Active target (`foundation-floor-20261208` in [docs/features/substrate/MAP.md](features/substrate/MAP.md)):**
+  1. **Local SQLite WAL (`drizzle-orm/node-sqlite` on Node 26 SQLite 3.54.1 with R-Tree + FTS5) + transport-agnostic immutable CAS** replacing five hand-rolled flat-file stores and collapsing the Route-Kernel replication OS onto plain TanStack Router + `useWork()` over `/feed?after=seq`.
+  2. **Single-server `t3-pe` plugin host** (~100 LOC additive T3 fork runtime-loading `@pe/host-plugin` over Node `http`/`ws` with zero Effect `4.1.5 ↔ 4.2.0` lockstep) + Pe MEP-first Edge PWA embedding `/_t3/?embed=pea` (plus `McpAppFrame` inline cards and `[Full T3 ↗]`).
+  3. **Direct UI primitives:** `@pe/kit` collapsed onto Base UI + `cmdk` + TanStack Table/Virtual + Tailwind + **CodeMirror 6** (keeping `teach*`, `revit.js`, and a lean `/design-system` swatch).
+  4. **Explicit session targeting everywhere** outside the in-Revit WebView (no implicit session or composer selection-chip defaults).
 
 Use local package docs for implementation rules, `docs/features/` for feature intent, and `BUILD.md` for build, package, runtime, and Revit proof lanes.
 
 ## Product thesis
 
-Pe.Tools should make Revit documents expose a compact, typed, inspectable, queryable, and eventually actionable data layer. That layer should be the common language used by Revit operators, Pea, host operations, scripts, UI, automation, tests, and feature packages.
+Pe.Tools makes Revit documents expose a compact, typed, inspectable, queryable, and actionable data layer — and pairs **rich deterministic MEP tools** (where Pea does the dirty prep work and the engineer makes design decisions with one shared undo) with **Pods** (shareable, editable user-built add-in folders).
 
 The desired shape is:
 
-- Revit-facing libraries own document meaning.
+- Revit-facing libraries own document meaning and exact geometric/physics witnesses.
 - Product shells own process/session/lifecycle concerns.
-- Public operations, scripts, ribbon commands, CLIs, and future UI pages are adapters over shared libraries.
-- Default document exposure stays shallow and bounded; deeper detail, joins, projections, and mutation are explicit.
+- Public operations, scripts, ribbon commands, CLIs, and UI pages are adapters over shared libraries.
+- Default document exposure stays shallow and bounded; deeper detail, joins, projections, and mutation are explicit and explicitly targeted by session.
+- **Two separate histories** support Git-like branching/sidings and future cloud sync: **Design Intent** (portable canonical JSON `Work` commits) and **Witnessed Model State** (immutable content-addressed element digests and `GPK1` geometry packs).
 
 ## Surface map
 
-| Surface                   | Current home                                                                                                                                                           | Current role                                                                                                                                                                                                             | Target posture                                                                                                                                                                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop Revit add-in      | `dotnet/Pe.App/AppCore.cs`, `dotnet/Pe.App/ButtonRegistry.cs`                                                                                                      | Starts inside desktop Revit, registers ribbon commands, logging, document events, module registrations, and host bridge lifecycle.                                                                         | Thin desktop shell over shared Revit-side runtime and feature libraries, with WebView2-only palettes retiring WPF `Pe.Revit.Ui` ([ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md)).                                   |
-| Host runtime              | `ts/apps/host/src/index.ts`, `ts/apps/host/src/call-route.ts`                                                                                | TS-built `Pe.Host.exe` local HTTP host — `POST /call`, `GET /ops`, `GET /pe/resources` (Readings: one SSE door over the host log) — plus the private WebSocket Host/Revit bridge, TS-owned local services, lifecycle coordination, settings document IO, and APS auth.  | Public product operation surface over library authority; converges on `@alchemy.run/domain` + local `node:sqlite` WAL with Revit as `Domain.ExternalSystem` and `Pe.Aps` as sole OAuth owner ([ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md)). |
-| Host contracts            | `dotnet/Pe.Shared.HostContracts/Operations/` (BridgeOp registry, ops, schema generator), `ts/packages/host-contracts/`                                    | Self-registering C# `BridgeOp` catalog — request/response DTOs, JSON Schemas, examples, field-options bindings, and agent metadata — served live from `GET /ops`; the checked-in typegen lockfile plus hand-authored TS-only op schemas live in `@pe/host-contracts`. | Stable public contract layer for callers; compile-time Roslyn → Effect Schema from C# `[Op]` DTOs ([ADR 0051](adr/0051-csharp-generates-effect-schema.md), [ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md)) retires runtime `NJsonSchema`/Zod duplication. |
-| Private Host/Revit bridge | `dotnet/Pe.Shared.HostContracts/Bridge/`, `dotnet/Pe.Revit.Global/Services/Host/`                                                                                      | WebSocket bridge between host and the single connected Revit session; dispatches bridge operations, scripting, and document queries.                                                                                     | Retiring in favor of one unified `Pe.Revit.Sdk` loopback HTTP + SSE door carrying native `touched`/`evidence` receipts ([ADR 0066](adr/0066-architecture-floor-and-alchemy-cutover.md)).                                            |
-| Document data language    | `dotnet/Pe.Shared.RevitData/`                                                                                                                                          | Portable, Revit-assembly-free DTOs for handles, provenance, diagnostics, catalogs, context, schedules, families, sheets, and project index data.                                                                         | Deepest shared contract language for document state.                                                                                                                                                                                |
-| Live document collectors  | `dotnet/Pe.Revit.DocumentData/`                                                                                                                                        | Reads Revit API/session/document facts into `Pe.Shared.RevitData` contracts with budgets, handles, provenance, and diagnostics.                                                                                          | Deepest live-document collection authority; reusable from host operations, scripts, tests, and DA-safe shells where possible.                                                                                                       |
-| Revit shared runtime      | `dotnet/Pe.Revit.Global/`                                                                                                                                              | Internal shared Revit-side building blocks: document/session helpers, host runtime, bridge agent, document manager, reusable collectors.                                                                                 | Closest shared home for stable document-owned Revit behavior; keep session-owned behavior explicit.                                                                                                                                 |
-| Settings and profiles     | `dotnet/Pe.Shared.StorageRuntime/`, `dotnet/Pe.Revit.SettingsRuntime/`, `ts/apps/host/src/settings.ts`, feature registrations                             | StorageRuntime owns preferences and machine state; Pods own portable source/settings/assets and excluded run output. Native Pod preparation owns capture validation, composition, and identity; feature libraries own semantic validation. TS host owns open/save and delegates composition. | Shared authoring/runtime backbone for settings-driven workflows, LSP-assisted hand-authored profiles, and future UI/schema surfaces.                                                                                                |
-| Scripting                 | `dotnet/Pe.Shared.Scripting/`, `dotnet/Pe.Revit.Scripting/`                                                                                                            | Source normalization, policy, compile/load/execute, workspace bootstrap, artifacts, and host-owned Revit transaction boundaries.                                                                                         | Primary Pea exploration and early mutation path; promote stable repeated shapes into feature apply contracts and host operations.                                                                                                   |
-| Pea operator workbench    | `ts/apps/pea/`                                                                                                                                                                                              | TypeScript/Node Revit/operator CLI and agent TUI. Bare `pea` launches the operator workbench in the source-linked dev lane; `pea --prompt` runs a headless turn.                                                        | Pea should choose among host operations, scripts, artifacts, and diagnostics; it should not encode repo-source, build, or dev-session assumptions.                                                                                  |
-| Agent workbench UI        | `ts/packages/agent-contracts`, `ts/packages/runtime/src/route-workspace.ts`, `ts/apps/web/src/chat/`, `ts/apps/host/`, `ts/apps/web/` | The host owns the Pea runtime, durable Work keyed by route, document Address and optional workspace, semantic action receipts, and HTTP surface. Source dev starts a claimed Effect backend and a separate Vite frontend per worktree with one command; the installed host serves the built SPA. | UI shells depend on shared contracts and runtime workbench projection, not Pea internals. Thread targets supply context only (ADR 0024). One typed graph per route declares its subject, stages, verbs and readings, and the kernel in `ts/apps/web/src/shell/` executes it (ADR 0026, ADR 0027); views project those owners. The journal owns durable commands (ADR 0050, Effect workflow, is rejected); the SDK OpAttempt and each host effect store own effect identity (ADR 0049). Work commands remain editable intent. |
-| Dev and proof tooling     | SDK `pe-revit`, `ts/package.json`, `dotnet/Pe.Dev.Cli/`, `BUILD.md`                                                                                        | SDK `pe-revit` owns source linking, Revit proof lanes, and execution-loop mechanics. Standard package scripts own TypeScript development. The interim `pe-dev` surface is automation-only; it does not orchestrate the host or web. `pea --prompt` is the headless black-box Pea probe. | Developer/operator tooling only; not a product semantic layer. |
-| Automation shell          | `dotnet/Pe.Dev.RevitAutomation.Worker/`, `dotnet/Pe.Dev.RevitAutomation/`, `dotnet/Pe.Aps/`                                                                            | APS Design Automation worker, appbundle/activity orchestration, browse/cache/manifests, workitem submission, artifact inspection.                                                                                        | Sibling headless shell over DA-safe libraries, not a copy of `Pe.App` startup.                                                                                                                                                      |
-
-Current caveats matter. `Pe.App` still directly wires more feature and runtime detail than the target shell would. `HostRuntime` currently lives in `Pe.Revit.Global.Services.Host`, which supports the thin-shell direction but is still internal shared runtime, not a polished public semantic layer. Automation is currently audit/probe/operator-adapter heavy, not a full alternate product shell.
+| Surface                   | Current home                                                                                                                                      | Current role                                                                                                                                                                                      | Target posture                                                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop Revit add-in      | `dotnet/Pe.App/AppCore.cs`, `dotnet/Pe.App/ButtonRegistry.cs`, `dotnet/Pe.Revit.WebView/`                                                         | Thin desktop shell inside Revit 2025/2026 (`net8.0-windows`) hosting pre-warmed WebView2 `One Find` + local fast-verb door; Revit 2023/2024 (`net48`) run browser-only over the SDK bridge.        | Thin desktop shell over shared Revit-side runtime and feature libraries; pre-Pea commands (`AutoTag`, `CmdTapMaker`, `CmdMep2040`, `Benchmarks`) retired or moved to Firm Drive Pods ([ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md)). |
+| Host runtime              | `ts/apps/host/src/index.ts`, `ts/apps/host/src/call-route.ts`                                                                                     | Local HTTP host (`POST /call`, `GET /ops`, `/pe/*`, `/pages/*`) over `Pe.Revit.Sdk`, owning `ActionJournal`, `Work`, Pod serving, and the T3 sidecar wrapper (`engine/`).                         | Compiled `@pe/host-plugin` (`pe-plugin.mjs`) runtime-loaded into one `t3-pe` Node server over `http`/`ws`; local Drizzle `node:sqlite` (`pe.db` `FULL` + `cache.db` `NORMAL`) + immutable CAS; T3 owns Tailscale/Guest Share/Pairing/Providers.    |
+| Host contracts            | `dotnet/Pe.Shared.HostContracts/Operations/`, `ts/packages/host-contracts/`                                                                       | Self-registering C# `[Op]` catalog — request/response DTOs, JSON Schemas, examples, `[FieldOptions]` bindings, and agent metadata — served live from `GET /ops`.                                   | Single C# authority emitting generated TS/schemas at build into `dist/` (no checked-in generated files, no dead `native-effect.generated.ts`, no duplicate `SettingsRuntime` schema generator; [ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md)). |
+| Revit door                | `Pe.Revit.Sdk` loopback HTTP + SSE (`Pe.Revit.Client`, `@pe/revit-client`)                                                                        | Unified SDK loopback HTTP + SSE door carrying native `OpAttempt` + `AttemptSaveEvidence` + `touched` IDs and `SeatWire.Capture`.                                                                  | Sole Revit bridge (parallel WebSocket bridge retired). C# writes immutable local digest/snapshot spools via `StoredFile`; Host is the sole SQLite ingester (zero SQLite inside `Revit.exe`).                                                      |
+| Document data language    | `dotnet/Pe.Shared.RevitData/`                                                                                                                     | Portable, Revit-assembly-free DTOs and portable domain logic (`DuctHealth`, `AshraeTables`, `FamilyModelValidator`, digest/handle contracts).                                                     | Deepest shared contract and portable domain-math language.                                                                                                                                                                                        |
+| Live document collectors  | `dotnet/Pe.Revit.DocumentData/`                                                                                                                   | Reads Revit API/session/document facts into `Pe.Shared.RevitData` contracts with budgets, handles, provenance, and diagnostics.                                                                   | Deepest live-document collection authority; reusable from host operations, scripts, and tests.                                                                                                                                                    |
+| Revit shared runtime      | `dotnet/Pe.Revit.Global/`                                                                                                                         | Internal shared Revit-side building blocks: `DocShadow` RAM cache, host dispatch, APS parameter cache, reusable MEP helpers.                                                                      | Keep `DocShadow` RAM cache and thin spool writers; retire `SyncDigestStore` file-lock/delta-chain maintenance into Host `cache.db` (`element_span`).                                                                                              |
+| Settings and profiles     | `dotnet/Pe.Shared.StorageRuntime/`, `ts/apps/host/src/settings.ts`, `ts/apps/host/src/tiered-settings.ts`                                         | Authored `Settings/*.json` and Pod files stay files in content homes (ADR 0037); host validates with Ajv and writes with expected-hash CAS.                                                       | Shared Human+Pea `Work` stages edits over authored files (`sink='home-file'`, `base_sha`) with `home_write` undo; CodeMirror 6 provides the shared JSON/code editor with schema diagnostics.                                                       |
+| Scripting                 | `dotnet/Pe.Shared.Scripting/`, `dotnet/Pe.Revit.Scripting/`                                                                                       | Source normalization, policy, compile/load/execute, workspace bootstrap, artifacts, and host-owned Revit transaction boundaries.                                                                  | Primary Pea exploration and mutation path; 4-predicate cache/dependency graph (`value`, `members` via R-Tree, `exists`, `epoch`) smartly evicts stale queued reads without ever coalescing writes.                                                |
+| Pea operator & web shell  | `ts/apps/pea/`, `ts/apps/web/`, `ts/packages/kit/`, `ts/packages/mcps/`                                                                           | Edge PWA + slim `Pe.Host.Tray` + MSI installer + bare `/find` WebView2 + `R4Frame` MEP desk (`Fans`, `Ducts`, `Takeoffs`, `Family Foundry`, `Pods`, `teach*`, `revit.js`) + `@pe/browser` CLI/lib. | Pe `R4Frame` owns the MEP desk, shared `Work` undo bar, `teach*`, `revit.js`, and lean `/design-system` swatch, embedding `/_t3/?embed=pea` for transcript/composer + `McpAppFrame` inline cards; plain TanStack Router + `useWork()` over `/feed?after=seq`; zero implicit session/selection chips. |
+| Dev and proof tooling     | SDK `pe-revit`, `ts/package.json`, `tools/`, `ts/tools/host-world/`, `ts/tools/kernel-tla/`, `@pe/browser`, `BUILD.md`                             | SDK `pe-revit` owns source linking, Revit proof lanes, and execution-loop mechanics. `@pe/browser` provides typed, scriptable CDP dev automation. `host-world` + TLA+ model and visualize kernel invariants. | Keep `@pe/browser`, `host-world`, TLA+ models, and real safety guards; fold mechanical ratchet guards into oxlint rules.                                                                                                                          |
+| Design Automation (parked) | Retired from active tree (deletion commit recorded in [host ledger](features/host/LEDGER.md))                                                     | Former interim `Pe.Dev.RevitAutomation` / `Pe.Dev.Cli` / APS DA adapter with no live product caller.                                                                                              | Parked out of tree until product demand justifies a sibling headless shell; DA-safe library separation in `Pe.Revit.*` remains good practice.                                                                                                     |
 
 ## Authority flow
 
 ### Product homes
 
-TypeScript product meaning lives in `ts/products/<product>/{domain,web,host,contract}`, with a workspace package per runtime (ADR 0046). `ducts` owns the shared duct rules and the standalone friction calculator. `duct-systems` owns network health and repair. `fans` owns fan calcs and complete-claim writes. Domain owns pure rules. Web and host are adapters, and contract owns published schemas and product-supplied Pea guide text.
+TypeScript product meaning lives in `ts/products/<product>/{domain,web,host,contract}`, with a workspace package per runtime (ADR 0046). `ducts` owns the shared duct rules and the standalone friction calculator. `duct-systems` owns network health and repair. `fans` owns fan calcs and complete-claim writes. `rooms` owns room/takeoff workflows. Domain owns pure rules. Web and host are adapters, and contract owns published schemas and product-supplied Pea guide text.
 
-Dependencies point down from web or host to domain to contract. Products consume declared shared-base exports at the same or a lower layer. Peers meet only through contracts, which any layer may import. The product-name guard rejects product folder names, declared product routes and product imports in generic code. Generated registration binds products to the host, web and Pea. Three Family contracts in `agent-contracts` stay until Family gets its own product slice.
-
-Route generation discovers each product by the path of its declaration, `contract/src/product.ts` with `host/src/product.ts`. The generated imports use each package's `./product` export, so a missing export fails `tsc`. A home has one owner, the product that declares it. Another product uses that home from the owner's `homes`, and only the owner's host registers its reader. The generated assembly projects commands, readings, guides and host bodies from those declarations. The registry rejects duplicate keys. The shared sheet dispatcher uses each product's write declaration for its Work owner, so Fans can write model losses while Duct Systems saves the shared record.
-
-Products declare retired route and Page vocabulary explicitly (`retired` in host route admission and `retiredPage` on the typed route). Old Work opens empty through the host’s saved-state decoder. Generated route tables project declarations rather than creating a second writable registry.
+Dependencies point down from web or host to domain to contract. Products consume declared shared-base exports at the same or a lower layer. Peers meet only through contracts, which any layer may import. Generated registration binds products to the host, web and Pea. As the SQLite + plain-router target lands ([ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md)), each product stays compiled-in and ergonomic, replacing bespoke Route-Kernel plumbing with plain TanStack file routes + `useWork(binding, tool)` + direct Base UI / TanStack Table / CodeMirror 6 primitives.
 
 The durable direction is library authority first, adapter surfaces second:
 
 ```text
-Operators / Pea / future UI / CLI / tests
-  -> ribbon commands, host operations, scripts, settings docs, artifacts
-  -> Pe.Shared.* contracts and Pe.Revit.* / feature libraries
-  -> Revit Document / UIApplication session / APS / filesystem / product layout
-```
-
-For the local host loop:
-
-```text
-TS Pe.Host public POST /call operation
-  -> TS local service or private Host/Revit bridge
-  -> Revit-side collector, script execution, or feature API
-  -> shared DTO/artifact response
+Operators / Pea / Web PWA / Revit WebView2 (/find) / Pods / @pe/browser
+  -> t3-pe single server (T3 Core: /ws, /_t3/*, Tailscale, Pairing + Pe Plugin: /pe/*, /work/*, /pages/*, /pe/mcp)
+  -> Local Drizzle node:sqlite (pe.db FULL + cache.db NORMAL w/ R-Tree & FTS5) + Immutable SHA-256 CAS
+  -> Pe.Revit.Sdk loopback HTTP + SSE door (OpAttempt + AttemptSaveEvidence)
+  -> Pe.Shared.* contracts and Pe.Revit.* / feature libraries (DocShadow RAM + immutable local spool)
+  -> Revit Document / UIApplication session / APS / authored content homes (Pods, Settings)
 ```
 
 For desktop Revit:
 
 ```text
 Pe.App startup
-  -> Revit ribbon, document/session events
-  -> HostRuntime.Initialize(...) and bridge supervision
-  -> shared Revit-side runtime and feature modules
+  -> Revit ribbon, document/session events, pre-warmed WebView2 One Find (2025/2026)
+  -> HostRuntime.Initialize(...) and SDK door supervision
+  -> shared Revit-side runtime, DocShadow RAM cache, immutable spool writers, and feature modules
 ```
-
-For automation:
-
-```text
-Design Automation workitem
-  -> automation shell entrypoint
-  -> DA-safe document-owned collectors or workload handlers
-  -> durable artifacts
-```
-
-Do not route automation through `Pe.App`; desktop and automation are sibling shells over shared DA-safe runtime pieces.
 
 ### Runtime ownership
 
-Execution stays within one checkout or one installation. Dev CLI, host/web and Revit must prove the same checkout; installed adapters must prove the same canonical installation. Module location and SDK payload provenance establish ownership. Environment values, explicit session selectors, URLs and reachable ports cannot override it. Unknown or foreign owners refuse bridge registration and execution before dispatch. Installed host and Pea require the manifest-declared Node SEA path. Read-only machine diagnostics can display other runtimes without authorizing them.
+Execution stays within one checkout or one installation. Dev CLI, host/web and Revit must prove the same checkout; installed adapters must prove the same canonical installation. Module location and SDK payload provenance establish ownership. Environment values, explicit session selectors, URLs and reachable ports cannot override it. Unknown or foreign owners refuse bridge registration and execution before dispatch. Read-only machine diagnostics can display other runtimes without authorizing them.
+
+Every non-WebView operation call requires an explicit session/document target — never an implicit default session or composer selection chip. Only the in-Revit WebView (`One Find` / dockable pane) may default to its hosting Revit session.
 
 The SDK owns session execution eligibility and adoption. A normal user-opened installed Revit remains eligible when the SDK independently proves the successfully loaded payload's installation owner. Pe.Tools projects the SDK's verdict rather than deriving permission from custody, a session-list row or bridge readiness. Installed updates must refuse affected dev sessions rather than treat them as an installed fleet. Checkout HR remains within its checkout.
 
@@ -99,7 +84,7 @@ Browser ownership persists in the page's module graph. `hostFetch` and EventSour
 
 ### Host kernel laws
 
-The TS host converges on `Declaration -> Admission -> Journal / Demand -> Projection`. Unlike the rest of this document, this table is not a target: each row is a law that code enforces today, with the code that enforces it and the test that fails when it breaks. A rule with no failing test stays in the [host ledger](features/host/LEDGER.md) until it has one. Five rows are enforced only in part: each one states the scope a test holds and then, after "Not enforced", the scope no test holds. Line anchors are from `33794642`, except the journal and native-read-fence anchors, which are from the PU-51 sign-off branch.
+The TS host currently enforces `Declaration -> Admission -> Journal / Demand -> Projection`. Unlike the rest of this document, this table is not a target: each row is a law that code enforces today, with the code that enforces it and the test that fails when it breaks. A rule with no failing test stays in the [host ledger](features/host/LEDGER.md) until it has one. Five rows are enforced only in part: each one states the scope a test holds and then, after "Not enforced", the scope no test holds. Line anchors are from `33794642`, except the journal and native-read-fence anchors, which are from the PU-51 sign-off branch. When [ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md) moves persistence onto SQLite (`pe.db`), each surviving invariant moves into SQL `CHECK`/transaction enforcement and its row here updates in the same commit.
 
 | Law | Enforcing code | Test that fails |
 |---|---|---|
@@ -113,13 +98,11 @@ The TS host converges on `Declaration -> Admission -> Journal / Demand -> Projec
 | **The shell reads a target only through its frame.** `useTargetReader` answers `checking` when no kernel frame holds custody. A Page admission arrives only with a real key and fence. `attachLeaseChild` answers `undefined` when no lease is bound yet and `null` when the lease refused. Not enforced: on a bound lease the test asserts only that the answer is not `null`, so an `undefined` answer there passes; the cleanup running once at retirement is asserted. | [kernel-scope.ts](../ts/apps/web/src/shell/kernel-scope.ts#L29), [admission-store.ts](../ts/apps/web/src/shell/admission-store.ts#L416), [contributions.ts](../ts/apps/web/src/shell/contributions.ts#L266) | [kernel-retention.test.tsx](../ts/apps/web/src/shell/kernel-retention.test.tsx#L28) `:28`, `:37` (`:107`); [contributions.test.tsx](../ts/apps/web/src/shell/contributions.test.tsx#L156) |
 | **Optional identity in the matched spellings can only shrink.** In `ts/apps` and `ts/packages`, a new optional key, fence, basis or act fails the guard when one line spells it as `?:` or `.optional(` on an identity name, `.partial(`, `Partial<` over an identity type, a `z.union` with `z.undefined()` on a key or fence, or `Pick<HostSessionScope`. Not enforced: any other spelling passes, including `T \| undefined` on a required identity property and a declaration that spans lines, and `ts/products` is not scanned. | [compatibility.guard.test.ts](../ts/tests/repo-guards/src/compatibility.guard.test.ts#L9) patterns `:9`-`:22`, `:24` | [the guard itself](../ts/tests/repo-guards/src/compatibility.guard.test.ts#L55) against [its baseline](../ts/tests/repo-guards/src/compatibility.baseline.json) |
 
-What the table does not say is as binding as what it says. Each "Not enforced" clause above is open. `Demand` has no guard that forbids another read-lifetime owner. The host ledger holds these and the other open edges as Owed.
+What the table does not say is as binding as what it says. Each "Not enforced" clause above is open. The host ledger holds these and the other open edges as Owed.
 
 ### Shell publication
 
-The host owns the Register. [`shell.project`](../ts/apps/host/src/shell-state.ts) publishes it on one [`ShellCut`](../ts/packages/agent-contracts/src/shell-state.ts) with six domains (Machine, Inventory, Places, Threads, Work and Runs). The browser displays closed cuts and projects the published rows for its surfaces.
-
-The `see` act carries the Runs basis, item ids and source revisions. Its `mark` selects the `delivered` or `seen` revision map. The host validates the basis and revisions before it advances the selected map.
+Currently, [`shell.project`](../ts/apps/host/src/shell-state.ts) publishes on one [`ShellCut`](../ts/packages/agent-contracts/src/shell-state.ts) across six domains. Under [ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md), this collapses to one monotonic SQLite cursor (`host_fact.seq`) served over `/feed?after=<seq>` with snapshot-on-gap recovery.
 
 ## Document data ladder
 
@@ -138,37 +121,34 @@ Use this ladder when deciding how deep a Revit document surface should be:
 
 ## Hand-authored profile authoring target
 
-Hand-authored settings and feature profiles should remain pleasant to write in normal editors. JSON schemas, schema definitions, field options, examples, root bindings, generated workspace docs, and validation diagnostics should work together so developers get useful LSP autocomplete, hover/context, examples, and fast feedback while authoring profiles by hand.
+Hand-authored settings, Pods, and feature profiles remain pleasant to write both in normal editors (LSP autocomplete, hover, examples, fast feedback) and inside Pe's UI via **CodeMirror 6** (syntax highlighting, JSON Schema diagnostics, and shared Human+Pea `Work` staging over `Settings/*.json`).
 
-This is a product architecture concern, not only an implementation detail. It crosses storage runtime, Revit settings runtime, feature profile contracts, schemas, examples, validation, Pea workflows, and future UI page generation. When changing settings/profile shapes, preserve or improve the editor-authoring experience unless there is a deliberate replacement path.
-
-The settings runtime in [Pe.Revit.SettingsRuntime](../dotnet/Pe.Revit.SettingsRuntime/Json/) supplies JSON Schema for authored profiles. The [host settings service](../ts/apps/host/src/settings.ts) validates the composed settings with Ajv before returning its diagnostics. Keep that JSON Schema as the validation authority for authored settings. C# DTOs and operation metadata generate Effect Schema and TypeScript types for fixed operations under [ADR 0051](adr/0051-csharp-generates-effect-schema.md). Generator parity and runtime cutover remain open in [the host ledger](features/host/LEDGER.md#owed).
-
-The same field-options machinery now also annotates the fixed operation surface: a bridge-op request DTO can carry `[FieldOptions]` and XML-doc summaries, which the operation catalog exposes as `x-options` and `description` on the request JSON Schema. The `/ops` playground and agents then get the same option datalists and field hints they get for settings — all resolved live from the connected session's value domains, with no per-caller config. See `BUILD.md` for the mechanism.
+One C# schema generator (`dotnet/Pe.Shared.HostContracts/Operations/`) owns operation metadata, `[FieldOptions]` value domains, and authored profile JSON Schemas (retiring the duplicate generator in `Pe.Revit.SettingsRuntime`). The [host settings service](../ts/apps/host/src/settings.ts) validates composed settings with Ajv. Fixed operation TypeScript types/schemas are emitted at build into `dist/` rather than checked into git ([ADR 0067](adr/0067-sqlite-substrate-and-t3-plugin-host.md)).
 
 ## Code sharing target
 
 - Neutral shared packages (`Pe.Shared.*`) define portable product contracts, identity, storage, scripting primitives, and host operation shapes.
 - Revit-side packages (`Pe.Revit.*`) translate those contracts to and from Revit API behavior.
-- `Pe.Revit.DocumentData` should be the main live-document collector layer; `Pe.Shared.RevitData` should be the portable document-data language.
-- `Pe.Revit.Global` is the nearest shared home for stable document-owned helpers and session infrastructure, but it should not absorb feature-specific policy prematurely.
-- Feature packages such as Family Foundry should expose script-friendly library APIs where that makes Pea, host operations, and tests better.
-- Host operations wrap stable, repeated product capabilities. Scripts remain the escape hatch for exploration, one-off joins, and early mutation shapes.
-- Future frontend pages should render projections over host operations, schemas, document data, and artifacts; schema metadata should not replace document data contracts.
+- `Pe.Revit.DocumentData` is the main live-document collector layer; `Pe.Shared.RevitData` is the portable document-data and domain-math language.
+- `Pe.Revit.Global` holds shared document-owned helpers, `DocShadow` RAM cache, and session infrastructure without absorbing feature policy prematurely.
+- Feature packages (`Pe.Revit.FamilyFoundry`, `Pe.Revit.Space`, `Pe.Revit.Takeoff`, `Pe.Revit.Partition`, `Pe.Revit.Placement`) stay clean, script-friendly libraries rather than collapsing into `Pe.Revit.Sdk`.
+- Host operations wrap stable, repeated product capabilities; scripts remain the escape hatch for exploration, one-off joins, and early mutation shapes.
+- Local caches (`cache.db` + immutable SHA-256 CAS objects) keep 3D geometry and element digest reads fast for Pea and ready for future cloud synchronization.
 
 ## Decision rules
 
-Spatial geometry belongs to one operation. `Pe.Revit.Space.SpaceWorld` retains only change metadata between calls; query callers pass one `World` through related reads. `LinkedGeometryStore` reuses uncropped element geometry in bounded disk packs within one host-document opening, with conservative invalidation for link changes. Saved, unchanged host geometry can also be reused; unsaved changes and active transactions require native capture. Browser scene retention remains separately bounded. The [spatial ledger](features/spatial/LEDGER.md) records the memory policy and proof limits.
+Spatial geometry belongs to one operation. `Pe.Revit.Space.SpaceWorld` retains only change metadata between calls; query callers pass one `World` through related reads. `LinkedGeometryStore` reuses uncropped element geometry in bounded `GPK1` disk packs in source coordinates with conservative invalidation and native tripwire sampling. Saved, unchanged host geometry can also be reused; unsaved changes and active transactions require native capture. Browser scene retention remains separately bounded. The [spatial ledger](features/spatial/LEDGER.md) records the memory policy and proof limits.
 
 1. **Libraries own semantics.** Host operations, Pea, scripts, ribbon commands, CLIs, and UI pages are adapters unless they are explicitly defining a contract.
-2. **Public host API means operation contracts.** The self-registering `BridgeOp` catalog (served from `GET /ops`, called over `POST /call`), request/response DTOs, operation metadata, and blessed client methods are public-facing. Bridge frames are private.
-3. **Keep document-owned and session-owned behavior separate.** If behavior only needs `Document` / `FamilyDocument`, prefer document-centric helpers and DA-safe collectors. If it needs active/open UI state, keep it near `UIApplication`, `DocumentManager`, or session services.
-4. **Do not collapse proof lanes.** Build/runtime/proof claims belong to `BUILD.md`; compile, artifact, deterministic, fresh, attached, session, and installed behavior are different authorities, and a Revit-backed claim also names the session's custody (ADR 0008).
-5. **Make mutation script-first.** Let Pea and developers prove awkward Revit mutation through guarded scripts and artifacts before freezing a host operation or generic apply API.
-6. **Keep Pea out of repo-source posture.** Pea is the deployed operator workbench. SDK `pe-revit` and repo docs own source, build, dev-session, and architecture workflows.
-7. **Keep web/TUI/protocol shells thin.** Workbench shells should project shared runtime state and contracts. Do not reimplement transcript, tool calls, approvals, thread lists, model/mode/access, inspector, memory, or world/context lifecycle independently per surface.
-8. **Keep hand-authored profiles editor-friendly.** Settings/profile schema changes should preserve useful LSP autocomplete, examples, and validation feedback for developers authoring JSON by hand.
-9. **Prefer bounded projections over bespoke audit sprawl.** Add compact joins, page models, budgets, and diagnostics before creating one-off domain endpoints.
+2. **Public host API means operation contracts.** The self-registering `[Op]` catalog (served from `GET /ops`, called over `POST /call`), request/response DTOs, operation metadata, and blessed client methods are public-facing.
+3. **Keep document-owned and session-owned behavior separate.** If behavior only needs `Document` / `FamilyDocument`, prefer document-centric helpers. If it needs active/open UI state, keep it near `UIApplication`, `DocumentManager`, or session services.
+4. **Explicit session targeting everywhere outside in-Revit WebView.** Never silently default a session or inject implicit Revit selection chips into the chat composer.
+5. **Do not collapse proof lanes.** Build/runtime/proof claims belong to `BUILD.md`; compile, artifact, deterministic, fresh, attached, session, and installed behavior are different authorities, and a Revit-backed claim also names the session's custody (ADR 0008).
+6. **Make mutation script-first.** Let Pea and developers prove awkward Revit mutation through guarded scripts and artifacts before freezing a host operation or generic apply API.
+7. **Keep Pea out of repo-source posture.** Pea is the deployed operator workbench. SDK `pe-revit` and repo docs own source, build, dev-session, and architecture workflows.
+8. **Keep web/protocol shells thin.** Do not reimplement transcript, composer, thread lists, providers, pairing, or remote sharing when T3 owns them; keep Pe focused on Revit authority, shared `Work`, deterministic MEP tools, and Pods.
+9. **Keep hand-authored profiles editor-friendly.** Settings/profile schema changes preserve LSP autocomplete, examples, and validation feedback in external editors and in CodeMirror 6.
+10. **Prefer bounded projections over bespoke audit sprawl.** Add compact joins, SQLite indexes, budgets, and diagnostics before creating one-off domain endpoints.
 
 ## Non-goals
 
@@ -177,18 +157,17 @@ This document is not:
 - a build/runbook replacement for `BUILD.md`,
 - a NuGet/public support matrix for every package,
 - an exhaustive taxonomy of every entrypoint and process,
-- a frontend generation design,
 - or package-local implementation guidance.
 
 When this document and a package-local `AGENTS.md` disagree about implementation detail, prefer the package-local doc and update this document only if the product boundary changed.
 
 ## Critical Entry Points
 
-- `dotnet/Pe.App/AppCore.cs` - desktop Revit payload startup, host bridge bootstrap, ribbon initialization; the SDK generates the Revit application adapter.
+- `dotnet/Pe.App/AppCore.cs` - desktop Revit payload startup, SDK door bootstrap, ribbon initialization, pre-warmed WebView2 `One Find`.
 - `dotnet/Pe.App/ButtonRegistry.cs` - top-level desktop command and ribbon exposure.
-- `ts/apps/host/src/index.ts` - TS-built `Pe.Host.exe` HTTP/RPC/WebSocket host entrypoint.
+- `ts/apps/host/src/index.ts` - local host HTTP/RPC entrypoint (converging to `@pe/host-plugin` loaded by `t3-pe`).
 - `ts/apps/pea/` - TypeScript Pea CLI/runtime surface. `pea host` and `pea script` are the operator surface; `pea --prompt` runs one headless Pea turn for black-box product probes.
-- `dotnet/Pe.Shared.StorageRuntime/` - C# storage roots, module/document identity, runtime state/output/log files, APS settings lookup, and small settings metadata contracts.
-- `dotnet/Pe.Revit.Global/` - document-owned Revit helpers, APS contracts, and DA-safe collector seams that both shells can share.
+- `dotnet/Pe.Shared.StorageRuntime/` - C# storage roots, atomic `StoredFile` handoff, and runtime state/output/log files.
+- `dotnet/Pe.Revit.Global/` - document-owned Revit helpers, `DocShadow` RAM cache, and APS contracts.
 - `dotnet/Pe.Revit/Extensions/` - strong primitives such as `FamilyDocument`, value coercion helpers, formula helpers, and parameter lookup helpers.
 - `dotnet/Pe.Revit.FamilyFoundry/OperationProcessor.cs` - main Family Foundry execution orchestrator; intent and decisions in `docs/features/family/LEDGER.md`.
