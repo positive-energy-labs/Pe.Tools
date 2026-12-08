@@ -268,7 +268,7 @@ test("a codec-rounded Page echo does not fly or cancel a newer gesture", () => {
   orbit.preview(newer, live);
   const fly = vi.fn();
   const decoded = viewportCodec.decode(viewportCodec.encode(saved));
-  if (decoded.kind !== "orbit") throw new Error(`expected orbit, got ${decoded.kind}`);
+  if (decoded?.kind !== "orbit") throw new Error(`expected orbit, got ${decoded?.kind}`);
   orbit.accept(decoded, fly);
   expect(fly).not.toHaveBeenCalled();
   expect(orbit.read()).toBe(live);
@@ -282,7 +282,7 @@ test("a rounded URL projection after the exact Page acknowledgement stays still"
   orbit.accept(saved);
   const fly = vi.fn();
   const decoded = viewportCodec.decode(viewportCodec.encode(saved));
-  if (decoded.kind !== "orbit") throw new Error(`expected orbit, got ${decoded.kind}`);
+  if (decoded?.kind !== "orbit") throw new Error(`expected orbit, got ${decoded?.kind}`);
   orbit.accept(decoded, fly);
   expect(fly).not.toHaveBeenCalled();
   expect(orbit.read()).toBe(saved);
