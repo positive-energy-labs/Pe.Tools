@@ -208,10 +208,18 @@ const SLASH: readonly CommandItem[] = ["open", "context", "model"].map((name) =>
 
 /** The Pea slash menu's shape: a textarea keeps focus and owns the query; the list mounts only
  *  while open and has matches. */
-function OwnerHarness({ area, query }: { area: HTMLTextAreaElement; query: string }) {
+function OwnerHarness({
+  area,
+  query,
+  keepOpen,
+}: {
+  area: HTMLTextAreaElement;
+  query: string;
+  keepOpen: boolean;
+}) {
   const [dismissed, setDismissed] = useState(false);
   const items = SLASH.filter((item) => item.value.includes(query));
-  if (dismissed || items.length === 0) return null;
+  if (dismissed || (!keepOpen && items.length === 0)) return null;
   return (
     <Command
       label="Commands"
@@ -243,16 +251,16 @@ describe("Command owner combobox link (D-WC-1)", () => {
     area.remove();
   });
 
-  const render = (query: string) =>
-    act(async () => root.render(<OwnerHarness area={area} query={query} />));
+  const render = (query: string, keepOpen = false) =>
+    act(async () => root.render(<OwnerHarness area={area} query={query} keepOpen={keepOpen} />));
   const press = (key: string) =>
     act(async () => {
       area.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     });
   const expectLinked = (value: string | null) => {
     if (value === null) {
-      expect(area.hasAttribute("aria-controls")).toBe(false);
       expect(area.hasAttribute("aria-activedescendant")).toBe(false);
+      expect(area.hasAttribute("aria-controls")).toBe(false);
       return;
     }
     const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
@@ -275,6 +283,14 @@ describe("Command owner combobox link (D-WC-1)", () => {
     await render("mod");
     expectLinked("model");
 
+    const list = host.querySelector('[role="listbox"]');
+    await render("zzz", true);
+    expect(host.querySelector('[role="listbox"]')).toBe(list);
+    expect(list?.querySelectorAll('[role="option"]')).toHaveLength(0);
+    expectLinked(null);
+
+    await render("mod");
+    expectLinked("model");
     await render("zzz");
     expectLinked(null);
 

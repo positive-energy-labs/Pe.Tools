@@ -139,6 +139,7 @@ export function OneFind(props: {
       case "refused":
         setNotice({ kind: "refused", message: outcome.error.message });
         return;
+      case "failed":
       case "unknown":
         setNotice({ kind: "error", message: outcome.error.message });
         return;
@@ -329,7 +330,7 @@ async function readSnapshot(doc: string): Promise<SnapshotRows> {
     notice:
       failed && !failed.ok
         ? {
-            kind: failed.outcome === "unknown" ? "error" : "refused",
+            kind: failed.outcome === "refused" ? "refused" : "error",
             message: failed.error.message,
           }
         : null,

@@ -12,8 +12,14 @@ import {
 } from "@t3tools/contracts/settings";
 import { Option, Schema, SchemaAST as AST } from "effect";
 
+// Import the manifest by file because the tarball does not export its package.json.
+import contractsPackage from "../../node_modules/@t3tools/contracts/package.json" with { type: "json" };
+
 /** The packed `@t3tools/contracts` tarball is built from this tag; the sidecar binary is staged at the same tag. */
-const source = { tag: "v0.1.13", commit: "bc0f04da94f64b5e487c598761a43b4cf06b2ac9" };
+const source = {
+  tag: `v${contractsPackage.version}`,
+  commit: "bc0f04da94f64b5e487c598761a43b4cf06b2ac9",
+};
 
 /** The only hand-written part: which client-patchable server settings Pe shows. */
 const general = [
