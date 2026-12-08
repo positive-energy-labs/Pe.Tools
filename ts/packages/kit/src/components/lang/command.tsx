@@ -199,7 +199,7 @@ export function Command<T extends CommandItem>({
       )}
       {/* `Scroll` owns overflow (kit census N8); cmdk scrolls the cursor into view through it. */}
       <Scroll maxHeight={maxHeight}>
-        <Cmdk.List>
+        <Cmdk.List label={label}>
           <Cmdk.Empty>{empty}</Cmdk.Empty>
           {groups.map((group) =>
             group.items.length === 0 ? null : (
