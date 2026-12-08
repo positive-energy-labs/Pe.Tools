@@ -106,6 +106,8 @@ internal sealed class TrayContext : ApplicationContext {
 
     private string ResumePath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-resume-{_launch.ProfileKey}.json");
 
+    private string CacheStampPath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-cache-version-{_launch.ProfileKey}.json");
+
     private void RememberWhereTheWindowWas(Guid? updateRequestId) {
         if (_quitRequested || !_ready || !_window.Visible || _window.WindowState == FormWindowState.Minimized
             || _web.Source is not { } source || !IsViewUrl(source.AbsoluteUri)) return;
@@ -235,6 +237,13 @@ internal sealed class TrayContext : ApplicationContext {
             if (_closing) return;
             stage = "panel configuration";
             var core = _web.CoreWebView2;
+            if (!_launch.IsDev && TrayCacheStamp.ShouldClear(CacheStampPath, _service.Version, _launch.RecoveryRequestId)) {
+                try {
+                    await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                    TrayCacheStamp.Save(CacheStampPath, _service.Version);
+                } catch (Exception error) when (error is COMException or InvalidOperationException or NotImplementedException) { }
+            }
+            if (_closing) return;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsBuiltInErrorPageEnabled = false;
