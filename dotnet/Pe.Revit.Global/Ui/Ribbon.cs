@@ -87,17 +87,34 @@ public class Ribbon {
             new RevitDataResultPage(commands.Length, rows.Count, rows.Count < commands.Length));
     }
 
-    internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) {
-        if (string.IsNullOrWhiteSpace(id) || !Commands.TryGetBuiltinRibbonCommand(id, out var held))
+    internal delegate bool TryLookupBuiltinCommand(string id, out bool held);
+
+    internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) =>
+        ResolvePostableCommand(
+            id,
+            Commands.TryGetBuiltinRibbonCommand,
+            commandId => ((CommandRef)commandId).GetPostableCommandId(uiApp));
+
+    internal static Result<TCommandId> ResolvePostableCommand<TCommandId>(
+        string id,
+        TryLookupBuiltinCommand tryGetBuiltin,
+        Func<string, Result<TCommandId>> resolveCommandId) {
+        if (string.IsNullOrWhiteSpace(id) || !tryGetBuiltin(id, out var held))
             return new InvalidOperationException("Only supported built-in ribbon commands can be posted.");
         if (held)
             return new InvalidOperationException("This command is held for the person to run in Revit.");
 
-        if (!GetAllCommands(includeDisabled: false, includeImages: false).Any(command => command.Id == id))
-            return new InvalidOperationException("The ribbon command is unavailable in the active Revit window.");
-
-        return ((CommandRef)id).GetPostableCommandId(uiApp);
+        return resolveCommandId(id);
     }
+
+    private static IEnumerable? GetContainerChildren(RibbonItem item, string itemType) =>
+        ContainerTypes.Contains(itemType) ? item switch {
+            RibbonRowPanel row => row.Items,
+            RibbonListButton button => button.Items,
+            RibbonList list => list.Items,
+            RibbonMenuItem menu => menu.Items,
+            _ => null
+        } : null;
 
     private static IEnumerable<DiscoveredCommand> GetAllCommands(bool includeDisabled, bool includeImages = true) {
         var commandList = new List<DiscoveredCommand>();
@@ -131,13 +148,7 @@ public class Ribbon {
         if (!item.IsVisible || (!includeDisabled && !enabled)) return;
 
         var itemType = item.GetType().Name;
-        IEnumerable? children = ContainerTypes.Contains(itemType) ? item switch {
-            RibbonRowPanel row => row.Items,
-            RibbonListButton button => button.Items,
-            RibbonList list => list.Items,
-            RibbonMenuItem menu => menu.Items,
-            _ => null
-        } : null;
+        var children = GetContainerChildren(item, itemType);
         if (children is not null) {
             var hasChildren = false;
             foreach (var child in children.OfType<RibbonItem>()) {

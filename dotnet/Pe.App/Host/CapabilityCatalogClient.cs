@@ -68,6 +68,9 @@ internal static class CapabilityCatalogClient {
         Timeout = TimeSpan.FromMinutes(5)
     };
 
+    private sealed record ResolvedHostMemo(int Generation, Uri Host);
+    private static ResolvedHostMemo? _resolvedHost;
+
     internal static async Task<CapabilityCatalog> FindAsync(
         CapabilityTarget target, CancellationToken ct, string? kind = null, string? key = null,
         bool revalidate = false) {
@@ -75,15 +78,29 @@ internal static class CapabilityCatalogClient {
         if (target.DocumentKey is { } doc) query += $"&target={Uri.EscapeDataString(doc)}";
         if (kind is not null) query += $"&kind={Uri.EscapeDataString(kind)}";
         if (key is not null) query += $"&key={Uri.EscapeDataString(key)}";
-        var host = await ResolveHostAsync(ct).ConfigureAwait(false);
-        using var request = Request(HttpMethod.Get, new(host, $"/pe/capabilities?{query}"), target);
-        if (revalidate) request.Headers.CacheControl = new() { NoCache = true };
-        var result = await SendAsync(request, ct).ConfigureAwait(false);
+        var (host, result) = await SendGetWithHostRetryAsync($"/pe/capabilities?{query}", target, revalidate, ct)
+            .ConfigureAwait(false);
         var rows = result["capabilities"]?.ToObject<List<CapabilityCatalogRow>>()
                    ?? throw new InvalidDataException("The host did not return a capability catalog.");
         var sources = result["sources"]?.ToObject<Dictionary<string, CapabilitySourceStatus>>()
                       ?? throw new InvalidDataException("The host did not return capability source statuses.");
         return new(rows.Select(row => row with { Host = host }).ToArray(), sources);
+    }
+
+    private static async Task<(Uri Host, JObject Result)> SendGetWithHostRetryAsync(
+        string pathAndQuery, CapabilityTarget target, bool revalidate, CancellationToken ct) {
+        for (var attempt = 0; ; attempt++) {
+            var host = await ResolveHostAsync(ct).ConfigureAwait(false);
+            using var request = Request(HttpMethod.Get, new(host, pathAndQuery), target);
+            if (revalidate) request.Headers.CacheControl = new() { NoCache = true };
+            try {
+                var result = await SendAsync(request, ct).ConfigureAwait(false);
+                return (host, result);
+            } catch (Exception ex) when (attempt == 0 && !ct.IsCancellationRequested &&
+                                         ex is HttpRequestException or IOException) {
+                // SendJsonAsync invalidated the cached host endpoint; retry once against a re-probed host.
+            }
+        }
     }
 
     internal static async Task<CapabilityActOutcome> ActAsync(string key, CapabilityTarget target,
@@ -146,6 +163,9 @@ internal static class CapabilityCatalogClient {
 
             token.ThrowIfCancellationRequested();
             return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
+        } catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException) {
+            Volatile.Write(ref _resolvedHost, null);
+            throw;
         } catch (Exception ex) when (token.IsCancellationRequested &&
                                      ex is IOException or HttpRequestException or ObjectDisposedException or OperationCanceledException) {
             // Framework reports an aborted response body as an I/O error. Keep the initiating token.
@@ -156,13 +176,21 @@ internal static class CapabilityCatalogClient {
 
     internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
+        var generation = HostRuntime.ConnectionGeneration;
+        if (generation != 0 && Volatile.Read(ref _resolvedHost) is { } cached && cached.Generation == generation)
+            return cached.Host;
+
         var host = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancel = ct.Register(() => host.TrySetCanceled(ct));
-        // Discovery performs a synchronous health check. Closing the palette cancels its wait immediately.
+        // Discovery performs a synchronous health check on first contact. Closing the palette cancels its wait immediately.
         _ = Task.Run(() => {
             if (host.Task.IsCompleted) return;
-            try { host.TrySetResult(new Uri(HostEndpoint.ResolveHostBaseUrl())); }
-            catch (Exception ex) { host.TrySetException(ex); }
+            try {
+                var resolved = new Uri(HostEndpoint.ResolveHostBaseUrl());
+                if (generation != 0 && generation == HostRuntime.ConnectionGeneration)
+                    Volatile.Write(ref _resolvedHost, new ResolvedHostMemo(generation, resolved));
+                host.TrySetResult(resolved);
+            } catch (Exception ex) { host.TrySetException(ex); }
         });
         return await host.Task.ConfigureAwait(false);
     }
@@ -190,11 +218,17 @@ internal static class CapabilityCatalogClient {
         (JObject)await SendJsonAsync(request, ct).ConfigureAwait(false);
 
     internal static async Task<JToken> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
-        using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-        // SendAsync buffers the body under ct before returning.
-        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (response.IsSuccessStatusCode) return JToken.Parse(body);
-        throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
+        try {
+            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            // SendAsync buffers the body under ct before returning.
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (response.IsSuccessStatusCode) return JToken.Parse(body);
+            throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
+        } catch (Exception ex) when (!ct.IsCancellationRequested &&
+                                     ex is HttpRequestException or IOException or OperationCanceledException) {
+            Volatile.Write(ref _resolvedHost, null);
+            throw;
+        }
     }
 }
