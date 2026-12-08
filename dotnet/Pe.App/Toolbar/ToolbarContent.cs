@@ -1,7 +1,6 @@
 using Microsoft.Win32;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
-using Pe.Revit.Ui.Core;
 using Pe.Shared.Product;
 using Serilog;
 using System.Windows;
@@ -48,7 +47,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     private async Task<bool> CurrentAsync(UIApplication app, CapabilityTarget target, CancellationToken ct) {
         try {
             return !ct.IsCancellationRequested && this._target == target &&
-                await PaletteThreading.RunRevitAsync(() => CapabilityTarget.Capture(app), ct) == target &&
+                await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(app), ct: ct) == target &&
                 !ct.IsCancellationRequested && this._target == target;
         } catch (Exception error) {
             if (!ct.IsCancellationRequested) Log.Debug(error, "Could not confirm the active Revit toolbar target");

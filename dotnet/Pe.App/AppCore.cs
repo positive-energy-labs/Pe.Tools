@@ -35,7 +35,9 @@ namespace Pe.App;
 ///     (bridge socket, Revit event subscriptions); leaked memory is fine, leaked handles are not.
 /// </summary>
 public sealed class AppCore : IPePayload {
-    private RevitTaskQueue? _revitTaskQueue;
+    private static RevitTaskQueue? _revitTaskQueue;
+    internal static RevitTaskQueue ApiQueue => _revitTaskQueue
+        ?? throw new InvalidOperationException("The Revit API queue is unavailable.");
     private IDisposable? _sdkOperations;
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
@@ -82,7 +84,7 @@ public sealed class AppCore : IPePayload {
         documents.Closed += key => MruViewBuffer.Instance.RemoveDocumentViews(key);
 
         var revitTaskQueue = new RevitTaskQueue(app);
-        this._revitTaskQueue = revitTaskQueue;
+        _revitTaskQueue = revitTaskQueue;
         RevitTaskAccessor.RunAsync = action => revitTaskQueue.Run(_ => action());
 
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
@@ -184,8 +186,9 @@ public sealed class AppCore : IPePayload {
         this._sdkOperations?.Dispose();
         this._sdkOperations = null;
         RevitTaskAccessor.RunAsync = null;
-        this._revitTaskQueue?.Dispose();
-        this._revitTaskQueue = null;
+        var queue = _revitTaskQueue;
+        _revitTaskQueue = null;
+        queue?.Dispose();
         Log.CloseAndFlush();
     }
 

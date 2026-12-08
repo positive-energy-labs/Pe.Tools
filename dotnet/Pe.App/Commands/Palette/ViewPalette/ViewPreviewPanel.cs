@@ -43,7 +43,7 @@ public class ViewPreviewPanel : PaletteSidebarPanel<UnifiedViewItem, ViewPreview
 
     protected override async Task<ViewPreviewData?> BuildDataAsync(UnifiedViewItem item, CancellationToken ct) {
         if (ct.IsCancellationRequested) return null;
-        return await PaletteThreading.RunRevitAsync(() => this.BuildPreviewData(item), ct);
+        return await AppCore.ApiQueue.Run(_ => this.BuildPreviewData(item), ct: ct);
     }
 
     protected override void RenderData(ViewPreviewData? data) {

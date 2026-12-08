@@ -93,7 +93,7 @@ public class FamilyElementPreviewPanel : PaletteSidebarPanel<FamilyElementItem, 
     protected override async Task<FamilyElementPreviewData?> BuildDataAsync(FamilyElementItem item,
         CancellationToken ct) {
         if (ct.IsCancellationRequested) return null;
-        return await PaletteThreading.RunRevitAsync(() => this.BuildPreviewData(item), ct);
+        return await AppCore.ApiQueue.Run(_ => this.BuildPreviewData(item), ct: ct);
     }
 
     protected override void RenderData(FamilyElementPreviewData? data) {

@@ -192,13 +192,13 @@ public class FamilyPreviewPanel : PaletteSidebarPanel<UnifiedFamilyItem, FamilyP
     protected override async Task<FamilyPreviewData?> BuildDataAsync(UnifiedFamilyItem item, CancellationToken ct) {
         if (ct.IsCancellationRequested) return null;
 
-        return await PaletteThreading.RunRevitAsync(() => item.ItemType switch {
+        return await AppCore.ApiQueue.Run(_ => item.ItemType switch {
             FamilyItemType.Family => FamilyPreviewBuilder.BuildFromFamilyWithParameters(item.Family!, this._doc),
             FamilyItemType.FamilyType => FamilyPreviewBuilder.BuildFromFamilySymbol(item.FamilySymbol!, this._doc),
             FamilyItemType.FamilyInstance => FamilyPreviewBuilder.BuildFromFamilyInstance(item.FamilyInstance!,
                 this._doc),
             _ => null
-        }, ct);
+        }, ct: ct);
     }
 
     protected override void RenderData(FamilyPreviewData? data) => this.UpdatePreview(data);
