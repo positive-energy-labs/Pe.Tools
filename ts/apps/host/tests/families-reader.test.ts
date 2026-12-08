@@ -90,6 +90,8 @@ async function makeReadToPlanHarness() {
     for (const listener of listeners) listener(event);
   };
   const calls: { key: string; input: unknown }[] = [];
+  /** A Work write the test lands while the read's native Prepare is in flight. */
+  let duringRead: (() => Promise<void>) | undefined;
   const familyRecord = {
     familyId: 1537998,
     familyUniqueId: "u-hru-1",
@@ -134,27 +136,30 @@ async function makeReadToPlanHarness() {
       if (key === "revit.matrix.loaded-families") {
         const req = input as { phase?: string; includeTempPlacement?: boolean };
         if (req.phase === "Prepare") {
-          return Effect.succeed({
-            requestId: "req-prepare",
-            target,
-            value: {
-              source: {
-                version: "v1",
-                revitVersion: "2026",
-                families: [
-                  {
-                    familyId: familyRecord.familyId,
-                    familyUniqueId: familyRecord.familyUniqueId,
-                    familyName: familyRecord.familyName,
-                    typeCount: 1,
-                    placedInstanceCount: 1,
-                  },
-                ],
+          return Effect.promise(async () => {
+            await duringRead?.();
+            return {
+              requestId: "req-prepare",
+              target,
+              value: {
+                source: {
+                  version: "v1",
+                  revitVersion: "2026",
+                  families: [
+                    {
+                      familyId: familyRecord.familyId,
+                      familyUniqueId: familyRecord.familyUniqueId,
+                      familyName: familyRecord.familyName,
+                      typeCount: 1,
+                      placedInstanceCount: 1,
+                    },
+                  ],
+                },
+                families: [familyRecord],
+                issues: [],
+                page: { totalCount: 1, returnedCount: 1, isTruncated: false },
               },
-              families: [familyRecord],
-              issues: [],
-              page: { totalCount: 1, returnedCount: 1, isTruncated: false },
-            },
+            };
           });
         }
         // Reproduce live Revit 2026 + SDK beta.241: includeTempPlacement opens a rolled-back
@@ -341,6 +346,34 @@ async function makeReadToPlanHarness() {
       });
       await marks.settled!();
     },
+    setDuringRead: (write: (() => Promise<void>) | undefined) => {
+      duringRead = write;
+    },
+    stageScope: async (familyNames: string[]) => {
+      const current = (await workspace.read(workKeyVal, "families"))!;
+      await workspace.publish(
+        workKeyVal,
+        "families",
+        [
+          {
+            path: ["scope"],
+            value: {
+              edit: {
+                value: {
+                  categoryNames: ["Mechanical Equipment"],
+                  familyNames,
+                  placementScope: "AllLoaded",
+                },
+                at: new Date().toISOString(),
+                base: current.revision,
+                by: "human",
+              },
+            },
+          },
+        ],
+        current.revision,
+      );
+    },
     stageAirFlow: async () => {
       const current = (await workspace.read(workKeyVal, "families"))!;
       const cell = familyCellKey({
@@ -409,6 +442,37 @@ test("scoped Families read does not self-invalidate via temp placement and seals
     const plan = await h.runPlan();
     expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
     expect(h.calls.some((c) => c.key === "families.plan")).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a cell staged while a Families read runs keeps the read current and plannable", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    // Live 2026-12-08: Air Flow staged 1 s into the read (r9 -> r10) orphaned the capture.
+    h.setDuringRead(h.stageAirFlow);
+    const read = await h.runRead();
+    expect(read, JSON.stringify(read)).toMatchObject({ state: "succeeded" });
+    h.setDuringRead(undefined);
+    const plan = await h.runPlan();
+    expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
+  } finally {
+    await h.close();
+  }
+});
+
+test("a scope staged while a Families read runs still refuses that read", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    h.setDuringRead(() => h.stageScope([]));
+    const read = await h.runRead();
+    // The journal refuses the scope it consumed before the read can publish its capture.
+    expect(read, JSON.stringify(read)).toMatchObject({
+      state: "failed",
+      status: 409,
+      error: "Consumed input changed",
+    });
   } finally {
     await h.close();
   }

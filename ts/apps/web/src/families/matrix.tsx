@@ -13,6 +13,9 @@ import { useMeasuredParse } from "#/host/measured-parse";
 import { joinRows } from "./families-matrix";
 export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
   const [failure, setFailure] = useState<string | null>(null);
+  // A scope pick is an async Work write; Read binds the Work revision, so a Read pressed before the
+  // pick lands sends the old revision and is refused stale (live 2026-12-08: 108 ms, r5 -> r6).
+  const [scoping, setScoping] = useState(false);
   const run = async (id: "read" | "stop", input?: unknown) => {
     try {
       setFailure(null);
@@ -98,18 +101,21 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
                 })),
             },
           ]}
-          onPick={(choice) =>
-            scopeCell.stage(
-              choice.group === "Categories"
-                ? { ...filter, categoryNames: [choice.name], familyNames: [] }
-                : {
-                    ...filter,
-                    categoryNames: [...filter.categoryNames],
-                    familyNames: [choice.name],
-                  },
-              { label: "Choose families" },
-            )
-          }
+          onPick={(choice) => {
+            setScoping(true);
+            void scopeCell
+              .stage(
+                choice.group === "Categories"
+                  ? { ...filter, categoryNames: [choice.name], familyNames: [] }
+                  : {
+                      ...filter,
+                      categoryNames: [...filter.categoryNames],
+                      familyNames: [choice.name],
+                    },
+                { label: "Choose families" },
+              )
+              .finally(() => setScoping(false));
+          }}
         />
       </div>
       {/* One verb shape (P1): the plain action button is framed (ledger 2026-10-12), like the plan
@@ -117,6 +123,7 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
       <ButtonGroup label="Family verbs">
         <Button
           label="Read families"
+          refusal={scoping ? "Saving the family scope" : null}
           onClick={() => {
             const readId = crypto.randomUUID();
             ctx.page.pose({ readId });
