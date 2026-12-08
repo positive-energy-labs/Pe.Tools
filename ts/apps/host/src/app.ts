@@ -42,10 +42,10 @@ import {
   adminShutdownRoute,
   adminWindowRoute,
   HostLifecycle,
-  ListenedAt,
   resolveHostVersion,
   ServiceFileLive,
 } from "./host-lifecycle.ts";
+import { ListenedAt } from "./claim-telemetry.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { prepareAgentDirectory } from "./agent-directory.ts";
 import { getHostStatus } from "./local-ops.ts";

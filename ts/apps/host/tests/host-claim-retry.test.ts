@@ -14,7 +14,8 @@ import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vite
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { makeHttpLive } from "../src/app.ts";
 import { RevitBridgeLive } from "../src/bridge.ts";
-import { HostLifecycle, ServiceFileLive, type ClaimTelemetry } from "../src/host-lifecycle.ts";
+import { HostLifecycle, ServiceFileLive } from "../src/host-lifecycle.ts";
+import type { ClaimTelemetry } from "../src/claim-telemetry.ts";
 import { hostOwnership, type HostLane } from "../src/host-ownership.ts";
 
 const unverified = "The host process start time could not be verified.";
@@ -531,10 +532,8 @@ test("boot-to-listen is the bind time, not the time the route graph finished bui
   let listenedAtMs = 0;
   fixture.nodeServer.once("listening", () => (listenedAtMs = process.uptime() * 1000));
   const claims: ClaimTelemetry[] = [];
-  // effect-edge: island, phase 5
-  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
+  const handle = settleSync(Deferred.make<ServiceHostHandle>());
+  const latch = settleSync(Deferred.make<void>());
   const fiber = launchHost(
     fixture,
     { handle, latch, onBound: (_port, telemetry) => claims.push(telemetry) },
@@ -545,16 +544,14 @@ test("boot-to-listen is the bind time, not the time the route graph finished bui
     // Hold the route build open well past the bind, then let the claim proceed.
     await new Promise((resolve) => setTimeout(resolve, 150));
     fixture.releaseBuild();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Deferred.await(handle));
+    await settle(Deferred.await(handle));
     await vi.waitFor(() => expect(claims).toHaveLength(1), { timeout: 5_000 });
     expect(claims[0]!.bootToListenMs).toBeGreaterThanOrEqual(Math.floor(listenedAtMs) - 1);
     expect(claims[0]!.bootToListenMs).toBeLessThan(listenedAtMs + 100);
   } finally {
     fixture.releaseBuild();
     fixture.releaseRoutes();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    await settle(Fiber.interrupt(fiber));
     if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = previousLocalAppData;
     rmSync(localAppData, { recursive: true, force: true });

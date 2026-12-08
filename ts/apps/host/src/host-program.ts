@@ -2,6 +2,7 @@ import { makeHostPeRoutes } from "./pe-services.ts";
 import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
 import { EngineUnavailable, startHostEngine } from "./engine/background.ts";
 import { Option } from "effect";
+import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "./observation-store.ts";
@@ -44,12 +45,8 @@ import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
 import type { ServiceFile } from "@pe/host-contracts/pe-service";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import {
-  openWindow,
-  prepareHostBinding,
-  resolveHostVersion,
-  type ClaimTelemetry,
-} from "./host-lifecycle.ts";
+import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
+import type { ClaimTelemetry } from "./claim-telemetry.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
 import {

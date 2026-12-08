@@ -23,6 +23,7 @@ import {
   type ServiceHostHandle,
 } from "@pe/host-contracts/pe-service-host";
 import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
+import { ListenedAt, type ClaimTelemetry } from "./claim-telemetry.ts";
 import { runtimeOwnerRejection, trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { currentCaller, writeTerminalContext } from "./control.ts";
 
@@ -280,16 +281,6 @@ export async function prepareHostBinding(
   return 0;
 }
 
-/** What the service claim measured: how long the host took to listen and to win (or lose) the claim. */
-export interface ClaimTelemetry {
-  /** Process start to the bound listener's claim request. */
-  readonly bootToListenMs: number;
-  /** Claim request to the claim acquired or finally refused, retries included. */
-  readonly claimMs: number;
-  /** SDK `claimServiceHost` calls made, at least one. */
-  readonly claimAttempts: number;
-}
-
 /**
  * Lifecycle handles shared between the launch root and the request handlers (Pillar 3):
  * - `latch`: raced against `Layer.launch`; tripping it closes the launch scope so every finalizer
@@ -299,14 +290,6 @@ export interface ClaimTelemetry {
  *   The shutdown route awaits it to authorize with the claim's per-launch token; the claim owns the
  *   service-file lifecycle (write on claim, delete on release) — no locally minted token or writer.
  */
-/**
- * Milliseconds since process start at which the listener actually bound. Provided by the server
- * layer right after the bind, so route-graph build time never inflates `bootToListenMs`.
- */
-export class ListenedAt extends Context.Service<ListenedAt, { readonly ms: number }>()(
-  "pe/ListenedAt",
-) {}
-
 export class HostLifecycle extends Context.Service<
   HostLifecycle,
   {
