@@ -33,7 +33,6 @@ The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles t
 - 2026-12-07, the October wave-3 plan as written (a locked 3-platform `mise.lock`, TypeScript file tasks, the PowerShell MSI, `path-fix.ps1`). None of it landed; the December setup replaced it, and the trial branches and trial folder are gone.
 
 ## Owed
-- Revoke, on the OpenAI dashboard, the key that sat in VS Code's `mcp.json` until 2026-12-07. It is removed from that file, but VS Code Settings Sync copied it (`sync/mcp/lastSyncmcp.json`), and it is in old session transcripts. The old Revit docs MCP is retired in favour of Pea's docs tools.
 - `doctor` checks the PATH of a shell where mise is already active. On Windows it must read the Machine-then-User registry order, so it reports a system binary that shadows a mise pin.
 - `setup` wires nothing per clone. Git hooks and the `.claude/skills` link come only from `python .agents/skills/check.py --fix`, which uses `mklink /J` and so works only on Windows. Make setup do both on every OS.
 - No `mise.lock`: the `python`, `java`, and `dotnet` pins are ranges, so two machines can resolve different patch versions. Decide whether that matters.
