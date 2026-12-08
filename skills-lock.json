@@ -1,11 +1,18 @@
 {
-  "version": 1,
   "skills": {
+    "modern-web-guidance": {
+      "commit": "583b65a74d801452949eee62242c1e432b804b1e",
+      "computedHash": "43dcfbde51ea1f9a77ba9bc5ff3ab80bd7326fcc3a2551e0a06b8e99643f0fbd",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    },
     "show-me": {
-      "source": "humanlayer/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "plugins/show-me/skills/show-me/SKILL.md",
-      "computedHash": "57ebd85cbff1bf53c74de911af93aa071b6353ffe6f887322541cb02c3128542"
+      "source": "humanlayer/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

@@ -107,6 +107,9 @@ def main():
     # 2. Frontmatter: name == dir, description present, scope in (core, general, repo), valid YAML quoting
     owners = collections.defaultdict(list)
     scopes = {}
+    # Third-party skills installed by the `skills` CLI are recorded in skills-lock.json.
+    lock = os.path.join(REPO, 'skills-lock.json')
+    vendored = set(json.load(open(lock, encoding='utf-8')).get('skills', {})) if os.path.exists(lock) else set()
     for name, text in sorted(skills.items()):
         fm = frontmatter(text)
         if fm is None:
@@ -121,7 +124,9 @@ def main():
             for t in triggers(desc):
                 owners[t].append(name)
         scope = field(fm, 'scope')
-        if scope not in SCOPES:
+        if scope is None and name in vendored:
+            scopes[name] = 'vendored'  # upstream owns its frontmatter; editing it would break the lock hash
+        elif scope not in SCOPES:
             fail(name, 'frontmatter scope %r must be one of %s' % (scope, SCOPES))
         else:
             scopes[name] = scope
@@ -145,7 +150,7 @@ def main():
     core_names = {n for n, s in scopes.items() if s == 'core'}
     for name, text in sorted(skills.items()):
         scope = scopes.get(name)
-        if scope == 'repo' or scope is None:
+        if scope in ('repo', 'vendored', None):
             continue
         body = body_of(text)
         if scope == 'general':
@@ -236,11 +241,12 @@ def main():
         print('FIXED  ' + f)
     for f in fails:
         print('FAIL   ' + f)
-    print('\n%d skills (%d core, %d general, %d repo), %d trigger phrases, %d failures' % (
+    print('\n%d skills (%d core, %d general, %d repo, %d vendored), %d trigger phrases, %d failures' % (
         len(skills),
         sum(1 for s in scopes.values() if s == 'core'),
         sum(1 for s in scopes.values() if s == 'general'),
         sum(1 for s in scopes.values() if s == 'repo'),
+        sum(1 for s in scopes.values() if s == 'vendored'),
         len(owners),
         len(fails),
     ))
