@@ -6,7 +6,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { FactChip } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { ThemeToggle } from "@pe/kit";
 import { useList } from "@pe/kit/lang/collection";
 import { ListView } from "@pe/kit/lang/list-view";
 import {

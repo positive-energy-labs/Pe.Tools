@@ -24,7 +24,7 @@ import { Link } from "#/route/address-link";
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { ThemeToggle } from "@pe/kit";
 import { ArmingStrip } from "@pe/kit/lang/arming-strip";
 import { FactChip, Tag } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

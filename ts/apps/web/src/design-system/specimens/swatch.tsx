@@ -1,6 +1,6 @@
 import { Link } from "#/route/address-link";
 
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { ThemeToggle } from "@pe/kit";
 import { FactChip } from "@pe/kit/lang/chip";
 import { SearchControl } from "@pe/kit/lang/search-control";
 import { KeyHint } from "@pe/kit/lang/key-hint";

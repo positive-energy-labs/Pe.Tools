@@ -5,7 +5,7 @@ import {
   GuidanceSpecimen,
   type GuidanceCase,
 } from "#/design-system/lanes-guidance";
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { ThemeToggle } from "@pe/kit";
 import { createFileRoute } from "@tanstack/react-router";
 
 const isCase = (value: unknown): value is GuidanceCase =>

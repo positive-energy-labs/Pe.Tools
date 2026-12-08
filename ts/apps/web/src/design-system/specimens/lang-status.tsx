@@ -1,4 +1,3 @@
-import { ActivityDisclosure } from "@pe/kit/lang/activity";
 import { FactChip } from "@pe/kit/lang/chip";
 import { CoverageBar, coverageBarRecipe } from "@pe/kit/lang/coverage-bar";
 import { EdgeGauge } from "@pe/kit/lang/edge-gauge";
@@ -39,12 +38,6 @@ const isOutcome = (state: unknown): state is OutcomeKind =>
 export function LangStatusSpecimens() {
   return (
     <>
-      <SpecimenFrame name="ActivityDisclosure" importPath="@pe/kit/lang/activity">
-        <ActivityDisclosure summary="2 unresolved" tone="caution">
-          <div>lost write: the document moved on before the apply landed</div>
-          <div className="text-ink-2">reading families: waiting on the session</div>
-        </ActivityDisclosure>
-      </SpecimenFrame>
       <RecipeGrid
         name="CoverageBar"
         importPath="@pe/kit/lang/coverage-bar"

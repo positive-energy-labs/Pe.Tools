@@ -5,7 +5,6 @@ import { paneSplitRecipe, type PaneSide, type PaneSlots } from "@pe/kit/lang/pan
 import { Palette, Plus } from "lucide-react";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
-import { Surface } from "@pe/kit/lang/surface";
 import { Button } from "@pe/kit/lang/button";
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
@@ -29,11 +28,6 @@ export function UiLayoutSpecimens() {
   };
   return (
     <>
-      <SpecimenFrame name="Surface" importPath="@pe/kit/lang/surface">
-        <Surface head={<span>scroll-away head</span>}>
-          <span>surface body</span>
-        </Surface>
-      </SpecimenFrame>
       <RecipeGrid
         name="Pane"
         importPath="@pe/kit/lang/pane"

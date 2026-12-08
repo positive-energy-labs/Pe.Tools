@@ -133,7 +133,6 @@ const RULES: Rule[] = [
       { glob: K + "components/lang/dialog.tsx", reason: "Dialog chrome; phase 2 of the projection scrollbar." },
       { glob: K + "components/lang/list-popup.tsx", reason: "Popup list body; phase 2 of the projection scrollbar." },
       { glob: K + "components/lang/popover-internal.tsx", reason: "Popover surface; phase 2 of the projection scrollbar." },
-      { glob: K + "components/lang/surface.tsx", reason: "Route surface main; phase 2 of the projection scrollbar." },
     ],
     cannotSee: "Computed overflow, web call sites (phase 2) or a Tailwind alias; scroll.test.tsx throws for a list under a foreign scroller." },
   { id: "scrollbar-owner", doctrine: "N8", pattern: /scrollbar-width|::-webkit-scrollbar|scrollbar-color/g,
