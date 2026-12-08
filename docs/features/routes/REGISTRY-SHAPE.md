@@ -93,7 +93,7 @@ A builtin route is one directory, `apps/web/src/<folder>/`, plus its C# op:
 
 ## Writers
 
-Four writers over disjoint file sets. Order of landing: C2, C1, A, B. Compile is green only after B; between landings the branch may fail `tsc`, which is the intended loose-end signal (AGENTS.md, Coding). Each writer runs `python .agents/skills/check.py --fix` once so the hook stamps its commits.
+Four writers over disjoint file sets. Order of landing: C2, C1, A, B. Compile is green only after B; between landings the branch may fail `tsc`, which is the intended loose-end signal (AGENTS.md, Coding). Each writer prepares its worktree with `mise run setup`, which wires the hook that stamps its commits.
 
 ### Writer C2: the route directories and the host reads
 

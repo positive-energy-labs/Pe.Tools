@@ -9,11 +9,13 @@ import io
 import json
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import workstation  # noqa: E402  (the one owner of per-clone wiring)
+
 PEA_CORE_OUT = os.path.join(REPO, 'ts', 'packages', 'mcps', 'src', 'pea', 'core-skills.generated.ts')
 
 SCOPES = ('core', 'general', 'repo')
@@ -206,32 +208,15 @@ def main():
         else:
             fail('pea-core', '%s differs from core skills; run --fix' % os.path.relpath(PEA_CORE_OUT, REPO))
 
-    # 7. .claude/skills mirror is a junction, never a drifting copy
-    mirror = os.path.join(REPO, '.claude', 'skills')
-    if not os.path.exists(mirror):
-        if do_fix:
-            subprocess.check_call(['cmd', '/c', 'mklink', '/J', mirror, HERE], stdout=subprocess.DEVNULL)
-            fixes.append('created junction %s -> %s' % (mirror, HERE))
-        else:
-            fail('mirror', '%s does not exist; run --fix' % mirror)
-    elif not os.path.islink(mirror) and os.path.realpath(mirror) != os.path.realpath(HERE):
-        fail('mirror', '%s is a copy, not a junction; delete it and run --fix' % mirror)
+    # 7. Per-clone wiring (git hooks, the .claude/skills link): `mise run setup` applies the same
+    # function, so --fix here repairs it and never holds a second copy of the logic.
+    for wired in workstation.clone_wiring(REPO, fix=do_fix):
+        if wired.state == 'fixed':
+            fixes.append('%s: %s' % (wired.check, wired.detail))
+        elif wired.state != 'ok':
+            fail(wired.check, wired.detail)
 
-    # 8. Git hooks and regen merge driver. Hooks come from the main checkout, so a worktree cut from an
-    # older branch still runs today's hooks.
-    common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=REPO,
-                            capture_output=True, text=True, check=True).stdout.strip()
-    hooks = os.path.dirname(common).replace('\\', '/') + '/tools/git-hooks'
-    for key, want in (('core.hooksPath', hooks), ('merge.regen.driver', 'true')):
-        cur = subprocess.run(['git', 'config', '--get', key], cwd=REPO, capture_output=True, text=True).stdout.strip()
-        if cur != want:
-            if do_fix:
-                subprocess.run(['git', 'config', key, want], cwd=REPO, check=True)
-                fixes.append('set %s = %s' % (key, want))
-            else:
-                fail('hooks', '%s is %r, not %s; run --fix' % (key, cur, want))
-
-    # 9. No stray user-global skills in ~/.claude/skills (besides claude.ai's `synced`)
+    # 8. No stray user-global skills in ~/.claude/skills (besides claude.ai's `synced`)
     home = os.path.join(os.path.expanduser('~'), '.claude', 'skills')
     stray = [d for d in (os.listdir(home) if os.path.isdir(home) else []) if d != 'synced']
     if stray:
