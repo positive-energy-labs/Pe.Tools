@@ -8,7 +8,9 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 
-const SOURCE = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].map((x) => `:(top,glob)ts/**/*.${x}`);
+const SOURCE = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].map(
+  (x) => `:(top,glob)ts/**/*.${x}`,
+);
 const IMPORT = String.raw`(from|import|require)\s*\(?\s*["']@radix-ui/`;
 
 test("no ts/ source imports @radix-ui/* directly", () => {
