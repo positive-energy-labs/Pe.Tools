@@ -8,13 +8,14 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 
+const SOURCE = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].map((x) => `:/ts/**/*.${x}`);
 const IMPORT = String.raw`(from|import|require)\s*\(?\s*["']@radix-ui/`;
 
 test("no ts/ source imports @radix-ui/* directly", () => {
   let hits = "";
   try {
-    // `git grep` reads tracked files only, so cmdk's own copy under node_modules never matches.
-    hits = execFileSync("git", ["grep", "-nE", IMPORT, "--", ":/ts"], {
+    // Tracked source files only: node_modules and dependency patches are not imports.
+    hits = execFileSync("git", ["grep", "-nE", IMPORT, "--", ...SOURCE], {
       cwd: dirname(fileURLToPath(import.meta.url)),
       encoding: "utf8",
     });
