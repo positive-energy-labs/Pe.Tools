@@ -326,7 +326,8 @@ export interface CheckedRouteAdmission extends RouteAdmissionPort, HostRouteAdmi
 }
 const admittedBindings = new WeakMap<object, RouteBindings>();
 const constructionKey = Symbol("checked admission");
-function freezeData<T>(value: T): Immutable<T> {
+/** Deep-freezes a value into its `Immutable` view: the one way to hold route data without a cast. */
+export function freezeData<T>(value: T): Immutable<T> {
   if (value && typeof value === "object") {
     for (const child of Object.values(value)) freezeData(child);
     Object.freeze(value);
