@@ -72,7 +72,7 @@ export const findPage = () => {
 };
 
 /** A row's verb: typed where the row is built, run when the person picks it. */
-export type FindTarget = { key: string; fence?: OpenFence | null; session?: string | null };
+export type FindTarget = { key: string; fence: OpenFence | null; session: string | null };
 export type FindOp = (target: FindTarget | null) => Promise<OpOutcome>;
 export const findOp =
   <K extends HostOperationKey>(key: K, request: OpRequestOf<K>): FindOp =>
@@ -98,7 +98,7 @@ export async function runOp(
         ok: true,
         outcome: "ok",
         verdict: "ok",
-        result: await readOp(key, request, target?.key ?? null, target?.session),
+        result: await readOp(key, request, target?.key ?? null, target?.session ?? null),
       };
     } catch (error) {
       return unknown("HostError", error instanceof Error ? error.message : String(error));
