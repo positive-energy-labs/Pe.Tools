@@ -4,11 +4,13 @@
         <TargetFramework>net8.0-windows</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <UseWPF>true</UseWPF>
     </PropertyGroup>
     <ItemGroup>
         <!-- Compile against the oldest Core API Revit supplies. Revit loads Core and its native loader. -->
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
         <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="false" />
+        <Reference Include="Microsoft.Web.WebView2.Wpf" HintPath="$(PkgMicrosoft_Web_WebView2)/lib/netcoreapp3.0/Microsoft.Web.WebView2.Wpf.dll" Private="false" />
     </ItemGroup>
     <Target Name="RejectWebViewProjectReferences" BeforeTargets="PrepareForBuild;CollectPackageReferences;_GenerateRestoreProjectPathWalk">
         <Error Condition="'@(ProjectReference)' != ''" Text="Pe.Revit.WebView must have zero ProjectReferences. Found: @(ProjectReference)." />

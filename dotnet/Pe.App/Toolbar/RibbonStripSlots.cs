@@ -1,3 +1,4 @@
+using Pe.Revit.WebView;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,7 +14,7 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
 
     internal Slot Build(nint parent, string id, int width) {
         var window = new HwndSource(new HwndSourceParameters(id) {
-            ParentWindow = parent, WindowStyle = 0x50000000, Width = width, Height = StripOverlay.StripHeight
+            ParentWindow = parent, WindowStyle = 0x50000000, Width = width, Height = FrameChild.StripHeight
         });
         var slot = new Slot(window);
         this._slots.Add(slot);
@@ -84,7 +85,7 @@ internal sealed class RibbonStripSlots(Dispatcher dispatcher, Action changed) {
 
         internal HwndSource Window { get; }
         internal nint Handle { get; }
-        internal DockPanel Layout { get; } = new() { Height = StripOverlay.StripHeight, Background = SystemColors.ControlBrush };
+        internal DockPanel Layout { get; } = new() { Height = FrameChild.StripHeight, Background = SystemColors.ControlBrush };
         internal Border Anchor { get; } = new();
         internal RibbonHwndVisibility? VisibilityFix { get; set; }
         internal bool Visible => !this.Window.IsDisposed && IsWindowVisible(this.Handle);
