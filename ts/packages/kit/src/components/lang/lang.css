@@ -1517,12 +1517,16 @@ tr.dl-row[data-active] {
     --floater-folded: 0;
     max-width: calc(100% - 2 * var(--gutter)) !important;
   }
+  /* A folded floater is its trigger alone: the control's frame and lift are the object, so the
+     floater draws no edge or lift of its own (two frames slid apart when the trigger pressed). */
   [data-slot="floater"][data-folded] {
     width: max-content !important;
     height: auto !important;
     max-width: calc(100% - 2 * var(--gutter)) !important;
     max-height: var(--control-h) !important;
     padding: 0;
+    border: 0;
+    box-shadow: none;
   }
   [data-slot="floater"][data-folded]
     > :is([data-slot="floater-grip"], [data-slot="floater-resize"]) {

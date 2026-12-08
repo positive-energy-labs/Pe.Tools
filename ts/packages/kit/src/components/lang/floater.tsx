@@ -244,7 +244,7 @@ export function Floater({ spec }: { spec: FloaterSurfaceSpec }) {
         data-slot="floater"
         data-floater={spec.key}
         data-floater-kind={spec.kind}
-        data-place={at.corner}
+        data-corner={at.corner}
         data-folded={folded ? "" : undefined}
         data-surface="artifact"
         className="absolute z-popup shadow-float p-1"
