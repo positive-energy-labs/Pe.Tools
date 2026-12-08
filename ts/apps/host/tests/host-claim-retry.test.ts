@@ -1,5 +1,5 @@
-import { reveal } from "@pe/host-contracts/credential-read";
-import { effectTest, testInputContext } from "./effect-test.ts";
+import { readCredential, reveal } from "@pe/host-contracts/credential-read";
+import { effectTest, settle, settleSync, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
@@ -47,16 +47,25 @@ vi.mock("../src/control.ts", async (original) => ({
   writeTerminalContext: () => ({ retire() {} }),
 }));
 
-const fakeHandle = {
-  serviceFile: { pid: process.pid, port: 1 },
+const fakeHandle: ServiceHostHandle = {
+  serviceFile: {
+    schemaVersion: 3,
+    instanceId: "claim-retry-test",
+    pid: process.pid,
+    processStartUtc: new Date(0).toISOString(),
+    port: 1,
+    version: "0.0.0-test",
+    lane: "installed",
+    token: readCredential("test:claim-retry", () => "claim-retry-token"),
+  },
   release: async () => {},
-} as unknown as ServiceHostHandle;
+};
 const scripted = (results: readonly ClaimResult[]) => {
   claim.calls = 0;
   claim.script = async () => results[Math.min(claim.calls - 1, results.length - 1)]!;
 };
 const refusal = (reason: string): ClaimResult => ({ claimed: false, reason });
-const claimed: ClaimResult = { claimed: true, handle: fakeHandle } as ClaimResult;
+const claimed: ClaimResult = { claimed: true, handle: fakeHandle };
 
 const priorLane = hostOwnership.lane;
 type ConsoleSpy = MockInstance<(...data: unknown[]) => void>;
@@ -211,22 +220,24 @@ const launchHost = (
   lifecycle: HostLifecycle["Service"],
   routes: Layer.Layer<never> = fixture.routes as never,
 ) =>
-  // effect-edge: island, phase 5
-  Effect.runFork(
-    // The launch root's shape: the shutdown latch ends the launch, which unwinds the scope.
-    Effect.raceFirst(
-      Layer.launch(
-        makeHttpLive({
-          inputs: testInputContext(),
-          capabilities: { revit: true },
-          revitCompositionFactory: () => ({ provider: RevitBridgeLive, routes }) as never,
-          lifecycle,
-          nodeServer: fixture.nodeServer,
-          port: 0,
-          webRoot: null,
-        }).pipe(Layer.provide(ActionJournalService.live(null))),
+  // The launch root's shape: the shutdown latch ends the launch, which unwinds the scope. It runs
+  // detached on real time, as the installed root does, so the test can drive real sockets against it.
+  settleSync(
+    Effect.forkDetach(
+      Effect.raceFirst(
+        Layer.launch(
+          makeHttpLive({
+            inputs: testInputContext(),
+            capabilities: { revit: true },
+            revitCompositionFactory: () => ({ provider: RevitBridgeLive, routes }) as never,
+            lifecycle,
+            nodeServer: fixture.nodeServer,
+            port: 0,
+            webRoot: null,
+          }).pipe(Layer.provide(ActionJournalService.live(null))),
+        ),
+        Deferred.await(lifecycle.latch),
       ),
-      Deferred.await(lifecycle.latch),
     ),
   );
 
@@ -234,10 +245,8 @@ test("a failed claim closes the listener before a slow route finalizer finishes"
   Object.assign(hostOwnership, { lane: "installed" });
   scripted([refusal(policyRefusal)]);
   const fixture = slowRoutes();
-  // effect-edge: island, phase 5
-  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
+  const handle = settleSync(Deferred.make<ServiceHostHandle>());
+  const latch = settleSync(Deferred.make<void>());
   const fiber = launchHost(fixture, { handle, latch });
   try {
     await fixture.serverClosed;
@@ -247,8 +256,7 @@ test("a failed claim closes the listener before a slow route finalizer finishes"
     expect(loggedLines(error)).toEqual([`pe-host service claim refused: ${policyRefusal}`]);
   } finally {
     fixture.releaseRoutes();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.await(fiber));
+    await settle(Fiber.await(fiber));
   }
   expect(fixture.order).toEqual([
     "routes-teardown-started",
@@ -269,22 +277,18 @@ const withClaimedHost = async (
   const previousLocalAppData = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = localAppData;
   claim.script = null;
-  // effect-edge: island, phase 5
-  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
+  const handle = settleSync(Deferred.make<ServiceHostHandle>());
+  const latch = settleSync(Deferred.make<void>());
   const fiber = launchHost(fixture, { handle, latch });
   try {
-    // effect-edge: island, phase 5
-    const acquired = await Effect.runPromise(Deferred.await(handle));
+    const acquired = await settle(Deferred.await(handle));
     await body({
       port: acquired.serviceFile.port,
       token: reveal(acquired.serviceFile.token),
     });
   } finally {
     fixture.releaseRoutes();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    await settle(Fiber.interrupt(fiber));
     if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = previousLocalAppData;
     rmSync(localAppData, { recursive: true, force: true });
@@ -424,10 +428,8 @@ test("a request arriving while the routes are still building gets 503 at once in
   process.env.LOCALAPPDATA = localAppData;
   claim.script = null;
   const fixture = slowRoutes();
-  // effect-edge: island, phase 5
-  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
-  // effect-edge: island, phase 5
-  const latch = Effect.runSync(Deferred.make<void>());
+  const handle = settleSync(Deferred.make<ServiceHostHandle>());
+  const latch = settleSync(Deferred.make<void>());
   const fiber = launchHost(fixture, { handle, latch }, fixture.gatedRoutes as never);
   try {
     // The listener is bound, but the route graph (and so the request handler) is held unbuilt.
@@ -446,8 +448,7 @@ test("a request arriving while the routes are still building gets 503 at once in
   } finally {
     fixture.releaseBuild();
     fixture.releaseRoutes();
-    // effect-edge: island, phase 5
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    await settle(Fiber.interrupt(fiber));
     if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = previousLocalAppData;
     rmSync(localAppData, { recursive: true, force: true });
@@ -456,15 +457,10 @@ test("a request arriving while the routes are still building gets 503 at once in
 
 test("the teardown tracker adds no request listener to the server", async () => {
   const fixture = slowRoutes();
-  const added: string[] = [];
-  const on = fixture.nodeServer.on.bind(fixture.nodeServer);
-  fixture.nodeServer.on = ((event: string, listener: (...args: never[]) => void) => {
-    added.push(event);
-    return on(event, listener);
-  }) as typeof fixture.nodeServer.on;
+  const on = vi.spyOn(fixture.nodeServer, "on");
   await withClaimedHost(fixture, async () => {
     // The platform's own 503 fallback and its handler are the only two: any more silences the 503.
-    expect(added.filter((event) => event === "request")).toHaveLength(2);
+    expect(on.mock.calls.filter(([event]) => event === "request")).toHaveLength(2);
     expect(fixture.nodeServer.listenerCount("request")).toBe(2);
   });
 }, 15_000);

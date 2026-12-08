@@ -48,6 +48,7 @@ import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { deviceCredential, DEVICE_COOKIE, type Devices } from "./remote-device.ts";
 import type { DeviceTransport } from "@pe/host-contracts/pe-api";
 import { browserProxyMarker } from "./chat-browser-proxy.ts";
+import { browserFetch } from "./browser-fetch.ts";
 
 export type IdentityResult =
   | {
@@ -140,21 +141,7 @@ export async function readRequestIdentity(
   const refuse = (code: AdmissionRefusalCode, detail: string): IdentityResult => ({
     refusal: { code, detail },
   });
-  const browser = origin !== undefined || headers["sec-fetch-site"] !== undefined;
-  const navigation =
-    (method === "GET" || method === "HEAD") &&
-    (headers.accept ?? "").includes("text/html") &&
-    (headers["sec-fetch-mode"] === "navigate" ||
-      ["document", "iframe"].includes(headers["sec-fetch-dest"] ?? ""));
-  const staticResource =
-    (method === "GET" || method === "HEAD") &&
-    ((headers["sec-fetch-dest"] === "worker" &&
-      headers["sec-fetch-site"] === "same-origin" &&
-      /^\/assets\/[^/]+\.js$/i.test(pathname)) ||
-      (["script", "style", "image", "font", "manifest"].includes(headers["sec-fetch-dest"] ?? "") &&
-        (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
-          // The app's own manifest; never a general .json allowance.
-          pathname === "/manifest.json")));
+  const { browser, navigation, staticResource } = browserFetch(headers, pathname, method);
   const browserWebBuild = headers["x-pe-web-build"];
   if (
     options.webBuild &&
