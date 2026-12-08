@@ -4,6 +4,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModularPipelines.Attributes;
@@ -79,7 +80,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             new CommandExecutionOptions { WorkingDirectory = Path.Combine(rootDirectory.Path, "ts") },
             cancellationToken
         );
-        var unsignedNode = PrepareUnsignedNode(signing);
+        var unsignedNode = PrepareUnsignedNode(signing, rootDirectory.Path);
         try {
             await Task.WhenAll(
                 PublishRuntimeAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken),
@@ -286,7 +287,16 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         stream.Write([(byte)2, (byte)0]);
     }
 
-    private static string PrepareUnsignedNode(PackageSigningResult signing) {
+    /// <summary>
+    ///     The SEAs embed whichever <c>node</c> PATH resolves, so it must be the root <c>mise.toml</c> pin.
+    /// </summary>
+    private static string PrepareUnsignedNode(PackageSigningResult signing, string rootDirectory) {
+        var pin = Regex.Match(
+            System.IO.File.ReadAllText(Path.Combine(rootDirectory, "mise.toml")),
+            @"^node\s*=\s*""([^""]+)""",
+            RegexOptions.Multiline
+        );
+        pin.Success.ShouldBeTrue("mise.toml must pin [tools] node to one exact version.");
         var startInfo = new ProcessStartInfo("node") {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -294,14 +304,19 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
             CreateNoWindow = true
         };
         startInfo.ArgumentList.Add("-p");
-        startInfo.ArgumentList.Add("process.execPath");
+        startInfo.ArgumentList.Add("process.version + '\\n' + process.execPath");
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to resolve the Node executable.");
-        var nodePath = process.StandardOutput.ReadToEnd().Trim();
+        var output = process.StandardOutput.ReadToEnd().Trim().Split('\n', 2, StringSplitOptions.TrimEntries);
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit();
+        var nodePath = output.Length == 2 ? output[1] : "";
         if (process.ExitCode != 0 || !System.IO.File.Exists(nodePath))
             throw new InvalidOperationException($"Failed to resolve the Node executable: {error.Trim()}");
+        output[0].ShouldBe(
+            $"v{pin.Groups[1].Value}",
+            $"Installer SEAs would embed {nodePath}; put the mise.toml Node pin first on PATH."
+        );
 
         var directory = Path.Combine(Path.GetTempPath(), "pe-tools-sea-node", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
