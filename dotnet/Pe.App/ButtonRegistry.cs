@@ -69,18 +69,11 @@ public sealed class ButtonRegistry {
             ToolTip = "Open Pods in your browser to capture a schedule definition as a new spec.",
             Container = new ButtonContainer.PullDown("Native Schedules", "Schedules")
         }),
-        Register(new ButtonRegistration<CmdPodsFFManager> {
+        Register(new ButtonRegistration<CmdPodsFamilies> {
             Text = "FF Manager Creator",
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
             ToolTip = "Open Pods filtered to Family Foundry specs in your browser.",
-            Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
-        }),
-        Register(new ButtonRegistration<CmdPodsFFMigrator> {
-            Text = "FF Migrator",
-            SmallImage = "Red_16.png",
-            LargeImage = "Red_32.png",
-            ToolTip = "Open Pods filtered to Family Foundry migration specs in your browser.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
         Register(new ButtonRegistration<CmdPltCommands> {

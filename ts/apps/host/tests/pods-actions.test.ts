@@ -2,19 +2,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test } from "vite-plus/test";
 import {
-  FAMILY_MODEL_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
-  familyApplySingleResultSchema,
-  familyCaptureResultSchema,
   scheduleApplyResultSchema,
   scheduleCaptureResultSchema,
   type PodMember,
 } from "@pe/agent-contracts";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import type { CommandContext } from "@pe/host-internal/command-executor";
+import { StepFailure, type CommandContext } from "@pe/host-internal/command-executor";
 import { commandLeafRefusal } from "../src/bridge.ts";
 import { podsExecutors } from "../src/pods-actions.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
@@ -53,14 +50,13 @@ async function makeTempPod(members: Record<string, unknown>) {
 
 function makeBridge(
   docKey: ReturnType<typeof fixtureDocumentKey>,
-  isFamilyDocument: boolean,
   invoke: (
     key: string,
     input: unknown,
   ) => Effect.Effect<{ value: unknown; requestId: string }, unknown>,
   podDir?: string,
 ) {
-  const fence = fixtureFence({ openId: isFamilyDocument ? "fam-1" : "proj-1" });
+  const fence = fixtureFence({ openId: "proj-1" });
   const target = { documentKey: docKey, ranOn: "S1" };
   const bridge = detachedBridge({
     list: Effect.succeed([
@@ -75,9 +71,9 @@ function makeBridge(
             {
               openId: fence.openId,
               key: docKey,
-              title: isFamilyDocument ? "Fan.rfa" : "Project.rvt",
+              title: "Project.rvt",
               isActive: true,
-              isFamilyDocument,
+              isFamilyDocument: false,
               projectHome: null,
               fence,
             },
@@ -172,15 +168,11 @@ async function runPodCommand(
   return settle(executor.run(ctx, execution) as Effect.Effect<unknown, unknown>);
 }
 
-test("raw internal leaves schedule.apply and family.apply are refused without owning command", () => {
+test("raw internal leaf schedule.apply is refused without owning command", () => {
   expect(commandLeafRefusal("schedule.apply", undefined)).toContain(
     "does not declare Internal leaf 'schedule.apply'",
   );
-  expect(commandLeafRefusal("family.apply", undefined)).toContain(
-    "does not declare Internal leaf 'family.apply'",
-  );
   expect(commandLeafRefusal("schedule.apply", "schedule.apply")).toBeNull();
-  expect(commandLeafRefusal("family.apply", "family.apply")).toBeNull();
 });
 
 test("schedule.apply batch runs members sequentially and reports per-member receipts", async () => {
@@ -200,7 +192,6 @@ test("schedule.apply batch runs members sequentially and reports per-member rece
 
   const { bridge, fence } = makeBridge(
     docKey,
-    false,
     (key, input) => {
       expect(key).toBe("schedule.apply");
       const name = (JSON.parse((input as { specJson: string }).specJson) as { Name: string }).Name;
@@ -265,7 +256,6 @@ test("schedule.apply batch reports partial failure honestly and continues remain
   const docKey = fixtureDocumentKey("proj-partial");
   const { bridge, fence } = makeBridge(
     docKey,
-    false,
     (_key, input) => {
       const name = (JSON.parse((input as { specJson: string }).specJson) as { Name: string }).Name;
       if (name === "Sched B") {
@@ -321,7 +311,7 @@ test("schedule.capture writes the captured spec into the pod and records a run",
     null,
     2,
   );
-  const { bridge, fence } = makeBridge(docKey, false, (key, input) => {
+  const { bridge, fence } = makeBridge(docKey, (key, input) => {
     expect(key).toBe("schedule.capture");
     expect(input).toEqual({ scheduleId: 555 });
     return Effect.succeed({
@@ -348,109 +338,35 @@ test("schedule.capture writes the captured spec into the pod and records a run",
   expect(written).toBe(specJson);
 });
 
-test("family.apply plans via family.plan, seals expectedPlanHashes, and calls family.apply", async () => {
-  const { root, podId, podDir } = await makeTempPod({
-    "settings/family/fan.json": { $schema: FAMILY_MODEL_SCHEMA, family: { name: "Fan" } },
+test("schedule.capture turns a 409 member collision into a clean StepFailure refused (WB1-2)", async () => {
+  const existingPath = "settings/schedules/existing.json";
+  const { root, podId } = await makeTempPod({
+    [existingPath]: { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Existing" },
   });
-  const docKey = fixtureDocumentKey("fam-apply");
-  const calls: { key: string; input: unknown }[] = [];
-  const { bridge, fence } = makeBridge(
-    docKey,
-    true,
-    (key, input) => {
-      calls.push({ key, input });
-      if (key === "family.plan") {
-        return Effect.succeed({
-          requestId: "req-plan",
-          value: {
-            diagnostics: [],
-            families: [
-              {
-                familyId: 777,
-                familyName: "Fan",
-                planHash: "hash-abc",
-                changes: [],
-                runEffects: [],
-                refusals: [],
-                warnings: [],
-              },
-            ],
-          },
-        });
-      }
-      return Effect.succeed({
-        requestId: "req-apply",
-        value: {
-          diagnostics: [],
-          receiptPath: "/runs/fam/receipt.json",
-          reason: null,
-          receipts: [
-            {
-              familyId: 777,
-              familyName: "Fan",
-              success: true,
-              converged: true,
-              residue: [],
-              errors: [],
-            },
-          ],
-        },
-      });
-    },
-    podDir,
+  const docKey = fixtureDocumentKey("proj-capture-409");
+  const specJson = JSON.stringify(
+    { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Fan Schedule" },
+    null,
+    2,
   );
-
-  const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  const result = familyApplySingleResultSchema.parse(
-    await runPodCommand(executors, "family.apply", docKey, fence, {
-      member: { pod: podId, path: "settings/family/fan.json" },
-    }),
-  );
-
-  expect(calls.map((c) => c.key)).toEqual(["family.plan", "family.apply"]);
-  expect(
-    (calls[1]!.input as { expectedPlanHashes: Record<string, string> }).expectedPlanHashes,
-  ).toEqual({
-    "777": "hash-abc",
-  });
-  expect(result.native.receipts[0]?.converged).toBe(true);
-});
-
-test("family.capture strips unmodeled, adds $schema, and writes member into pod", async () => {
-  const { root, podId, podDir } = await makeTempPod({});
-  const docKey = fixtureDocumentKey("fam-cap");
-  const invoke = vi.fn(() =>
+  const { bridge, fence } = makeBridge(docKey, () =>
     Effect.succeed({
-      requestId: "req-fcap",
-      value: {
-        observedAt: "2026-12-08T00:00:00Z",
-        familyName: "Exhaust Fan",
-        modelJson: JSON.stringify({
-          family: { name: "Exhaust Fan" },
-          unmodeled: [{ kind: "sketch" }],
-        }),
-        unmodeledCount: 1,
-        coverage: { parameters: "Full" },
-        issues: [],
-        parameterUnits: {},
-      },
+      requestId: "req-cap-409",
+      value: { scheduleName: "Fan Schedule", specJson },
     }),
   );
-  const { bridge, fence } = makeBridge(docKey, true, invoke);
 
   const executors = podsExecutors(bridge, { podsRoot: root, sdk: sdkSessions });
-  const result = familyCaptureResultSchema.parse(
-    await runPodCommand(executors, "family.capture", docKey, fence, {
+  let caught: unknown;
+  try {
+    await runPodCommand(executors, "schedule.capture", docKey, fence, {
       pod: podId,
-      path: "settings/family/exhaust-fan.json",
-    }),
-  );
-
-  expect(result.familyName).toBe("Exhaust Fan");
-  expect(result.unmodeledCount).toBe(1);
-  const written = JSON.parse(
-    await readFile(join(podDir, "settings/family/exhaust-fan.json"), "utf8"),
-  ) as Record<string, unknown>;
-  expect(written.$schema).toBe(FAMILY_MODEL_SCHEMA);
-  expect(written.unmodeled).toBeUndefined();
+      scheduleId: 555,
+      path: existingPath,
+    });
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(StepFailure);
+  expect(caught).toMatchObject({ status: 409, outcome: "refused" });
 });

@@ -68,11 +68,6 @@ public sealed class CmdPodsScheduleCapture : ProductLaunchCommand {
 }
 
 [Transaction(TransactionMode.Manual)]
-public sealed class CmdPodsFFManager : ProductLaunchCommand {
-    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=families";
-}
-
-[Transaction(TransactionMode.Manual)]
-public sealed class CmdPodsFFMigrator : ProductLaunchCommand {
+public sealed class CmdPodsFamilies : ProductLaunchCommand {
     protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=families";
 }

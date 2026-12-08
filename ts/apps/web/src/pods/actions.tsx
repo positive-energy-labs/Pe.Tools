@@ -5,12 +5,8 @@ import {
   FAMILY_PATCH_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
-  familyApplySingleResultSchema,
-  familyCaptureResultSchema,
   scheduleApplyResultSchema,
   scheduleCaptureResultSchema,
-  type FamilyApplySingleResult,
-  type FamilyCaptureResult,
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
 } from "@pe/agent-contracts";
@@ -58,37 +54,21 @@ export function parseScheduleApplyOutcome(raw: unknown): ScheduleApplyResult | n
   return parsed.success ? parsed.data : null;
 }
 
-function parseFamilyApplyOutcome(raw: unknown): FamilyApplySingleResult | null {
-  const parsed = familyApplySingleResultSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-
-function documentKeyOf(ctx: PodsContext): string | null {
-  return ctx.target?.kind === "document" ? ctx.target.key : null;
-}
-
 export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
   const page = ctx.page.read();
   const ref = member(page);
   const read = ctx.value.value;
   const kind = podMemberKind(read?.schemaRef, read?.draft);
-  const docKey = documentKeyOf(ctx);
+  const docKey = ctx.target?.kind === "document" ? ctx.target.key : null;
 
   const runSchedule = ctx.verb("runSchedule");
   const captureSchedule = ctx.verb("captureSchedule");
-  const runFamily = ctx.verb("runFamily");
-  const captureFamily = ctx.verb("captureFamily");
 
   const [captureOpen, setCaptureOpen] = useState(page.view === "schedule-capture");
-  const [captureKind, setCaptureKind] = useState<"schedule" | "family">(
-    page.view === "families" ? "family" : "schedule",
-  );
   const [targetPod, setTargetPod] = useState(ref?.pod ?? "");
   const [scheduleId, setScheduleId] = useState("");
   const [scheduleResult, setScheduleResult] = useState<ScheduleApplyResult | null>(null);
-  const [familyResult, setFamilyResult] = useState<FamilyApplySingleResult | null>(null);
   const [capturedSchedule, setCapturedSchedule] = useState<ScheduleCaptureResult | null>(null);
-  const [capturedFamily, setCapturedFamily] = useState<FamilyCaptureResult | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -96,43 +76,31 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
   }, [ref?.pod]);
 
   useEffect(() => {
-    if (page.view === "schedule-capture") {
-      setCaptureOpen(true);
-      setCaptureKind("schedule");
-    }
+    if (page.view === "schedule-capture") setCaptureOpen(true);
   }, [page.view]);
 
-  const activeRunVerb =
-    kind === "schedule" || kind === "schedule-batch"
-      ? runSchedule
-      : kind === "family"
-        ? runFamily
-        : null;
-  const runRefusal = !docKey ? "Connect a Revit document to run" : (activeRunVerb?.refusal ?? null);
+  const isSchedule = kind === "schedule" || kind === "schedule-batch";
+  const activePlan = isSchedule ? (runSchedule.read() ?? null) : null;
   const batchFiles = kind === "schedule-batch" ? parseBatchScheduleFiles(read?.draft) : [];
+  const runRefusal = !docKey ? "Connect a Revit document to run" : (runSchedule.refusal ?? null);
+  const captureRefusal = !docKey
+    ? "Connect a Revit document to capture"
+    : (captureSchedule.refusal ?? null);
 
   const handlePlanRun = async () => {
-    if (!activeRunVerb) return;
     setActionError(null);
     setScheduleResult(null);
-    setFamilyResult(null);
     try {
-      await activeRunVerb.plan();
+      await runSchedule.plan();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleApplyRun = async () => {
-    if (!activeRunVerb) return;
     setActionError(null);
     try {
-      const outcome = await activeRunVerb.apply();
-      if (kind === "schedule" || kind === "schedule-batch") {
-        setScheduleResult(parseScheduleApplyOutcome(outcome));
-      } else if (kind === "family") {
-        setFamilyResult(parseFamilyApplyOutcome(outcome));
-      }
+      setScheduleResult(parseScheduleApplyOutcome(await runSchedule.apply()));
       ctx.refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -142,50 +110,23 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
   const handleCapture = async () => {
     setActionError(null);
     setCapturedSchedule(null);
-    setCapturedFamily(null);
     const pod = targetPod.trim();
-    if (!pod) {
-      setActionError("Choose a target Pod ID before capturing.");
-      return;
-    }
+    const parsedId = Number.parseInt(scheduleId, 10);
+    if (!pod) return setActionError("Choose a target Pod ID before capturing.");
+    if (!Number.isInteger(parsedId))
+      return setActionError("Enter a Revit schedule element ID before capturing.");
     try {
-      if (captureKind === "schedule") {
-        const parsedId = Number.parseInt(scheduleId, 10);
-        if (!Number.isInteger(parsedId)) {
-          setActionError("Enter a Revit schedule element ID before capturing.");
-          return;
-        }
-        const staged = await ctx.cells.at(["writeIntent", "schedule.capture"]).stage({
-          pod,
-          scheduleId: parsedId,
-        });
-        if (staged) {
-          setActionError(staged.message);
-          return;
-        }
-        const parsed = scheduleCaptureResultSchema.safeParse(await captureSchedule.run());
-        if (parsed.success) setCapturedSchedule(parsed.data);
-      } else {
-        const staged = await ctx.cells.at(["writeIntent", "family.capture"]).stage({ pod });
-        if (staged) {
-          setActionError(staged.message);
-          return;
-        }
-        const parsed = familyCaptureResultSchema.safeParse(await captureFamily.run());
-        if (parsed.success) setCapturedFamily(parsed.data);
-      }
+      const staged = await ctx.cells
+        .at(["writeIntent", "schedule.capture"])
+        .stage({ pod, scheduleId: parsedId });
+      if (staged) return setActionError(staged.message);
+      const parsed = scheduleCaptureResultSchema.safeParse(await captureSchedule.run());
+      if (parsed.success) setCapturedSchedule(parsed.data);
       ctx.refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     }
   };
-
-  const captureVerb = captureKind === "schedule" ? captureSchedule : captureFamily;
-  const captureRefusal = !docKey
-    ? "Connect a Revit document to capture"
-    : (captureVerb.refusal ?? null);
-
-  const activePlan = activeRunVerb?.read() ?? null;
 
   return (
     <div className="flex flex-col gap-2 border-b border-line pb-2 t-small">
@@ -201,35 +142,40 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
         {kind !== "other" ? (
           <FactChip title="Detected Pod member spec kind">{kind}</FactChip>
         ) : null}
-        {activeRunVerb ? (
+        {isSchedule ? (
           activePlan ? (
             <>
               <Button
                 label="Apply sealed plan"
-                busy={activeRunVerb.pending}
+                busy={runSchedule.pending}
                 onClick={() => void handleApplyRun()}
               >
                 Apply {kind === "schedule-batch" ? `batch (${batchFiles.length})` : kind}
               </Button>
-              <Button kind="quiet" label="Cancel plan" onClick={() => activeRunVerb.cancel()}>
+              <Button kind="quiet" label="Cancel plan" onClick={() => runSchedule.cancel()}>
                 Cancel
               </Button>
             </>
           ) : (
             <Button
-              label="Run member in Revit"
+              label="Run schedule in Revit"
               refusal={runRefusal}
-              busy={activeRunVerb.pending}
+              busy={runSchedule.pending}
               onClick={() => void handlePlanRun()}
             >
               Run
             </Button>
           )
         ) : null}
+        {kind === "family" ? (
+          <a href="/families" className="underline text-ink-2">
+            Run or capture in Family Foundry
+          </a>
+        ) : null}
         <Button
           kind="quiet"
           pressed={captureOpen}
-          label={captureOpen ? "Hide capture controls" : "Capture from Revit"}
+          label={captureOpen ? "Hide capture controls" : "Capture schedule from Revit"}
           onClick={() => setCaptureOpen((open) => !open)}
         >
           Capture
@@ -253,28 +199,10 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
 
       {captureOpen ? (
         <section
-          aria-label="Capture from Revit"
-          className="flex flex-col gap-2 border border-line p-2"
+          aria-label="Capture schedule from Revit"
+          className="flex flex-wrap items-center gap-2 border border-line p-2"
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              kind="quiet"
-              pressed={captureKind === "schedule"}
-              label="Capture a schedule"
-              onClick={() => setCaptureKind("schedule")}
-            >
-              Schedule
-            </Button>
-            <Button
-              kind="quiet"
-              pressed={captureKind === "family"}
-              label="Capture active family"
-              onClick={() => setCaptureKind("family")}
-            >
-              Active family
-            </Button>
-          </div>
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-1">
             <span className="text-ink-2">Pod</span>
             <input
               aria-label="Target Pod ID"
@@ -284,40 +212,32 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
               placeholder="pod-id"
             />
           </label>
-          {captureKind === "schedule" ? (
-            <label className="flex items-center gap-2">
-              <span className="text-ink-2">Schedule ID</span>
-              <input
-                aria-label="Schedule ID"
-                className="border border-line bg-transparent px-2 py-0.5 face-mono"
-                value={scheduleId}
-                onChange={(event) => setScheduleId(event.target.value)}
-                placeholder="Element ID"
-              />
-            </label>
-          ) : null}
-          <div>
-            <Button
-              label={
-                captureKind === "schedule"
-                  ? "Capture schedule into Pod"
-                  : "Capture active family into Pod"
-              }
-              refusal={captureRefusal}
-              busy={captureVerb.pending}
-              onClick={() => void handleCapture()}
-            >
-              {captureKind === "schedule" ? "Capture schedule" : "Capture family"}
-            </Button>
-          </div>
+          <label className="flex items-center gap-1">
+            <span className="text-ink-2">Schedule ID</span>
+            <input
+              aria-label="Schedule ID"
+              className="border border-line bg-transparent px-2 py-0.5 face-mono"
+              value={scheduleId}
+              onChange={(event) => setScheduleId(event.target.value)}
+              placeholder="Element ID"
+            />
+          </label>
+          <Button
+            label="Capture schedule into Pod"
+            refusal={captureRefusal}
+            busy={captureSchedule.pending}
+            onClick={() => void handleCapture()}
+          >
+            Capture schedule
+          </Button>
         </section>
       ) : null}
 
-      {actionError || activeRunVerb?.failure || captureVerb.failure ? (
+      {actionError || runSchedule.failure || captureSchedule.failure ? (
         <OutcomeLine
           kind="error"
           label="Action failed"
-          says={actionError ?? activeRunVerb?.failure ?? captureVerb.failure ?? ""}
+          says={actionError ?? runSchedule.failure ?? captureSchedule.failure ?? ""}
         />
       ) : null}
 
@@ -359,50 +279,11 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
         </section>
       ) : null}
 
-      {familyResult ? (
-        <section
-          aria-label="Family run receipts"
-          className="flex flex-col gap-1 border border-line p-2"
-        >
-          <OutcomeLine
-            kind={familyResult.native.reason ? "error" : "receipt"}
-            label="Family apply"
-            says={
-              familyResult.native.reason ??
-              `Applied to ${familyResult.native.receipts.map((r) => r.familyName).join(", ")}`
-            }
-          />
-          {familyResult.native.receipts.map((receipt) => (
-            <div key={receipt.familyId} className="flex flex-wrap items-center gap-2">
-              <FactChip
-                title={receipt.converged ? "Family converged" : "Family did not converge"}
-                tone={receipt.success && receipt.converged ? undefined : "caution"}
-              >
-                {receipt.converged ? "converged" : receipt.success ? "residue" : "failed"}
-              </FactChip>
-              <span>{receipt.familyName}</span>
-              <span className="text-ink-2">
-                residue {receipt.residue.length}
-                {receipt.error ? ` · ${receipt.error}` : ""}
-              </span>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
       {capturedSchedule ? (
         <OutcomeLine
           kind="receipt"
           label="Captured schedule"
           says={`'${capturedSchedule.scheduleName}' -> ${capturedSchedule.member.pod}:${capturedSchedule.member.path}`}
-        />
-      ) : null}
-
-      {capturedFamily ? (
-        <OutcomeLine
-          kind="receipt"
-          label="Captured family"
-          says={`'${capturedFamily.familyName}' -> ${capturedFamily.member.pod}:${capturedFamily.member.path} (${capturedFamily.unmodeledCount} unmodeled)`}
         />
       ) : null}
     </div>

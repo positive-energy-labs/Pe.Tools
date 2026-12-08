@@ -1,155 +1,150 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import {
-  FAMILY_MODEL_SCHEMA,
+  SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_MEMBER_DIR,
-  familyApplyInputSchema,
-  familyCaptureInputSchema,
-  familyMemberPath,
-  familyNativeApplyResultSchema,
   nativeProcessSchema,
+  podMemberSchema,
   scheduleApplyInputSchema,
   scheduleCaptureInputSchema,
   type Consumed as Dependency,
-  type DocumentActTarget,
   type PodMember,
   type ScheduleMemberReceipt,
 } from "@pe/agent-contracts";
-import type {
-  FamilyApply,
-  FamilyCapture,
-  FamilyPlan,
-  ScheduleApply,
-  ScheduleCapture,
-} from "@pe/host-contracts/generated";
+import type { ScheduleApply, ScheduleCapture } from "@pe/host-contracts/generated";
 import { commands } from "@pe/mcps/product-actions";
-import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
+import { command, refused } from "@pe/host-internal/command-executor";
+import type { FamilyActionDependencies } from "./family-actions.ts";
 import {
-  actFor,
-  command,
-  io,
-  nativeStep,
-  refused,
-  type CommandContext,
-} from "@pe/host-internal/command-executor";
-import { readBridge } from "./bridge.ts";
-import { lifetime } from "./document-lifetime.ts";
-import { runPods, sourceRunDirectory, type FamilyActionDependencies } from "./family-actions.ts";
-import { readMember, writeMember } from "./settings.ts";
-import {
-  capturedModelSchema,
-  composeMemberForApply,
-  errorText,
-  familyCaptureResSchema,
-  familyPlanResSchema,
-  parseBatchSchedulePaths,
-  podContext,
-  preparedFamilyApplySchema,
-  preparedFamilyCaptureSchema,
-  preparedScheduleApplySchema,
-  preparedScheduleCaptureSchema,
-  sanitizeName,
-  scheduleApplyResSchema,
-  scheduleCaptureResSchema,
-  stamp,
-  writeCaptureRun,
-} from "./pods-actions-helpers.ts";
+  createPodNativeRuntime,
+  familySpec,
+  runPods,
+  sourceRunDirectory,
+  type PodDependencies,
+} from "./pod-command-helpers.ts";
+import { readMember, type PodContext } from "./settings.ts";
+
+const errorText = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return String(error);
+};
+
+const sanitizeName = (name: string) =>
+  name
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "")
+    .trim()
+    .replace(/\s+/g, "-") || "captured";
+
+const composedSourceSchema = z.object({
+  root: z.object({
+    id: z.string().nullable().optional(),
+    path: z.string(),
+    sha256: z.string(),
+    bytesBase64: z.string(),
+    origin: z.enum(["SavedMember", "SuppliedDraft", "Operation"]),
+  }),
+  dependencies: z.array(
+    z.object({ id: z.string(), path: z.string(), sha256: z.string(), bytesBase64: z.string() }),
+  ),
+});
+
+const scheduleApplyNativeSchema = z.object({ specJson: z.string(), source: composedSourceSchema });
+const scheduleApplyResSchema = z.object({
+  scheduleId: z.number().int(),
+  scheduleName: z.string(),
+  appliedFieldCount: z.number().int(),
+  skipped: z.array(z.string()),
+  warnings: z.array(z.string()),
+  receiptPath: z.string().nullish(),
+});
+const scheduleCaptureResSchema = z.object({ scheduleName: z.string(), specJson: z.string() });
+const batchJsonSchema = z.looseObject({
+  $schema: z.string().optional(),
+  ScheduleFiles: z.array(z.unknown()).optional(),
+});
+
+const preparedScheduleApplySchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("schedule-single"),
+    process: nativeProcessSchema,
+    member: podMemberSchema,
+    input: scheduleApplyNativeSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("schedule-batch"),
+    process: nativeProcessSchema,
+    member: podMemberSchema,
+    items: z.array(z.strictObject({ member: podMemberSchema, input: scheduleApplyNativeSchema })),
+  }),
+]);
+const preparedScheduleCaptureSchema = z.strictObject({
+  kind: z.literal("schedule-capture"),
+  process: nativeProcessSchema,
+  pod: z.string(),
+  scheduleId: z.number().int(),
+  path: z.string().nullable(),
+  at: z.string(),
+});
+
+const composeScheduleMember = async (
+  deps: PodDependencies,
+  member: PodMember,
+  pods: PodContext,
+) => {
+  const read = await runPods(deps, readMember(member, pods)).catch((error) => {
+    throw refused(`Could not read ${member.pod}:${member.path}: ${errorText(error)}`);
+  });
+  const value = await familySpec(deps, { ...member, sha256: read.sha256 }, pods).catch((error) => {
+    throw refused(`Could not compose ${member.pod}:${member.path}: ${errorText(error)}`);
+  });
+  const consumes: Dependency[] = [];
+  for (const item of [value.source.root, ...value.source.dependencies]) {
+    if ((!("origin" in item) || item.origin === "SavedMember") && item.id) {
+      consumes.push({
+        kind: "member",
+        probe: { pod: item.id, path: item.path },
+        expected: item.sha256,
+      });
+    }
+  }
+  return { ...value, consumes };
+};
+
+const parseBatchSchedulePaths = (
+  member: PodMember,
+  rawContent: string,
+): readonly string[] | null => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawContent.replace(/^\uFEFF/, ""));
+  } catch (error) {
+    throw refused(`${member.pod}:${member.path} is not valid JSON: ${errorText(error)}`);
+  }
+  const parsed = batchJsonSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const isBatch =
+    Boolean(parsed.data.$schema?.endsWith(SCHEDULE_BATCH_SCHEMA)) ||
+    Array.isArray(parsed.data.ScheduleFiles);
+  if (!isBatch) return null;
+  if (!parsed.data.ScheduleFiles?.length) {
+    throw refused(`Batch ${member.pod}:${member.path} has no ScheduleFiles entries.`);
+  }
+  return parsed.data.ScheduleFiles.map((entry, idx) => {
+    if (typeof entry !== "string" || !entry.trim()) {
+      throw refused(
+        `Batch ${member.pod}:${member.path} has an invalid ScheduleFiles[${idx}] entry.`,
+      );
+    }
+    const normalized = entry.replace(/\\/g, "/").replace(/^\/+/, "");
+    return normalized.startsWith("settings/") ? normalized : `settings/${normalized}`;
+  });
+};
 
 export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyActionDependencies = {}) {
-  const podsFor = (ctx: CommandContext) =>
-    runPods(
-      deps,
-      podContext(
-        deps,
-        bridge,
-        ctx.admission.target.kind === "document" ? ctx.admission.target.key : undefined,
-      ),
-    );
-  const lifetimeOf = (ctx: CommandContext): DocumentActTarget => {
-    const target = ctx.admission.target;
-    if (target.kind !== "document" || !("fence" in target))
-      throw refused("Select an exact document lifetime", "missing");
-    return { key: target.key, fence: target.fence };
-  };
-  const nativeBinding = async (ctx: CommandContext, requiredKind: true | "project") => {
-    const act = lifetimeOf(ctx);
-    const selected = ctx.admission.target;
-    const { session, process } = await lifetime(
-      bridge,
-      selected.kind === "document" ? { ...act, session: selected.session } : act,
-      requiredKind,
-      deps,
-    );
-    return {
-      act,
-      session,
-      process,
-      consumes: [
-        {
-          kind: "incarnation" as const,
-          probe: {
-            target: { kind: "document" as const, ...act, session: session.sessionId },
-            process,
-          },
-          expected: true as const,
-        },
-      ],
-    };
-  };
-  const invokeNative = (
-    ctx: CommandContext,
-    execution: ActionExecution,
-    key: string,
-    input: unknown,
-    process: z.infer<typeof nativeProcessSchema>,
-  ) =>
-    execution.step(
-      "native",
-      key,
-      input,
-      (id) =>
-        nativeStep(bridge, { key: lifetimeOf(ctx).key, act: actFor(ctx, key) }, key, input, id),
-      { process },
-    );
-
-  const captureBind = async (
-    ctx: CommandContext,
-    requiredKind: true | "project",
-    pod: string,
-    path?: string,
-  ) => {
-    const [bound, pods] = await Promise.all([nativeBinding(ctx, requiredKind), podsFor(ctx)]);
-    const runDir = await sourceRunDirectory(pod, deps, pods);
-    return {
-      process: bound.process,
-      consumes: bound.consumes,
-      effects: [
-        ...(path ? [{ kind: "member" as const, pod, path }] : []),
-        { kind: "directory" as const, path: runDir.path },
-      ],
-    };
-  };
-
-  const fileCapturedMember = (
-    ctx: CommandContext,
-    execution: ActionExecution,
-    pod: string,
-    path: string,
-    content: string,
-    at: string,
-    operation: string,
-    outputs: Readonly<Record<string, string>> = {},
-  ) =>
-    Effect.gen(function* () {
-      const request = { pod, path, content };
-      const pods = yield* io(() => podsFor(ctx));
-      const written = yield* execution.step("file", "pod.member.write", request, () =>
-        io(() => runPods(deps, writeMember(request, pods))),
-      );
-      const run = yield* io(() => writeCaptureRun(deps, pods, at, written, operation, outputs));
-      return { member: { pod: written.pod, path: written.path, sha256: written.sha256 }, run };
-    });
+  const { podsFor, lifetimeOf, nativeBinding, invokeNative, captureBind, fileCapturedMember } =
+    createPodNativeRuntime(bridge, deps);
 
   const scheduleApply = command(commands["schedule.apply"], preparedScheduleApplySchema, {
     seal: (p) => ({
@@ -177,7 +172,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
         const items: { member: PodMember; input: ScheduleApply.Req.Request }[] = [];
         for (const path of batchPaths) {
           const itemMember: PodMember = { pod: member.pod, path };
-          const composed = await composeMemberForApply(deps, itemMember, pods).catch((error) => {
+          const composed = await composeScheduleMember(deps, itemMember, pods).catch((error) => {
             throw refused(
               `Batch member '${path}' in pod '${member.pod}' failed: ${errorText(error)}`,
             );
@@ -199,7 +194,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
           }),
         };
       }
-      const composed = await composeMemberForApply(deps, member, pods);
+      const composed = await composeScheduleMember(deps, member, pods);
       return {
         consumes: [...bound.consumes, ...composed.consumes],
         effects: [{ kind: "directory" as const, path: runDir.path }],
@@ -216,7 +211,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
         const prepared = execution.prepared;
         if (prepared.kind === "schedule-single") {
           const applied = scheduleApplyResSchema.parse(
-            yield* invokeNative(ctx, execution, "schedule.apply", prepared.input, prepared.process),
+            yield* invokeNative(ctx, execution, "schedule.apply", prepared),
           );
           return {
             executionContext: lifetimeOf(ctx),
@@ -232,13 +227,10 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
         // Batch members run sequentially, never pretending atomicity (CmdScheduleManager.cs:434-453).
         const members: ScheduleMemberReceipt[] = [];
         for (const item of prepared.items) {
-          const outcome = yield* invokeNative(
-            ctx,
-            execution,
-            "schedule.apply",
-            item.input,
-            prepared.process,
-          ).pipe(
+          const outcome = yield* invokeNative(ctx, execution, "schedule.apply", {
+            input: item.input,
+            process: prepared.process,
+          }).pipe(
             Effect.map(
               (raw): ScheduleMemberReceipt => ({
                 pod: item.member.pod,
@@ -291,17 +283,14 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
       Effect.gen(function* () {
         const prepared = execution.prepared;
         const captured = scheduleCaptureResSchema.parse(
-          yield* invokeNative(
-            ctx,
-            execution,
-            "schedule.capture",
-            { scheduleId: prepared.scheduleId } satisfies ScheduleCapture.Req.Request,
-            prepared.process,
-          ),
+          yield* invokeNative(ctx, execution, "schedule.capture", {
+            input: { scheduleId: prepared.scheduleId } satisfies ScheduleCapture.Req.Request,
+            process: prepared.process,
+          }),
         );
         const path =
           prepared.path ??
-          `${SCHEDULE_MEMBER_DIR}${sanitizeName(captured.scheduleName)}-${stamp(prepared.at)}.json`;
+          `${SCHEDULE_MEMBER_DIR}${sanitizeName(captured.scheduleName)}-${prepared.at.replace(/[:.]/g, "-")}.json`;
         const filed = yield* fileCapturedMember(
           ctx,
           execution,
@@ -319,129 +308,8 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
       }),
   });
 
-  const familyApply = command(commands["family.apply"], preparedFamilyApplySchema, {
-    seal: (prepared) => ({ request: prepared.input }),
-    bind: async (ctx) => {
-      const parsed = familyApplyInputSchema.parse(ctx.admission.input);
-      if (!parsed.member) throw refused("Choose a Pod family member first.");
-      const member = parsed.member;
-      const [bound, pods] = await Promise.all([nativeBinding(ctx, true), podsFor(ctx)]);
-      const composed = await composeMemberForApply(deps, member, pods);
-      const rawPlan = await runPods(
-        deps,
-        readBridge(
-          bridge,
-          { session: bound.session.sessionId, key: bound.act.key, fence: bound.act.fence },
-          "family.plan",
-          {
-            specJson: composed.specJson,
-            ...(parsed.executionOptions ? { executionOptions: parsed.executionOptions } : {}),
-          } satisfies FamilyPlan.Req.Request,
-        ),
-      ).catch((error) => {
-        throw refused(`family.plan failed: ${errorText(error)}`);
-      });
-      const plan = familyPlanResSchema.parse(rawPlan);
-      if (plan.diagnostics.length > 0)
-        throw refused(
-          plan.diagnostics.map((d) => `${d.code} · ${d.path} — ${d.message}`).join("; "),
-        );
-      const entry = plan.families[0];
-      if (!entry) throw refused("family.plan returned no target family.");
-      if (entry.refusals.length > 0)
-        throw refused(entry.refusals.map((r) => `${r.code} · ${r.path} — ${r.message}`).join("; "));
-      if (entry.familyId == null || !entry.planHash)
-        throw refused(
-          `family.plan produced no sealable familyId/planHash for ${entry.familyName}.`,
-        );
-      const runDir = await sourceRunDirectory(member.pod, deps, pods);
-      return {
-        consumes: [...bound.consumes, ...composed.consumes],
-        effects: [{ kind: "directory" as const, path: runDir.path }],
-        prepare: async () => ({
-          kind: "family-apply" as const,
-          process: bound.process,
-          member,
-          input: {
-            specJson: composed.specJson,
-            expectedPlanHashes: { [String(entry.familyId)]: entry.planHash },
-            source: composed.source,
-            ...(parsed.executionOptions ? { executionOptions: parsed.executionOptions } : {}),
-            plan: JSON.stringify(plan),
-          } satisfies FamilyApply.Req.Request & { plan: string },
-        }),
-      };
-    },
-    run: (ctx, execution) =>
-      Effect.gen(function* () {
-        const prepared = execution.prepared;
-        const applied = familyNativeApplyResultSchema.parse(
-          yield* invokeNative(ctx, execution, "family.apply", prepared.input, prepared.process),
-        );
-        return { executionContext: lifetimeOf(ctx), member: prepared.member, native: applied };
-      }),
-  });
-
-  const familyCapture = command(commands["family.capture"], preparedFamilyCaptureSchema, {
-    bind: async (ctx) => {
-      const input = familyCaptureInputSchema.parse(ctx.admission.input);
-      const bound = await captureBind(ctx, true, input.pod, input.path);
-      return {
-        consumes: bound.consumes,
-        effects: bound.effects,
-        prepare: async () => ({
-          kind: "family-capture" as const,
-          process: bound.process,
-          pod: input.pod,
-          path: input.path ?? null,
-          at: new Date().toISOString(),
-        }),
-      };
-    },
-    run: (ctx, execution) =>
-      Effect.gen(function* () {
-        const prepared = execution.prepared;
-        const captured = familyCaptureResSchema.parse(
-          yield* invokeNative(
-            ctx,
-            execution,
-            "family.capture",
-            {} satisfies FamilyCapture.Req.Request,
-            prepared.process,
-          ),
-        );
-        const { unmodeled = [], ...model } = capturedModelSchema.parse(
-          JSON.parse(captured.modelJson),
-        );
-        const content = `${JSON.stringify({ $schema: FAMILY_MODEL_SCHEMA, ...model }, null, 2)}\n`;
-        const path =
-          prepared.path ??
-          familyMemberPath(`${sanitizeName(captured.familyName)}-${stamp(prepared.at)}`);
-        const filed = yield* fileCapturedMember(
-          ctx,
-          execution,
-          prepared.pod,
-          path,
-          content,
-          prepared.at,
-          "family.capture",
-          { "unmodeled.json": `${JSON.stringify(unmodeled, null, 2)}\n` },
-        );
-        return {
-          executionContext: lifetimeOf(ctx),
-          ...filed,
-          familyName: captured.familyName,
-          unmodeledCount: captured.unmodeledCount,
-          coverage: captured.coverage,
-          issues: captured.issues,
-        };
-      }),
-  });
-
   return {
     "schedule.apply": scheduleApply,
     "schedule.capture": scheduleCapture,
-    "family.apply": familyApply,
-    "family.capture": familyCapture,
   };
 }

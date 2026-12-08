@@ -43,7 +43,7 @@ export const query = {
   view: localField(podsViewSchema, "all", "query"),
 };
 type Page = typeof fields & typeof query;
-export type PodsVerbs = Verbs<"captureSchedule" | "captureFamily", "runSchedule" | "runFamily">;
+export type PodsVerbs = Verbs<"captureSchedule", "runSchedule">;
 export type PodsContext = ContextOf<
   Page,
   typeof loaded,
@@ -101,7 +101,7 @@ export const module = route({
       purpose: "Edit the member’s arbitrary JSON over its saved bytes",
       body: "scroll",
       draw: draw("scroll", () => import("./fields.tsx"), "MemberFields"),
-      verbs: ["runSchedule", "captureSchedule", "runFamily", "captureFamily"],
+      verbs: ["runSchedule", "captureSchedule"],
     },
     members: {
       column: "start",
@@ -196,23 +196,6 @@ export const module = route({
     captureSchedule: {
       handle: handle("schedule.capture"),
       label: "Capture schedule",
-    },
-    runFamily: {
-      handle: handle("family.apply"),
-      label: "Run family",
-      present: (_result, { page }) => {
-        const ref = member(page);
-        return {
-          sentence: ref
-            ? `Reconcile active family to ${ref.pod} · ${ref.path}`
-            : "Reconcile active family to Pod member",
-          rows: ref ? [`${ref.pod}:${ref.path}`] : [],
-        };
-      },
-    },
-    captureFamily: {
-      handle: handle("family.capture"),
-      label: "Capture family",
     },
   },
   band: ["open", "adopt", "save", "saveNew"],

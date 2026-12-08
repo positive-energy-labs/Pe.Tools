@@ -2,8 +2,6 @@ import { z } from "zod";
 import type { Command } from "./command.ts";
 import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { documentActTargetSchema } from "./document-key.ts";
-import { familyExecutionOptionsSchema, revitDataIssueSchema } from "./families.ts";
-import { familyNativeApplyResultSchema } from "./family-actions.ts";
 import {
   podMemberSchema,
   podMemberSourceSchema,
@@ -61,36 +59,6 @@ export const scheduleCaptureResultSchema = z.object({
 });
 export type ScheduleCaptureResult = z.infer<typeof scheduleCaptureResultSchema>;
 
-export const familyApplyInputSchema = z.strictObject({
-  member: podMemberSchema.optional(),
-  executionOptions: familyExecutionOptionsSchema.optional(),
-});
-export type FamilyApplyInput = z.infer<typeof familyApplyInputSchema>;
-
-export const familyApplySingleResultSchema = z.object({
-  executionContext: documentActTargetSchema,
-  member: podMemberSchema,
-  native: familyNativeApplyResultSchema,
-});
-export type FamilyApplySingleResult = z.infer<typeof familyApplySingleResultSchema>;
-
-export const familyCaptureInputSchema = z.strictObject({
-  pod: packageIdSchema,
-  path: packageMemberPathSchema.optional(),
-});
-export type FamilyCaptureInput = z.infer<typeof familyCaptureInputSchema>;
-
-export const familyCaptureResultSchema = z.object({
-  executionContext: documentActTargetSchema,
-  member: podMemberSourceSchema,
-  familyName: z.string(),
-  unmodeledCount: z.number().int().nonnegative(),
-  coverage: z.record(z.string(), z.string()),
-  issues: z.array(revitDataIssueSchema),
-  run: z.string(),
-});
-export type FamilyCaptureResult = z.infer<typeof familyCaptureResultSchema>;
-
 /** Read staged writeIntent for a Pods apply verb, falling back to the open Work basis member. */
 export function derivePodsApplyInput<T extends { member?: PodMember }>(
   work: unknown,
@@ -127,25 +95,6 @@ export const podsActions = {
     dirties: ["pods"],
     input: scheduleCaptureInputSchema,
     result: scheduleCaptureResultSchema,
-  },
-  "family.apply": {
-    native: ["family.plan", "family.apply"],
-    says: "Plan and reconcile the active Revit family document to a saved Pod family spec, refusing plan drift.",
-    needs: "family-document",
-    effect: "command",
-    dirties: ["pods"],
-    input: familyApplyInputSchema,
-    result: familyApplySingleResultSchema,
-  },
-  "family.capture": {
-    catalogEffect: "SessionWrite",
-    native: ["family.capture"],
-    says: "Capture the active Revit family document into a Pod as a new family.json spec member.",
-    needs: "family-document",
-    effect: "command",
-    dirties: ["pods"],
-    input: familyCaptureInputSchema,
-    result: familyCaptureResultSchema,
   },
 } as const satisfies Record<string, Command>;
 export type PodsActionKey = keyof typeof podsActions;
