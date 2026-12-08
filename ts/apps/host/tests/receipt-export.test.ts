@@ -552,6 +552,25 @@ test("a prior version that is not a version is dropped, never exported", async (
   }
 });
 
+test("an over-long prior version is dropped, and the outcome still records and projects", async () => {
+  const f = fixture();
+  const tooLong = "0.7.41-" + "a".repeat(122);
+  try {
+    recordUpdateFact(f.exporter, settled({ fromVersion: tooLong }));
+    await expect.poll(() => f.sent.length).toBe(1);
+    await f.exporter.close();
+    const properties = (f.sent.at(-1) as { properties: Record<string, unknown> }).properties;
+    expect(properties).toMatchObject({ outcome: "succeeded" });
+    expect(properties).not.toHaveProperty("from_version");
+    const projected = projectReceipt(
+      r({ kind: "usage", event: "update_outcome", counters: { fromVersion: tooLong } }),
+    );
+    expect(projected).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test("host boot timings and a refused claim export closed numbers only", () => {
   const boot = projectReceipt(
     r({

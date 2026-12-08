@@ -299,6 +299,14 @@ export interface ClaimTelemetry {
  *   The shutdown route awaits it to authorize with the claim's per-launch token; the claim owns the
  *   service-file lifecycle (write on claim, delete on release) — no locally minted token or writer.
  */
+/**
+ * Milliseconds since process start at which the listener actually bound. Provided by the server
+ * layer right after the bind, so route-graph build time never inflates `bootToListenMs`.
+ */
+export class ListenedAt extends Context.Service<ListenedAt, { readonly ms: number }>()(
+  "pe/ListenedAt",
+) {}
+
 export class HostLifecycle extends Context.Service<
   HostLifecycle,
   {
@@ -378,8 +386,11 @@ export const ServiceFileLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* HttpServer.HttpServer;
     const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
-    // The listener is already bound here, so process uptime is the boot-to-listen time.
-    const bootToListenMs = Math.round(process.uptime() * 1000);
+    // The bind time is captured when the listener binds, before the routes build. Uptime now is
+    // only the fallback for graphs that provide no server layer (standalone unit tests).
+    const listenedAt = yield* Effect.serviceOption(ListenedAt);
+    const bootToListenMs =
+      listenedAt._tag === "Some" ? listenedAt.value.ms : Math.round(process.uptime() * 1000);
     const address = server.address;
     const port = address._tag === "UnixPathAddress" ? 0 : address.port;
     const appBase = hostOwnership.rootPath;

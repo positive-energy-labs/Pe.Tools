@@ -42,6 +42,7 @@ import {
   adminShutdownRoute,
   adminWindowRoute,
   HostLifecycle,
+  ListenedAt,
   resolveHostVersion,
   ServiceFileLive,
 } from "./host-lifecycle.ts";
@@ -220,7 +221,11 @@ const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
  * have built, so a route graph that fails to build still reaches this one.
  */
 const hostServerLayer = (server: Server, port: number) =>
-  Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))).pipe(
+  Layer.mergeAll(
+    Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))),
+    // Built right after the platform layer below binds, so it is the true bind time.
+    Layer.sync(ListenedAt, () => ({ ms: Math.round(process.uptime() * 1000) })),
+  ).pipe(
     Layer.provideMerge(
       NodeHttpServer.layer(() => server, {
         host: "127.0.0.1",

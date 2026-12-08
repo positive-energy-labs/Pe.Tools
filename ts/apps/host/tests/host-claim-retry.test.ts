@@ -521,3 +521,42 @@ test("the teardown tracker adds no request listener to the server", async () => 
     expect(fixture.nodeServer.listenerCount("request")).toBe(2);
   });
 }, 15_000);
+
+test("boot-to-listen is the bind time, not the time the route graph finished building", async () => {
+  const localAppData = mkdtempSync(join(tmpdir(), "pe-claim-retry-"));
+  const previousLocalAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = localAppData;
+  claim.script = null;
+  const fixture = slowRoutes();
+  let listenedAtMs = 0;
+  fixture.nodeServer.once("listening", () => (listenedAtMs = process.uptime() * 1000));
+  const claims: ClaimTelemetry[] = [];
+  // effect-edge: island, phase 5
+  const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
+  // effect-edge: island, phase 5
+  const latch = Effect.runSync(Deferred.make<void>());
+  const fiber = launchHost(
+    fixture,
+    { handle, latch, onBound: (_port, telemetry) => claims.push(telemetry) },
+    fixture.gatedRoutes as never,
+  );
+  try {
+    await vi.waitFor(() => expect(fixture.nodeServer.listening).toBe(true), { timeout: 5_000 });
+    // Hold the route build open well past the bind, then let the claim proceed.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    fixture.releaseBuild();
+    // effect-edge: island, phase 5
+    await Effect.runPromise(Deferred.await(handle));
+    await vi.waitFor(() => expect(claims).toHaveLength(1), { timeout: 5_000 });
+    expect(claims[0]!.bootToListenMs).toBeGreaterThanOrEqual(Math.floor(listenedAtMs) - 1);
+    expect(claims[0]!.bootToListenMs).toBeLessThan(listenedAtMs + 100);
+  } finally {
+    fixture.releaseBuild();
+    fixture.releaseRoutes();
+    // effect-edge: island, phase 5
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
+    rmSync(localAppData, { recursive: true, force: true });
+  }
+}, 15_000);
