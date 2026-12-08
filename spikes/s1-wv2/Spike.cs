@@ -111,8 +111,8 @@ public sealed class CmdS1Run : IExternalCommand {
 ///   message hop, so an upper bound);
 /// B Esc -> focus lands on AfxFrameOrView* and an injected "VV" opens Visibility/Graphics (behavioral proof);
 /// C Enter "vg" in the page -> RevitTaskQueue admission -> PostCommand(VisibilityOrGraphics), with the
-///   keydown->host hop on a shared wall clock (JS performance.timeOrigin vs .NET precise UtcNow) and Revit's own
-///   dialog-open time reported separately.
+///   whole span on one Stopwatch (QPC): stamped just before the Enter SendInput, then at host receipt and at
+///   admission. Revit's own dialog-open time is reported separately.
 /// </summary>
 internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, JObject prewarm) {
     private const int RepsA = 20, RepsB = 10, RepsC = 10;
@@ -129,7 +129,6 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
     }
 
     private double Now => this._clock.Elapsed.TotalMilliseconds;
-    private static double Epoch => (DateTime.UtcNow - DateTime.UnixEpoch).TotalMilliseconds;
 
     internal async Task RunAsync() {
         overlay.Message += this.OnMessage;
@@ -172,6 +171,8 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
             var gotShown = await Done(shown, 1000);
             var rep = new JObject {
                 ["showCallMs"] = showMs,
+                ["showMoveMs"] = overlay.LastShowSplit.MoveMs,
+                ["showMoveFocusMs"] = overlay.LastShowSplit.FocusMs,
                 ["firstFrameFocusedMs"] = gotShown ? shown.Result.At - t0 : null,
                 ["pageFocused"] = gotShown ? shown.Result.Message["focused"] : null,
                 ["firstKeyMs"] = gotKey ? key.Result.At - t0 : null,
@@ -212,8 +213,15 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
             overlay.Show();
             await Done(shown, 1000);
             var rep = this._run = new JObject();
+            // Type "vg" and wait for the page to echo both keys, so the Enter stamp below times Enter alone.
+            foreach (var k in new[] { Keys.V, Keys.G }) {
+                var typed = this.Expect("key");
+                Keys.Send(k);
+                await Done(typed, 1000);
+            }
             var ran = this.Expect("run");
-            Keys.Send(Keys.V, Keys.G, Keys.Enter);
+            rep["enterSentMs"] = this.Now; // same Stopwatch (QPC) as recvMs/admitMs: one clock for Claim 2
+            Keys.Send(Keys.Enter);
             rep["runReceived"] = await Done(ran, 1000);
             if (this._runTask is { } queued && await Done(queued, 3000)) {
                 rep["queueOutcome"] = queued.Result.Outcome.ToString();
@@ -221,29 +229,32 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
                 rep["recvToExecMs"] = (double?)rep["execMs"] - recv;
                 rep["recvToPostedMs"] = (double?)rep["postedMs"] - recv;
             }
+            if (rep["admitMs"] is { } admit) {
+                var sent = (double)rep["enterSentMs"]!;
+                rep["enterToRecvMs"] = (double?)rep["recvMs"] - sent;
+                rep["enterToAdmitMs"] = (double)admit - sent;
+            }
             var dialog = await this.WaitDialog(5000);
             rep["dialogOpened"] = dialog != 0;
             if (dialog != 0 && rep["postedMs"] is { } posted) rep["postedToDialogMs"] = this.Now - (double)posted;
             rep["afterDialogFocus"] = await this.CloseDialog(dialog);
             // Keep only the deltas; absolute clock values are meaningless across runs.
-            foreach (var name in new[] { "recvMs", "admitMs", "execMs", "postedMs" }) rep.Remove(name);
+            foreach (var name in new[] { "enterSentMs", "recvMs", "admitMs", "execMs", "postedMs" }) rep.Remove(name);
             reps.Add(rep);
             this._run = null;
             this._runTask = null;
             Log($"C{i}: {rep.ToString(Newtonsoft.Json.Formatting.None)}");
         }
-        return Summarize(reps, ("recvToAdmitMs", 5), ("recvToPostedMs", 5), ("keydownToRecvMs", 5));
+        return Summarize(reps, ("enterToAdmitMs", 5), ("enterToRecvMs", 5), ("recvToAdmitMs", 5), ("recvToPostedMs", 5));
     }
 
     private void OnMessage(string json) {
         var at = this.Now;
-        var epoch = Epoch;
         var message = JObject.Parse(json);
         var kind = (string?)message["kind"] ?? "";
         if (kind == "esc") overlay.Hide("esc-js");
         if (kind == "run" && this._run is { } run && (string?)message["cmd"] == "vg") {
             run["recvMs"] = at;
-            run["keydownToRecvMs"] = epoch - (double)message["t"]!;
             this._runTask = queue.RunForResult(ctx => {
                 run["execMs"] = this.Now;
                 ctx.Application!.PostCommand(Vg);
@@ -360,6 +371,8 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
         return new JObject {
             ["warmKeyUnder30ms_p95"] = result.SelectToken("A_warmShowToKey.firstKeyMs.passP95"),
             ["warmKeyUnder30ms_max"] = result.SelectToken("A_warmShowToKey.firstKeyMs.passMax"),
+            ["enterToAdmissionUnder5ms_p95"] = result.SelectToken("C_enterToPostCommand.enterToAdmitMs.passP95"),
+            ["enterToAdmissionUnder5ms_max"] = result.SelectToken("C_enterToPostCommand.enterToAdmitMs.passMax"),
             ["admissionUnder5ms_p95"] = result.SelectToken("C_enterToPostCommand.recvToAdmitMs.passP95"),
             ["postedUnder5ms_p95"] = result.SelectToken("C_enterToPostCommand.recvToPostedMs.passP95"),
             ["escReturnsToView_A"] = All("A_warmShowToKey", "escFocus.onView"),

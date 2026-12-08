@@ -7,8 +7,12 @@ namespace S1Wv2;
 
 /// <summary>
 /// The candidate Pe.Revit.WebView core: one hidden, pre-warmed WebView2 overlay per Revit process on a raw Win32
-/// owned popup (no WPF HwndHost, no airspace/TabInto focus games). Show moves keyboard focus into the page; Hide
-/// returns Win32 focus to the Revit view HWND (AfxFrameOrView*) captured at Show.
+/// owned popup (no WPF HwndHost, no airspace/TabInto focus games). S1b: the popup and controller stay visible for
+/// life, parked off-screen at final size; Show is one activating SetWindowPos move-in + MoveFocus, Hide parks it
+/// again. No ShowWindow and no controller.IsVisible toggle on the hot path. (S1b run 2 tried a WS_CHILD of Revit's
+/// frame to skip activation: move-in fell to ~1 ms but MoveFocus still cost ~10 ms and keys reached the page later,
+/// p50 61 ms, so the owned popup stays.)
+/// Hide returns Win32 focus to the Revit view HWND (AfxFrameOrView*) captured at Show.
 /// All members run on Revit's UI thread.
 /// </summary>
 internal sealed class Overlay : IDisposable {
@@ -56,17 +60,18 @@ internal sealed class Overlay : IDisposable {
     /// child's view), or "owner" (no view found; Revit main window).</summary>
     internal string LastReturn { get; private set; } = "";
     internal string LastHideReason { get; private set; } = "";
+    internal (double MoveMs, double FocusMs) LastShowSplit { get; private set; }
     internal event Action? Hidden;
 
-    /// <summary>Create the hidden popup, the controller, and load the page; completes when the page is ready.</summary>
+    /// <summary>Create the parked popup, the controller, and load the page; completes when the page is ready.</summary>
     internal static async Task<Overlay> CreateAsync(nint owner, string userDataFolder) {
         var overlay = new Overlay(owner);
         overlay.CreateWindow();
         var environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
         var controller = await environment.CreateCoreWebView2ControllerAsync(overlay._hwnd);
         overlay._controller = controller;
-        controller.IsVisible = false;
-        overlay.Fit();
+        controller.IsVisible = true; // permanently; visibility is position only
+        overlay.Park(showWindow: true);
         controller.AcceleratorKeyPressed += overlay.OnAccelerator;
         var core = controller.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false;
@@ -89,37 +94,47 @@ internal sealed class Overlay : IDisposable {
         };
         if (RegisterClassEx(ref cls) == 0 && Marshal.GetLastWin32Error() != 1410 /* ERROR_CLASS_ALREADY_EXISTS */)
             throw new InvalidOperationException($"RegisterClassEx failed: {Marshal.GetLastWin32Error()}");
-        // Owned popup: stays above Revit, no taskbar entry, hidden until Show.
+        // Owned popup: stays above Revit, no taskbar entry, parked off-screen between shows.
         this._hwnd = CreateWindowEx(WS_EX_TOOLWINDOW, ClassName, "Pe overlay", WS_POPUP | WS_CLIPCHILDREN,
             0, 0, 1, 1, this._owner, 0, cls.Instance, 0);
         if (this._hwnd == 0) throw new InvalidOperationException($"CreateWindowEx failed: {Marshal.GetLastWin32Error()}");
     }
 
+    // Owner-DPI size; parking at final size keeps Show a pure move (no WM_SIZE, no re-layout).
+    private (int Width, int Height) Size() {
+        var scale = GetDpiForWindow(this._owner) / 96.0;
+        return ((int)(640 * scale), (int)(48 * scale));
+    }
+
+    private void Park(bool showWindow = false) {
+        var (width, height) = this.Size();
+        SetWindowPos(this._hwnd, 0, Offscreen, Offscreen, width, height,
+            SWP_NOZORDER | SWP_NOACTIVATE | (showWindow ? SWP_SHOWWINDOW : 0));
+    }
+
     internal void Show() {
         if (this._shown || this._controller is not { } controller) return;
         this._origin = FocusedView();
-        // Centered in the owner's upper third, sized at the owner's DPI.
-        GetWindowRect(this._owner, out var owner);
-        var scale = GetDpiForWindow(this._owner) / 96.0;
-        int width = (int)(640 * scale), height = (int)(48 * scale);
+        GetWindowRect(this._owner, out var owner); // centered in the owner's upper third
+        var (width, height) = this.Size();
         var x = owner.Left + (owner.Right - owner.Left - width) / 2;
         var y = owner.Top + (owner.Bottom - owner.Top) / 4;
-        SetWindowPos(this._hwnd, 0, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
         this._shown = true;
         this._seq++;
-        ShowWindow(this._hwnd, SW_SHOW); // activates the popup (same UI thread as Revit's frame)
-        controller.IsVisible = true;
+        var t0 = Stopwatch.GetTimestamp();
+        SetWindowPos(this._hwnd, HWND_TOP, x, y, width, height, 0); // already visible: move in + activate
+        var t1 = Stopwatch.GetTimestamp();
         controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        this.LastShowSplit = (Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds, Stopwatch.GetElapsedTime(t1).TotalMilliseconds);
         this.Core.PostWebMessageAsJson($$"""{"kind":"show","seq":{{this._seq}}}""");
     }
 
     /// <summary>Hide and, unless the user moved elsewhere (blur), hand Win32 focus back to the Revit view.</summary>
     internal void Hide(string reason, bool restoreFocus = true) {
         if (!this._shown) return;
-        this._shown = false; // before ShowWindow: hiding re-enters Proc with WM_ACTIVATE(WA_INACTIVE)
+        this._shown = false; // first: returning focus re-enters Proc with WM_ACTIVATE(WA_INACTIVE)
         this.LastHideReason = reason;
-        ShowWindow(this._hwnd, SW_HIDE);
-        if (this._controller is { } controller) controller.IsVisible = false;
+        this.Park();
         if (restoreFocus) this.LastReturn = ReturnFocus(this._origin, this._owner);
         this.Hidden?.Invoke();
     }
@@ -228,8 +243,10 @@ internal sealed class Overlay : IDisposable {
 
     private const int WS_EX_TOOLWINDOW = 0x80;
     private const uint WS_POPUP = 0x80000000, WS_CLIPCHILDREN = 0x02000000;
-    private const uint SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
-    private const int SW_HIDE = 0, SW_SHOW = 5;
+    private const uint SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
+    private const nint HWND_TOP = 0;
+    private const int Offscreen = -32000; // ponytail: fixed park spot; virtual desktops never reach -32000
+
     private const uint WM_SIZE = 0x5, WM_ACTIVATE = 0x6, WM_MDIGETACTIVE = 0x229;
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -242,7 +259,6 @@ internal sealed class Overlay : IDisposable {
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern nint DefWindowProc(nint hwnd, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? name);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int cmd);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd, out Rect rect);

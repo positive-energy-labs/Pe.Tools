@@ -8,7 +8,10 @@ injected keystrokes (SendInput) and writes `%TEMP%\pe-s1-wv2.json` plus a progre
 |---|---|---|
 | A ×20 | warm show → first injected key reaches the page < 30 ms | Stopwatch from `Overlay.Show()` to the page's `keydown` message arriving in C# (upper bound) |
 | B ×10 | Esc hides and focus lands on `AfxFrameOrView*`; injected `VV` then opens Visibility/Graphics | `GetFocus` class + foreground dialog title |
-| C ×10 | Enter on `vg` → `RevitTaskQueue` admission / `PostCommand` < 5 ms; post-action focus back on the view after the dialog closes | Stopwatch from message receipt; keydown→receipt on a shared wall clock; dialog-open time reported apart |
+| C ×10 | Enter on `vg` → `RevitTaskQueue` admission / `PostCommand` < 5 ms; post-action focus back on the view after the dialog closes | One Stopwatch (QPC): stamp just before the Enter `SendInput` → host receipt → admission (`enterToAdmitMs`; `recvToAdmitMs` reported apart); dialog-open time reported apart |
+
+Show path (S1b): the popup and controller stay visible for life, parked off-screen at final size; Show is one
+activating `SetWindowPos` move-in + `MoveFocus`, Hide parks it again. No `ShowWindow`/`IsVisible` toggles.
 
 Shutdown: `AppCore.Shutdown` disposes the controller and window and logs `shutdown disposed cleanly in N ms`.
 
