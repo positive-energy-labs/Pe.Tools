@@ -64,6 +64,8 @@ public sealed class FrameChild : IDisposable {
     private CoreWebView2Controller? _controller;
     private Task<CoreWebView2>? _prewarm;
     private bool _disposed;
+    private bool _showingCanvas;
+    private int _canvasShow;
     public bool CanvasVisible => this._controller?.IsVisible == true;
 
     public Task<CoreWebView2> PrewarmAsync(WebViewEnvironment environment, Action dismiss) =>
@@ -81,6 +83,15 @@ public sealed class FrameChild : IDisposable {
                 args.Handled = true;
                 // Windowed WebView2 blocks its browser process during this callback.
                 _ = this._window.Dispatcher.BeginInvoke(dismiss);
+            };
+            this._controller.LostFocus += (_, _) => {
+                if (this._showingCanvas || !this.CanvasVisible) return;
+                var show = this._canvasShow;
+                // Let native focus settle before checking where it went.
+                _ = this._window.Dispatcher.InvokeAsync(() => {
+                    if (this.CanvasVisible && show == this._canvasShow && !CanvasFocus.HoldsKeyboard(this.Handle))
+                        this.HideCanvas();
+                }, DispatcherPriority.Input);
             };
             return this._controller.CoreWebView2;
         } finally {
@@ -100,20 +111,26 @@ public sealed class FrameChild : IDisposable {
         if (bounds.Width <= 0 || bounds.Height <= 0 ||
             !SetWindowPos(this.Handle, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, NoActivate))
             return false;
-        controller.Bounds = new System.Drawing.Rectangle(System.Drawing.Point.Empty, bounds.Size);
-        controller.NotifyParentWindowPositionChanged();
-        _ = ShowWindow(this.Handle, 4); // SW_SHOWNOACTIVATE
-        controller.IsVisible = true;
-        controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
-        return true;
+        this._canvasShow++;
+        this._showingCanvas = true;
+        try {
+            controller.Bounds = new System.Drawing.Rectangle(System.Drawing.Point.Empty, bounds.Size);
+            controller.NotifyParentWindowPositionChanged();
+            _ = ShowWindow(this.Handle, 4); // SW_SHOWNOACTIVATE
+            controller.IsVisible = true;
+            controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            return true;
+        } finally {
+            this._showingCanvas = false;
+        }
     }
 
-    public void HideCanvas(CanvasFocus focus) {
+    public void HideCanvas(CanvasFocus? returnFocus = null) {
         if (this._controller is not { IsVisible: true } controller) return;
-        var restore = CanvasFocus.HoldsKeyboard(this.Handle);
+        var restore = returnFocus is not null && CanvasFocus.HoldsKeyboard(this.Handle) ? returnFocus : null;
         controller.IsVisible = false;
         _ = ShowWindow(this.Handle, 0); // SW_HIDE
-        if (restore) focus.Restore();
+        restore?.Restore();
     }
 
     public nint Handle => this._window.Handle;

@@ -41,6 +41,7 @@ public sealed class AppCore : IPePayload {
     private HostStartupReadiness? _devHostStartup;
 #if REVIT2025_OR_GREATER
     internal static ToolbarWebViews? Toolbar { get; private set; }
+    private Action? _cancelShortcutSeed;
 #endif
 
     public void Startup(PePayloadContext context) {
@@ -109,6 +110,14 @@ public sealed class AppCore : IPePayload {
         ButtonRegistry.BuildRibbon(context, ribbonTab);
 #if REVIT2025_OR_GREATER
         Toolbar = new ToolbarWebViews(app, ribbonTab);
+        // Revit finishes building its keyboard shortcut registry after add-in startup.
+        void SeedOneFindOnIdle(object? sender, Autodesk.Revit.UI.Events.IdlingEventArgs args) {
+            app.Idling -= SeedOneFindOnIdle;
+            this._cancelShortcutSeed = null;
+            CmdOneFind.SeedDefaultShortcut(app.ControlledApplication.VersionNumber);
+        }
+        this._cancelShortcutSeed = () => app.Idling -= SeedOneFindOnIdle;
+        app.Idling += SeedOneFindOnIdle;
 #endif
 
         // The live reader of a fitting family's own loss coefficient (pressure-drop ledger, 2026-10-08). Revit hands
@@ -152,6 +161,8 @@ public sealed class AppCore : IPePayload {
 
     public void Shutdown() {
 #if REVIT2025_OR_GREATER
+        this._cancelShortcutSeed?.Invoke();
+        this._cancelShortcutSeed = null;
         Toolbar?.Dispose();
         Toolbar = null;
 #endif
