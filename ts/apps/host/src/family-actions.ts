@@ -1166,17 +1166,24 @@ export function familyExecutors(
               "publication",
               "families.bind-observation",
               { work: p.work, observation: saved.id },
+              // The read consumed only the scope: a cell staged mid-read must not orphan this
+              // capture (it is already the latest), so publish over the live revision unless the
+              // scope itself moved. The write stays compare-and-set on that live revision.
               () =>
-                io(() =>
-                  ctx.work.publish(
+                io(async () => {
+                  const live = await ctx.work.view(p.work.key, "families");
+                  const scope = live && stagedFilter(tools.families.work.schema.parse(live.doc));
+                  if (!live || canonicalRouteInput(scope) !== canonicalRouteInput(p.filter))
+                    return null;
+                  return ctx.work.publish(
                     p.work.key,
                     "families",
                     [{ path: ["takenAt"], value: saved.capturedAt }],
-                    p.work.revision,
-                  ),
-                ),
+                    live.revision,
+                  );
+                }),
             );
-            if (!published.ok)
+            if (!published?.ok)
               throw refused("Families Work changed during the read; read the current scope again");
             return familiesReadResult(saved, published.revision);
           }),
