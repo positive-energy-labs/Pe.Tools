@@ -135,6 +135,8 @@ function project(
 const effectWords = {
   Read: "Reads information for this tool",
   TransactRead: "Checks information in Revit",
+  Navigate: "Opens a view or selects in Revit",
+  Handoff: "Starts a Revit command",
   SessionWrite: "Changes the current Revit window",
   WorkWrite: "Saves changes to Work",
   ModelWrite: "Changes the Revit model",
