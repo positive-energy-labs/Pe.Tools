@@ -43,6 +43,8 @@ using RevitDocument = Pe.Revit.Operations.RevitDocument;
 using TransactRead = Pe.Revit.Operations.TransactRead;
 using SessionWrite = Pe.Revit.Operations.SessionWrite;
 using ModelWrite = Pe.Revit.Operations.ModelWrite;
+using Navigate = Pe.Revit.Operations.Navigate;
+using Handoff = Pe.Revit.Operations.Handoff;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -297,14 +299,47 @@ internal sealed class RevitDataRequestService {
         Ui.Ribbon.ListCommands(RequireUi(activeDocument.Value, "window for ribbon commands").Application, request.MaxRows);
 
     [Op("revit.apply.command.execute", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Queue one supported built-in ribbon command by exact ID in the active Revit window. A receipt confirms that Revit accepted the post.", Title = "Post Ribbon Command", Finds = ["revit", "ribbon", "command", "post"], Actor = OpActor.Any, Cost = OpCost.Mutation, Thread = OpThread.Revit)]
-    private static RibbonCommandPostData PostRibbonCommand(RibbonCommandPostRequest request, RevitDocument activeDocument, ModelWrite scope) {
+    private static RibbonCommandPostData PostRibbonCommand(RibbonCommandPostRequest request, RevitDocument activeDocument, Handoff scope) {
         var uiApp = RequireUi(activeDocument.Value, "window for ribbon commands").Application;
         var (id, refusal) = Ui.Ribbon.ResolvePostableCommand(uiApp, request.CommandId);
         if (id is null) throw RibbonCommandUnavailable(refusal?.Message ?? "This ribbon command is unavailable.");
 
-        var (posted, error) = scope.Post(() => Lib.Commands.Post(uiApp, id));
-        if (!posted) throw RibbonCommandUnavailable(error?.Message ?? "Revit could not post that command.");
+        scope.Post(() => {
+            var (posted, error) = Lib.Commands.Post(uiApp, id);
+            if (!posted) throw RibbonCommandUnavailable(error?.Message ?? "Revit could not post that command.");
+        });
         return new RibbonCommandPostData(request.CommandId);
+    }
+
+    [Op("revit.context.navigate", OpSubject.Document, OpTouches.Metadata, Does = "Activate a view, sheet or schedule, set the selection, or do both in the active Revit window.", Title = "Navigate Revit", Finds = ["view", "sheet", "schedule", "selection"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{\"viewId\":12345}")]
+    private static RevitNavigateData NavigateCore(RevitNavigateRequest request, RevitDocument activeDocument, Navigate scope) {
+        request.Validate();
+        var ui = RequireUi(activeDocument.Value, "window to navigate");
+        var targets = activeDocument.Value.ResolveShowTargets(request.ElementIds ?? []);
+        if (targets.Issues.Count > 0 || targets.Missing.Count > 0)
+            throw BridgeOperationExceptions.BadRequest("One or more requested elements are unavailable in the active document.");
+        if (request.ViewId is { } id) {
+            if (activeDocument.Value.GetElement(id.ToElementId()) is not View { IsTemplate: false } view)
+                throw BridgeOperationExceptions.BadRequest($"View {id} is unavailable in the active document.");
+            if (ui.ActiveView.Id != view.Id) ui.ActiveView = view;
+        }
+        if (request.ElementIds is not null) ui.Selection.SetElementIds(targets.Resolved);
+        return new(ui.ActiveView.Id.Value(), ui.Selection.GetElementIds().Select(id => id.Value()).ToArray());
+    }
+
+    [Op("revit.apply.family.place", OpSubject.Elements, OpTouches.Geometry, Does = "Start interactive placement of one loaded family type in the active project view. Press Escape in Revit to finish.", Title = "Place Family Type", Finds = ["family", "type", "place", "instance"], Actor = OpActor.Human, Cost = OpCost.Mutation)]
+    private static RevitPlaceFamilyData PlaceFamilyCore(RevitPlaceFamilyRequest request, ProjectDocument activeDocument, ModelWrite scope) {
+        var ui = RequireUi(activeDocument.Value, "window to place a family type");
+        if (request.SymbolId is <= 0 or > 9007199254740991L ||
+            activeDocument.Value.GetElement(request.SymbolId.ToElementId()) is not FamilySymbol symbol)
+            throw BridgeOperationExceptions.BadRequest("symbolId must name a family type in the active project.");
+        if (!symbol.IsActive) scope.Transact("Activate family type", () => {
+            symbol.Activate();
+            return true;
+        });
+        try { ui.PromptForFamilyInstancePlacement(symbol); }
+        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { }
+        return new(request.SymbolId);
     }
 
     private static BridgeOperationException RibbonCommandUnavailable(string message) =>

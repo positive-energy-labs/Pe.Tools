@@ -31,8 +31,37 @@ test("the catalog and Do routes own distinct private ribbon operations", () => {
 });
 
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { requireEligibleCaller } from "../src/gateway-catalog.ts";
+import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
+import { Effect } from "effect";
+import { operationDefinition, requireEligibleCaller } from "../src/gateway-catalog.ts";
 import { pea } from "./callers.ts";
+import { detachedBridge } from "./effect-test.ts";
+
+test("the gateway joins Navigate and Handoff to the catalog bound by Revit", async () => {
+  const session = "find-session";
+  const keys = [
+    "revit.context.navigate",
+    "revit.apply.command.execute",
+    "revit.apply.family.place",
+  ];
+  const bridge = detachedBridge({
+    invoke: () =>
+      Effect.succeed({
+        value: { hostContractVersion: HOST_CONTRACT_VERSION, keys },
+        target: { session, document: null },
+      }),
+  });
+  const target = {
+    sessionId: session,
+    processId: 7,
+    processStartUtcUnixMs: 1000,
+    buildStamp: null,
+  };
+  const rows = await Promise.all(keys.map((key) => operationDefinition(key, bridge, target)));
+  expect(rows.map((row) => row.effect)).toEqual(["Navigate", "Handoff", "ModelWrite"]);
+  expect(rows[2]?.principal).toEqual(["human"]);
+});
+
 test("every advertised native preview admits a direct Pea call and agrees with C# metadata", () => {
   for (const op of hostOpCatalog)
     for (const column of ["rollsBack", "intent", "usesTransactions"])

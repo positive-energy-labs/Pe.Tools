@@ -1,5 +1,6 @@
 import { callPolicies, type CallPolicy } from "./call-policy.ts";
 import { commandCatalogAxes, commandTable, type CommandKey } from "./command-axes.ts";
+import { effects } from "./command-handle.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import type { LocalCatalog } from "./semantic-actions.ts";
@@ -534,7 +535,6 @@ function routedCommandAxes(route: PeRouteId): Declaration {
   if (!rows.length) throw Error(`No commands declare route ${route}`);
   const axes = rows.map(([, row]) => row.axes);
   const [subject, ...others] = new Set(axes.map((row) => row.subject));
-  const effects = ["Read", "TransactRead", "SessionWrite", "WorkWrite", "ModelWrite"];
   const costs = ["Cheap", "Bounded", "Expensive", "Mutation"];
   const effect = axes
     .map((row) => row.effect)

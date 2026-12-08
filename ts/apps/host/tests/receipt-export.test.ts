@@ -95,6 +95,31 @@ test("POST /api/revit/receipts requires the Host credential and records admitted
         stamp: { component: "revit", build: stamp.build, lane: session.lane },
       },
     ]);
+    const native = {
+      ...fact,
+      id: randomUUID(),
+      body: {
+        kind: "native",
+        verdict: "ok",
+        localRef: {
+          requestId: fact.join.requestId,
+          key: "revit.context.navigate",
+          process: {
+            pid: session.processId,
+            processStartUtc: new Date(1000).toISOString(),
+            executable: "Revit.exe",
+          },
+        },
+      },
+    };
+    expect(
+      (await post({ ...envelope, fact: { ...native, join: { requestId: randomUUID() } } })).status,
+    ).toBe(400);
+    expect((await post({ ...envelope, fact: native })).status).toBe(204);
+    expect(await f.journal.read({ kinds: ["native"] })).toMatchObject([
+      { id: native.id, body: native.body },
+    ]);
+    expect(await f.journal.read({ kinds: ["action"] })).toEqual([]);
   } finally {
     retireContext(token);
     await server.close();

@@ -45,6 +45,15 @@ export const nativeReceiptsRoute = Layer.unwrap(
           if (!parsed.success || parsed.data.buildStamp !== parsed.data.fact.emitter.build)
             return Response.empty({ status: 400 });
           const { fact, processId, processStartUtcUnixMs, buildStamp } = parsed.data;
+          if (fact.body.kind === "native") {
+            const { process, requestId } = fact.body.localRef;
+            if (
+              requestId !== fact.join.requestId ||
+              process.pid !== processId ||
+              Date.parse(process.processStartUtc) !== processStartUtcUnixMs
+            )
+              return Response.empty({ status: 400 });
+          }
           const sessionId = yield* Effect.promise(() =>
             computeBridgeSessionId({ processId, processStartUtcUnixMs }),
           );

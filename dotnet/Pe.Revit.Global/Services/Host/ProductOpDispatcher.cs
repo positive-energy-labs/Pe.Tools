@@ -1,5 +1,7 @@
 using Autodesk.Revit.UI;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Loader;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
@@ -10,14 +12,89 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
+using Serilog;
+using System.Diagnostics;
 using SdkWireReply = (string Verdict, string? Code, string? Message, string? ResultJson, string? TouchedJson, string? EvidenceJson);
 
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>Product call policy and execution for the SDK operation catalog.</summary>
-internal static class ProductOpDispatcher {
+public static class ProductOpDispatcher {
     // Process lifetime is deliberate: uncertain in-flight operations remain tracked until late settlement.
     internal static readonly BridgeRequestEvidence RequestEvidence = new();
+    public static bool AllowsFind(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
+
+    /// <summary>Queue an authenticated Person request. The admission callback runs before control returns to Revit.</summary>
+    public static async Task<(JObject Frame, bool Forward)> RunFindAsync(
+        RevitTaskQueue queue, Op op, Guid requestId, string body, string? expectedOpenId,
+        Func<bool> isCurrent, Action? onAdmit, CancellationToken ct) {
+        var id = requestId.ToString("D");
+        if (!AllowsFind(op.Definition.Effect))
+            return FindRefusal("OperationUnavailable", "This operation requires the Host.");
+        try {
+            var pending = queue.RunForResult(context =>
+                isCurrent() && context.Application is { } app
+                    ? ExecuteFindAsync(op, app, id, body, expectedOpenId, context.Cancellation)
+                    : Task.FromResult(FindRefusal("StalePage", "The One Find page changed.")),
+                new RevitRunOptions { RequestId = id, Label = op.Key }, ct);
+            if (!pending.IsCompleted) onAdmit?.Invoke();
+            var queued = await pending.ConfigureAwait(false);
+            return queued.Ok
+                ? await queued.GetValueOrThrow().ConfigureAwait(false)
+                : FindRefusal(queued.Outcome.ToString(), queued.Detail ?? "Revit did not run the operation.");
+        } catch (ArgumentException error) {
+            return FindRefusal("AttemptAlreadyQueued", error.Message);
+        }
+    }
+
+    private static (JObject Frame, bool Forward) FindRefusal(string code, string message) =>
+        (new JObject { ["verdict"] = BridgeWire.Verdicts.Refused, ["code"] = code, ["detail"] = message }, false);
+
+    private static async Task<(JObject Frame, bool Forward)> ExecuteFindAsync(
+        Op op, UIApplication app, string id, string body, string? expectedOpenId, CancellationToken ct) {
+        const string door = "pe-tools/find";
+        JObject Frame(SdkOperationReply reply) => JObject.FromObject(new {
+            requestId = id, key = op.Key, verdict = reply.Verdict, code = reply.Code, detail = reply.Message,
+            result = reply.ResultJson is { } result ? JToken.Parse(result) : null,
+            touched = reply.TouchedJson is { } touched ? JToken.Parse(touched) : null,
+            evidence = reply.EvidenceJson is { } evidence ? JToken.Parse(evidence) : null
+        }, JsonSerializer.Create(SdkOperations.Json));
+        try {
+            ct.ThrowIfCancellationRequested();
+            var document = app.ActiveUIDocument?.Document;
+            var tracked = document is null ? null : DocumentTrackerAccessor.Current?.Find(document);
+            if (tracked?.OpenId != expectedOpenId || document is not null && tracked is null)
+                throw DocumentActRefused("stale-fence", "The active Revit document changed. Reopen One Find.");
+            var target = SdkOperations.Wrap(op.Definition.Needs, document);
+            using var process = Process.GetCurrentProcess();
+            var start = new DateTimeOffset(process.StartTime.ToUniversalTime());
+            var clock = Stopwatch.StartNew();
+            var attempt = OpAttempt.Begin(id, door, op.Key, tracked?.OpenId, OpAttempt.DocumentOf(tracked?.OpenId), body, process.Id, start);
+            Log.Debug("One Find SDK attempt admission took {ElapsedMs} ms", clock.Elapsed.TotalMilliseconds);
+            if (attempt.Disposition == OpAttempt.Disposition.Replay && attempt.Response is { } replay)
+                return (JObject.Parse(replay), false);
+            if (attempt.Disposition is not (OpAttempt.Disposition.Admitted or OpAttempt.Disposition.Unreceipted))
+                return (Frame(SdkOperationReply.FromError(BridgeOperationExceptions.BadRequest(
+                    attempt.Detail ?? $"Operation attempt is {attempt.Disposition}."))), false);
+            using var request = RevitReceiptTransport.EnterRequest(id);
+            var result = attempt.Disposition == OpAttempt.Disposition.Admitted
+                ? SdkOperationReply.FromRun(await OpRunner.RunAsync(op, body, target, ct, door).ConfigureAwait(false))
+                : SdkOperationReply.FromError(BridgeOperationExceptions.BadRequest(attempt.Detail ?? "The SDK could not open the receipt."));
+            var frame = Frame(result);
+            try {
+                OpAttempt.Complete(id, door, attempt.Receipt, result.Verdict, frame.ToString(Formatting.None));
+            } catch (Exception error) {
+                Log.Error(error, "One Find operation {RequestId} did not record a durable result", id);
+                return (new JObject {
+                    ["verdict"] = "unknown", ["code"] = "ReceiptUnavailable",
+                    ["detail"] = "Revit may have run the operation. Check Revit before trying again."
+                }, false);
+            }
+            return (frame, true);
+        } catch (Exception error) {
+            return (Frame(SdkOperationReply.FromError(error)), false);
+        }
+    }
 
     internal static async Task<SdkWireReply> RunSdkAsync(Op op, object? uiApp, string requestId, string body,
         string? targetJson, string? via, Action<string, string?, string?, string?, string?, string?> lateSettle,

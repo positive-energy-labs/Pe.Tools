@@ -3749,6 +3749,20 @@ export namespace RevitApplyCommandExecute {
   }
 }
 
+/** Start interactive placement of one loaded family type in the active project view. Press Escape in Revit to finish. */
+export namespace RevitApplyFamilyPlace {
+  export namespace Req {
+    export interface Request {
+      symbolId: number;
+    }
+  }
+  export namespace Res {
+    export interface Response {
+      symbolId: number;
+    }
+  }
+}
+
 /** Atomically replace the model-owned parameter-link profile and reconcile its changed target values. revit.apply.parameter-links.preview evaluates the same request without writing. */
 export namespace RevitApplyParameterLinks {
   export namespace Req {
@@ -5846,6 +5860,22 @@ export namespace RevitContextLens {
     export interface RevitViewImageNotDrawn {
       elementId: number;
       reasons: RevitViewImageNotDrawnReason[];
+    }
+  }
+}
+
+/** Activate a view, sheet or schedule, set the selection, or do both in the active Revit window. */
+export namespace RevitContextNavigate {
+  export namespace Req {
+    export interface Request {
+      viewId?: number | null;
+      elementIds?: number[] | null;
+    }
+  }
+  export namespace Res {
+    export interface Response {
+      viewId: number;
+      selectedElementIds: number[];
     }
   }
 }
@@ -12558,7 +12588,9 @@ export const opEffect = {
   "Read": "Read",
   "TransactRead": "TransactRead",
   "SessionWrite": "SessionWrite",
-  "ModelWrite": "ModelWrite"
+  "ModelWrite": "ModelWrite",
+  "Navigate": "Navigate",
+  "Handoff": "Handoff"
 } as const;
 
 /** Contract constants shared with C#; read these instead of re-typing the numbers. */
@@ -12638,6 +12670,7 @@ export interface HostOps {
   "project.home.get": { request: ProjectHomeGet.Req.Request; response: ProjectHomeGet.Res.Response };
   "project.home.set": { request: ProjectHomeSet.Req.Request; response: ProjectHomeSet.Res.Response };
   "revit.apply.command.execute": { request: RevitApplyCommandExecute.Req.Request; response: RevitApplyCommandExecute.Res.Response };
+  "revit.apply.family.place": { request: RevitApplyFamilyPlace.Req.Request; response: RevitApplyFamilyPlace.Res.Response };
   "revit.apply.parameter-links": { request: RevitApplyParameterLinks.Req.Request; response: RevitApplyParameterLinks.Res.Response };
   "revit.apply.parameter-links.preview": { request: RevitApplyParameterLinksPreview.Req.Request; response: RevitApplyParameterLinksPreview.Res.Response };
   "revit.apply.parameter-values": { request: RevitApplyParameterValues.Req.Request; response: RevitApplyParameterValues.Res.Response };
@@ -12657,6 +12690,7 @@ export interface HostOps {
   "revit.context.document-session": { request: RevitContextDocumentSession.Req.Request; response: RevitContextDocumentSession.Res.Response };
   "revit.context.journal": { request: RevitContextJournal.Req.Request; response: RevitContextJournal.Res.Response };
   "revit.context.lens": { request: RevitContextLens.Req.Request; response: RevitContextLens.Res.Response };
+  "revit.context.navigate": { request: RevitContextNavigate.Req.Request; response: RevitContextNavigate.Res.Response };
   "revit.context.show-elements": { request: RevitContextShowElements.Req.Request; response: RevitContextShowElements.Res.Response };
   "revit.context.summary": { request: RevitContextSummary.Req.Request; response: RevitContextSummary.Res.Response };
   "revit.context.view-image": { request: RevitContextViewImage.Req.Request; response: RevitContextViewImage.Res.Response };
@@ -12748,6 +12782,7 @@ export const hostOpKeys = [
   "project.home.get",
   "project.home.set",
   "revit.apply.command.execute",
+  "revit.apply.family.place",
   "revit.apply.parameter-links",
   "revit.apply.parameter-links.preview",
   "revit.apply.parameter-values",
@@ -12767,6 +12802,7 @@ export const hostOpKeys = [
   "revit.context.document-session",
   "revit.context.journal",
   "revit.context.lens",
+  "revit.context.navigate",
   "revit.context.show-elements",
   "revit.context.summary",
   "revit.context.view-image",
@@ -12857,7 +12893,8 @@ export const hostOpSafety = {
   "pod.member.compose": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "project.home.get": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "project.home.set": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":false},
-  "revit.apply.command.execute": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":true},
+  "revit.apply.command.execute": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"Handoff","cardinality":"One","internal":true},
+  "revit.apply.family.place": {"costTier":"Mutation","subject":"Elements","touches":"Geometry","effect":"ModelWrite","cardinality":"One","internal":false},
   "revit.apply.parameter-links": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"ModelWrite","cardinality":"One","internal":true},
   "revit.apply.parameter-links.preview": {"costTier":"Mutation","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "revit.apply.parameter-values": {"costTier":"Mutation","subject":"Elements","touches":"Metadata","effect":"ModelWrite","cardinality":"One","internal":true},
@@ -12877,6 +12914,7 @@ export const hostOpSafety = {
   "revit.context.document-session": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.journal": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.lens": {"costTier":"Mutation","subject":"Elements","touches":"Geometry","effect":"SessionWrite","cardinality":"One","internal":false},
+  "revit.context.navigate": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"Navigate","cardinality":"One","internal":false},
   "revit.context.show-elements": {"costTier":"Mutation","subject":"Elements","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "revit.context.summary": {"costTier":"Cheap","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.view-image": {"costTier":"Cheap","subject":"View","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},

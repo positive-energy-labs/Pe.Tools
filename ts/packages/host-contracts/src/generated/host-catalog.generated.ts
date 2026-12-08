@@ -40,6 +40,7 @@ type CatalogEntry = Omit<HostOperationDefinition, "intent" | "rollsBack" | "uses
   | { readonly key: "project.home.get" }
   | { readonly key: "project.home.set" }
   | { readonly key: "revit.apply.command.execute" }
+  | { readonly key: "revit.apply.family.place" }
   | { readonly key: "revit.apply.parameter-links" }
   | { readonly key: "revit.apply.parameter-links.preview" }
   | { readonly key: "revit.apply.parameter-values" }
@@ -59,6 +60,7 @@ type CatalogEntry = Omit<HostOperationDefinition, "intent" | "rollsBack" | "uses
   | { readonly key: "revit.context.document-session" }
   | { readonly key: "revit.context.journal" }
   | { readonly key: "revit.context.lens" }
+  | { readonly key: "revit.context.navigate" }
   | { readonly key: "revit.context.show-elements" }
   | { readonly key: "revit.context.summary" }
   | { readonly key: "revit.context.view-image" }
@@ -1057,9 +1059,34 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "actor": "any",
     "subject": "Document",
     "touches": "Metadata",
-    "effect": "ModelWrite",
+    "effect": "Handoff",
     "cardinality": "One",
     "internal": true
+  },
+  {
+    "key": "revit.apply.family.place",
+    "displayName": "Place Family Type",
+    "costTier": "Mutation",
+    "visibility": "EscalationVisible",
+    "needs": "project-document",
+    "description": "Start interactive placement of one loaded family type in the active project view. Press Escape in Revit to finish.",
+    "searchTerms": [
+      "family",
+      "type",
+      "place",
+      "instance"
+    ],
+    "requestExamples": [],
+    "safeDefaultRequestJson": "{}",
+    "callGuidance": [],
+    "requestSchemaJson": "{\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\n  \"title\": \"RevitPlaceFamilyRequest\",\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"symbolId\"\n  ],\n  \"properties\": {\n    \"symbolId\": {\n      \"type\": \"integer\",\n      \"format\": \"int64\"\n    }\n  }\n}",
+    "responseSchemaJson": "{\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\n  \"title\": \"RevitPlaceFamilyData\",\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"symbolId\"\n  ],\n  \"properties\": {\n    \"symbolId\": {\n      \"type\": \"integer\",\n      \"format\": \"int64\"\n    }\n  }\n}",
+    "actor": "human",
+    "subject": "Elements",
+    "touches": "Geometry",
+    "effect": "ModelWrite",
+    "cardinality": "One",
+    "internal": false
   },
   {
     "key": "revit.apply.parameter-links",
@@ -1673,6 +1700,37 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "subject": "Elements",
     "touches": "Geometry",
     "effect": "SessionWrite",
+    "cardinality": "One",
+    "internal": false
+  },
+  {
+    "key": "revit.context.navigate",
+    "displayName": "Navigate Revit",
+    "costTier": "Mutation",
+    "visibility": "EscalationVisible",
+    "needs": "document",
+    "description": "Activate a view, sheet or schedule, set the selection, or do both in the active Revit window.",
+    "searchTerms": [
+      "view",
+      "sheet",
+      "schedule",
+      "selection"
+    ],
+    "requestExamples": [
+      {
+        "name": "example",
+        "description": "Example request.",
+        "json": "{\"viewId\":12345}"
+      }
+    ],
+    "safeDefaultRequestJson": "{}",
+    "callGuidance": [],
+    "requestSchemaJson": "{\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\n  \"title\": \"RevitNavigateRequest\",\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"viewId\": {\n      \"type\": [\n        \"integer\",\n        \"null\"\n      ],\n      \"format\": \"int64\"\n    },\n    \"elementIds\": {\n      \"type\": [\n        \"array\",\n        \"null\"\n      ],\n      \"items\": {\n        \"type\": \"integer\",\n        \"format\": \"int64\"\n      }\n    }\n  }\n}",
+    "responseSchemaJson": "{\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\n  \"title\": \"RevitNavigateData\",\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"viewId\",\n    \"selectedElementIds\"\n  ],\n  \"properties\": {\n    \"viewId\": {\n      \"type\": \"integer\",\n      \"format\": \"int64\"\n    },\n    \"selectedElementIds\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"integer\",\n        \"format\": \"int64\"\n      }\n    }\n  }\n}",
+    "actor": "any",
+    "subject": "Document",
+    "touches": "Metadata",
+    "effect": "Navigate",
     "cardinality": "One",
     "internal": false
   },

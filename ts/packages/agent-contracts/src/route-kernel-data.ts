@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { effects } from "./command-handle.ts";
 import { sheetSlotDataSchema } from "./slots/sheet.ts";
 import { pictureSlotDataSchema } from "./slots/picture.ts";
 
@@ -91,13 +92,7 @@ export const routeReadingJsonSchema = z.union([
 ]);
 // Effects and field gates belong to discovery. The body protocol below retains executable
 // verb signatures; RouteGraphWire projects one neutral verb shape for readers.
-export const verbEffectSchema = z.enum([
-  "Read",
-  "TransactRead",
-  "SessionWrite",
-  "WorkWrite",
-  "ModelWrite",
-]);
+export const verbEffectSchema = z.enum(effects);
 /** A gate's condition once SH-S3 wires it into `layout`: the subject, or one page field at one value. */
 export const gateWhenSchema = z.union([
   z.literal("subject"),

@@ -7,6 +7,7 @@ using Pe.Shared.Product;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
+using System.Diagnostics;
 using System.Reflection;
 
 namespace Pe.App.Analytics;
@@ -21,13 +22,16 @@ internal static class RevitReceipts {
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
     private static string? _reportedHostVersion;
 
-    internal static void Start() {
+    private static string? _sessionBuild;
+
+    internal static void Start(string? sessionBuild) {
+        _sessionBuild = sessionBuild;
         if (Shutdown.IsCancellationRequested) Shutdown = new CancellationTokenSource();
     }
 
     private static JObject Emitter() => new() {
         ["version"] = AppVersion,
-        ["build"] = Metadata("Pe.Build"),
+        ["build"] = _sessionBuild ?? Metadata("Pe.Build"),
         ["commit"] = Metadata("Pe.Commit"),
     };
 
@@ -53,6 +57,26 @@ internal static class RevitReceipts {
     internal static void Fault(LogEvent logEvent) {
         var code = logEvent.Level == LogEventLevel.Fatal ? "process.uncaught" : "native.failed";
         Submit(new JObject { ["kind"] = "diagnostic", ["code"] = code }, RevitReceiptTransport.CurrentRequestId);
+    }
+
+    internal static void Operation(string id, string key, string verdict) {
+        try {
+            using var process = Process.GetCurrentProcess();
+            if (process.MainModule is not { } executable) return;
+            Submit(new JObject {
+                ["kind"] = "native", ["verdict"] = verdict,
+                ["localRef"] = new JObject {
+                    ["requestId"] = id, ["key"] = key,
+                    ["process"] = new JObject {
+                        ["pid"] = process.Id,
+                        ["processStartUtc"] = process.StartTime.ToUniversalTime().ToString("o"),
+                        ["executable"] = executable.FileName
+                    }
+                }
+            }, id);
+        } catch (Exception error) {
+            Log.Debug(error, "Could not forward the durable One Find receipt");
+        }
     }
 
     private static void Submit(JObject body, string? requestId = null) {
