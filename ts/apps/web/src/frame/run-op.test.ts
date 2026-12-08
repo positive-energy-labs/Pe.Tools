@@ -8,12 +8,14 @@ vi.mock("#/shell/host-call", () => host);
 const { runOp } = await import("./run-op");
 
 const posted: { kind: string; id?: string; key?: string }[] = [];
-function embed(options?: { reply?: boolean; throwOnPost?: Error }) {
+function embed(options?: { reply?: boolean; throwOnPost?: Error; throwOnListen?: Error }) {
   const listeners: ((event: { data: unknown }) => void)[] = [];
   (window as unknown as { chrome: unknown }).chrome = {
     webview: {
-      addEventListener: (_: string, hear: (event: { data: unknown }) => void) =>
-        listeners.push(hear),
+      addEventListener: (_: string, hear: (event: { data: unknown }) => void) => {
+        if (options?.throwOnListen) throw options.throwOnListen;
+        listeners.push(hear);
+      },
       removeEventListener: () => {},
       postMessage: (message: { kind: string; id?: string; key?: string }) => {
         posted.push(message);
@@ -168,4 +170,28 @@ test("a detached Host action returns unknown, not refused", async () => {
     verdict: "unknown",
     error: { code: "Detached" },
   });
+});
+
+test("pre-send pe.focus-return throw returns refused and never calls admitOp", async () => {
+  embed({ throwOnPost: new Error("webview detached") });
+  expect(await runOp("revit.apply.family.place", { symbolId: 7 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "refused",
+    verdict: "refused",
+    error: { code: "FocusReturnFailed", message: "webview detached" },
+  });
+  expect(host.admitOp).not.toHaveBeenCalled();
+});
+
+test("pre-send listener setup failure in viaPage returns refused and leaves no timer", async () => {
+  vi.useFakeTimers();
+  embed({ throwOnListen: new Error("webview unavailable") });
+  expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toEqual({
+    ok: false,
+    outcome: "refused",
+    verdict: "refused",
+    error: { code: "DoorUnavailable", message: "webview unavailable" },
+  });
+  expect(posted).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
 });

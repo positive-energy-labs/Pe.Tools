@@ -97,7 +97,11 @@ export async function runOp(
   }
   if (!docKey) return refused("NoDocument", "Open a Revit document to run this here.");
   // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
-  page?.postMessage({ kind: "pe.focus-return" });
+  try {
+    page?.postMessage({ kind: "pe.focus-return" });
+  } catch (error) {
+    return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
+  }
   try {
     const action = await admitOp(key, request, docKey);
     if (action.state === "succeeded")
@@ -124,9 +128,14 @@ export async function runOp(
 function viaPage(page: FindWebView, key: string, request: object): Promise<OpOutcome> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (outcome: OpOutcome) => {
-      clearTimeout(timer);
-      page.removeEventListener("message", hear);
+      if (timer !== undefined) clearTimeout(timer);
+      try {
+        page.removeEventListener("message", hear);
+      } catch {
+        // Detached WebView may throw on teardown; outcome is already decided.
+      }
       resolve(outcome);
     };
     const hear: Listener = ({ data }) => {
@@ -138,11 +147,17 @@ function viaPage(page: FindWebView, key: string, request: object): Promise<OpOut
       if (verdict === "unknown") return done(unknown(detail.code, detail.message));
       done({ ok: false, outcome: "refused", verdict, error: detail });
     };
-    const timer = setTimeout(
+    try {
+      page.addEventListener("message", hear);
+    } catch (error) {
+      return done(
+        refused("DoorUnavailable", error instanceof Error ? error.message : String(error)),
+      );
+    }
+    timer = setTimeout(
       () => done(unknown("NoReply", "Revit did not answer; the operation may have run.")),
       30_000,
     );
-    page.addEventListener("message", hear);
     try {
       page.postMessage({ kind: "pe.op", id, key, request });
     } catch (error) {
