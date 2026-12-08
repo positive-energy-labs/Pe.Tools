@@ -115,6 +115,18 @@ test("POST /api/revit/receipts requires the Host credential and records admitted
     expect(
       (await post({ ...envelope, fact: { ...native, join: { requestId: randomUUID() } } })).status,
     ).toBe(400);
+    for (const [field, mismatch] of [
+      ["pid", { pid: session.processId + 1 }],
+      ["processStartUtc", { processStartUtc: new Date(2000).toISOString() }],
+    ] as const) {
+      const localRef = native.body.localRef;
+      const body = {
+        ...native.body,
+        localRef: { ...localRef, process: { ...localRef.process, ...mismatch } },
+      };
+      expect((await post({ ...envelope, fact: { ...native, body } })).status, field).toBe(400);
+    }
+    expect(await f.journal.read({ kinds: ["native"] })).toEqual([]);
     expect((await post({ ...envelope, fact: native })).status).toBe(204);
     expect(await f.journal.read({ kinds: ["native"] })).toMatchObject([
       { id: native.id, body: native.body },

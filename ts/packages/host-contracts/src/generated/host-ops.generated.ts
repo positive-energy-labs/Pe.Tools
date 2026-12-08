@@ -4740,6 +4740,7 @@ export namespace RevitCatalogLoadedFamilies {
     }
     export interface LoadedFamilyTypeEntry {
       typeName: string;
+      typeId: number;
     }
     export interface RevitDataIssue {
       code: string;
@@ -5876,6 +5877,23 @@ export namespace RevitContextNavigate {
     export interface Response {
       viewId: number;
       selectedElementIds: number[];
+    }
+  }
+}
+
+/** Read recent views in the active document, most recent first. */
+export namespace RevitContextRecentViews {
+  export namespace Req {
+    export interface Request {}
+  }
+  export namespace Res {
+    export interface Response {
+      views: RevitRecentView[];
+    }
+    export interface RevitRecentView {
+      viewId: number;
+      title: string;
+      viewType: string;
     }
   }
 }
@@ -10699,6 +10717,7 @@ export namespace RevitMatrixLoadedFamilies {
     }
     export interface LoadedFamilyTypeEntry {
       typeName: string;
+      typeId: number;
     }
   }
 }
@@ -12691,6 +12710,7 @@ export interface HostOps {
   "revit.context.journal": { request: RevitContextJournal.Req.Request; response: RevitContextJournal.Res.Response };
   "revit.context.lens": { request: RevitContextLens.Req.Request; response: RevitContextLens.Res.Response };
   "revit.context.navigate": { request: RevitContextNavigate.Req.Request; response: RevitContextNavigate.Res.Response };
+  "revit.context.recent-views": { request: RevitContextRecentViews.Req.Request; response: RevitContextRecentViews.Res.Response };
   "revit.context.show-elements": { request: RevitContextShowElements.Req.Request; response: RevitContextShowElements.Res.Response };
   "revit.context.summary": { request: RevitContextSummary.Req.Request; response: RevitContextSummary.Res.Response };
   "revit.context.view-image": { request: RevitContextViewImage.Req.Request; response: RevitContextViewImage.Res.Response };
@@ -12803,6 +12823,7 @@ export const hostOpKeys = [
   "revit.context.journal",
   "revit.context.lens",
   "revit.context.navigate",
+  "revit.context.recent-views",
   "revit.context.show-elements",
   "revit.context.summary",
   "revit.context.view-image",
@@ -12915,6 +12936,7 @@ export const hostOpSafety = {
   "revit.context.journal": {"costTier":"Cheap","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.lens": {"costTier":"Mutation","subject":"Elements","touches":"Geometry","effect":"SessionWrite","cardinality":"One","internal":false},
   "revit.context.navigate": {"costTier":"Mutation","subject":"Document","touches":"Metadata","effect":"Navigate","cardinality":"One","internal":false},
+  "revit.context.recent-views": {"costTier":"Cheap","subject":"View","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.show-elements": {"costTier":"Mutation","subject":"Elements","touches":"Metadata","effect":"SessionWrite","cardinality":"One","internal":false},
   "revit.context.summary": {"costTier":"Cheap","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.context.view-image": {"costTier":"Cheap","subject":"View","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
