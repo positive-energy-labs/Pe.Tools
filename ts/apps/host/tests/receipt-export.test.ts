@@ -375,6 +375,9 @@ test("the update adapter keeps one fact per request and an honest ending", async
       requestId,
       state: "failed",
       version: null,
+      fromVersion: null,
+      elapsedMs: null,
+      receipt: null,
       detail: "private stderr",
       automatic: true,
       failedLeg: "msi",
@@ -386,6 +389,9 @@ test("the update adapter keeps one fact per request and an honest ending", async
       requestId,
       state: "failed",
       version: null,
+      fromVersion: null,
+      elapsedMs: null,
+      receipt: null,
       detail: "private stderr",
       automatic: true,
       failedLeg: "msi",
@@ -400,6 +406,183 @@ test("the update adapter keeps one fact per request and an honest ending", async
   } finally {
     await f.close();
   }
+});
+
+type SettledFact = Extract<Parameters<typeof recordUpdateFact>[1], { kind: "settled" }>;
+const settled = (over: Partial<SettledFact> = {}): SettledFact => ({
+  kind: "settled",
+  requestId: randomUUID(),
+  state: "ok",
+  version: "0.7.42",
+  fromVersion: "0.7.41",
+  elapsedMs: 91_250,
+  receipt: null,
+  detail: "private detail",
+  automatic: true,
+  failedLeg: null,
+  exitCode: null,
+  ...over,
+});
+const phase = (name: string, durationMs: number | null, status = "measured") => ({
+  phase: name,
+  status,
+  durationMs,
+  detail: "C:/private/detail",
+  fileCount: null,
+  observedAtUtc: "2026-12-07T10:00:00.000Z",
+});
+const receiptFor = (dir: string, requestId: string, phases: ReturnType<typeof phase>[]) =>
+  ({
+    state: "ok",
+    requestId,
+    planId: "plan",
+    readerPath: null,
+    receiptPath: join(dir, requestId),
+    reopen: [],
+    restartYears: [],
+    legs: [],
+    stub: null,
+    outcome: { installation: "ok", restoration: "none", successor: "ok" },
+    timings: { phases, installerActions: [], successor: null },
+    timingsStatus: "published",
+  }) as unknown as SettledFact["receipt"];
+
+test("a settled update reports its whole-millisecond phase timings and prior version", async () => {
+  const f = fixture();
+  try {
+    const requestId = randomUUID();
+    recordUpdateFact(
+      f.exporter,
+      settled({
+        requestId,
+        receipt: receiptFor(f.dir, requestId, [
+          phase("download", 4_100.4),
+          phase("handoff-wait", 900),
+          phase("windows-installer", 61_000),
+          phase("package-verification", 1_200),
+          phase("file-removal", 2_000),
+          phase("file-copy", 3_000),
+          phase("host-start", 1_500),
+          phase("package-digest", 777),
+          phase("revit-sdk-bridge-ready", 5),
+          // Only measured rows count.
+          phase("file-copy", 9_999, "unobserved"),
+        ]),
+      }),
+    );
+    await expect.poll(() => f.sent.length).toBe(1);
+    await f.exporter.close();
+    expect(f.sent.at(-1)).toMatchObject({
+      event: "update_outcome",
+      properties: {
+        outcome: "succeeded",
+        candidate_version: "0.7.42",
+        from_version: "0.7.41",
+        duration_ms: 91_250,
+        download_ms: 4_100,
+        handoff_wait_ms: 900,
+        install_ms: 61_000,
+        package_verification_ms: 1_200,
+        file_removal_ms: 2_000,
+        file_copy_ms: 3_000,
+        host_start_ms: 1_500,
+      },
+    });
+    const properties = (f.sent.at(-1) as { properties: Record<string, unknown> }).properties;
+    expect(properties).not.toHaveProperty("tray_ready_ms");
+    expect(JSON.stringify(properties)).not.toContain("private");
+  } finally {
+    await f.close();
+  }
+});
+
+test("the successor's saved timings outrank the receipt, and a failing reader costs only the timings", async () => {
+  const f = fixture();
+  try {
+    const requestId = randomUUID();
+    const receipt = receiptFor(f.dir, requestId, [phase("download", 1)]);
+    recordUpdateFact(
+      f.exporter,
+      settled({ requestId, receipt }),
+      async () =>
+        ({
+          requestId,
+          installerActions: [],
+          timings: [phase("download", 7_000), phase("windows-installer", 42_000)],
+        }) as never,
+    );
+    const broken = randomUUID();
+    recordUpdateFact(
+      f.exporter,
+      settled({ requestId: broken, receipt: receiptFor(f.dir, broken, []) }),
+      () => Promise.reject(new Error("timings unreadable")),
+    );
+    await expect.poll(() => f.sent.length).toBe(2);
+    await f.exporter.close();
+    const props = (id: string) =>
+      (
+        f.sent.find(
+          (e) => (e as { properties: { request_id: string } }).properties.request_id === id,
+        ) as { properties: Record<string, unknown> }
+      ).properties;
+    expect(props(requestId)).toMatchObject({ download_ms: 7_000, install_ms: 42_000 });
+    expect(props(broken)).toMatchObject({ outcome: "succeeded", duration_ms: 91_250 });
+    expect(props(broken)).not.toHaveProperty("install_ms");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a prior version that is not a version is dropped, never exported", async () => {
+  const f = fixture();
+  try {
+    recordUpdateFact(f.exporter, settled({ fromVersion: "C:/Users/someone/Pe.Tools" }));
+    await expect.poll(() => f.sent.length).toBe(1);
+    await f.exporter.close();
+    const properties = (f.sent.at(-1) as { properties: Record<string, unknown> }).properties;
+    expect(properties).toMatchObject({ outcome: "succeeded" });
+    expect(properties).not.toHaveProperty("from_version");
+    expect(
+      projectReceipt(
+        r({ kind: "usage", event: "update_outcome", counters: { fromVersion: "C:/private" } }),
+      ),
+    ).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test("host boot timings and a refused claim export closed numbers only", () => {
+  const boot = projectReceipt(
+    r({
+      kind: "usage",
+      event: "app_boot",
+      counters: { bootToListenMs: 840, claimMs: 3_000, claimAttempts: 4, postUpdate: true },
+    }),
+  )!;
+  expect(boot.properties).toMatchObject({
+    boot_to_listen_ms: 840,
+    claim_ms: 3_000,
+    claim_attempts: 4,
+    post_update: true,
+  });
+  const fault = projectReceipt(
+    r({
+      kind: "usage",
+      event: "host_fault",
+      counters: { routeCode: "host", faultCode: "claim.refused", claimAttempts: 7, claimMs: 6_000 },
+    }),
+  )!;
+  expect(fault.properties).toMatchObject({
+    route_code: "host",
+    fault_code: "claim.refused",
+    claim_attempts: 7,
+    claim_ms: 6_000,
+  });
+  for (const bad of [{ claimAttempts: 0 }, { claimMs: -1 }, { bootToListenMs: "fast" }])
+    expect(
+      receiptBodySchema.safeParse({ kind: "usage", event: "app_boot", counters: bad }).success,
+    ).toBe(false);
 });
 
 const settleAfter = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -572,6 +755,9 @@ test("telemetry masks registered digits in numeric properties and agent feedback
       requestId: randomUUID(),
       state: "failed",
       version: null,
+      fromVersion: null,
+      elapsedMs: null,
+      receipt: null,
       detail: "",
       automatic: true,
       failedLeg: "msi",

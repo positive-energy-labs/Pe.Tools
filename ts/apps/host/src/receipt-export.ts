@@ -38,6 +38,8 @@ import { ActionJournal } from "./action-journal.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import type { UpdateFact } from "./update-reader.ts";
+import type { Receipt as UpdateRecordReceipt } from "./update-record.ts";
+import type { readUpdateTimings } from "./update-timings.ts";
 
 const mcpFields = [
   "$session_id",
@@ -54,7 +56,15 @@ const mcpFields = [
   "$mcp_server_build",
 ] as const;
 const eventFields = {
-  app_boot: ["revit_version", "foreign_addin_count", "foreign_addin_years"],
+  app_boot: [
+    "revit_version",
+    "foreign_addin_count",
+    "foreign_addin_years",
+    "boot_to_listen_ms",
+    "claim_ms",
+    "claim_attempts",
+    "post_update",
+  ],
   version_mismatch: ["host_version"],
   host_op: ["op", "origin_class", "ts_only", "outcome", "fault_code", "duration_ms", "status"],
   bridge_queue: ["op", "phase", "queue_depth", "wait_ms"],
@@ -63,7 +73,7 @@ const eventFields = {
   reading_timeout: ["reading_kind", "reading_leg", "elapsed_ms"],
   reading_failure: ["reading_kind", "reading_leg", "fault_code"],
   stream_fault: ["stream_kind", "fault_code", "elapsed_ms"],
-  host_fault: ["route_code", "fault_code", "status"],
+  host_fault: ["route_code", "fault_code", "status", "claim_ms", "claim_attempts"],
   telemetry_dropped: ["producer", "count"],
   refusal_count: ["reason_code", "count"],
   update_outcome: [
@@ -72,6 +82,15 @@ const eventFields = {
     "fault_code",
     "duration_ms",
     "candidate_version",
+    "from_version",
+    "download_ms",
+    "handoff_wait_ms",
+    "install_ms",
+    "package_verification_ms",
+    "file_removal_ms",
+    "file_copy_ms",
+    "host_start_ms",
+    "tray_ready_ms",
     "mode",
     "failed_leg",
     "exit_code",
@@ -254,7 +273,8 @@ export function projectReceipt(
       if (
         (c.revitVersion && !validVersion(c.revitVersion)) ||
         (c.hostVersion && !validVersion(c.hostVersion)) ||
-        (c.candidateVersion && !validVersion(c.candidateVersion))
+        (c.candidateVersion && !validVersion(c.candidateVersion)) ||
+        (c.fromVersion && !validVersion(c.fromVersion))
       )
         return null;
       if (
@@ -883,13 +903,72 @@ export async function acceptNativeProducer(
       : null;
   await exporter.record(fact.body, join, stamp, { id: fact.id, at: fact.at });
 }
-export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
+type UsageCounters = Extract<ReceiptFact, { kind: "usage" }>["counters"];
+/** Measured update phases the field cares about, by the SDK's phase name. */
+const updatePhaseCounters = {
+  download: "downloadMs",
+  "handoff-wait": "handoffWaitMs",
+  "windows-installer": "installMs",
+  "package-verification": "packageVerificationMs",
+  "file-removal": "fileRemovalMs",
+  "file-copy": "fileCopyMs",
+  "host-start": "hostStartMs",
+  "tray-window-ready": "trayReadyMs",
+} as const satisfies Record<string, keyof UsageCounters>;
+const isUpdatePhase = (phase: string): phase is keyof typeof updatePhaseCounters =>
+  Object.hasOwn(updatePhaseCounters, phase);
+
+/** Reads a settled update's saved timing sidecar and the successor's witnesses; `null` when absent. */
+export type UpdateTimingsReader = (
+  receipt: UpdateRecordReceipt,
+) => ReturnType<typeof readUpdateTimings>;
+
+/**
+ * Whole-millisecond durations of a settled update. The successor's saved timings (with its tray
+ * witness) are preferred; the receipt's own published phases stand in when they are absent. Only
+ * `measured` rows count. Timing is best-effort evidence: a missing or malformed sidecar yields
+ * less, never a failure, and never holds the outcome back.
+ */
+async function updateDurations(
+  fact: Extract<UpdateFact, { kind: "settled" }>,
+  readTimings: UpdateTimingsReader | undefined,
+): Promise<UsageCounters> {
+  const counters: Record<string, number> = {};
+  try {
+    const saved = fact.receipt && readTimings ? await readTimings(fact.receipt) : null;
+    for (const row of saved?.timings ?? fact.receipt?.timings?.phases ?? []) {
+      if (row.status !== "measured" || row.durationMs === null || !isUpdatePhase(row.phase))
+        continue;
+      const key = updatePhaseCounters[row.phase];
+      if (counters[key] === undefined && Number.isFinite(row.durationMs) && row.durationMs >= 0)
+        counters[key] = Math.round(row.durationMs);
+    }
+  } catch (error) {
+    console.warn("ts/apps/host/src/receipt-export.ts: update timings unreadable", error);
+  }
+  return {
+    ...counters,
+    ...(fact.elapsedMs === null ? {} : { durationMs: fact.elapsedMs }),
+  };
+}
+
+/** `readTimings` supplies the saved timing sidecar; without it only the receipt's own phases count. */
+export function recordUpdateFact(
+  exporter: ReceiptExporter,
+  fact: UpdateFact,
+  readTimings?: UpdateTimingsReader,
+) {
   exporter.track(
     (async () => {
       const requestId =
         fact.kind === "settled"
           ? fact.requestId
           : await exporter.journal.opaqueId("request", `update-available:${fact.version}`);
+      // A successor rereads the same update id. The first committed emitter/time owns the fact.
+      const existing = (await exporter.journal.read({ kinds: ["usage"], requestId })).find(
+        (r) => r.body.kind === "usage" && r.body.event === "update_outcome",
+      );
+      if (existing) return;
       const body: ReceiptFact = {
         kind: "usage",
         event: "update_outcome",
@@ -903,6 +982,9 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
             : {
                 phase: fact.state === "ok" || fact.state === "warning" ? "finished" : "failed",
                 ...(fact.version ? { candidateVersion: fact.version } : {}),
+                ...(fact.fromVersion && validVersion(fact.fromVersion)
+                  ? { fromVersion: fact.fromVersion }
+                  : {}),
                 outcome:
                   fact.state === "ok"
                     ? "succeeded"
@@ -913,17 +995,13 @@ export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
                 mode: fact.automatic ? "automatic" : "manual",
                 ...(fact.failedLeg ? { failedLeg: fact.failedLeg } : {}),
                 ...(fact.exitCode === null ? {} : { exitCode: fact.exitCode }),
+                ...(await updateDurations(fact, readTimings)),
               },
       };
-      // A successor rereads the same update id. The first committed emitter/time owns the fact.
-      const existing = (await exporter.journal.read({ kinds: ["usage"], requestId })).find(
-        (r) => r.body.kind === "usage" && r.body.event === "update_outcome",
-      );
-      if (!existing)
-        await exporter.record(body, { requestId }, exporter.stamps.host, {
-          id: requestId,
-          at: new Date().toISOString(),
-        });
+      await exporter.record(body, { requestId }, exporter.stamps.host, {
+        id: requestId,
+        at: new Date().toISOString(),
+      });
     })(),
   );
 }

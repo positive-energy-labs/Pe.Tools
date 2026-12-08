@@ -44,7 +44,12 @@ import { Context, Deferred, Effect, Layer, type Scope } from "effect";
 import { ReceiptExport, admittedReceiptStamps, recordUpdateFact } from "./receipt-export.ts";
 import type { ServiceFile } from "@pe/host-contracts/pe-service";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
-import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
+import {
+  openWindow,
+  prepareHostBinding,
+  resolveHostVersion,
+  type ClaimTelemetry,
+} from "./host-lifecycle.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
 import {
@@ -55,6 +60,7 @@ import {
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
+import { readUpdateTimings } from "./update-timings.ts";
 
 export type HostInputSelection =
   | { readonly kind: "live"; readonly capture: "automatic" | "off" }
@@ -244,7 +250,13 @@ export const hostProgram = (
       const updateReader =
         inputs.lane.kind === "live"
           ? makeInstalledUpdateReader(
-              (fact) => recordUpdateFact(telemetry, fact),
+              (fact) =>
+                recordUpdateFact(telemetry, fact, (receipt) =>
+                  readUpdateTimings(
+                    receipt,
+                    serviceFilePath(hostOwnership.rootPath, hostOwnership.serviceName),
+                  ),
+                ),
               (requestId, warningMs) =>
                 void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
               () => boundPort,
@@ -271,6 +283,8 @@ export const hostProgram = (
 
       const latch = yield* Deferred.make<void>();
       const handle = yield* Deferred.make<ServiceHostHandle>();
+      // `onBound` publishes the claim's measurements before it resolves `handle`.
+      let claimMeasured: ClaimTelemetry | null = null;
       yield* Effect.forkScoped(
         Deferred.await(handle).pipe(
           Effect.andThen(
@@ -279,10 +293,13 @@ export const hostProgram = (
                 telemetry.record({
                   kind: "usage",
                   event: "app_boot",
-                  counters:
-                    inputs.lane.kind === "live" && hostOwnership.lane === "installed"
+                  counters: {
+                    ...(inputs.lane.kind === "live" && hostOwnership.lane === "installed"
                       ? installedForeignAddins()
-                      : {},
+                      : {}),
+                    ...claimMeasured,
+                    postUpdate: Boolean(recovering),
+                  },
                 }),
               catch: String,
             }).pipe(
@@ -319,8 +336,21 @@ export const hostProgram = (
         lifecycle: {
           latch,
           handle,
-          onBound: (port) => {
+          onBound: (port, claim) => {
             boundPort = port;
+            claimMeasured = claim;
+          },
+          onClaimRefused: async (_reason, claim) => {
+            await telemetry.record({
+              kind: "usage",
+              event: "host_fault",
+              counters: {
+                routeCode: "host",
+                faultCode: "claim.refused",
+                claimAttempts: claim.claimAttempts,
+                claimMs: claim.claimMs,
+              },
+            });
           },
           startTray:
             inputs.lane.kind === "live" && hostOwnership.lane === "installed"

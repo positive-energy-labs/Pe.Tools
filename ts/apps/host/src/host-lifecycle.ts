@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Context, Deferred, Effect, Layer, Schedule } from "effect";
+import { Clock, Context, Deferred, Effect, Layer, Schedule } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse as Response } from "effect/http";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
@@ -280,6 +280,16 @@ export async function prepareHostBinding(
   return 0;
 }
 
+/** What the service claim measured: how long the host took to listen and to win (or lose) the claim. */
+export interface ClaimTelemetry {
+  /** Process start to the bound listener's claim request. */
+  readonly bootToListenMs: number;
+  /** Claim request to the claim acquired or finally refused, retries included. */
+  readonly claimMs: number;
+  /** SDK `claimServiceHost` calls made, at least one. */
+  readonly claimAttempts: number;
+}
+
 /**
  * Lifecycle handles shared between the launch root and the request handlers (Pillar 3):
  * - `latch`: raced against `Layer.launch`; tripping it closes the launch scope so every finalizer
@@ -294,7 +304,12 @@ export class HostLifecycle extends Context.Service<
   {
     readonly latch: Deferred.Deferred<void>;
     readonly handle: Deferred.Deferred<ServiceHostHandle>;
-    readonly onBound?: (port: number) => void;
+    readonly onBound?: (port: number, claim: ClaimTelemetry) => void;
+    /**
+     * Records a refused claim before the host dies. `ServiceFileLive` bounds it and swallows its
+     * failure, so shutdown never waits on telemetry.
+     */
+    readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
   }
 >()("pe/HostLifecycle") {}
@@ -362,7 +377,9 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
 export const ServiceFileLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const server = yield* HttpServer.HttpServer;
-    const { handle: handleDeferred, startTray, onBound } = yield* HostLifecycle;
+    const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
+    // The listener is already bound here, so process uptime is the boot-to-listen time.
+    const bootToListenMs = Math.round(process.uptime() * 1000);
     const address = server.address;
     const port = address._tag === "UnixPathAddress" ? 0 : address.port;
     const appBase = hostOwnership.rootPath;
@@ -405,8 +422,20 @@ export const ServiceFileLive = Layer.effectDiscard(
           return yield* Effect.die(new Error(`Dev host service claim refused: ${rejection}`));
       }
     }
+    const claimStartedAt = yield* Clock.currentTimeMillis;
+    let claimAttempts = 0;
+    const measuredClaim = Effect.gen(function* () {
+      return {
+        bootToListenMs,
+        claimMs: Math.max(0, (yield* Clock.currentTimeMillis) - claimStartedAt),
+        claimAttempts: Math.max(1, claimAttempts),
+      } satisfies ClaimTelemetry;
+    });
     const acquireClaim = Effect.acquireRelease(
-      Effect.promise(() => claimServiceHost(appBase, buildHostDescriptor(port))).pipe(
+      Effect.promise(() => {
+        claimAttempts++;
+        return claimServiceHost(appBase, buildHostDescriptor(port));
+      }).pipe(
         Effect.flatMap((result) =>
           result.claimed ? Effect.succeed(result.handle) : Effect.fail(result.reason),
         ),
@@ -438,10 +467,19 @@ export const ServiceFileLive = Layer.effectDiscard(
       Effect.catch((reason) =>
         Effect.sync(() => console.error(`pe-host service claim refused: ${reason}`)).pipe(
           // The refusal reaches host.log.txt before the unwind starts the finalizers.
+          Effect.andThen(measuredClaim),
+          // The fault is evidence, never a gate: bounded and swallowed so the die below is prompt.
+          Effect.flatMap((claim) =>
+            Effect.tryPromise({
+              try: async () => onClaimRefused?.(reason, claim),
+              catch: String,
+            }).pipe(Effect.timeout("2 seconds"), Effect.ignore),
+          ),
           Effect.andThen(Effect.die(new Error(`host service claim refused: ${reason}`))),
         ),
       ),
     );
+    const claim = yield* measuredClaim;
     // The owner's terminal context belongs to the claim holder alone: written after the claim,
     // removed with it. A host that loses the claim never touches the holder's file.
     yield* Effect.acquireRelease(
@@ -462,7 +500,7 @@ export const ServiceFileLive = Layer.effectDiscard(
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
-    onBound?.(port);
+    onBound?.(port, claim);
     if (hostOwnership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),

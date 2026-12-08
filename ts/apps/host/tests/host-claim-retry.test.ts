@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vite
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { makeHttpLive } from "../src/app.ts";
 import { RevitBridgeLive } from "../src/bridge.ts";
-import { HostLifecycle, ServiceFileLive } from "../src/host-lifecycle.ts";
+import { HostLifecycle, ServiceFileLive, type ClaimTelemetry } from "../src/host-lifecycle.ts";
 import { hostOwnership, type HostLane } from "../src/host-ownership.ts";
 
 const unverified = "The host process start time could not be verified.";
@@ -88,26 +88,27 @@ afterEach(() => {
 const loggedLines = (spy: ConsoleSpy) => spy.mock.calls.map((call) => String(call[0]));
 
 /** `ServiceFileLive` alone, on a server stand-in, so the claim's retry schedule runs on the test clock. */
-const buildServiceFile = Effect.gen(function* () {
-  const handle = yield* Deferred.make<ServiceHostHandle>();
-  const latch = yield* Deferred.make<void>();
-  const server = Layer.succeed(
-    HttpServer.HttpServer,
-    HttpServer.make({
-      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 1),
-      serve: () => Effect.void,
-    }),
-  );
-  const built = yield* Effect.forkChild(
-    Layer.build(
-      ServiceFileLive.pipe(
-        Layer.provide(server),
-        Layer.provide(Layer.succeed(HostLifecycle, { handle, latch })),
+const buildServiceFile = (extra: Partial<HostLifecycle["Service"]> = {}) =>
+  Effect.gen(function* () {
+    const handle = yield* Deferred.make<ServiceHostHandle>();
+    const latch = yield* Deferred.make<void>();
+    const server = Layer.succeed(
+      HttpServer.HttpServer,
+      HttpServer.make({
+        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 1),
+        serve: () => Effect.void,
+      }),
+    );
+    const built = yield* Effect.forkChild(
+      Layer.build(
+        ServiceFileLive.pipe(
+          Layer.provide(server),
+          Layer.provide(Layer.succeed(HostLifecycle, { handle, latch, ...extra })),
+        ),
       ),
-    ),
-  );
-  return { handle, built };
-});
+    );
+    return { handle, built };
+  });
 const advance = (seconds: number) =>
   Effect.forEach(Array.from({ length: seconds }), () => TestClock.adjust("1 second"), {
     discard: true,
@@ -120,7 +121,7 @@ for (const lane of ["installed", "dev"] as const satisfies readonly HostLane[]) 
       Effect.gen(function* () {
         Object.assign(hostOwnership, { lane });
         scripted([refusal(unverified), refusal(unverified), claimed]);
-        const { handle, built } = yield* buildServiceFile;
+        const { handle, built } = yield* buildServiceFile();
         yield* advance(3);
         yield* Fiber.join(built);
         expect(yield* Deferred.isDone(handle)).toBe(true);
@@ -134,11 +135,67 @@ for (const lane of ["installed", "dev"] as const satisfies readonly HostLane[]) 
       }),
   );
 
+  effectTest(`${lane} lane reports the attempts and time its claim took when it binds`, () =>
+    Effect.gen(function* () {
+      Object.assign(hostOwnership, { lane });
+      scripted([refusal(unverified), refusal(unverified), claimed]);
+      const bound: ClaimTelemetry[] = [];
+      const { built } = yield* buildServiceFile({ onBound: (_port, claim) => bound.push(claim) });
+      yield* advance(3);
+      yield* Fiber.join(built);
+      expect(bound).toHaveLength(1);
+      // Two one-second retry gaps on the test clock: three attempts, two seconds.
+      expect(bound[0]).toMatchObject({ claimAttempts: 3, claimMs: 2_000 });
+      expect(bound[0]!.bootToListenMs).toBeGreaterThanOrEqual(0);
+    }),
+  );
+
+  effectTest(`${lane} lane records a refused claim once, with its attempts, before dying`, () =>
+    Effect.gen(function* () {
+      Object.assign(hostOwnership, { lane });
+      scripted([refusal(unverified)]);
+      const refused: Array<{ reason: string; claim: ClaimTelemetry }> = [];
+      const { built } = yield* buildServiceFile({
+        onClaimRefused: async (reason, claim) => void refused.push({ reason, claim }),
+      });
+      yield* advance(10);
+      const exit = yield* Fiber.await(built);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toMatchObject({
+        reason: unverified,
+        claim: { claimAttempts: 7, claimMs: 6_000 },
+      });
+    }),
+  );
+
+  effectTest(
+    `${lane} lane dies on a refused claim even when its fault recording fails or hangs`,
+    () =>
+      Effect.gen(function* () {
+        Object.assign(hostOwnership, { lane });
+        for (const onClaimRefused of [
+          () => Promise.reject(new Error("journal unavailable")),
+          () => new Promise<void>(() => {}),
+        ]) {
+          scripted([refusal(policyRefusal)]);
+          const { built } = yield* buildServiceFile({ onClaimRefused });
+          // A policy refusal is not retried; only the two-second bound can delay the die.
+          yield* advance(3);
+          const exit = yield* Fiber.await(built);
+          expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(
+            `host service claim refused: ${policyRefusal}`,
+          );
+          expect(claim.calls).toBe(1);
+        }
+      }),
+  );
+
   effectTest(`${lane} lane gives up after the retry budget and logs the refusal before dying`, () =>
     Effect.gen(function* () {
       Object.assign(hostOwnership, { lane });
       scripted([refusal(unverified)]);
-      const { built } = yield* buildServiceFile;
+      const { built } = yield* buildServiceFile();
       yield* advance(10);
       const exit = yield* Fiber.await(built);
       // One attempt plus six retries, matching the dev lease-contention budget.
@@ -154,7 +211,7 @@ for (const lane of ["installed", "dev"] as const satisfies readonly HostLane[]) 
     Effect.gen(function* () {
       Object.assign(hostOwnership, { lane });
       scripted([refusal(policyRefusal), claimed]);
-      const { handle, built } = yield* buildServiceFile;
+      const { handle, built } = yield* buildServiceFile();
       yield* advance(10);
       const exit = yield* Fiber.await(built);
       expect(claim.calls).toBe(1);
