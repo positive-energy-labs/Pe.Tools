@@ -46,10 +46,9 @@ public sealed class Aps(IApsCredentialProvider authTokenProvider, bool allowInte
     public string GetToken(ApsTokenRequest request) => this._auth.GetToken(request);
     public ApsTokenResult GetTokenResult(ApsTokenRequest request) => this._auth.GetTokenResult(request);
     public ApsPersistedTokenStatus GetPersistedTokenStatus(ApsTokenRequest request) =>
-        ApsAuthenticationService.GetPersistedTokenStatus(authTokenProvider.GetClientId(), request);
+        this._auth.GetStatus(request);
 
-    public void ClearPersistedTokens() =>
-        ApsAuthenticationService.ClearPersistedTokens(authTokenProvider.GetClientId());
+    public void ClearPersistedTokens() => this._auth.Logout();
 
     public interface IOAuthTokenProvider : IApsCredentialProvider;
 

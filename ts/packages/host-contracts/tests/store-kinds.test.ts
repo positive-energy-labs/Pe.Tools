@@ -113,22 +113,22 @@ test("generated I/O rejects spread and object forgeries at runtime", () => {
 test("stored I/O rejects structural and spread forgeries at runtime", () => {
   const file = taskKind.in(machine, "a");
   const forged = {
-    path: machine.apsTokens,
+    path: machine.homesConfig,
     machine,
     place: "forged",
     kind: { at: "state", schema: z.unknown() },
   };
   for (const invalid of [
     forged,
-    { ...file, path: machine.apsTokens },
+    { ...file, path: machine.homesConfig },
     file.path,
     new Proxy(file, {}),
   ]) {
     expect(() => Reflect.apply(updateState, undefined, [invalid, "forged"])).toThrow(/kind-minted/);
     expect(() => Reflect.apply(read, undefined, [invalid])).toThrow(/kind-minted/);
   }
-  expect(existsSync(machine.apsTokens)).toBe(false);
-  expect(Reflect.set(file, "path", machine.apsTokens)).toBe(false);
+  expect(existsSync(machine.homesConfig)).toBe(false);
+  expect(Reflect.set(file, "path", machine.homesConfig)).toBe(false);
   expect(Reflect.set(file.kind, "at", "home")).toBe(false);
   expect(Reflect.set(file.constructor, "assert", () => {})).toBe(false);
   expect(() =>
@@ -259,13 +259,13 @@ export function witness(bare: string): readonly unknown[] {
   updateState(generated, () => ({ name: "forged" }));
   // @ts-expect-error only Kind.in can mint a stored file
   const forgedStored: StoredFile<unknown, "state"> = {
-    path: machine.apsTokens,
+    path: machine.homesConfig,
     machine,
     place: "forged",
     kind: { at: "state", schema: z.unknown() },
   };
   // @ts-expect-error spread cannot copy a stored file's private brand
-  updateState({ ...state, path: machine.apsTokens }, () => ({ name: "forged" }));
+  updateState({ ...state, path: machine.homesConfig }, () => ({ name: "forged" }));
   // @ts-expect-error generated output needs a kind, not an arbitrary path
   writeGenerated(bare, "{}");
   // @ts-expect-error product state cannot enter the disposable build-output writer

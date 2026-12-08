@@ -57,7 +57,6 @@ export const apsTokenResultSchema = Schema.Struct({
   accessToken: Schema.String,
   expiresAtUtc: Schema.String,
   flowKind: apsAuthFlowKindSchema,
-  refreshToken: Schema.optional(Schema.NullOr(Schema.String)),
   scopeProfile: apsScopeProfileSchema,
 });
 export type ApsTokenResult = Schema.Schema.Type<typeof apsTokenResultSchema>;

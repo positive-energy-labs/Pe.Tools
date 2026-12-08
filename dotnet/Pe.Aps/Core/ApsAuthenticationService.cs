@@ -11,11 +11,12 @@ using System.Text;
 
 namespace Pe.Aps.Core;
 
-internal sealed class ApsAuthenticationService(IApsCredentialProvider credentialProvider, bool allowInteractiveAuthorization = true) {
-    private static readonly PersistedApsTokenStore PersistedTokenStore = new();
-    private static readonly AuthenticationClient AuthenticationClient = new(SdkManagerBuilder.Create().Build());
-    private static readonly object TokenMutationLock = new();
-    private static readonly object InteractiveAuthorizationLock = new();
+internal sealed class ApsAuthenticationService(
+    IApsCredentialProvider credentialProvider,
+    bool allowInteractiveAuthorization = true,
+    PersistedApsTokenStore? store = null,
+    Func<string, string, string, IReadOnlyList<string>, ThreeLeggedToken>? refresh = null
+) {
     private static readonly IReadOnlyDictionary<string, Scopes> ScopeMap =
         new Dictionary<string, Scopes>(StringComparer.OrdinalIgnoreCase) {
             ["account:read"] = Scopes.AccountRead,
@@ -37,145 +38,123 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
         };
 
     private readonly IApsCredentialProvider _credentialProvider = credentialProvider;
-    private readonly bool _allowInteractiveAuthorization = allowInteractiveAuthorization;
+    private readonly PersistedApsTokenStore _store = store ?? new();
+    private readonly Func<string, string, string, IReadOnlyList<string>, ThreeLeggedToken> _refresh = refresh ?? ExecuteTokenRefresh;
 
     private const int CallbackPort = 8080;
     private const int DefaultExpirationSeconds = 3600;
     private const int ExpirationBufferSeconds = 60;
     private static readonly Uri CallbackUri = new($"http://localhost:{CallbackPort}/api/aps/callback/oauth");
     private static readonly TimeSpan InteractiveAuthorizationTimeout = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan ClientCredentialsTimeout = TimeSpan.FromSeconds(15);
+    private static readonly AuthenticationClient AuthenticationClient = CreateAuthenticationClient();
+
+    private static AuthenticationClient CreateAuthenticationClient() {
+        // A refresh can rotate its credential even when the response fails. Never retry it inside
+        // the SDK, and time out the HTTP request itself so the mutex covers the whole local attempt.
+        var resiliency = ResiliencyConfiguration.CreateDefault();
+        resiliency.RetryCount = 0;
+        var manager = SdkManagerBuilder.Create().Add(resiliency).Build();
+        manager.ApsClient.Service.Client.Timeout = TimeSpan.FromSeconds(15);
+        return new AuthenticationClient(manager);
+    }
 
     public string GetToken(ApsTokenRequest request) => this.GetTokenResult(request).AccessToken;
 
-    public ApsTokenResult GetTokenResult(ApsTokenRequest request) {
+    public ApsTokenResult GetTokenResult(ApsTokenRequest request) =>
+        CreateTokenResult(this.AcquireToken(request), request);
+
+    public ApsPersistedTokenStatus Login(ApsTokenRequest request) =>
+        CreateStatus(this.AcquireToken(request), request);
+
+    public ApsPersistedTokenStatus GetStatus(ApsTokenRequest request) =>
+        CreateStatus(this._store.Load(TokenKey(this._credentialProvider.GetClientId(), request, request.ResolveScopes())), request);
+
+    public void Logout() => this._store.DeleteByClientId(this._credentialProvider.GetClientId());
+
+    private PersistedTokenRecord AcquireToken(ApsTokenRequest request) {
         var clientId = this._credentialProvider.GetClientId();
         if (string.IsNullOrWhiteSpace(clientId))
             throw new InvalidOperationException("APS client id is not configured.");
 
         var scopes = request.ResolveScopes();
-        var tokenKey = new TokenStoreKey(clientId, request.FlowKind, string.Join(" ", scopes));
-        var clientSecret = request.FlowKind switch {
-            ApsAuthFlowKind.TwoLegged => RequireClientSecret(this._credentialProvider.GetClientSecret(), request),
-            ApsAuthFlowKind.ThreeLeggedConfidential => RequireClientSecret(this._credentialProvider.GetClientSecret(), request),
-            _ => throw new ArgumentOutOfRangeException(nameof(request.FlowKind), request.FlowKind, null)
-        };
+        var clientSecret = RequireClientSecret(this._credentialProvider.GetClientSecret(), request);
+        return this._store.GetOrUpdate(TokenKey(clientId, request, scopes), current => {
+            if (current != null && current.ExpiresAtUtc > DateTime.UtcNow.AddSeconds(ExpirationBufferSeconds))
+                return current;
 
-        var persistedToken = TryLoadPersistedToken(tokenKey);
-        if (persistedToken != null && !ShouldRefresh(persistedToken))
-            return CreateTokenResult(persistedToken, request);
+            if (request.FlowKind == ApsAuthFlowKind.TwoLegged)
+                return PerformClientCredentialsFlow(clientId, clientSecret, scopes);
 
-        if (request.FlowKind == ApsAuthFlowKind.ThreeLeggedConfidential &&
-            !string.IsNullOrWhiteSpace(persistedToken?.RefreshToken)) {
-            var refreshedToken = TryRefreshTokenWithRaceProtection(
-                tokenKey,
-                clientSecret,
-                persistedToken.RefreshToken,
-                scopes,
-                !this._allowInteractiveAuthorization
-            );
+            if (request.FlowKind != ApsAuthFlowKind.ThreeLeggedConfidential)
+                throw new ArgumentOutOfRangeException(nameof(request.FlowKind), request.FlowKind, null);
 
-            if (refreshedToken != null)
-                return CreateTokenResult(refreshedToken, request);
-        }
+            if (!string.IsNullOrWhiteSpace(current?.RefreshToken)) {
+                try {
+                    return CreatePersistedTokenRecord(
+                        this._refresh(clientId, clientSecret, current.RefreshToken, scopes), current.RefreshToken);
+                } catch (Exception ex) {
+                    if (!allowInteractiveAuthorization)
+                        throw new ApsSignInRequiredException(ex);
+                    Log.Warning("APS refresh failed ({ErrorType}). Opening Autodesk sign-in.", ex.GetType().Name);
+                }
+            }
 
-        if (request.FlowKind == ApsAuthFlowKind.ThreeLeggedConfidential && !this._allowInteractiveAuthorization)
-            throw new InvalidOperationException(
-                "APS delegated token is unavailable after refresh. Run 'pe-dev automation auth login' interactively, then retry."
-            );
+            if (!allowInteractiveAuthorization)
+                throw new ApsSignInRequiredException();
 
-        return request.FlowKind switch {
-            ApsAuthFlowKind.TwoLegged => PerformClientCredentialsFlow(clientId, clientSecret, tokenKey, request, scopes),
-            ApsAuthFlowKind.ThreeLeggedConfidential => PerformInteractiveAuthorizationFlow(clientId, clientSecret, tokenKey, request, scopes),
-            _ => throw new ArgumentOutOfRangeException(nameof(request.FlowKind), request.FlowKind, null)
-        };
+            return PerformInteractiveAuthorizationFlow(clientId, clientSecret, scopes);
+        });
     }
 
-    private static ApsTokenResult PerformClientCredentialsFlow(
+    private static PersistedTokenRecord PerformClientCredentialsFlow(
         string clientId,
         string clientSecret,
-        TokenStoreKey tokenKey,
-        ApsTokenRequest request,
         IReadOnlyList<string> scopes
     ) {
-        using var cts = new CancellationTokenSource(ClientCredentialsTimeout);
         var token = AuthenticationClient
             .GetTwoLeggedTokenAsync(clientId, clientSecret, ToSdkScopes(scopes), true)
-            .WaitAsync(cts.Token)
             .ConfigureAwait(false)
             .GetAwaiter()
             .GetResult();
 
-        var tokenRecord = CreatePersistedTokenRecord(token);
-        PersistToken(tokenKey, tokenRecord);
-        return CreateTokenResult(tokenRecord, request);
+        return CreatePersistedTokenRecord(token);
     }
 
-    private static ApsTokenResult PerformInteractiveAuthorizationFlow(
+    private static PersistedTokenRecord PerformInteractiveAuthorizationFlow(
         string clientId,
         string clientSecret,
-        TokenStoreKey tokenKey,
-        ApsTokenRequest request,
         IReadOnlyList<string> scopes
     ) {
-        lock (InteractiveAuthorizationLock) {
-            var currentToken = TryLoadPersistedToken(tokenKey);
-            if (currentToken != null && !ShouldRefresh(currentToken))
-                return CreateTokenResult(currentToken, request);
+        var state = Guid.NewGuid().ToString("N");
+        using var listener = new LoopbackAuthorizationListener();
+        listener.Start();
 
-            var state = Guid.NewGuid().ToString("N");
-            using var listener = new LoopbackAuthorizationListener();
-            listener.Start();
+        var authorizeUrl = AuthenticationClient.Authorize(
+            clientId,
+            ResponseType.Code,
+            CallbackUri.ToString(),
+            ToSdkScopes(scopes),
+            state: state
+        );
+        _ = Process.Start(new ProcessStartInfo(authorizeUrl) { UseShellExecute = true });
 
-            var authorizeUrl = AuthenticationClient.Authorize(
-                clientId,
-                ResponseType.Code,
-                CallbackUri.ToString(),
-                ToSdkScopes(scopes),
-                state: state
-            );
+        using var cts = new CancellationTokenSource(InteractiveAuthorizationTimeout);
+        var code = listener.WaitForCodeAsync(state, cts.Token)
+            .ConfigureAwait(false)
+            .GetAwaiter()
+            .GetResult();
+        var token = AuthenticationClient
+            .GetThreeLeggedTokenAsync(clientId, code, CallbackUri.ToString(), clientSecret, null, true)
+            .ConfigureAwait(false)
+            .GetAwaiter()
+            .GetResult();
 
-            try {
-                _ = Process.Start(new ProcessStartInfo(authorizeUrl) { UseShellExecute = true });
-            } catch (Exception ex) {
-                throw new InvalidOperationException("Failed to open the APS authorization browser.", ex);
-            }
-
-            using var cts = new CancellationTokenSource(InteractiveAuthorizationTimeout);
-            var callback = listener.WaitForCallbackAsync(cts.Token)
-                .ConfigureAwait(false)
-                .GetAwaiter()
-                .GetResult();
-
-            if (!string.IsNullOrWhiteSpace(callback.Error))
-                throw new InvalidOperationException(
-                    $"APS authorization failed: {callback.ErrorDescription ?? callback.Error}"
-                );
-
-            if (!string.Equals(callback.State, state, StringComparison.Ordinal))
-                throw new InvalidOperationException("APS authorization callback state did not match the request.");
-
-            if (string.IsNullOrWhiteSpace(callback.Code))
-                throw new InvalidOperationException("APS authorization callback did not include an authorization code.");
-
-            var token = AuthenticationClient
-                .GetThreeLeggedTokenAsync(clientId, callback.Code, CallbackUri.ToString(), clientSecret, null, true)
-                .ConfigureAwait(false)
-                .GetAwaiter()
-                .GetResult();
-
-            var tokenRecord = CreatePersistedTokenRecord(token);
-            PersistToken(tokenKey, tokenRecord);
-            return CreateTokenResult(tokenRecord, request);
-        }
+        return CreatePersistedTokenRecord(token);
     }
-
-    private sealed record TokenStoreKey(string ClientId, ApsAuthFlowKind FlowKind, string ScopeKey);
 
     private static PersistedTokenRecord CreatePersistedTokenRecord(TwoLeggedToken token) =>
         new() {
-            AccessToken = token.AccessToken ?? throw new InvalidOperationException("APS did not return an access token."),
+            AccessToken = RequireAccessToken(token.AccessToken),
             RefreshToken = "",
             ExpiresAtUtc = ResolveExpiryUtc(token.ExpiresAt, token.ExpiresIn)
         };
@@ -185,10 +164,13 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
         string? fallbackRefreshToken = null
     ) =>
         new() {
-            AccessToken = token.AccessToken ?? throw new InvalidOperationException("APS did not return an access token."),
-            RefreshToken = token.RefreshToken ?? fallbackRefreshToken ?? "",
+            AccessToken = RequireAccessToken(token.AccessToken),
+            RefreshToken = string.IsNullOrWhiteSpace(token.RefreshToken) ? fallbackRefreshToken ?? "" : token.RefreshToken,
             ExpiresAtUtc = ResolveExpiryUtc(token.ExpiresAt, token.ExpiresIn)
         };
+
+    private static string RequireAccessToken(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException("APS did not return an access token.") : value;
 
     private static DateTime ResolveExpiryUtc(long? expiresAtUnixSeconds, int? expiresInSeconds) =>
         expiresAtUnixSeconds.HasValue
@@ -199,101 +181,36 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
         new(
             token.AccessToken,
             token.ExpiresAtUtc,
-            string.IsNullOrWhiteSpace(token.RefreshToken) ? null : token.RefreshToken,
             request.ScopeProfile,
             request.FlowKind
         );
 
-    private static bool ShouldRefresh(PersistedTokenRecord token) =>
-        DateTime.UtcNow >= token.ExpiresAtUtc.AddSeconds(-ExpirationBufferSeconds);
-
-    private static PersistedTokenRecord? TryRefreshTokenWithRaceProtection(
-        TokenStoreKey tokenKey,
-        string clientSecret,
-        string refreshToken,
-        IReadOnlyList<string> scopes,
-        bool failOnRefreshError
-    ) {
-        lock (TokenMutationLock) {
-            var currentToken = TryLoadPersistedToken(tokenKey);
-            if (currentToken != null && !ShouldRefresh(currentToken))
-                return currentToken;
-
-            var refreshTokenToUse = string.IsNullOrWhiteSpace(currentToken?.RefreshToken)
-                ? refreshToken
-                : currentToken.RefreshToken;
-            var refreshedToken = ExecuteTokenRefresh(tokenKey.ClientId, clientSecret, refreshTokenToUse, scopes,
-                failOnRefreshError);
-            if (refreshedToken == null)
-                return null;
-
-            var newRecord = CreatePersistedTokenRecord(refreshedToken, refreshTokenToUse);
-            PersistToken(tokenKey, newRecord);
-            return newRecord;
-        }
-    }
-
-    private static ThreeLeggedToken? ExecuteTokenRefresh(
+    private static ThreeLeggedToken ExecuteTokenRefresh(
         string clientId,
         string clientSecret,
         string refreshToken,
-        IReadOnlyList<string> scopes,
-        bool failOnRefreshError
-    ) {
-        try {
-            using var cts = new CancellationTokenSource(RefreshTimeout);
-            return AuthenticationClient
-                .RefreshTokenAsync(refreshToken, clientId, clientSecret, ToSdkScopes(scopes), true)
-                .WaitAsync(cts.Token)
-                .ConfigureAwait(false)
-                .GetAwaiter()
-                .GetResult();
-        } catch (Exception ex) {
-            if (failOnRefreshError) {
-                var reason = ex is OperationCanceledException ? "timeout" :
-                    ex is HttpRequestException httpException && httpException.StatusCode is { } status
-                        ? $"HTTP {(int)status}" : ex.GetType().Name;
-                throw new InvalidOperationException(
-                    $"APS delegated token refresh failed ({reason}). Run 'pe-dev automation auth login' interactively, then retry.",
-                    ex);
-            }
-            Log.Warning(ex, "APS refresh token flow failed for client {ClientId}.", clientId);
-            return null;
-        }
-    }
+        IReadOnlyList<string> scopes
+    ) =>
+        AuthenticationClient
+            .RefreshTokenAsync(refreshToken, clientId, clientSecret, ToSdkScopes(scopes), true)
+            .ConfigureAwait(false)
+            .GetAwaiter()
+            .GetResult();
 
-    private static PersistedTokenRecord? TryLoadPersistedToken(TokenStoreKey tokenKey) {
-        var persisted = PersistedTokenStore.Load(ToPersistenceKey(tokenKey));
-        return string.IsNullOrWhiteSpace(persisted?.AccessToken) ? null : persisted;
-    }
+    private static string TokenKey(string clientId, ApsTokenRequest request, IReadOnlyList<string> scopes) =>
+        string.Join("|", clientId, request.FlowKind, string.Join(" ", scopes));
 
-    private static void PersistToken(TokenStoreKey tokenKey, PersistedTokenRecord token) {
-        if (string.IsNullOrWhiteSpace(token.AccessToken))
-            return;
-
-        PersistedTokenStore.Save(ToPersistenceKey(tokenKey), token);
-    }
-
-    private static string ToPersistenceKey(TokenStoreKey tokenKey) =>
-        string.Join("|", tokenKey.ClientId, tokenKey.FlowKind, tokenKey.ScopeKey);
-
-    internal static ApsPersistedTokenStatus GetPersistedTokenStatus(
-        string clientId,
+    private static ApsPersistedTokenStatus CreateStatus(
+        PersistedTokenRecord? persisted,
         ApsTokenRequest request
-    ) {
-        var tokenKey = new TokenStoreKey(clientId, request.FlowKind, string.Join(" ", request.ResolveScopes()));
-        var persisted = PersistedTokenStore.Load(ToPersistenceKey(tokenKey));
-        return new ApsPersistedTokenStatus(
+    ) =>
+        new(
             persisted != null,
             persisted?.ExpiresAtUtc,
             !string.IsNullOrWhiteSpace(persisted?.RefreshToken),
             request.ScopeProfile,
             request.FlowKind
         );
-    }
-
-    internal static void ClearPersistedTokens(string clientId) =>
-        PersistedTokenStore.DeleteByClientId(clientId);
 
     private static string RequireClientSecret(string? clientSecret, ApsTokenRequest request) {
         if (!string.IsNullOrWhiteSpace(clientSecret))
@@ -331,7 +248,7 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
             this._started = true;
         }
 
-        public async Task<AuthorizationCallback> WaitForCallbackAsync(CancellationToken cancellationToken) {
+        public async Task<string> WaitForCodeAsync(string state, CancellationToken cancellationToken) {
             using var client = await this._listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
             await using var stream = client.GetStream();
             using var reader = new StreamReader(stream, Encoding.UTF8, false, 4096, true);
@@ -340,12 +257,15 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
             while (!string.IsNullOrEmpty(await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false))) {
             }
 
-            var callback = ParseCallback(requestLine);
-            await WriteHtmlResponseAsync(stream, callback).ConfigureAwait(false);
-            return callback;
+            var query = ParseCallback(requestLine);
+            var code = ReadQueryValue(query, "code");
+            var accepted = string.Equals(ReadQueryValue(query, "state"), state, StringComparison.Ordinal) &&
+                ReadQueryValue(query, "error") is null && code is not null;
+            await WriteHtmlResponseAsync(stream, accepted).ConfigureAwait(false);
+            return accepted ? code! : throw new InvalidOperationException("The Autodesk authorization callback was refused.");
         }
 
-        private static AuthorizationCallback ParseCallback(string? requestLine) {
+        private static Dictionary<string, string> ParseCallback(string? requestLine) {
             if (string.IsNullOrWhiteSpace(requestLine))
                 throw new InvalidOperationException("APS authorization callback was empty.");
 
@@ -354,13 +274,9 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
                 throw new InvalidOperationException("APS authorization callback used an unsupported request format.");
 
             var requestUri = new Uri($"http://localhost{parts[1]}", UriKind.Absolute);
-            var query = ParseQueryString(requestUri.Query);
-            return new AuthorizationCallback(
-                ReadQueryValue(query, "code"),
-                ReadQueryValue(query, "state"),
-                ReadQueryValue(query, "error"),
-                ReadQueryValue(query, "error_description")
-            );
+            if (requestUri.AbsolutePath != CallbackUri.AbsolutePath)
+                throw new InvalidOperationException("The Autodesk authorization callback used an unexpected path.");
+            return ParseQueryString(requestUri.Query);
         }
 
         private static Dictionary<string, string> ParseQueryString(string query) =>
@@ -376,14 +292,10 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
         private static string? ReadQueryValue(IReadOnlyDictionary<string, string> query, string key) =>
             query.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
 
-        private static async Task WriteHtmlResponseAsync(NetworkStream stream, AuthorizationCallback callback) {
-            var body = string.IsNullOrWhiteSpace(callback.Error)
-                ? """
-                  <html><body><h2>APS authentication complete</h2><p>You can close this window.</p></body></html>
-                  """
-                : $"""
-                   <html><body><h2>APS authentication failed</h2><p>{WebUtility.HtmlEncode(callback.ErrorDescription ?? callback.Error)}</p></body></html>
-                   """;
+        private static async Task WriteHtmlResponseAsync(NetworkStream stream, bool accepted) {
+            var body = accepted
+                ? "<html><body><p>Autodesk authorization received. You can close this window.</p></body></html>"
+                : "<html><body><p>Autodesk authorization was refused. Return to Pe.Tools and retry.</p></body></html>";
 
             await using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, true);
             await writer.WriteAsync("HTTP/1.1 200 OK\r\n").ConfigureAwait(false);
@@ -399,11 +311,4 @@ internal sealed class ApsAuthenticationService(IApsCredentialProvider credential
                 this._listener.Stop();
         }
     }
-
-    private sealed record AuthorizationCallback(
-        string? Code,
-        string? State,
-        string? Error,
-        string? ErrorDescription
-    );
 }

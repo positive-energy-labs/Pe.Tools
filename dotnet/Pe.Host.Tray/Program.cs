@@ -6,6 +6,8 @@ namespace Pe.Host.Tray;
 internal static class Program {
     [STAThread]
     private static int Main(string[] args) {
+        if (args.Length >= 5 && args[4] == "aps")
+            return ApsCommand.Run(args, Console.In, Console.Out);
         try {
             // Every launcher (installed host, dev host, dev-tray supervisor and script) tells the tray its owner.
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
