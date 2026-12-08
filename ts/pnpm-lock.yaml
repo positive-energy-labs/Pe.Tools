@@ -212,6 +212,9 @@ importers:
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
+      '@t3tools/contracts':
+        specifier: file:t3/t3tools-contracts-0.1.13.tgz
+        version: file:apps/host/t3/t3tools-contracts-0.1.13.tgz(effect@4.2.0)
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -3156,6 +3159,12 @@ packages:
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
+  '@t3tools/contracts@file:apps/host/t3/t3tools-contracts-0.1.13.tgz':
+    resolution: {integrity: sha512-x6wftgN1k5yCfp549tnsuyRFVDwib7pYYg8JYiODjEqzEw6g2s9P2yuYoRjjjvHVwvTXWxweg52Danc3FFLGJA==, tarball: file:apps/host/t3/t3tools-contracts-0.1.13.tgz}
+    version: 0.1.13
+    peerDependencies:
+      effect: 4.2.0
 
   '@tailwindcss/node@4.3.1':
     resolution: {integrity: sha512-6NDaqRoAMSXD1mr/RXu0HBvNE9a2n5tHPsxu9XHLws8o4Twes5rBM2205SUUiJ9goAtadrN6xTGX0UDEwp/N4A==}
@@ -6949,6 +6958,10 @@ snapshots:
       solid-js: 1.9.13
 
   '@standard-schema/spec@1.1.0': {}
+
+  '@t3tools/contracts@file:apps/host/t3/t3tools-contracts-0.1.13.tgz(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
 
   '@tailwindcss/node@4.3.1':
     dependencies:

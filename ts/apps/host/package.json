@@ -38,6 +38,7 @@
     "@pe/runtime": "workspace:*",
     "@pe/web": "workspace:*",
     "@posthog/mcp": "0.22.3",
+    "@t3tools/contracts": "file:t3/t3tools-contracts-0.1.13.tgz",
     "ajv": "catalog:",
     "effect": "catalog:",
     "jiti": "^2.7.0",

@@ -2,19 +2,18 @@ import { randomUUID } from "node:crypto";
 import { readCredential, releaseCredential, reveal } from "@pe/host-contracts/credential-read";
 import { isCredentialName } from "@pe/agent-contracts/diagnostic-redaction";
 import {
-  agentSettingsSpecSchema,
   type AgentSettingsAct,
   type AgentSettingsField,
   type AgentSettingsValue,
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Context, Effect, Option, Schema, Semaphore } from "effect";
 import { laneKeyName } from "../t3-provider-homes.ts";
-import generated from "./agent-settings.generated.json" with { type: "json" };
 import type { ProviderRuntime } from "./provider-wire.ts";
 import { engineDiagnostics } from "./diagnostic.ts";
 import { GatewaySaveDeadline, SettingsWriteTimeout, withSettingsWrite } from "./settings-write.ts";
 import { AuthProgramMissing } from "./engine-path.ts";
 import { admits, gatewayField, serverSettings, type Instance } from "./settings-schema.ts";
+import { settingsSpec } from "./settings-spec.ts";
 
 import { settingsReading } from "./settings-reading.ts";
 
@@ -77,7 +76,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   runtime?: () => ProviderRuntime | undefined,
   startup?: () => "checking" | "ready" | "failed",
 ) {
-  const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
+  const spec = settingsSpec();
   // A provider edit waits for the preceding read and write to finish within its deadline.
   const providerWrites = yield* Semaphore.make(1);
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);

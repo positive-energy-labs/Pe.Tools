@@ -5,8 +5,6 @@ import type { AppliedLanes, LaneRoute, SubscriptionAccount } from "./lanes.ts";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
-  providerInstallation,
-  providerSignIn,
   type AgentSettingsAct,
   type ProviderAct,
   type ProviderInstallation,
@@ -14,109 +12,22 @@ import {
 } from "@pe/agent-contracts/agent-settings";
 import { Cause, Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
-import { Rpc } from "effect/rpc";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import type { connectT3 } from "./rpc.ts";
 import { programCommand } from "./engine-path.ts";
 import type { EngineInstallation } from "./lanes.ts";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import type { GatewayReading } from "./gateway-models.ts";
 
-const optional = Schema.optionalKey;
-const wireError = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
-const provider = Schema.Struct({
-  instanceId: Schema.String,
-  driver: Schema.String,
-  displayName: optional(Schema.String),
-  enabled: Schema.Boolean,
-  installed: Schema.Boolean,
-  version: Schema.NullOr(Schema.String),
-  installedVersion: optional(Schema.NullOr(Schema.String)),
-  status: Schema.String,
-  message: optional(Schema.String),
-  auth: Schema.Struct({
-    status: Schema.String,
-    type: optional(Schema.String),
-    label: optional(Schema.String),
-    canLogout: optional(Schema.Boolean),
-  }),
-  setup: optional(Schema.Struct({ canInstall: Schema.Boolean, canAuthenticate: Schema.Boolean })),
-  runtimePaths: optional(Schema.Struct({ homePath: Schema.String })),
-  versionAdvisory: optional(
-    Schema.Struct({
-      canUpdate: optional(Schema.Boolean),
-      latestVersion: Schema.NullOr(Schema.String),
-    }),
-  ),
-  updateState: optional(
-    Schema.Struct({ status: Schema.String, message: Schema.NullOr(Schema.String) }),
-  ),
-});
-const providerConfig = Schema.Struct({ providers: Schema.Array(provider) });
-const instance = { instanceId: Schema.String };
-const flow = { ...instance, flowId: Schema.String };
+/** The T3 calls behind provider setup. */
+type ProviderRpcTag =
+  | "server.getConfig"
+  | "server.updateProvider"
+  | `provider.install.${"subscribe" | "start" | "remove" | "cancel"}`
+  | `provider.auth.${"subscribe" | "start" | "cancel" | "logout" | "complete" | "respond"}`;
 
-export const providerRpcs = [
-  Rpc.make("server.getConfig", { payload: {}, success: providerConfig, error: wireError }),
-  Rpc.make("server.updateProvider", {
-    payload: { ...instance, provider: Schema.String },
-    success: providerConfig,
-    error: wireError,
-  }),
-  Rpc.make("provider.install.subscribe", {
-    payload: instance,
-    success: providerInstallation,
-    error: wireError,
-    stream: true,
-  }),
-  Rpc.make("provider.install.start", {
-    payload: instance,
-    success: providerInstallation,
-    error: wireError,
-  }),
-  Rpc.make("provider.install.remove", {
-    payload: instance,
-    success: providerInstallation,
-    error: wireError,
-  }),
-  Rpc.make("provider.install.cancel", {
-    payload: { ...instance, operationId: Schema.String },
-    success: providerInstallation,
-    error: wireError,
-  }),
-  Rpc.make("provider.auth.subscribe", {
-    payload: instance,
-    success: providerSignIn,
-    error: wireError,
-    stream: true,
-  }),
-  Rpc.make("provider.auth.start", {
-    payload: {
-      ...instance,
-      methodId: optional(Schema.String),
-      callbackMode: Schema.Literal("server"),
-    },
-    success: providerSignIn,
-    error: wireError,
-  }),
-  Rpc.make("provider.auth.cancel", { payload: flow, success: providerSignIn, error: wireError }),
-  Rpc.make("provider.auth.logout", {
-    payload: instance,
-    success: providerSignIn,
-    error: wireError,
-  }),
-  Rpc.make("provider.auth.complete", {
-    payload: { ...flow, callbackUrl: Schema.String },
-    success: providerSignIn,
-    error: wireError,
-  }),
-  Rpc.make("provider.auth.respond", {
-    payload: { ...flow, interactionId: Schema.String, response: Schema.Json },
-    success: providerSignIn,
-    error: wireError,
-  }),
-] as const;
-
-type RuntimeProvider = typeof provider.Type;
+// A T3 instance id is the Pe lane id (or its setup twin), so Pe matches it as plain text.
+type RuntimeProvider = Omit<ServerProvider, "instanceId"> & { readonly instanceId: string };
 type PublicSetupAct = Exclude<
   ProviderAct,
   { kind: "enable-provider" | "name-provider" | "set-environment" | "remove-environment" }
@@ -297,10 +208,7 @@ const first = <A, E>(stream: Stream.Stream<A, E>) =>
     Effect.timeout("4 seconds"),
     Effect.map((value) => (value._tag === "Some" ? value.value : undefined)),
   );
-type RpcClient = Pick<
-  Effect.Success<ReturnType<typeof connectT3>>,
-  (typeof providerRpcs)[number]["_tag"]
->;
+type RpcClient = Pick<Effect.Success<ReturnType<typeof connectT3>>, ProviderRpcTag>;
 
 export function providerRuntime(
   rpc: RpcClient,
@@ -312,9 +220,10 @@ export function providerRuntime(
         Effect.map(({ providers }) => providers),
         Effect.timeout("10 seconds"),
       ),
-    installation: (instanceId) => first(rpc["provider.install.subscribe"]({ instanceId })),
-    signIn: (instanceId) =>
-      first(rpc["provider.auth.subscribe"]({ instanceId })).pipe(
+    installation: (id) =>
+      first(rpc["provider.install.subscribe"]({ instanceId: ProviderInstanceId.make(id) })),
+    signIn: (id) =>
+      first(rpc["provider.auth.subscribe"]({ instanceId: ProviderInstanceId.make(id) })).pipe(
         Effect.map((state) =>
           state?.interaction?.type === "terminal"
             ? {
@@ -328,7 +237,7 @@ export function providerRuntime(
         ),
       ),
     act: Effect.fn("ProviderRuntime.act")(function* (act, driver) {
-      const { instanceId } = act;
+      const instanceId = ProviderInstanceId.make(act.instanceId);
       switch (act.kind) {
         case "install":
           return yield* rpc["provider.install.start"]({ instanceId });
@@ -340,7 +249,10 @@ export function providerRuntime(
         case "remove-installation":
           return yield* rpc["provider.install.remove"]({ instanceId });
         case "update-runtime":
-          return yield* rpc["server.updateProvider"]({ instanceId, provider: driver });
+          return yield* rpc["server.updateProvider"]({
+            instanceId,
+            provider: ProviderDriverKind.make(driver),
+          });
         case "refresh-provider":
           return yield* refresh(instanceId);
         case "sign-in":
