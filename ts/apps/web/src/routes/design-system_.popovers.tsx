@@ -16,7 +16,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@pe/kit/lang/popover";
-import { ThemeToggle } from "@pe/kit/lang/theme-toggle";
+import { ThemeToggle } from "@pe/kit";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
 import { Table } from "@pe/kit/table/table";
 import { createFileRoute } from "@tanstack/react-router";
