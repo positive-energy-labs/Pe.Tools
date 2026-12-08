@@ -1,4 +1,6 @@
-import { callHostRpc } from "#/host/client";
+import { documentKeyOf } from "@pe/agent-contracts";
+import { submitAction } from "@pe/mcps/actions";
+import { callHostOp, callHostRpc } from "#/host/client";
 
 export function compareElementDigests(
   documentKey: string,
@@ -11,3 +13,18 @@ export function compareElementDigests(
     { documentKey, signal },
   );
 }
+
+/** One Find's Host door (frame/run-op.ts): reads on `/call`, every other effect journaled. */
+export const readOp = (key: string, request: object, documentKey: string | null) =>
+  callHostOp(key, request, documentKey ? { documentKey } : {});
+export const admitOp = (key: string, input: object, documentKey: string) =>
+  submitAction(
+    {
+      id: crypto.randomUUID(),
+      key,
+      target: { kind: "document", key: documentKeyOf(documentKey) },
+      input: { ...input },
+    },
+    "",
+    30_000,
+  );

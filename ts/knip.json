@@ -25,7 +25,7 @@
     },
     "apps/web": {
       "entry": ["src/routes/**/*.{ts,tsx}!", "src/revit/revit.js", "scripts/*"],
-      "ignoreDependencies": ["@pe/duct-systems-web", "@pe/ducts-web", "@pe/rooms-web", "jsdom"]
+      "ignoreDependencies": ["@pe/duct-systems-web", "@pe/ducts-web", "@pe/rooms-web"]
     },
     "packages/agent-contracts": {
       "entry": ["src/*.typecheck.ts", "src/tests/*.typecheck.ts"]

@@ -1,162 +1,113 @@
 /**
  * One Find's one op transport. Inside Revit's WebView an op whose effect cannot open a transaction
  * (`Read`, `Navigate`, `Handoff`) goes to Pe.App in process as `pe.op`; anything else, and every op
- * in a browser (Revit 2023/2024 are browser-only), goes to Host: reads on `/call`, the rest
- * journaled on `/actions`. The effect comes from the generated op catalog, never a hand list.
+ * in a browser (Revit 2023/2024 are browser-only), goes through the shell's Host door: reads on
+ * `/call`, the rest journaled on `/actions`. The effect comes from the generated op catalog.
  */
-import { documentKeyOf } from "@pe/agent-contracts";
 import { hostOpSafety } from "@pe/host-contracts/generated";
-import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
-import { submitAction } from "@pe/mcps/actions";
-import { callHostRpc } from "#/host/client";
-
-// wa-1a: replace with generated catalog type. The shapes root approved for wa-1a's C# (crusade
-// one-surface-20261208): two new verbs, the recent-views read over `MruViewBuffer`, the `Handoff`
-// effect on command posts, and `typeId` on each loaded family type. Delete this block once the
-// generated catalog carries them; every other line here already reads the catalog.
-const pending = {
-  "revit.context.navigate": "Navigate",
-  "revit.apply.family.place": "ModelWrite",
-  "revit.context.recent-views": "Read",
-  "revit.apply.command.execute": "Handoff",
-} as const;
-type Pending = {
-  "revit.context.navigate": {
-    request: { viewId?: number; elementIds?: number[] };
-    response: { viewId: number; selectedElementIds: number[] };
-  };
-  "revit.apply.family.place": { request: { symbolId: number }; response: { symbolId: number } };
-  "revit.context.recent-views": {
-    request: Record<string, never>;
-    response: { views: { viewId: number; title: string; viewType: string }[] };
-  };
-};
-export type LoadedFamilyType = { typeName: string; typeId: number };
-export const familyTypes = (family: { types: readonly unknown[] }) =>
-  family.types as readonly LoadedFamilyType[];
-// end wa-1a
-
-type CatalogKey = keyof typeof hostOpSafety;
-export type FindOpKey = CatalogKey | keyof Pending;
-type Request<K extends FindOpKey> = K extends keyof Pending
-  ? Pending[K]["request"]
-  : OpRequestOf<K & CatalogKey>;
-type Response<K extends FindOpKey> = K extends keyof Pending
-  ? Pending[K]["response"]
-  : OpResponseOf<K & CatalogKey>;
+import type {
+  HostOperationKey,
+  OpRequestOf,
+  OpResponseOf,
+} from "@pe/host-contracts/operation-types";
+import { z } from "zod";
+import { admitOp, readOp } from "#/shell/host-call";
 
 /** The `pe.op.result` frame, the same whichever door answered. */
 export type OpOutcome<T = unknown> =
   | { ok: true; verdict: string; result: T }
   | { ok: false; verdict: string; error: { code: string; message: string } };
-
-const refused = (code: string, message: string) =>
-  ({ ok: false, verdict: "refused", error: { code, message } }) as const;
-
-export const effectOf = (key: FindOpKey): string =>
-  key in pending ? pending[key as keyof typeof pending] : hostOpSafety[key as CatalogKey].effect;
+const refused = (code: string, message: string): OpOutcome => ({
+  ok: false,
+  verdict: "refused",
+  error: { code, message },
+});
 
 /** Mechanically transaction-free: the only effects Pe.App admits on One Find's in-process door. */
 const IN_PROCESS = new Set(["Read", "Navigate", "Handoff"]);
 
-export type FindMessage =
+const opResult = z.object({
+  kind: z.literal("pe.op.result"),
+  id: z.string(),
+  ok: z.boolean(),
+  verdict: z.string(),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+type FindMessage =
   | { kind: "pe.find.ready" }
   | { kind: "pe.focus-return" }
-  | { kind: "pe.op"; id: string; key: string; request: unknown };
+  | { kind: "pe.op"; id: string; key: string; request: object };
+type Listener = (event: { data: unknown }) => void;
 type FindWebView = {
   postMessage(message: FindMessage): void;
-  addEventListener(event: "message", listener: (event: { data: unknown }) => void): void;
-  removeEventListener(event: "message", listener: (event: { data: unknown }) => void): void;
+  addEventListener(event: "message", listener: Listener): void;
+  removeEventListener(event: "message", listener: Listener): void;
 };
 // The global `webview` type lists the pane's own messages; One Find's frozen wire adds these.
-export const findPage = () => window.chrome?.webview as unknown as FindWebView | undefined;
+const isWebView = (view: unknown): view is FindWebView =>
+  typeof view === "object" && view !== null && "postMessage" in view;
+export const findPage = () => {
+  const view = window.chrome?.webview;
+  return isWebView(view) ? view : undefined;
+};
 
-/** A row's verb, typed where it is built and run later. */
-export type FindOp = { key: FindOpKey; request: unknown };
-export const findOp = <K extends FindOpKey>(key: K, request: Request<K>): FindOp => ({
-  key,
-  request,
-});
-export const runFindOp = (op: FindOp, docKey: string | null) =>
-  runOp(op.key, op.request as never, docKey);
+/** A row's verb: typed where the row is built, run when the person picks it. */
+export type FindOp = (docKey: string | null) => Promise<OpOutcome>;
+export const findOp =
+  <K extends HostOperationKey>(key: K, request: OpRequestOf<K>): FindOp =>
+  (docKey) =>
+    runOp(key, request, docKey);
 
-export function runOp<K extends FindOpKey>(
+export function runOp<K extends HostOperationKey>(
   key: K,
-  request: Request<K>,
+  request: OpRequestOf<K>,
   docKey: string | null,
-): Promise<OpOutcome<Response<K>>> {
+): Promise<OpOutcome<OpResponseOf<K>>>;
+export async function runOp(
+  key: HostOperationKey,
+  request: object,
+  docKey: string | null,
+): Promise<OpOutcome> {
   const page = findPage();
-  const effect = effectOf(key);
+  const effect = hostOpSafety[key].effect;
   if (page && IN_PROCESS.has(effect)) return viaPage(page, key, request);
-  if (effect === "Read") return viaCall(key, request, docKey);
-  // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
-  page?.postMessage({ kind: "pe.focus-return" });
-  if (!docKey)
-    return Promise.resolve(refused("NoDocument", "Open a Revit document to run this here."));
-  return viaActions(key, request, docKey);
+  try {
+    if (effect === "Read")
+      return { ok: true, verdict: "ok", result: await readOp(key, request, docKey) };
+    if (!docKey) return refused("NoDocument", "Open a Revit document to run this here.");
+    // Leaving for Revit through Host still leaves the overlay first: `closeOnAdmit`'s exit.
+    page?.postMessage({ kind: "pe.focus-return" });
+    const action = await admitOp(key, request, docKey);
+    if (action.state === "succeeded")
+      return { ok: true, verdict: "ok", result: "result" in action ? action.result : null };
+    const message = "error" in action && action.error ? String(action.error) : action.state;
+    return { ok: false, verdict: action.state, error: { code: action.state, message } };
+  } catch (error) {
+    return refused("HostRefused", error instanceof Error ? error.message : String(error));
+  }
 }
 
-function viaPage<T>(page: FindWebView, key: string, request: unknown): Promise<OpOutcome<T>> {
+function viaPage(page: FindWebView, key: string, request: object): Promise<OpOutcome> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
-    const done = (outcome: OpOutcome<T>) => {
+    const done = (outcome: OpOutcome) => {
       clearTimeout(timer);
       page.removeEventListener("message", hear);
       resolve(outcome);
     };
-    const hear = ({ data }: { data: unknown }) => {
-      const reply = data as { kind?: unknown; id?: unknown } & OpOutcome<T>;
-      if (reply?.kind !== "pe.op.result" || reply.id !== id) return;
+    const hear: Listener = ({ data }) => {
+      const reply = opResult.safeParse(data);
+      if (!reply.success || reply.data.id !== id) return;
+      const { ok, verdict, result, error } = reply.data;
       done(
-        reply.ok
-          ? { ok: true, verdict: reply.verdict, result: reply.result }
-          : {
-              ok: false,
-              verdict: reply.verdict,
-              error: reply.error ?? {
-                code: reply.verdict,
-                message: `Revit said ${reply.verdict}.`,
-              },
-            },
+        ok
+          ? { ok, verdict, result }
+          : { ok, verdict, error: error ?? { code: verdict, message: `Revit said ${verdict}.` } },
       );
     };
     const timer = setTimeout(() => done(refused("NoReply", "Revit did not answer.")), 30_000);
     page.addEventListener("message", hear);
     page.postMessage({ kind: "pe.op", id, key, request });
   });
-}
-
-async function viaCall<T>(
-  key: string,
-  request: unknown,
-  docKey: string | null,
-): Promise<OpOutcome<T>> {
-  try {
-    const call = callHostRpc as (...args: unknown[]) => Promise<T>;
-    const result = await call(key, request, docKey ? { documentKey: docKey } : {});
-    return { ok: true, verdict: "ok", result };
-  } catch (error) {
-    return refused("HostRefused", error instanceof Error ? error.message : String(error));
-  }
-}
-
-async function viaActions<T>(key: string, request: unknown, docKey: string): Promise<OpOutcome<T>> {
-  try {
-    const action = await submitAction(
-      {
-        id: crypto.randomUUID(),
-        key,
-        target: { kind: "document", key: documentKeyOf(docKey) },
-        input: request as Record<string, unknown>,
-      },
-      "",
-      30_000,
-    );
-    if (action.state === "succeeded")
-      return { ok: true, verdict: "ok", result: ("result" in action ? action.result : null) as T };
-    const message = "error" in action && action.error ? String(action.error) : action.state;
-    return { ok: false, verdict: action.state, error: { code: action.state, message } };
-  } catch (error) {
-    return refused("HostRefused", error instanceof Error ? error.message : String(error));
-  }
 }

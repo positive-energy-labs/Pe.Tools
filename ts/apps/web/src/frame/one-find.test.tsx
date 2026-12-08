@@ -7,9 +7,8 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
-const host = vi.hoisted(() => ({ submit: vi.fn(), call: vi.fn() }));
-vi.mock("@pe/mcps/actions", () => ({ submitAction: host.submit }));
-vi.mock("#/host/client", () => ({ callHostRpc: host.call }));
+const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
+vi.mock("#/shell/host-call", () => host);
 
 // jsdom has no layout; cmdk watches its list size.
 globalThis.ResizeObserver ??= class {
@@ -17,19 +16,19 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
-const { BareFind } = await import("./find");
+const { BareFind } = await import("./one-find");
 
 const reads: Record<string, unknown> = {
   "revit.read.commands.list": {
     rows: [
-      { id: "ID_DUCT", title: "Duct", path: "Systems > HVAC", canPost: true },
+      { id: "ID_LEVEL", title: "Level", path: "Architecture > Datum", canPost: true },
       { id: "ID_THIN", title: "Thin Lines", shortcut: "TL", canPost: true },
     ],
   },
   "revit.catalog.project-browser": {
     items: [
       {
-        handle: { elementId: 31, label: "Level 1 Ductwork" },
+        handle: { elementId: 31, label: "Level 1 Plan" },
         browserPath: { pathLabel: "Floor Plans" },
       },
     ],
@@ -37,8 +36,8 @@ const reads: Record<string, unknown> = {
   "revit.catalog.loaded-families": {
     families: [
       {
-        familyName: "Duct Damper",
-        categoryName: "Duct Accessories",
+        familyName: "Level Head",
+        categoryName: "Annotation Symbols",
         types: [{ typeName: "12in", typeId: 77 }],
       },
     ],
@@ -47,7 +46,7 @@ const reads: Record<string, unknown> = {
     views: [{ viewId: 9, title: "Mech Level 2", viewType: "FloorPlan" }],
   },
   "revit.resolve.references": {
-    candidates: [{ label: "Duct 1234", handle: { elementId: 1234, categoryName: "Ducts" } }],
+    candidates: [{ label: "Level 1234", handle: { elementId: 1234, categoryName: "Levels" } }],
   },
 };
 let posted: { kind: string; key?: string; request?: unknown }[] = [];
@@ -82,7 +81,7 @@ beforeEach(() => {
       },
     },
   };
-  host.submit.mockResolvedValue({ state: "succeeded", result: { symbolId: 77 } });
+  host.admitOp.mockResolvedValue({ state: "succeeded", result: { symbolId: 77 } });
 });
 afterEach(() => {
   cleanup();
@@ -109,10 +108,10 @@ test("the empty query shows recent views; typing ranks the four Revit groups", a
   const { user, field } = await shown();
   expect(await screen.findByText("Mech Level 2")).toBeTruthy();
   expect(groupNames().join()).toMatch(/^Recent views/);
-  expect(screen.queryByText("Duct")).toBeNull();
+  expect(screen.queryByText("Level")).toBeNull();
 
-  await user.type(field, "duct");
-  expect(await screen.findByText("Duct 1234")).toBeTruthy();
+  await user.type(field, "level");
+  expect(await screen.findByText("Level 1234")).toBeTruthy();
   expect(groupNames()).toEqual(["Commands", "Views", "Families", "Elements"]);
   expect(screen.queryByText("Thin Lines")).toBeNull();
   // W1B-2: Pe.App drops `pe.op` from any URL but exactly `/find`; nothing here may write the URL.
@@ -121,8 +120,8 @@ test("the empty query shows recent views; typing ranks the four Revit groups", a
 
 test("a facet chip narrows to its group and toggles back", async () => {
   const { user, field } = await shown();
-  await user.type(field, "duct");
-  await screen.findByText("Duct 1234");
+  await user.type(field, "level");
+  await screen.findByText("Level 1234");
   await user.click(screen.getByRole("button", { name: "Show only Families" }));
   expect(groupNames()).toEqual(["Families"]);
   await user.click(screen.getByRole("button", { name: "Show only Families" }));
@@ -131,12 +130,12 @@ test("a facet chip narrows to its group and toggles back", async () => {
 
 test("Enter runs each group's verb on the right door", async () => {
   const { user, field } = await shown();
-  await user.type(field, "duct");
-  await screen.findByText("Duct 1234");
+  await user.type(field, "level");
+  await screen.findByText("Level 1234");
   await user.keyboard("{Enter}");
   expect(lastOp()).toMatchObject({
     key: "revit.apply.command.execute",
-    request: { commandId: "ID_DUCT" },
+    request: { commandId: "ID_LEVEL" },
   });
 
   await user.keyboard("{ArrowDown}{Enter}");
@@ -151,15 +150,7 @@ test("Enter runs each group's verb on the right door", async () => {
   // Placing a family writes the model: journaled on Host, and the overlay leaves first.
   posted = [];
   await user.keyboard("{ArrowUp}{Enter}");
-  expect(host.submit).toHaveBeenCalledWith(
-    expect.objectContaining({
-      key: "revit.apply.family.place",
-      input: { symbolId: 77 },
-      target: { kind: "document", key: "doc-1" },
-    }),
-    "",
-    30_000,
-  );
+  expect(host.admitOp).toHaveBeenCalledWith("revit.apply.family.place", { symbolId: 77 }, "doc-1");
   expect(posted).toEqual([{ kind: "pe.focus-return" }]);
 });
 
