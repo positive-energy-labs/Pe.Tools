@@ -87,24 +87,13 @@ public class Ribbon {
             new RevitDataResultPage(commands.Length, rows.Count, rows.Count < commands.Length));
     }
 
-    internal delegate bool TryLookupBuiltinCommand(string id, out bool held);
-
-    internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) =>
-        ResolvePostableCommand(
-            id,
-            Commands.TryGetBuiltinRibbonCommand,
-            commandId => ((CommandRef)commandId).GetPostableCommandId(uiApp));
-
-    internal static Result<TCommandId> ResolvePostableCommand<TCommandId>(
-        string id,
-        TryLookupBuiltinCommand tryGetBuiltin,
-        Func<string, Result<TCommandId>> resolveCommandId) {
-        if (string.IsNullOrWhiteSpace(id) || !tryGetBuiltin(id, out var held))
+    internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) {
+        if (string.IsNullOrWhiteSpace(id) || !Commands.TryGetBuiltinRibbonCommand(id, out var held))
             return new InvalidOperationException("Only supported built-in ribbon commands can be posted.");
         if (held)
             return new InvalidOperationException("This command is held for the person to run in Revit.");
 
-        return resolveCommandId(id);
+        return ((CommandRef)id).GetPostableCommandId(uiApp);
     }
 
     private static IEnumerable? GetContainerChildren(RibbonItem item, string itemType) =>
