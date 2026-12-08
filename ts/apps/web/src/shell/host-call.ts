@@ -19,7 +19,7 @@ export const readOp = (
   key: string,
   request: object,
   documentKey: string | null,
-  session?: string | null,
+  session: string | null,
 ) =>
   callHostOp(key, request, {
     documentKey: documentKey ?? undefined,
@@ -28,7 +28,7 @@ export const readOp = (
 export const admitOp = (
   key: string,
   input: object,
-  target: { key: string; fence: OpenFence; session?: string | null },
+  target: { key: string; fence: OpenFence; session: string | null },
 ) =>
   submitAction(
     {

@@ -120,6 +120,7 @@ test("in a browser, reads go to /call and every other effect to /actions", async
 });
 
 test("a write with no document refuses before any door", async () => {
+  embed();
   expect(await runOp("revit.apply.family.place", { symbolId: 7 }, null)).toMatchObject({
     ok: false,
     outcome: "refused",
@@ -127,6 +128,7 @@ test("a write with no document refuses before any door", async () => {
     error: { code: "NoDocument" },
   });
   expect(host.admitOp).not.toHaveBeenCalled();
+  expect(posted).toEqual([]);
 });
 
 test("admitOp submits the exact document lifetime and session", async () => {
@@ -146,7 +148,9 @@ test("admitOp submits the exact document lifetime and session", async () => {
 
 test("a write with a document key but no fence refuses before leaving the overlay", async () => {
   embed();
-  expect(await runOp("revit.apply.family.place", { symbolId: 7 }, { key: "doc-1" })).toMatchObject({
+  expect(
+    await runOp("revit.apply.family.place", { symbolId: 7 }, { ...documentTarget, fence: null }),
+  ).toMatchObject({
     ok: false,
     outcome: "refused",
     error: { code: "NoDocumentFence" },
@@ -156,10 +160,12 @@ test("a write with a document key but no fence refuses before leaving the overla
 });
 
 test("a read still accepts a document key before a fence is available", async () => {
-  await expect(runOp("revit.read.commands.list", {}, { key: "doc-1" })).resolves.toMatchObject({
+  await expect(
+    runOp("revit.read.commands.list", {}, { key: "doc-1", fence: null, session: null }),
+  ).resolves.toMatchObject({
     ok: true,
   });
-  expect(host.readOp).toHaveBeenCalledWith("revit.read.commands.list", {}, "doc-1", undefined);
+  expect(host.readOp).toHaveBeenCalledWith("revit.read.commands.list", {}, "doc-1", null);
   expect(host.admitOp).not.toHaveBeenCalled();
 });
 

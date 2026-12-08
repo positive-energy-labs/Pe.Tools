@@ -77,7 +77,7 @@ function useLineValue(compact: boolean) {
         ? [
             {
               key,
-              fence: openFenceSchema.safeParse(doc.fence).data,
+              fence: openFenceSchema.safeParse(doc.fence).data ?? null,
               title: doc.title,
               family: doc.isFamilyDocument,
               front: doc.isActive,

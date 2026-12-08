@@ -49,8 +49,8 @@ const findShow = z.object({
   kind: z.literal("pe.find.show"),
   seq: z.number(),
   docKey: documentKeySchema.nullable(),
-  session: z.string().min(1).nullish(),
-  fence: openFenceSchema.nullish(),
+  session: z.string().min(1).nullable(),
+  fence: openFenceSchema.nullable(),
 });
 
 export function BareFind() {
@@ -291,7 +291,7 @@ function useRevitRows(
   searchElements: boolean,
 ) {
   const key = target?.key;
-  const session = target?.session;
+  const session = target?.session ?? null;
   const scope = key
     ? JSON.stringify([
         key,
@@ -316,7 +316,9 @@ function useRevitRows(
           setSnapshot(hit);
           return;
         }
-        void cachedSnapshot(scope, { key, session }).then((next) => live() && setSnapshot(next));
+        void cachedSnapshot(scope, { key, session, fence: null }).then(
+          (next) => live() && setSnapshot(next),
+        );
       }),
     [scope, key, session],
   );
@@ -324,7 +326,7 @@ function useRevitRows(
     () =>
       guarded((live) => {
         if (!scope || !key) return;
-        void readRecent({ key, session }).then(
+        void readRecent({ key, session, fence: null }).then(
           (rows) => live() && setRecent({ scope, show, rows }),
         );
       }),
@@ -335,7 +337,7 @@ function useRevitRows(
     let current = true;
     // A pause between keys sends one search, not one per key.
     const timer = setTimeout(() => {
-      void readElements({ key, session }, text).then(
+      void readElements({ key, session, fence: null }, text).then(
         (rows) => current && setElements({ scope, show, text, rows }),
       );
     }, 150);
