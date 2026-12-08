@@ -210,7 +210,7 @@ it("places each export in exactly one group", () => {
   expect([...seen].filter(([, groups]) => groups.length > 1)).toEqual([]);
 });
 
-/** Frozen maxima: one in, one out per group. Lower these as groups shrink; never raise without a ruling. */
+/** Exact sizes: a deletion must lower its ceiling, so a freed slot cannot be refilled silently. Never raise without a ruling. */
 const CEILINGS = {
   foundation: 21,
   // Contract 3 floor ruling (one-surface-20261208): `command` enters CORE ahead of its paired
@@ -224,16 +224,15 @@ const CEILINGS = {
   "root-barrel": 58,
 } as const;
 
-it("holds every group at its ceiling (one in, one out)", () => {
+it("holds every group at exactly its ceiling", () => {
   const sizes = {
     ...Object.fromEntries(Object.entries(GROUPS).map(([g, keys]) => [g, keys.length])),
     "root-barrel": ROOT_BARREL.length,
   };
-  const over = Object.entries(CEILINGS).filter(([g, max]) => (sizes[g] ?? Infinity) > max);
   expect(
-    over,
-    "group grew past its frozen ceiling: remove one, or raise CEILINGS by ruling",
-  ).toEqual([]);
+    sizes,
+    "group size moved off its ceiling: lower CEILINGS after a cut, or raise it only by ruling",
+  ).toEqual(CEILINGS);
 });
 
 const barrelNames = () => {
