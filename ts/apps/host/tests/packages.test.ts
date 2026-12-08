@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { defaultCapabilityIcon } from "@pe/agent-contracts";
+import {
+  packageDiskFiles,
+  packageDiskSignatures,
+  podsDiskSignature,
+} from "../src/pod-disk-signature.ts";
 import { pageCapabilityRows, pageDescriptors } from "../src/page-libraries.ts";
 import {
   capturePackage,
@@ -289,4 +294,13 @@ test("directory links cannot admit files outside the package", async () => {
     expect.objectContaining({ path: "linked", severity: "error" }),
   );
   await expect(capturePackage(pod)).rejects.toThrow(/links/);
+});
+
+test("the disk signature skips an unparseable folder and its descendants", async () => {
+  await put("Original", "Dropbox conflict #1/child.cs", "ignored");
+  const signature = await podsDiskSignature([root], isPackageMember);
+  const pod = packageDiskSignatures(signature!, [root]).get(join(root, "Original"));
+  const files = packageDiskFiles(pod!);
+  expect(files).toContain(join(root, "Original", "pod.json"));
+  expect(pod).not.toContain("Dropbox conflict #1");
 });

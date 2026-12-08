@@ -86,7 +86,7 @@ if (hostOwnership.lane === "dev" && process.env.PE_RUNTIME_TRACE === "1")
     process.stdout.write("pe-runtime-trace " + JSON.stringify(event) + "\n"),
   );
 
-// Explicit recording selects replay; source and installed launches otherwise record automatically.
+// Live capture and replay both require an explicit recording flag.
 // effect-edge: process-main
 NodeRuntime.runMain(
   recordingInputSelection(process.argv).pipe(

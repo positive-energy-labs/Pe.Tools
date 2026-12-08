@@ -5,8 +5,7 @@ import { setTimeout as realSetTimeout } from "node:timers";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { listPackages } from "../src/packages.ts";
 import {
-  packageDiscoveryTimeoutMs,
-  packagePodWorkTimeoutMs,
+  backgroundHomeTimeoutMs,
   requireIndexedPackageAvailable,
   stopPackageDiscovery,
 } from "../src/pod-capture.ts";
@@ -57,9 +56,7 @@ test.each([false, true])(
     );
     try {
       await new Promise((resolve) => realSetTimeout(resolve, 50));
-      await vi.advanceTimersByTimeAsync(
-        packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs - 1_000,
-      );
+      await vi.advanceTimersByTimeAsync(backgroundHomeTimeoutMs - 1_000);
       // A hung home marks its Pods for retry but never refuses their last good admission.
       expect(() => requireIndexedPackageAvailable("b", homes)).not.toThrow();
       // A newer read that completed serves B fresh; a home that stayed blocked past its bound serves

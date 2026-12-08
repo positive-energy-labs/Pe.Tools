@@ -145,11 +145,7 @@ export function createContributionContent(options: {
     const different = skills !== personalSkills || pages !== scratchPages;
     personalSkills = skills;
     scratchPages = pages;
-    return (
-      different ||
-      snapshot?.sources?.skills?.state === "unknown" ||
-      (!building && snapshot?.sources?.pages?.state === "unknown")
-    );
+    return different;
   };
   const lifecycle = createPackageLifecycle({
     machine: options.decisionsMachine,

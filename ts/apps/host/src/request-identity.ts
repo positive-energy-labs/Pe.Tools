@@ -64,6 +64,7 @@ export interface IdentityOptions {
   readonly devices?: Devices;
   /** Where refusals are counted; the host's own receipt export when absent. */
   readonly telemetry?: ReceiptExporter;
+  readonly webBuild?: string;
   readonly port: () => number;
   /** The recorded checkout frontend origin, if one has settled. */
   readonly frontendOrigin: string | undefined;
@@ -154,6 +155,22 @@ export async function readRequestIdentity(
         (/\.(?:m?js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|webmanifest|map)$/i.test(pathname) ||
           // The app's own manifest; never a general .json allowance.
           pathname === "/manifest.json")));
+  const browserWebBuild = headers["x-pe-web-build"];
+  if (
+    options.webBuild &&
+    browser &&
+    !navigation &&
+    !staticResource &&
+    method !== "GET" &&
+    method !== "HEAD" &&
+    method !== "OPTIONS" &&
+    browserWebBuild !== undefined &&
+    browserWebBuild !== options.webBuild
+  )
+    return refuse(
+      "context.missing",
+      "Web bundle build does not match the running host; reload required.",
+    );
   if (
     browser &&
     !navigation &&
@@ -502,7 +519,10 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           return HttpServerResponse.jsonUnsafe(
             { context: reveal(exchange.success.context) },
             {
-              headers: { "cache-control": "no-store" },
+              headers: {
+                "cache-control": "no-store",
+                ...(options.webBuild ? { "x-pe-web-build": options.webBuild } : {}),
+              },
             },
           );
         }
@@ -570,9 +590,13 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           request.headers.origin === OPAQUE_ORIGIN
             ? HttpServerResponse.setHeaders(framed, pageCors)
             : framed;
+        const stamped =
+          options.webBuild && !refused
+            ? HttpServerResponse.setHeader(shared, "x-pe-web-build", options.webBuild)
+            : shared;
         return identity.setCookie
-          ? HttpServerResponse.setHeader(shared, "set-cookie", identity.setCookie)
-          : shared;
+          ? HttpServerResponse.setHeader(stamped, "set-cookie", identity.setCookie)
+          : stamped;
       }).pipe(
         // Node socket closure must interrupt the handler or its Promise adapter.
         Effect.interruptible,

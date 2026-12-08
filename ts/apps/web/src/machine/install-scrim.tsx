@@ -1,5 +1,5 @@
 import { reloadSystemAddress } from "#/route/address-transport";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   updateAppReady,
   updateInProgress,
@@ -54,6 +54,18 @@ function InstallGate({
   }, [gone, requestId]);
   const version = machine?.host?.version ?? null;
   const processId = machine?.host?.process.pid ?? null;
+  const firstHost = useRef<{ version: string; pid: number } | null>(null);
+  const updateProcess = useRef<number | null>(null);
+  useEffect(() => {
+    if (version === null || processId === null) return;
+    const initial = (firstHost.current ??= { version, pid: processId });
+    if (state) updateProcess.current ??= processId;
+    if (
+      initial.version !== version ||
+      (updateProcess.current !== null && updateProcess.current !== processId)
+    )
+      reload();
+  }, [state, version, processId, reload]);
   useEffect(() => {
     if (!gone) return;
     let live = true;

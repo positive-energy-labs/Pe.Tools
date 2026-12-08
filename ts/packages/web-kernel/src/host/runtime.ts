@@ -20,6 +20,21 @@ const contextRefusal = z.union([
   z.object({ refusal: contextCode }),
 ]);
 const contextReloadKey = "pe.context-reload-at";
+
+export function requestHostReload() {
+  if (!browserHasWindow()) return;
+  try {
+    const previous = sessionStorage.getItem(contextReloadKey);
+    const now = Date.now();
+    if (previous === null || now - Number(previous) >= 30_000) {
+      sessionStorage.setItem(contextReloadKey, String(now));
+      reloadSystemAddress();
+    }
+  } catch (error) {
+    console.warn("Host reload could not be throttled", error);
+  }
+}
+
 export const isMissingHostContext = async (response: Response) =>
   response.status === 403 &&
   contextRefusal.safeParse(
@@ -76,6 +91,13 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   // Writes wait for in-flight re-admission so a refused write can be replayed in order.
   if (write && readmitting) await readmitting;
   const response = await readFetch(url, { ...init, headers });
+  if (browserHasWindow() && webBuildStamp?.build) {
+    const hostWebBuild = response.headers.get("x-pe-web-build");
+    if (hostWebBuild && hostWebBuild !== webBuildStamp.build) {
+      requestHostReload();
+      return response;
+    }
+  }
   if (!(await isMissingHostContext(response))) return response;
   // A stream body is spent; every other write is sent again under the context the navigation minted.
   const again =
@@ -85,20 +107,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
           init?.signal?.throwIfAborted();
           return readFetch(url, { ...init, headers });
         });
-  if (write && (again === response || (await isMissingHostContext(again)))) {
-    try {
-      const previous = sessionStorage.getItem(contextReloadKey);
-      const now = Date.now();
-      if (previous === null || now - Number(previous) >= 30_000) {
-        // The frame minted nothing: fall back to navigating the page itself, at most once per 30 s.
-        sessionStorage.setItem(contextReloadKey, String(now));
-        reloadSystemAddress();
-      }
-    } catch (error) {
-      console.warn("ts/packages/web-kernel/src/host/runtime.ts: fallback after failure", error);
-      // Without persistent throttling, leave the refusal for the caller rather than loop.
-    }
-  }
+  if (write && (again === response || (await isMissingHostContext(again)))) requestHostReload();
   return again;
 }
 

@@ -6,7 +6,9 @@ import { Button } from "@pe/kit/lang/button";
 import { ListView } from "@pe/kit/lang/list-view";
 import { listOf, useList } from "@pe/kit/lang/collection";
 import {
+  HistoryUnavailableError,
   historyRequest,
+  isHistoryDisabled,
   historySnapshotSchema,
   pointHref,
   type HistorySnapshot,
@@ -92,11 +94,12 @@ export function RecordedPoints({
     captureProblem ??
     (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   useEffect(() => {
-    if (!document) return;
+    if (!document || isHistoryDisabled()) return;
     const deliveries = createBasisRatchet<HistoryList, string>();
     let closed = false;
     let request = 0;
     const refresh = async () => {
+      if (isHistoryDisabled()) return;
       const issued = revisionBasis(++request);
       let result: ReadingOutcome<HistoryList, string>;
       try {
@@ -107,6 +110,7 @@ export function RecordedPoints({
           ),
         };
       } catch (error) {
+        if (error instanceof HistoryUnavailableError && isHistoryDisabled()) return;
         result = { kind: "failure", error: String(error) };
       }
       if (closed) return;
@@ -137,6 +141,7 @@ export function RecordedPoints({
       await historyRequest("", { kind: "captured", document });
       window.dispatchEvent(new Event("pe:history-change"));
     } catch (error) {
+      if (error instanceof HistoryUnavailableError && isHistoryDisabled()) return;
       if (document) setCaptureFailure({ document, error: String(error) });
     }
   };
@@ -178,6 +183,7 @@ export function RecordedPoints({
     search: (item) => ({ text: [item.label] }),
     select: "none",
   });
+  if (isHistoryDisabled()) return null;
   return (
     <div>
       <ListView

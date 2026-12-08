@@ -6,6 +6,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 
 ## Decided
 
+- 2026-12-07, Background discovery allows 45 s per Pod and 60 s per home for cloud-drive hydration. `scanPersonal` ignores unchanged failures and `pod-disk-signature` skips unparseable paths.
+
 - 2026-12-01, Pod discovery assumes manifest edits advance timestamps. A same-size rewrite that preserves timestamps can stay cached.
 - 2026-12-01, A 16 MiB action journal costs roughly 3× the small-journal completion time. The host accepts that cost to verify the bytes of each append handle.
 
@@ -97,6 +99,8 @@ Rebuilt 2026-11-15 as current truth at main 05f17a36, at the end of the pod-page
 - 2026-11-13, the owner said, “frozen fixture idea is cool but i dont want it right now at least.” Defer frozen release fixtures.
 
 ## Owed
+
+- Redesign cloud-drive discovery around manifest-only scanning and a local index to avoid hydrating Pod members during discovery.
 
 - Collect an installed cold-start trace with local and shared Pod folders. Revisit explicit scan-to-caller correlation if timestamps and roots prove insufficient. The parked `t3/pod-scan-outcome-correlated` branch at `05450717` preserves the design and its promise-settlement tradeoff.
 

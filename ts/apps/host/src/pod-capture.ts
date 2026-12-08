@@ -177,6 +177,8 @@ export function rememberPackageCensus(roots: PodsRoots, listing: PackageListing)
 export const packageDiscoveryTimeoutMs = 5_000;
 // Parallel metadata and capture each get one third; root discovery and publication keep the rest.
 export const packagePodWorkTimeoutMs = Math.floor(packageDiscoveryTimeoutMs / 3);
+export const backgroundPodWorkTimeoutMs = 45_000;
+export const backgroundHomeTimeoutMs = 60_000;
 const packageScanMaxAgeMs = 60_000;
 
 export class PackageDiscoveryExceeded extends Error {
@@ -235,6 +237,7 @@ export async function readPackageWork<T>(
   directory: string,
   parent: AbortSignal | undefined,
   read: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = packagePodWorkTimeoutMs,
 ): Promise<T> {
   const stop = new AbortController();
   validations.add(stop);
@@ -254,14 +257,12 @@ export async function readPackageWork<T>(
       root: dirname(directory),
       child: basename(directory),
       operation: podOperation(stop.signal),
-      budgetMs: packagePodWorkTimeoutMs,
+      budgetMs: timeoutMs,
     });
     stop.abort(
-      new PackageReadIncomplete(
-        `Pod work exceeded ${packagePodWorkTimeoutMs} ms reading '${directory}'`,
-      ),
+      new PackageReadIncomplete(`Pod work exceeded ${timeoutMs} ms reading '${directory}'`),
     );
-  }, packagePodWorkTimeoutMs);
+  }, timeoutMs);
   try {
     return await Promise.race([
       Promise.resolve().then(() => {
@@ -326,6 +327,10 @@ export async function discoverPackageHomes(
   ) => Promise<PackageListing>,
   packageId?: string,
 ): Promise<PackageListing> {
+  const homeTimeoutMs =
+    wait === "background"
+      ? backgroundHomeTimeoutMs
+      : packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs;
   const homes = [
     ...new Map([roots].flat().map((root) => [rootsKey(root), resolve(root)])).values(),
   ];
@@ -380,11 +385,11 @@ export async function discoverPackageHomes(
               deadline: "home",
               root,
               wait,
-              budgetMs: packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs,
+              budgetMs: homeTimeoutMs,
             });
-            const failure = `Home work exceeded ${packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs} ms reading '${root}'`;
+            const failure = `Home work exceeded ${homeTimeoutMs} ms reading '${root}'`;
             resolve(unavailable(failure));
-          }, packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs);
+          }, homeTimeoutMs);
         }),
       ]);
     } catch (error) {

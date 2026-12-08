@@ -34,28 +34,38 @@ export function staticSpaLayer(
   root: string | null,
   refused?: Effect.Effect<HttpServerResponse.HttpServerResponse, InvalidRead>,
 ) {
-  if (!refused) {
-    if (!root || !existsSync(root)) return Layer.empty;
-    return HttpStaticServer.layer({ root, spa: true, index: "index.html" });
-  }
-  // One fallback dispatcher: API/control requests never compete with the SPA wildcard.
+  const webRoot = root && existsSync(root) ? root : null;
+  if (!webRoot && !refused) return Layer.empty;
   return Layer.unwrap(
     Effect.gen(function* () {
-      const serve =
-        root && existsSync(root)
-          ? (yield* HttpStaticServer.make({ root, spa: true, index: "index.html" })).pipe(
-              Effect.catch(HttpServerRespondable.toResponse),
-            )
-          : Effect.fail(
-              new InvalidRead({
-                message: "Recording web assets are unavailable",
-                status: 503,
-                problem: "recording.coverage",
-              }),
-            );
+      const serve = webRoot
+        ? (yield* HttpStaticServer.make({ root: webRoot, spa: true, index: "index.html" })).pipe(
+            Effect.catch(HttpServerRespondable.toResponse),
+          )
+        : Effect.fail(
+            new InvalidRead({
+              message: "Recording web assets are unavailable",
+              status: 503,
+              problem: "recording.coverage",
+            }),
+          );
+      const serveWeb = (request: HttpServerRequest.HttpServerRequest) =>
+        Effect.map(serve, (response) => {
+          const immutable =
+            request.url.startsWith("/assets/") &&
+            (response.status === 200 || response.status === 206) &&
+            !response.headers["content-type"]?.startsWith("text/html");
+          return HttpServerResponse.setHeader(
+            response,
+            "cache-control",
+            immutable ? "public, max-age=31536000, immutable" : "no-cache",
+          );
+        });
+      if (!refused) return HttpRouter.add("GET", "/*", serveWeb);
+      // One fallback dispatcher: API/control requests never compete with the SPA wildcard.
       return HttpRouter.add(
         ...requireHostMount("*", "/*", "File", "recorded-spa").address,
-        (request) => (webRequest(request) ? serve : refused),
+        (request) => (webRequest(request) ? serveWeb(request) : refused),
       );
     }),
   );

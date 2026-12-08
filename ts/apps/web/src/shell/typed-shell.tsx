@@ -21,7 +21,13 @@ import { useRouteTarget } from "../route/route-target";
 import { hostedRouteAddress, type HostedRouteProps } from "../workbench/hosted-route";
 import { AdmissionScope } from "./admission-port";
 import { PaneActionSlots } from "./contributions";
-import { historyRequest, publicationPose, type HistorySnapshot } from "./history";
+import {
+  historyRequest,
+  isHistoryDisabled,
+  publicationPose,
+  subscribeHistoryDisabled,
+  type HistorySnapshot,
+} from "./history";
 import { HistoryBoundary, RecordedPoints } from "./history-rail";
 import { useRouteAddress } from "./kernel-root";
 import { appAtomRegistry } from "./owner";
@@ -198,12 +204,24 @@ function TypedPlace({
       setProblem(String(error));
     }
   }, [module, input, visible]);
+  const historyDisabled = useSyncExternalStore(
+    subscribeHistoryDisabled,
+    isHistoryDisabled,
+    () => false,
+  );
   const lastPose = useRef("");
   useEffect(() => {
     if (!mount) return;
     const remember = () => {
       const page = mount.page.read();
-      if (snapshot || !target.documentKey || fixture !== null || !mount.urlCurrent()) return;
+      if (
+        isHistoryDisabled() ||
+        snapshot ||
+        !target.documentKey ||
+        fixture !== null ||
+        !mount.urlCurrent()
+      )
+        return;
       const pose = publicationPose(instance, module.spec.key, page);
       const signature = canonicalRouteInput([target.documentKey, pose]);
       window.dispatchEvent(new Event("pe:history-change"));
@@ -238,7 +256,7 @@ function TypedPlace({
       <p role="status">This route was never published at this point, or its Page is ambiguous</p>
     );
   const timelineDocument = snapshot?.point.document ?? target.documentKey;
-  const recorded = (
+  const recorded = historyDisabled ? null : (
     <RecordedPoints
       document={timelineDocument}
       route={module.spec.key}

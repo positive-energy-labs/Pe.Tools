@@ -4,7 +4,7 @@ import { createServer, request } from "node:http";
 import { Deferred, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { NodeHttpServer } from "@effect/platform-node";
-import { expect } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { browserProxyMarker } from "../src/chat-browser-proxy.ts";
@@ -20,6 +20,71 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
 import { admitNativeCaller } from "../src/native-read-policy.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
+
+test("the running web build gates browser POSTs and is announced on admitted responses", async () => {
+  const host = "127.0.0.1:5274";
+  const origin = `http://${host}`;
+  const identity = requestIdentityLayer({
+    port: () => 5274,
+    frontendOrigin: Effect.succeed(undefined),
+    webBuild: "current",
+    share: {
+      read: async () => {
+        throw Error("local requests never read sharing");
+      },
+      observe: () => {},
+    },
+  });
+  const web = HttpRouter.toWebHandler(
+    Layer.mergeAll(
+      HttpRouter.add("GET", "/", HttpServerResponse.html("Pe.Tools")),
+      HttpRouter.add("POST", "/test", HttpServerResponse.text("accepted")),
+    ).pipe(Layer.provide(identity)),
+  );
+  try {
+    const navigation = await web.handler(
+      new Request(origin, {
+        headers: {
+          host,
+          accept: "text/html",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "none",
+          "x-pe-web-build": "old",
+        },
+      }),
+    );
+    expect(navigation.status).toBe(200);
+    expect(navigation.headers.get("x-pe-web-build")).toBe("current");
+    const cookie = navigation.headers.get("set-cookie")!.split(";")[0]!;
+    const post = (build: string) =>
+      web.handler(
+        new Request(`${origin}/test`, {
+          method: "POST",
+          headers: {
+            host,
+            origin,
+            cookie,
+            referer: origin,
+            [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+            "x-pe-web-build": build,
+          },
+        }),
+      );
+    const stale = await post("old");
+    expect(stale.status).toBe(403);
+    expect(await stale.json()).toEqual({
+      refusal: {
+        code: "context.missing",
+        detail: "Web bundle build does not match the running host; reload required.",
+      },
+    });
+    const current = await post("current");
+    expect(current.status).toBe(200);
+    expect(current.headers.get("x-pe-web-build")).toBe("current");
+  } finally {
+    await web.dispose();
+  }
+});
 
 effectTest("EventSource query ownership carries its minted human into native admission", () =>
   Effect.gen(function* () {

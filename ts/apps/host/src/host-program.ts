@@ -61,12 +61,22 @@ export type HostInputSelection =
       readonly bindings?: ReadonlyMap<string, string>;
     };
 
-/** One exact process flag: --recording <directory>; all other host flags keep their existing owner. */
+/** Select the process input mode from the recording flags. */
 export const recordingInputSelection = (
   argv: readonly string[],
-): Effect.Effect<HostInputSelection | undefined, InvalidRead> => {
+): Effect.Effect<HostInputSelection, InvalidRead> => {
   const flags = argv.filter((arg) => arg.toLowerCase().startsWith("--recording"));
-  if (!flags.length) return Effect.succeed(undefined);
+  const capture = argv.includes("--capture-recording");
+  if (!flags.length)
+    return Effect.succeed({ kind: "live", capture: capture ? "automatic" : "off" });
+  if (capture)
+    return Effect.fail(
+      new InvalidRead({
+        message: "Use either --capture-recording or --recording <directory>",
+        status: 400,
+        problem: "recording.argument",
+      }),
+    );
   // Historical entry cannot inherit the live launcher's incumbent-eviction authority.
   if (argv.includes("--take-over-host"))
     return Effect.fail(
@@ -187,7 +197,11 @@ export const hostProgram = (
     ready: Deferred.Deferred<string>,
   ) => Effect.Effect<never, Error, Scope.Scope>,
   onShutdown?: () => void,
-  inputSelection: HostInputSelection = { kind: "live", capture: "automatic" },
+  // Exception to ADR 0031 rule 5: in field 0.7.40, ADR 0065's takingsLock, full loadBundle()
+  // and fsyncSync stalled live HTTP reads with O(N²) work, and build-pinned buckets orphaned History
+  // after updates. --capture-recording and --recording <dir> keep capture and replay available
+  // until History moves off the read path onto local SQLite WAL (ADR 0066).
+  inputSelection: HostInputSelection = { kind: "live", capture: "off" },
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -866,7 +866,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       const unwatch = sources.subscribe?.(notify);
       const unshare = sources.share.subscribe?.(notify);
       // Admission and handoff have to reach observers even while a census is busy or the host is exiting.
-      const unupdate = sources.update.observe((update) => publish({ ...latest, update }));
+      const unupdate = sources.update.observe((update) => {
+        const publishShell = options.shellPublication?.();
+        const value = publish({ ...latest, update });
+        publishShell?.(value);
+      });
       release = () => {
         unwatch?.();
         unshare?.();

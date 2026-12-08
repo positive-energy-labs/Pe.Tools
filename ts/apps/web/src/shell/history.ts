@@ -16,6 +16,27 @@ export const historySnapshotSchema = z.object({
   work: z.array(recordedWorkSchema),
 });
 export type HistorySnapshot = z.infer<typeof historySnapshotSchema>;
+export class HistoryUnavailableError extends Error {
+  override name = "HistoryUnavailableError";
+}
+
+let historyDisabled = false;
+const historyListeners = new Set<() => void>();
+
+export const isHistoryDisabled = () => historyDisabled;
+export function subscribeHistoryDisabled(listener: () => void) {
+  historyListeners.add(listener);
+  return () => {
+    historyListeners.delete(listener);
+  };
+}
+
+function markHistoryDisabled() {
+  if (historyDisabled) return;
+  historyDisabled = true;
+  for (const listener of historyListeners) listener();
+}
+
 export const historyRequest = async (query: string, body?: unknown) => {
   const response = await hostFetch(
     `/pe/history${query}`,
@@ -28,7 +49,13 @@ export const historyRequest = async (query: string, body?: unknown) => {
         },
   );
   const value = await response.json();
-  if (!response.ok) throw Error(value?.error?.message ?? "History unavailable");
+  if (response.status === 409 && value?.problem === "history.unavailable") {
+    // The missing-owner response also covers pose posts. Other 409s can come from a live
+    // recorder (e.g. a capture before the document has published Values).
+    if (value.message === "History storage is unavailable") markHistoryDisabled();
+    throw new HistoryUnavailableError(value.message ?? "History unavailable");
+  }
+  if (!response.ok) throw Error(value?.message ?? value?.error?.message ?? "History unavailable");
   return value;
 };
 export const publicationPose = (

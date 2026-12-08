@@ -145,7 +145,7 @@ export async function podsDiskSignature(
   roots: readonly string[],
   include: (path: string) => boolean,
   signal?: AbortSignal,
-  scope?: { packageId?: string; previous?: PackageCensus },
+  scope?: { packageId?: string; previous?: PackageCensus; podWorkTimeoutMs?: number },
 ): Promise<string | undefined> {
   roots = roots.map((root) => resolve(root));
   const previous = scope?.previous;
@@ -199,7 +199,9 @@ export async function podsDiskSignature(
       const path = member ? `${member}/${name}` : name;
       try {
         if (!include(path)) continue;
-      } catch {}
+      } catch {
+        continue;
+      }
       await walk(join(absolute, name), path, entries, signal, prior);
     }
   };
@@ -240,39 +242,44 @@ export async function podsDiskSignature(
                 const started = performance.now();
                 let childSignal: AbortSignal | undefined;
                 try {
-                  return await readPackageWork(directory, signal, async (signal) => {
-                    childSignal = signal;
-                    notePodOperation(signal, "read-manifest");
-                    const entries: unknown[] = [];
-                    const prior = before.get(resolve(directory));
-                    const oldRows: unknown[][] = prior ? JSON.parse(prior) : [];
-                    // Every manifest is checked after arrival, even when only another Pod's
-                    // members are needed. An in-place id edit must still revoke unique claims.
-                    const manifest = join(directory, "pod.json");
-                    const info = await lstat(manifest);
-                    signal.throwIfAborted();
-                    const oldManifest = oldRows.find((row) => row[0] === manifest);
-                    manifestRow = await row(manifest, info, signal, oldManifest);
-                    const pod = admitted.get(directory);
-                    // A miss retries uncaptured candidates: their old IO refusal is no evidence
-                    // that the requested id is absent. Known neighbours need not retry them.
-                    if (
-                      scope?.packageId !== undefined &&
-                      prior &&
-                      (pod ? pod.id !== scope.packageId : targetKnown) &&
-                      JSON.stringify(oldManifest?.slice(0, 7)) ===
-                        JSON.stringify(manifestRow.slice(0, 7))
-                    )
-                      return [[directory, "retained", manifestRow]];
-                    await walk(
-                      directory,
-                      "",
-                      entries,
-                      signal,
-                      new Map(oldRows.map((row) => [row[0], row])),
-                    );
-                    return entries;
-                  });
+                  return await readPackageWork(
+                    directory,
+                    signal,
+                    async (signal) => {
+                      childSignal = signal;
+                      notePodOperation(signal, "read-manifest");
+                      const entries: unknown[] = [];
+                      const prior = before.get(resolve(directory));
+                      const oldRows: unknown[][] = prior ? JSON.parse(prior) : [];
+                      // Every manifest is checked after arrival, even when only another Pod's
+                      // members are needed. An in-place id edit must still revoke unique claims.
+                      const manifest = join(directory, "pod.json");
+                      const info = await lstat(manifest);
+                      signal.throwIfAborted();
+                      const oldManifest = oldRows.find((row) => row[0] === manifest);
+                      manifestRow = await row(manifest, info, signal, oldManifest);
+                      const pod = admitted.get(directory);
+                      // A miss retries uncaptured candidates: their old IO refusal is no evidence
+                      // that the requested id is absent. Known neighbours need not retry them.
+                      if (
+                        scope?.packageId !== undefined &&
+                        prior &&
+                        (pod ? pod.id !== scope.packageId : targetKnown) &&
+                        JSON.stringify(oldManifest?.slice(0, 7)) ===
+                          JSON.stringify(manifestRow.slice(0, 7))
+                      )
+                        return [[directory, "retained", manifestRow]];
+                      await walk(
+                        directory,
+                        "",
+                        entries,
+                        signal,
+                        new Map(oldRows.map((row) => [row[0], row])),
+                      );
+                      return entries;
+                    },
+                    scope?.podWorkTimeoutMs,
+                  );
                 } catch (error) {
                   signal?.throwIfAborted();
                   if (

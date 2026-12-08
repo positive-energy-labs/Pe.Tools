@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { capturePackage, listPackages, onePackage } from "../src/packages.ts";
 import {
+  backgroundHomeTimeoutMs,
   packageDiscoveryTimeoutMs,
   packagePodWorkTimeoutMs,
   stopPackageDiscovery,
@@ -74,7 +75,12 @@ async function fixture(phase: "metadata" | "lstat" | "capture" = "metadata") {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   return { root, homes, pages, entered, release, admission };
 }
-async function withinBudget<T>(work: Promise<T>, entered: Promise<void>, release: () => void) {
+async function withinBudget<T>(
+  work: Promise<T>,
+  entered: Promise<void>,
+  release: () => void,
+  homeBudget = packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs,
+) {
   let result: { value: T } | { error: unknown } | undefined;
   const observed = work.then(
     (value) => {
@@ -89,7 +95,7 @@ async function withinBudget<T>(work: Promise<T>, entered: Promise<void>, release
   await new Promise((resolve) => realSetTimeout(resolve, 50));
   // The home budget fires first; what follows it (a kept Pod's answer) is real IO, which a single
   // jump of virtual time would skip past straight to the outer Page deadline.
-  await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs - packagePodWorkTimeoutMs);
+  await vi.advanceTimersByTimeAsync(homeBudget);
   await new Promise((resolve) => realSetTimeout(resolve, 50));
   await vi.advanceTimersByTimeAsync(packagePodWorkTimeoutMs);
   await new Promise((resolve) => realSetTimeout(resolve, 50));
@@ -128,10 +134,18 @@ test("rule 2: a named census marks its own hung home for retry within the budget
   const work = listPackages({ podsRoots: homes, packageId: "blocked", wait: "background" }).then(
     (listing) => onePackage(listing, "blocked"),
   );
-  const probe = await withinBudget(work, entered.promise, () => release.resolve());
+  const probe = await withinBudget(
+    work,
+    entered.promise,
+    () => release.resolve(),
+    backgroundHomeTimeoutMs,
+  );
   try {
     expect(probe.result).toMatchObject({
-      value: { id: "blocked", rereadFailure: expect.stringMatching(/Home work exceeded/) },
+      value: {
+        id: "blocked",
+        rereadFailure: expect.stringContaining(`Home work exceeded ${backgroundHomeTimeoutMs} ms`),
+      },
     });
   } finally {
     await probe.close();
@@ -162,6 +176,7 @@ test.each(["metadata", "lstat", "capture"] as const)(
       listPackages({ podsRoots: homes, wait: "background" }),
       entered.promise,
       () => release.resolve(),
+      backgroundHomeTimeoutMs,
     );
     try {
       expect(probe.result).toMatchObject({
@@ -226,7 +241,12 @@ test("overlapping views recover B against current A, without recapturing or roll
 test("shutdown prevents a late root from recreating a derived view", async () => {
   const { homes, entered, release } = await fixture();
   const work = listPackages({ podsRoots: homes, wait: "background" });
-  const probe = await withinBudget(work, entered.promise, () => release.resolve());
+  const probe = await withinBudget(
+    work,
+    entered.promise,
+    () => release.resolve(),
+    backgroundHomeTimeoutMs,
+  );
   await probe.close();
   await new Promise((resolve) => realSetTimeout(resolve, 30));
   await expect(capturePackage("blocked", homes)).rejects.toThrow("before Pod discovery finishes");
@@ -241,3 +261,41 @@ test("a derived identity view cannot authorize bytes from a different home gener
     /Home generation changed/,
   );
 });
+
+test.each(["metadata", "capture"])(
+  "background %s can finish after both request discovery budgets",
+  async (phase) => {
+    const root = await fs.mkdtemp(join(tmpdir(), "pe-home-background-"));
+    roots.push(root);
+    const directory = join(root, "slow");
+    await fs.mkdir(directory);
+    await fs.writeFile(join(directory, "pod.json"), '{"id":"slow"}');
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const readdir = fs.readdir;
+    vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+      const typed = !!(args[1] && typeof args[1] === "object" && args[1].withFileTypes);
+      if (String(args[0]) === directory && typed === (phase === "capture")) {
+        entered.resolve();
+        await release.promise;
+      }
+      return readdir(...args);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let finished = false;
+    const work = listPackages({ podsRoots: root, wait: "background" }).finally(() => {
+      finished = true;
+    });
+    try {
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs);
+      expect(finished).toBe(false);
+    } finally {
+      release.resolve();
+      await expect(work).resolves.toMatchObject({
+        unreadable: [],
+        packages: [expect.objectContaining({ id: "slow" })],
+      });
+    }
+  },
+);

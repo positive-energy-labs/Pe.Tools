@@ -4,6 +4,8 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
 
 ## Decided
 
+- 2026-12-07, Live recording capture defaults to off after field 0.7.40 stalled reads with O(N²) work under `takingsLock`. Use `--capture-recording` to opt in.
+
 - 2026-11-20, owner rulings 9 to 11: archive the Schedules, Family and Captures screens and their route-owned Work commands. Recover the pre-cut tree at `archive/routes-20261120` (`8d3a507c`). Families, native operations, schedule readings, saved family evidence and picture storage and readers remain available.
 
 - 2026-11-14, owner: Pages are the only Pod UI; a Pod is pod.json plus Pages plus C# scripts. Compiled Pod-route promotion is retired by [ADR 0045](../../adr/0045-pages-only-pod-ui.md). Builtin routes retain kernel Work, History and slots.
@@ -138,6 +140,8 @@ The route kernel and every web route's shared shape ([ADR 0026](../../adr/0026-o
 - 2026-11-10, the owner said, “d is really interesting, put prob not the right decision right now”. Defer storing route findings in the Revit model.
 
 ## Owed
+
+- Revive live History on local SQLite WAL off the read path, with History remaining available across build hashes ([ADR 0066](../../adr/0066-architecture-floor-and-alchemy-cutover.md)).
 
 - **PRODUCT FOLDERS (ADR 0046): the product closure guard.** Generic code must name no product id and import no product, except the files on a registration allowlist. Generic code is `ts/apps/host/src`, `ts/apps/web/src/route`, `ts/apps/web/src/shell`, `runtime`, `mcps` and `agent-contracts`. Build the guard like `ts/tests/repo-guards/src/route-closure-census.ts`, with a frozen baseline that only shrinks. Seed it from reader B's list of product names in generic host files (about 18 sites, for example `input-occurrence.ts:151`, `slots/sheet.ts:23` and `navigation.ts:148`) and from reader C's hub table. Add a name lint: no path segment `proto`, `old`, `new`, `v2` or a single letter, and no file in one product that starts with another product's name. Evidence: `.artifacts/runs/host-leak-20261116/` (readers B and C).
 - **PRODUCT FOLDERS (ADR 0046): the registration seams.** `ts/apps/web/src/route/registry.ts:11` also globs `ts/products/*/web/route.ts`. The host gets self-registration for command executors and HTTP handlers, so that `command-registry.ts:58-72` and the product blocks in `pe-routes.ts` (325-334, 455-476, 484-490, 1507-1538) move to their owners. `docs/ARCHITECTURE.md` changes to the product-folder layout when the fans pilot lands.

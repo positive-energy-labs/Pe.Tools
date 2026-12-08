@@ -40,29 +40,46 @@ export function hostReadSource(read: HostRead): UseSource {
             ...(contract.request ?? (() => ({ read: key })))(args, picked ?? undefined),
           };
           const requestArgs = z.record(z.string(), z.unknown()).parse(body.args);
-          return publicationFrame.parse(
-            await callCompose(
-              context,
-              contract.endpoint ?? "reads.value",
-              {
-                body: {
-                  ...body,
-                  ...publication,
-                  release,
-                  args:
-                    picked?.kind === "document" && Object.hasOwn(requestArgs, "target")
-                      ? { ...requestArgs, target: { kind: "document", key: picked.key } }
-                      : requestArgs,
-                },
-              } as never,
-              {
-                ...(context.historyPoint ? { "x-pe-history-point": context.historyPoint } : {}),
-                ...(context.historyPose
-                  ? { "x-pe-history-page": encodeURIComponent(JSON.stringify(context.historyPose)) }
-                  : {}),
-              },
-            ),
+          const controller = new AbortController();
+          const abort = () => controller.abort(context.signal.reason);
+          context.signal.addEventListener("abort", abort, { once: true });
+          if (context.signal.aborted) abort();
+          const timer = setTimeout(
+            () => controller.abort(new Error("Timed out waiting for host read")),
+            60_000,
           );
+          try {
+            return publicationFrame.parse(
+              await callCompose(
+                { ...context, signal: controller.signal },
+                contract.endpoint ?? "reads.value",
+                {
+                  body: {
+                    ...body,
+                    ...publication,
+                    release,
+                    args:
+                      picked?.kind === "document" && Object.hasOwn(requestArgs, "target")
+                        ? { ...requestArgs, target: { kind: "document", key: picked.key } }
+                        : requestArgs,
+                  },
+                } as never,
+                {
+                  ...(context.historyPoint ? { "x-pe-history-point": context.historyPoint } : {}),
+                  ...(context.historyPose
+                    ? {
+                        "x-pe-history-page": encodeURIComponent(
+                          JSON.stringify(context.historyPose),
+                        ),
+                      }
+                    : {}),
+                },
+              ),
+            );
+          } finally {
+            clearTimeout(timer);
+            context.signal.removeEventListener("abort", abort);
+          }
         },
       }).open(ctx, deliver);
     },

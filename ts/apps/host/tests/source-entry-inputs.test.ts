@@ -11,7 +11,7 @@ import ts from "typescript";
 import { Effect } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
-import { hostInputs } from "../src/host-program.ts";
+import { hostInputs, recordingInputSelection } from "../src/host-program.ts";
 import { admitBuild, admittedReceiptStamps } from "../src/receipt-export.ts";
 import { receiptBuildStamp } from "../src/build-stamp.ts";
 import {
@@ -69,7 +69,7 @@ const program = find(
 );
 if (!program?.initializer || !ts.isArrowFunction(program.initializer))
   throw Error("Missing hostProgram root");
-const automatic = program.initializer.parameters[2]!.initializer!.getText(root);
+const defaultSelection = program.initializer.parameters[2]!.initializer!.getText(root);
 
 // Evaluate the actual raw caller argument, outside Vite's baked defines, then run the real
 // input factory. Neither source entry is imported: their process/server/tray roots never start.
@@ -83,8 +83,8 @@ for (const file of ["dev.ts", "host-main.ts"]) {
       node.expression.text === "hostProgram",
   );
   const choice = call?.arguments[2];
-  const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${automatic})`);
-  effectTest(`${file} records source launches and keeps installed/baked identity strict`, () =>
+  const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${defaultSelection})`);
+  effectTest(`${file} starts with capture off and keeps installed/baked identity strict`, () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(
         Effect.promise(() => mkdtemp(join(tmpdir(), "pe-source-entry-"))),
@@ -92,10 +92,10 @@ for (const file of ["dev.ts", "host-main.ts"]) {
       );
       sandbox.root = dir;
       const selection = select.runInNewContext({ selection: undefined });
-      expect(selection).toEqual({ kind: "live", capture: "automatic" });
+      expect(selection).toEqual({ kind: "live", capture: "off" });
       expect((yield* hostInputs(admittedReceiptStamps().host, selection)).source).toEqual({
         kind: "live",
-        capturing: true,
+        capturing: false,
       });
 
       const metadata = { version: "dev", build: "a".repeat(12), commit: "a".repeat(40) };
@@ -103,8 +103,8 @@ for (const file of ["dev.ts", "host-main.ts"]) {
         sandbox.sea = sea;
         vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", metadata);
         const inputs = yield* hostInputs(admittedReceiptStamps().host, selection);
-        expect(inputs.source).toEqual({ kind: "live", capturing: true });
-        expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeDefined();
+        expect(inputs.source).toEqual({ kind: "live", capturing: false });
+        expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeUndefined();
       }
       vi.unstubAllGlobals();
       expect(admittedReceiptStamps().host).toBeNull(); // SEA cannot derive source identity.
@@ -118,6 +118,20 @@ for (const file of ["dev.ts", "host-main.ts"]) {
     }),
   );
 }
+
+effectTest("recording capture requires explicit opt-in and cannot accompany replay", () =>
+  Effect.gen(function* () {
+    expect(yield* recordingInputSelection([])).toEqual({ kind: "live", capture: "off" });
+    expect(yield* recordingInputSelection(["--capture-recording"])).toEqual({
+      kind: "live",
+      capture: "automatic",
+    });
+    const failure = yield* Effect.flip(
+      recordingInputSelection(["--recording", "./bundle", "--capture-recording"]),
+    );
+    expect(failure).toMatchObject({ status: 400, problem: "recording.argument" });
+  }),
+);
 
 effectTest("two dirty source builds at one HEAD refuse each other's recordings", () =>
   Effect.gen(function* () {

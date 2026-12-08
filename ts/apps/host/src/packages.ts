@@ -40,6 +40,7 @@ import {
 } from "./pod-disk-signature.ts";
 export { bindPackageScanLogger, logPackageDiscovery, packageScanLog } from "./pod-discovery-log.ts";
 import {
+  backgroundPodWorkTimeoutMs,
   captureIndexedPackage,
   rememberCaptureRoots,
   discoverPackages,
@@ -51,6 +52,7 @@ import {
   PackageReadIncomplete,
   PackageDiscoveryExceeded,
   packageProblem as problem,
+  packagePodWorkTimeoutMs,
   readPackageWork,
 } from "./pod-capture.ts";
 
@@ -235,16 +237,23 @@ export async function listPackages({
     }
     podsRoots = productPodsRoots();
   }
+  const podWorkTimeoutMs =
+    wait === "background" ? backgroundPodWorkTimeoutMs : packagePodWorkTimeoutMs;
   const listing = await discoverPackageHomes(
     podsRoots,
     wait,
     (root, current, changed, generation) =>
       discoverPackages(
         root,
-        scanPackages,
+        (roots, signal, previous, signature) =>
+          scanPackages(roots, signal, podWorkTimeoutMs, previous, signature),
         wait,
         (signal, previous) =>
-          podsDiskSignature([root], isPackageMember, signal, { packageId, previous }),
+          podsDiskSignature([root], isPackageMember, signal, {
+            packageId,
+            previous,
+            podWorkTimeoutMs,
+          }),
         (signature, previous) => resolvePackageDiskSignature(signature, previous, [root]),
         packageId,
         (signature, previous) => observedPackageDirectories(signature, [root], previous),
@@ -282,6 +291,7 @@ function currentDiagnostics(id: string, issues: readonly MemberIssue[]): MemberI
 async function scanPackages(
   roots: readonly string[],
   signal: AbortSignal,
+  podWorkTimeoutMs: number,
   previous?: PackageCensus,
   signature?: string,
 ): Promise<PackageListing> {
@@ -337,7 +347,14 @@ async function scanPackages(
       signal.addEventListener("abort", end, { once: true });
       let listing: PackageListing;
       try {
-        listing = await listPodsFolder(root, signal, reusable, admitted, after || new Map());
+        listing = await listPodsFolder(
+          root,
+          signal,
+          reusable,
+          admitted,
+          after || new Map(),
+          podWorkTimeoutMs,
+        );
         signal.throwIfAborted();
         unavailableCount =
           listing.unreadable.length + listing.packages.filter((pod) => pod.rereadFailure).length;
@@ -362,6 +379,7 @@ async function listPodsFolder(
   reusable: ReadonlyMap<string, AdmittedPackage>,
   admitted: ReadonlyMap<string, AdmittedPackage>,
   signatures: ReadonlyMap<string, string>,
+  podWorkTimeoutMs: number,
 ): Promise<PackageListing> {
   const result: PackageListing = { packages: [], unreadable: [] };
   const started = performance.now();
@@ -397,14 +415,19 @@ async function listPodsFolder(
       const started = performance.now();
       let childSignal: AbortSignal | undefined;
       try {
-        await readPackageWork(pod.directory, signal, async (signal) => {
-          childSignal = signal;
-          notePodOperation(signal, "read-manifest");
-          await lstat(join(pod.directory, "pod.json"));
-          signal.throwIfAborted();
-          notePodOperation(signal, "list-children");
-          throw new PackageReadIncomplete(`Pod folder listing omitted '${pod.directory}'`);
-        });
+        await readPackageWork(
+          pod.directory,
+          signal,
+          async (signal) => {
+            childSignal = signal;
+            notePodOperation(signal, "read-manifest");
+            await lstat(join(pod.directory, "pod.json"));
+            signal.throwIfAborted();
+            notePodOperation(signal, "list-children");
+            throw new PackageReadIncomplete(`Pod folder listing omitted '${pod.directory}'`);
+          },
+          podWorkTimeoutMs,
+        );
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Error && "code" in error && error.code === "ENOENT")
@@ -427,40 +450,45 @@ async function listPodsFolder(
         try {
           const failure = packageDiskFailure(signatures.get(resolve(directory)), directory);
           if (failure) throw new PackageReadIncomplete(failure);
-          const pod = await readPackageWork(directory, signal, async (signal) => {
-            childSignal = signal;
-            notePodOperation(signal, "root-check");
-            if (entry.isSymbolicLink()) throw Error("Pod folders cannot be links.");
-            try {
-              notePodOperation(signal, "read-manifest");
-              await lstat(join(directory, "pod.json"));
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-              throw error;
-            }
-            const pod =
-              reusable.get(resolve(directory)) ??
-              (await readPackageDirectory(directory, entry.name, signal));
-            const signature = signatures.get(resolve(directory));
-            if (
-              !reusable.has(resolve(directory)) &&
-              signature &&
-              !pod.diagnostics.some((issue) => issue.code === "PackageMemberInvalid")
-            ) {
-              const captured = new Set(
-                pod.members.map((member) => resolve(directory, member.path)),
-              );
-              const expected = packageDiskFiles(signature);
-              if (
-                captured.size !== expected.length ||
-                expected.some((path) => !captured.has(resolve(path)))
-              ) {
-                notePodOperation(signal, "read-member");
-                throw new PackageReadIncomplete("Pod members changed during capture");
+          const pod = await readPackageWork(
+            directory,
+            signal,
+            async (signal) => {
+              childSignal = signal;
+              notePodOperation(signal, "root-check");
+              if (entry.isSymbolicLink()) throw Error("Pod folders cannot be links.");
+              try {
+                notePodOperation(signal, "read-manifest");
+                await lstat(join(directory, "pod.json"));
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+                throw error;
               }
-            }
-            return pod;
-          });
+              const pod =
+                reusable.get(resolve(directory)) ??
+                (await readPackageDirectory(directory, entry.name, signal));
+              const signature = signatures.get(resolve(directory));
+              if (
+                !reusable.has(resolve(directory)) &&
+                signature &&
+                !pod.diagnostics.some((issue) => issue.code === "PackageMemberInvalid")
+              ) {
+                const captured = new Set(
+                  pod.members.map((member) => resolve(directory, member.path)),
+                );
+                const expected = packageDiskFiles(signature);
+                if (
+                  captured.size !== expected.length ||
+                  expected.some((path) => !captured.has(resolve(path)))
+                ) {
+                  notePodOperation(signal, "read-member");
+                  throw new PackageReadIncomplete("Pod members changed during capture");
+                }
+              }
+              return pod;
+            },
+            podWorkTimeoutMs,
+          );
           if (pod) result.packages.push(pod);
         } catch (error) {
           signal.throwIfAborted();

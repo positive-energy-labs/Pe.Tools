@@ -2,7 +2,7 @@ import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/brows
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
-import { hostFetch, runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
+import { hostFetch, requestHostReload, runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 /**
  * The wire. One EventSource per tab: SSE frames, fences, reconnect backoff. The host speaks
  * HTTP/1.1, so a browser gives the whole origin 6 sockets across every tab and every page held in
@@ -597,6 +597,8 @@ function createShellSubscription(source: Readings) {
   let current: ReturnType<typeof applyShellTransfer> = null;
   let fresh = false;
   let release: (() => void) | undefined;
+  let parseFailures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<(cut: ShellCut | null, fresh: boolean) => void>();
   const publish = () => {
     for (const accept of listeners) accept(current?.cut ?? null, fresh);
@@ -611,9 +613,21 @@ function createShellSubscription(source: Readings) {
         release = source.subscribe(shellRequest, (frame) => {
           if (frame.kind === "snapshot" && !frame.stale) {
             const transfer = shellTransferSchema.safeParse(frame.value);
+            clearTimeout(retry);
+            if (!transfer.success) {
+              fresh = false;
+              if (++parseFailures === 1) {
+                retry = setTimeout(() => source.dirty(shellRequest, "subject"), 1_000);
+              } else {
+                requestHostReload();
+              }
+              publish();
+              return;
+            }
+            parseFailures = 0;
             // The stream may replay its last delta to a new listener; acquisition starts with full.
             const next =
-              transfer.success && (fresh || transfer.data.kind === "full")
+              fresh || transfer.data.kind === "full"
                 ? applyShellTransfer(current, transfer.data)
                 : null;
             if (next) {
@@ -625,13 +639,15 @@ function createShellSubscription(source: Readings) {
             }
           } else {
             fresh = false;
-            if (frame.kind === "gap") source.dirty(shellRequest, "subject");
+            if (frame.kind === "gap" && parseFailures === 0) source.dirty(shellRequest, "subject");
           }
           publish();
         });
       return () => {
         listeners.delete(accept);
         if (listeners.size) return;
+        clearTimeout(retry);
+        parseFailures = 0;
         release?.();
         release = undefined;
         fresh = false;

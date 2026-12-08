@@ -56,6 +56,34 @@ test("unchanged inventory refresh does not republish a Pod", async () => {
   }
 });
 
+test("unchanged unreadable Pods do not revalidate personal content", async () => {
+  root = await mkdtemp(join(tmpdir(), "pe-plugin-unreadable-"));
+  const changed = vi.fn();
+  const content = createContributionContent({
+    worldRoot: stateFixture(root),
+    homeRoot: root,
+    decisionsMachine: stateMachine(root),
+    packages: async () => ({
+      packages: [],
+      unreadable: [{ folder: "cloud", message: "Pod folder is unavailable" }],
+    }),
+    changed,
+  });
+  try {
+    expect((await content.read()).sources?.pages).toMatchObject({
+      state: "unknown",
+      reason: "cloud: Pod folder is unavailable",
+    });
+    changed.mockClear();
+    await content.lifecycle.refresh();
+    await content.lifecycle.refresh();
+    await content.settled();
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    await content.close();
+  }
+});
+
 test("an import before initialization finishes becomes active after the initial census", async () => {
   root = await mkdtemp(join(tmpdir(), "pe-plugin-early-import-"));
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", root);

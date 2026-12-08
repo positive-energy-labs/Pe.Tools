@@ -363,6 +363,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         devices,
         port,
         telemetry,
+        webBuild: hostOwnership.lane === "installed" ? telemetry.stamps.web?.build : undefined,
         frontendOrigin,
         share,
       }),
@@ -373,7 +374,14 @@ function liveHttpLive(options: HttpLiveOptions) {
   const spa: SpaFallback = webUrl
     ? (req) => Effect.map(Deferred.await(webUrl), (url) => Response.redirect(url + req.url))
     : webRoot
-      ? () => Effect.sync(() => Response.html(readFileSync(join(webRoot, "index.html"), "utf8")))
+      ? () =>
+          Effect.sync(() =>
+            Response.setHeader(
+              Response.html(readFileSync(join(webRoot, "index.html"), "utf8")),
+              "cache-control",
+              "no-cache",
+            ),
+          )
       : () => emptyNotFound;
   const revit = options.capabilities.revit;
   const views = nativeViews();

@@ -7,6 +7,7 @@ import { setTimeout as realSetTimeout } from "node:timers";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { capturePackage, listPackages, onePackage } from "../src/packages.ts";
 import {
+  backgroundHomeTimeoutMs,
   captureIndexedPackage,
   packageDiscoveryTimeoutMs,
   stopPackageDiscovery,
@@ -167,7 +168,9 @@ test.each([
             });
     await entered.promise;
     await new Promise((resolve) => realSetTimeout(resolve, 50));
-    await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs);
+    await vi.advanceTimersByTimeAsync(
+      door === "Page" ? packageDiscoveryTimeoutMs : backgroundHomeTimeoutMs,
+    );
     try {
       await work;
       if (door === "Page") expect(status).toBe(503);
