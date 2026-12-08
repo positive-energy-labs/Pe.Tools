@@ -11690,7 +11690,7 @@ export namespace RoomsWrite {
   }
 }
 
-/** Create a new schedule from a saved schedule spec and write the run receipt into the source pod. Never edits an existing schedule. */
+/** Create new schedules from saved specs and write a run receipt per member into its source pod. A batch runs in one Revit turn with a separate transaction per member. */
 export namespace ScheduleApply {
   export namespace Req {
     /**
@@ -11699,11 +11699,12 @@ export namespace ScheduleApply {
     export type PodRunOrigin = "SavedMember" | "SuppliedDraft" | "Operation";
 
     /**
-     * Create a new schedule from a saved spec. Apply never edits an existing schedule.
+     * Create schedules from saved specs. Supply SpecJson and Source for one schedule, or Items for a batch.
      */
     export interface Request {
-      specJson: string;
-      source: PodComposedSource;
+      specJson?: null | string;
+      source?: null | PodComposedSource;
+      items?: ScheduleSpecApplyItem[] | null;
     }
     /**
      * The exact bytes one composition consumed, captured at its one read: the root (a saved member or a supplied
@@ -11727,9 +11728,31 @@ export namespace ScheduleApply {
       sha256: string;
       bytesBase64: string;
     }
+    export interface ScheduleSpecApplyItem {
+      specJson: string;
+      source: PodComposedSource;
+    }
   }
   export namespace Res {
+    /**
+     * A batch reports one outcome per item in request order. A single apply returns the flat schedule fields.
+     */
     export interface Response {
+      scheduleId?: number | null;
+      scheduleName?: null | string;
+      appliedFieldCount?: number | null;
+      skipped?: string[] | null;
+      warnings?: string[] | null;
+      receiptPath?: null | string;
+      items?: ScheduleSpecApplyOutcome[] | null;
+    }
+    export interface ScheduleSpecApplyOutcome {
+      applied?: null | ScheduleSpecAppliedData;
+      error?: null | string;
+      uncertain?: boolean | null;
+      notRun?: boolean | null;
+    }
+    export interface ScheduleSpecAppliedData {
       scheduleId: number;
       scheduleName: string;
       appliedFieldCount: number;

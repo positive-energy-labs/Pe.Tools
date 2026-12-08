@@ -55,6 +55,13 @@ const scheduleApplyResSchema = z.object({
   warnings: z.array(z.string()),
   receiptPath: z.string().nullish(),
 });
+const absent = z.nullish(z.never());
+const scheduleApplyOutcomeSchema = z.union([
+  z.object({ applied: scheduleApplyResSchema, error: absent, uncertain: absent, notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: absent, notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: z.literal(true), notRun: absent }),
+  z.object({ applied: absent, error: z.string(), uncertain: absent, notRun: z.literal(true) }),
+]);
 const scheduleCaptureResSchema = z.object({ scheduleName: z.string(), specJson: z.string() });
 const batchJsonSchema = z.looseObject({
   $schema: z.string().optional(),
@@ -72,7 +79,7 @@ const preparedScheduleApplySchema = z.discriminatedUnion("kind", [
     kind: z.literal("schedule-batch"),
     process: nativeProcessSchema,
     member: podMemberSchema,
-    items: z.array(z.strictObject({ member: podMemberSchema, input: scheduleApplyNativeSchema })),
+    input: z.strictObject({ items: z.array(scheduleApplyNativeSchema).min(1) }),
   }),
 ]);
 const preparedScheduleCaptureSchema = z.strictObject({
@@ -146,9 +153,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
     createPodNativeRuntime(bridge, (effect, options) => runPods(deps, effect, options), deps);
 
   const scheduleApply = command(commands["schedule.apply"], preparedScheduleApplySchema, {
-    seal: (p) => ({
-      request: p.kind === "schedule-batch" ? p.items.map((i) => i.input) : p.input,
-    }),
+    seal: (p) => ({ request: p.input }),
     // The Work boundary admits this input: derived from Work, parsed by the authored schema, plus
     // its Work handle. Never re-parse it with the authored (strict) schema here.
     bind: async (ctx) => {
@@ -169,7 +174,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
             expected: rootRead.sha256,
           },
         ];
-        const items: { member: PodMember; input: ScheduleApply.Req.Request }[] = [];
+        const items: ScheduleApply.Req.ScheduleSpecApplyItem[] = [];
         for (const path of batchPaths) {
           const itemMember: PodMember = { pod: member.pod, path };
           const composed = await composeScheduleMember(deps, itemMember, pods).catch((error) => {
@@ -178,10 +183,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
             );
           });
           consumes.push(...composed.consumes);
-          items.push({
-            member: itemMember,
-            input: { specJson: composed.specJson, source: composed.source },
-          });
+          items.push({ specJson: composed.specJson, source: composed.source });
         }
         return {
           consumes,
@@ -190,7 +192,7 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
             kind: "schedule-batch" as const,
             process: bound.process,
             member,
-            items,
+            input: { items } satisfies ScheduleApply.Req.Request,
           }),
         };
       }
@@ -202,61 +204,51 @@ export function podsExecutors(bridge: RevitBridge["Service"], deps: FamilyAction
           kind: "schedule-single" as const,
           process: bound.process,
           member,
-          input: { specJson: composed.specJson, source: composed.source },
+          input: {
+            specJson: composed.specJson,
+            source: composed.source,
+          } satisfies ScheduleApply.Req.Request,
         }),
       };
     },
     run: (ctx, execution) =>
       Effect.gen(function* () {
         const prepared = execution.prepared;
-        if (prepared.kind === "schedule-single") {
-          const applied = scheduleApplyResSchema.parse(
-            yield* invokeNative(ctx, execution, "schedule.apply", prepared),
-          );
-          return {
-            executionContext: lifetimeOf(ctx),
-            batch: false,
-            member: prepared.member,
-            succeeded: 1,
-            failed: 0,
-            members: [
-              { pod: prepared.member.pod, path: prepared.member.path, success: true, ...applied },
-            ],
-          };
-        }
-        // Batch members run sequentially, never pretending atomicity (CmdScheduleManager.cs:434-453).
-        const members: ScheduleMemberReceipt[] = [];
-        for (const item of prepared.items) {
-          const outcome = yield* invokeNative(ctx, execution, "schedule.apply", {
-            input: item.input,
-            process: prepared.process,
-          }).pipe(
-            Effect.map(
-              (raw): ScheduleMemberReceipt => ({
-                pod: item.member.pod,
-                path: item.member.path,
-                success: true,
-                ...scheduleApplyResSchema.parse(raw),
-              }),
-            ),
-            Effect.catch((error) =>
-              Effect.succeed<ScheduleMemberReceipt>({
-                pod: item.member.pod,
-                path: item.member.path,
-                success: false,
-                error: errorText(error),
-              }),
-            ),
-          );
-          members.push(outcome);
+        const { pod, path } = prepared.member;
+        const raw = yield* invokeNative(ctx, execution, "schedule.apply", prepared);
+        let members: ScheduleMemberReceipt[];
+        if (prepared.kind === "schedule-batch") {
+          const { items } = prepared.input;
+          const outcomes = z
+            .object({ items: z.array(scheduleApplyOutcomeSchema).length(items.length) })
+            .parse(raw);
+          members = outcomes.items.map(({ applied, error, uncertain, notRun }, index) => {
+            const path = items[index].source.root.path;
+            return applied
+              ? { pod, path, success: true, ...applied }
+              : {
+                  pod,
+                  path,
+                  success: false,
+                  error,
+                  ...(uncertain ? { uncertain } : {}),
+                  ...(notRun ? { notRun } : {}),
+                };
+          });
+        } else {
+          members = [{ pod, path, success: true, ...scheduleApplyResSchema.parse(raw) }];
         }
         const succeeded = members.filter((m) => m.success).length;
+        const uncertain = members.filter((m) => m.uncertain).length;
+        const notRun = members.filter((m) => m.notRun).length;
         return {
           executionContext: lifetimeOf(ctx),
-          batch: true,
+          batch: prepared.kind === "schedule-batch",
           member: prepared.member,
           succeeded,
-          failed: members.length - succeeded,
+          failed: members.length - succeeded - uncertain - notRun,
+          uncertain,
+          notRun,
           members,
         };
       }),

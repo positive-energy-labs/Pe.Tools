@@ -74,6 +74,7 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
   const [targetPod, setTargetPod] = useState(ref?.pod ?? "");
   const [scheduleId, setScheduleId] = useState("");
   const [scheduleResult, setScheduleResult] = useState<ScheduleApplyResult | null>(null);
+  const batchStopped = Boolean(scheduleResult?.uncertain || scheduleResult?.notRun);
   const [capturedSchedule, setCapturedSchedule] = useState<ScheduleCaptureResult | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -253,34 +254,63 @@ export function PodActionsBar({ ctx }: { ctx: PodsContext }) {
           className="flex flex-col gap-1 border border-line p-2"
         >
           <OutcomeLine
-            kind={scheduleResult.failed > 0 ? "error" : "receipt"}
-            label={scheduleResult.batch ? "Batch complete" : "Schedule created"}
+            kind={scheduleResult.failed > 0 ? "error" : batchStopped ? "advisory" : "receipt"}
+            label={
+              scheduleResult.batch
+                ? batchStopped
+                  ? "Batch stopped"
+                  : "Batch complete"
+                : "Schedule created"
+            }
             says={
               scheduleResult.batch
-                ? `${scheduleResult.succeeded} succeeded, ${scheduleResult.failed} failed`
+                ? [
+                    `${scheduleResult.succeeded} succeeded`,
+                    scheduleResult.failed > 0 && `${scheduleResult.failed} failed`,
+                    scheduleResult.uncertain > 0 && `${scheduleResult.uncertain} uncertain`,
+                    scheduleResult.notRun > 0 && `${scheduleResult.notRun} not run`,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")
                 : (scheduleResult.members[0]?.scheduleName ?? "")
             }
           />
           <div className="flex flex-col gap-0.5">
-            {scheduleResult.members.map((entry) => (
-              <div key={`${entry.pod}:${entry.path}`} className="flex flex-wrap items-center gap-2">
-                <FactChip
-                  title={entry.success ? "Schedule member succeeded" : "Schedule member failed"}
-                  tone={entry.success ? undefined : "caution"}
+            {scheduleResult.members.map((entry) => {
+              const status = entry.success
+                ? "created"
+                : entry.uncertain
+                  ? "uncertain"
+                  : entry.notRun
+                    ? "not run"
+                    : "failed";
+              return (
+                <div
+                  key={`${entry.pod}:${entry.path}`}
+                  className="flex flex-wrap items-center gap-2"
                 >
-                  {entry.success ? "ok" : "failed"}
-                </FactChip>
-                <span className="face-mono">{entry.path}</span>
-                {entry.success ? (
-                  <span className="text-ink-2">
-                    {entry.scheduleName} · {entry.appliedFieldCount ?? 0} fields
-                    {entry.skipped?.length ? ` · ${entry.skipped.length} skipped` : ""}
-                  </span>
-                ) : (
-                  <span className="text-ink-2">{entry.error}</span>
-                )}
-              </div>
-            ))}
+                  <FactChip
+                    title={
+                      entry.uncertain
+                        ? "The schedule may exist in Revit"
+                        : `Schedule member ${status}`
+                    }
+                    tone={entry.success || entry.notRun ? undefined : "caution"}
+                  >
+                    {status}
+                  </FactChip>
+                  <span className="face-mono">{entry.path}</span>
+                  {entry.success ? (
+                    <span className="text-ink-2">
+                      {entry.scheduleName} · {entry.appliedFieldCount ?? 0} fields
+                      {entry.skipped?.length ? ` · ${entry.skipped.length} skipped` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-ink-2">{entry.error}</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       ) : null}

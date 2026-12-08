@@ -8381,7 +8381,9 @@ export type PodConsumedSourceData = { readonly "id": string, readonly "path": st
 const PodConsumedSourceData: Schema.Codec<PodConsumedSourceData> = strictCodec(Schema.Struct({ "id": Schema.String, "path": Schema.String, "sha256": Schema.String, "bytesBase64": Schema.String }).annotate({ "identifier": "PodConsumedSourceData" }));
 export type PodComposedSource = { readonly "root": PodCapturedSourceData, readonly "dependencies": globalThis.ReadonlyArray<PodConsumedSourceData> }
 const PodComposedSource: Schema.Codec<PodComposedSource> = strictCodec(Schema.Struct({ "root": PodCapturedSourceData, "dependencies": Schema.Array(PodConsumedSourceData) }).annotate({ "description": "The exact bytes one composition consumed, captured at its one read: the root (a saved member or a supplied\ndraft, with a pod id only when composition has actual pod context) and its ordered dependencies. A run stores these bytes; it never rereads them.\n            ", "identifier": "PodComposedSource" }));
-const root0 = Schema.Struct({ "specJson": Schema.String, "source": PodComposedSource }).annotate({ "title": "ScheduleSpecApplyRequest", "description": "Create a new schedule from a saved spec. Apply never edits an existing schedule." })
+export type ScheduleSpecApplyItem = { readonly "specJson": string, readonly "source": PodComposedSource }
+const ScheduleSpecApplyItem: Schema.Codec<ScheduleSpecApplyItem> = strictCodec(Schema.Struct({ "specJson": Schema.String, "source": PodComposedSource }).annotate({ "identifier": "ScheduleSpecApplyItem" }));
+const root0 = Schema.Struct({ "specJson": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "source": Schema.optionalKey(Schema.Union([Schema.Null, PodComposedSource], { mode: "oneOf" })), "items": Schema.optionalKey(Schema.Union([Schema.Array(ScheduleSpecApplyItem), Schema.Null])) }).annotate({ "title": "ScheduleSpecApplyRequest", "description": "Create schedules from saved specs. Supply SpecJson and Source for one schedule, or Items for a batch." })
 const codec = root0;
 export const decoder = strictDecoder(codec);
 }
@@ -8391,7 +8393,8 @@ export type PodRunOrigin = "SavedMember" | "SuppliedDraft" | "Operation"
 export type PodCapturedSourceData = { readonly "id"?: null | string, readonly "path": string, readonly "sha256": string, readonly "bytesBase64": string, readonly "origin": PodRunOrigin }
 export type PodConsumedSourceData = { readonly "id": string, readonly "path": string, readonly "sha256": string, readonly "bytesBase64": string }
 export type PodComposedSource = { readonly "root": PodCapturedSourceData, readonly "dependencies": globalThis.ReadonlyArray<PodConsumedSourceData> }
-export type root0 = { readonly "specJson": string, readonly "source": PodComposedSource }
+export type ScheduleSpecApplyItem = { readonly "specJson": string, readonly "source": PodComposedSource }
+export type root0 = { readonly "specJson"?: null | string, readonly "source"?: null | PodComposedSource, readonly "items"?: globalThis.ReadonlyArray<ScheduleSpecApplyItem> | null }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;
@@ -8399,17 +8402,26 @@ export type Value = typeof decoder.Type;
 
 export namespace Op95response {
 namespace Decoded {
-const root0 = Schema.Struct({ "scheduleId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "scheduleName": Schema.String, "appliedFieldCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "skipped": Schema.Array(Schema.String), "warnings": Schema.Array(Schema.String), "receiptPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "ScheduleSpecApplyData" })
+export type ScheduleSpecAppliedData = { readonly "scheduleId": number, readonly "scheduleName": string, readonly "appliedFieldCount": number, readonly "skipped": globalThis.ReadonlyArray<string>, readonly "warnings": globalThis.ReadonlyArray<string>, readonly "receiptPath"?: null | string }
+const ScheduleSpecAppliedData: Schema.Codec<ScheduleSpecAppliedData> = strictCodec(Schema.Struct({ "scheduleId": Schema.Number.annotate({ "format": "int64" }).check(Schema.isInt().annotate({ "expected": "an integer" })), "scheduleName": Schema.String, "appliedFieldCount": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), "skipped": Schema.Array(Schema.String), "warnings": Schema.Array(Schema.String), "receiptPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "identifier": "ScheduleSpecAppliedData" }));
+export type ScheduleSpecApplyOutcome = { readonly "applied"?: null | ScheduleSpecAppliedData, readonly "error"?: null | string, readonly "uncertain"?: boolean | null, readonly "notRun"?: boolean | null }
+const ScheduleSpecApplyOutcome: Schema.Codec<ScheduleSpecApplyOutcome> = strictCodec(Schema.Struct({ "applied": Schema.optionalKey(Schema.Union([Schema.Null, ScheduleSpecAppliedData], { mode: "oneOf" })), "error": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "uncertain": Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])), "notRun": Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])) }).annotate({ "identifier": "ScheduleSpecApplyOutcome" }));
+const root0 = Schema.Struct({ "scheduleId": Schema.optionalKey(Schema.Union([Schema.Int, Schema.Null]).annotate({ "format": "int64" })), "scheduleName": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "appliedFieldCount": Schema.optionalKey(Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })), Schema.Null]).annotate({ "format": "int32" })), "skipped": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "warnings": Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])), "receiptPath": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "items": Schema.optionalKey(Schema.Union([Schema.Array(ScheduleSpecApplyOutcome), Schema.Null])) }).annotate({ "title": "ScheduleSpecApplyData", "description": "A batch reports one outcome per item in request order. A single apply returns the flat schedule fields." })
+const root1 = ScheduleSpecAppliedData
+const root2 = ScheduleSpecApplyOutcome
 const codec = root0;
 export const decoder = strictDecoder(codec);
 export const definitions = {
-
+  ["ScheduleSpecAppliedData"]: strictDecoder(root1),
+  ["ScheduleSpecApplyOutcome"]: strictDecoder(root2),
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-export type root0 = { readonly "scheduleId": number, readonly "scheduleName": string, readonly "appliedFieldCount": number, readonly "skipped": globalThis.ReadonlyArray<string>, readonly "warnings": globalThis.ReadonlyArray<string>, readonly "receiptPath"?: null | string }
+export type ScheduleSpecAppliedData = { readonly "scheduleId": number, readonly "scheduleName": string, readonly "appliedFieldCount": number, readonly "skipped": globalThis.ReadonlyArray<string>, readonly "warnings": globalThis.ReadonlyArray<string>, readonly "receiptPath"?: null | string }
+export type ScheduleSpecApplyOutcome = { readonly "applied"?: null | ScheduleSpecAppliedData, readonly "error"?: null | string, readonly "uncertain"?: boolean | null, readonly "notRun"?: boolean | null }
+export type root0 = { readonly "scheduleId"?: number | null, readonly "scheduleName"?: null | string, readonly "appliedFieldCount"?: number | null, readonly "skipped"?: globalThis.ReadonlyArray<string> | null, readonly "warnings"?: globalThis.ReadonlyArray<string> | null, readonly "receiptPath"?: null | string, readonly "items"?: globalThis.ReadonlyArray<ScheduleSpecApplyOutcome> | null }
 }
 export type Wire = WireTypes.root0;
 export type Value = typeof decoder.Type;

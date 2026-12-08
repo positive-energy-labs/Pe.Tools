@@ -28,6 +28,7 @@
     <ItemGroup>
         <!-- The dev bridge supervisor's real appBase derivation, compiled in so a test reads it without Revit. -->
         <Compile Include="..\Pe.App\Host\TsHostLauncher.cs" Link="Product\TsHostLauncher.cs" />
+        <Compile Include="..\Pe.App\Host\ScheduleBatchApply.cs" Link="Operations\ScheduleBatchApply.cs" />
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
         <Compile Include="../Pe.Shared.Portable.Tests/WritesHomesAttribute.cs" Link="WritesHomesAttribute.cs" />
         <!-- Portable receipt producer uses the owning build configuration, without a runtime compiler. -->
