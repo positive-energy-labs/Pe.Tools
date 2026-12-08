@@ -1,7 +1,8 @@
 namespace Pe.Revit.DocumentData.Families.Loaded.Models;
 
 public sealed record CollectedLoadedFamilyTypeRecord(
-    string TypeName
+    string TypeName,
+    long TypeId
 );
 
 public enum CollectedIssueSeverity {

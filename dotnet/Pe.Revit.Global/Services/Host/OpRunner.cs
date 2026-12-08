@@ -66,13 +66,13 @@ internal static class OpRunner {
         OpEffect.TransactRead => new TransactRead(document),
         OpEffect.SessionWrite => new SessionWrite(document),
         OpEffect.ModelWrite => new ModelWrite(document),
+        OpEffect.Navigate => new Navigate(document),
+        OpEffect.Handoff => new Handoff(document),
         _ => null
     };
 
     /// <summary>What the scope knows it did, cross-checked against what Revit reported. Pure, so it is tested without Revit.</summary>
     internal static Touched Touch(OpEffect effect, ScopeFacts scope, IReadOnlyList<ObservedChange> changes, bool overlapped) {
-        if (scope.Posted)
-            return new Touched.Unknown(TouchedUnknownReason.PostedCommand);
         var left = scope.Restores.Where(restore => !restore.Held).ToList();
         if (left.Count != 0)
             return new Touched.RestoreFailed(left.Select(restore => new ViewLeft(View(restore),
@@ -95,13 +95,16 @@ internal static class OpRunner {
                 return new Touched.RolledBack();
             case OpEffect.SessionWrite when scope.Restores.Count != 0:
                 return new Touched.Restored(scope.Restores.Select(View).Distinct().ToList());
-            case OpEffect.Read or OpEffect.TransactRead when stray.Count != 0 && overlapped:
+            case OpEffect.Read or OpEffect.TransactRead or OpEffect.Navigate or OpEffect.Handoff
+                when stray.Count != 0 && overlapped:
                 // Another call's window was open, so the commit may be its own. It is never called clean
                 // (purger N1). The call is not refused: overlap is only known after both ran, and failing a
                 // read because a write ran beside it would punish the innocent one.
                 return new Touched.Unknown(TouchedUnknownReason.Overlapped);
-            case OpEffect.Read or OpEffect.TransactRead when stray.Count != 0:
+            case OpEffect.Read or OpEffect.TransactRead or OpEffect.Navigate or OpEffect.Handoff when stray.Count != 0:
                 return new Touched.Unauthorized(names, added, modified, deleted);
+            case OpEffect.Handoff when scope.Used:
+                return new Touched.Unknown(TouchedUnknownReason.PostedCommand);
             case OpEffect.TransactRead when scope.Undiscarded:
                 // Nothing was seen to commit, but the discard the scope promised did not happen.
                 return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);

@@ -26,7 +26,18 @@ public sealed class BridgeOpSchemaGeneratorTests {
         Assert.That(schema.SelectToken("$.definitions.LoadedFamilyCatalogEntry.required")!.Values<string>(),
             Is.EquivalentTo(new[] { "familyId", "familyUniqueId", "familyName", "typeCount", "placedInstanceCount", "types" }));
         Assert.That(schema.SelectToken("$.definitions.LoadedFamilyTypeEntry.required")!.Values<string>(),
-            Is.EquivalentTo(new[] { "typeName" }));
+            Is.EquivalentTo(new[] { "typeName", "typeId" }));
+        Assert.That((string?)schema.SelectToken("$.definitions.LoadedFamilyTypeEntry.properties.typeId.format"),
+            Is.EqualTo("int64"));
+    }
+
+    [Test]
+    public void Recent_views_schema_requires_an_ordered_list_of_view_handles() {
+        var schema = JObject.Parse(BridgeOpSchemaGenerator.GetResponseSchemaJson(typeof(RevitRecentViewsData)));
+        Assert.That(schema["required"]!.Values<string>(), Is.EquivalentTo(new[] { "views" }));
+        Assert.That((string?)schema.SelectToken("$.properties.views.type"), Is.EqualTo("array"));
+        Assert.That(schema.SelectToken("$.definitions.RevitRecentView.required")!.Values<string>(),
+            Is.EquivalentTo(new[] { "viewId", "title", "viewType" }));
     }
 
     [Test]

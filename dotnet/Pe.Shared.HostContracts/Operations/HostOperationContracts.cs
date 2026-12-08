@@ -103,7 +103,7 @@ public sealed record HostOperationDefinition(
     /// <summary>The native homes the op may write, by <c>[NativeHome]</c> name.</summary>
     public IReadOnlyList<string> Writes { get; init; } = [];
     /// <summary>Includes rolled-back previews and transactions in disposable documents.</summary>
-    public bool UsesTransactions => this.Effect != OpEffect.Read;
+    public bool UsesTransactions => this.Effect is OpEffect.TransactRead or OpEffect.SessionWrite or OpEffect.ModelWrite;
 
     public HostOperationAgentMetadata AgentMetadata => EnrichMetadata(
         this.Key,

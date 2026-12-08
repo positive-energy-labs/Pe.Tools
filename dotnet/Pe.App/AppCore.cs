@@ -55,7 +55,7 @@ public sealed class AppCore : IPePayload {
             throw;
         }
         CreateLogger();
-        RevitReceipts.Start();
+        RevitReceipts.Start(context.BuildStamp);
 
         var app = context.Application;
 

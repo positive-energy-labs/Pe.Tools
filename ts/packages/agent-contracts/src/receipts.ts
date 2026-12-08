@@ -88,6 +88,11 @@ export const exactSdkReceiptRefSchema = z.strictObject({
 });
 // The host can also record missing or indeterminate evidence.
 export const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
+const nativeReceiptBody = z.strictObject({
+  kind: z.literal("native"),
+  verdict: nativeVerdictSchema,
+  localRef: exactSdkReceiptRefSchema,
+});
 const outcome = z.enum(["succeeded", "failed", "cancelled", "unknown", "incomplete", "refused"]);
 export const receiptUsageEventSchema = z.enum([
   "app_boot",
@@ -234,11 +239,7 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     waitMs: milliseconds.optional(),
     processSessionId: uuid,
   }),
-  z.strictObject({
-    kind: z.literal("native"),
-    verdict: nativeVerdictSchema,
-    localRef: exactSdkReceiptRefSchema,
-  }),
+  nativeReceiptBody,
   z.strictObject({
     kind: z.literal("document-read"),
     target: documentActTargetSchema,
@@ -267,13 +268,13 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
 ]);
 export type ReceiptBody = z.infer<typeof receiptBodySchema>;
 export type ReceiptFact = Exclude<ReceiptBody, { kind: "action" }>;
-/** Native Event payload; it cannot claim the host's installation, process identity or lane. */
+/** Native producer; the host owns the installation and verifies the process identity and lane. */
 export const receiptProducerSchema = z.strictObject({
   schema: z.literal(1),
   id: uuid,
   at: z.iso.datetime(),
   join: z.strictObject({ requestId: uuid }),
-  body: z.discriminatedUnion("kind", [usageReceipt, diagnosticReceipt]),
+  body: z.discriminatedUnion("kind", [usageReceipt, diagnosticReceipt, nativeReceiptBody]),
   emitter: z.strictObject({
     version: z.string().max(128).nullable(),
     build: z.string().max(128).nullable(),
