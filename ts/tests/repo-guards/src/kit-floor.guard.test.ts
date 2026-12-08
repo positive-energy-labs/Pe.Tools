@@ -77,7 +77,6 @@ const SLATED_FOR_WC2_CUT = [
   "coverage-bar",
   "declutter",
   "edge-gauge",
-  "find-sheet",
   "go-to",
   "hover-grace",
   "land",
@@ -215,12 +214,12 @@ it("places each export in exactly one group", () => {
 const CEILINGS = {
   foundation: 21,
   // Contract 3 floor ruling (one-surface-20261208): `command` enters CORE ahead of its paired
-  // cuts; `wa-2-one-find` deletes `find-sheet` (slated-for-wc2-cut 27 -> 26) and `wc-2-kit-cuts`
+  // cuts; `wa-2-one-find` deleted `find-sheet` (slated-for-wc2-cut 27 -> 26) and `wc-2-kit-cuts`
   // retires list-search/search-control/list-popup/go-to onto it, so the total export count is
   // net-flat by wave 1 close. No other ceiling moves for it.
   core: 23,
   teach: 5,
-  "slated-for-wc2-cut": 27,
+  "slated-for-wc2-cut": 26,
   "slated-for-wc3-cut": 7,
   "root-barrel": 58,
 } as const;
