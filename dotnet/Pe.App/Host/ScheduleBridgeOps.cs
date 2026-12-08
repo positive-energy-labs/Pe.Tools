@@ -47,11 +47,28 @@ internal static class ScheduleBridgeOps {
         catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
-    [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create a new schedule from a saved schedule spec and write the run receipt into the source pod. Never edits an existing schedule.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create new schedules from saved specs and write a run receipt per member into its source pod. A batch runs in one Revit turn with a separate transaction per member.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
     private static ScheduleSpecApplyData Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.Items is { } items) {
+            if (request.SpecJson is not null || request.Source is not null || items.Count == 0 || items.Any(item => item is null))
+                throw BridgeOperationExceptions.BadRequest("Supply a non-empty list of schedule items by itself.");
+            var outcomes = new List<ScheduleSpecApplyOutcome>(items.Count);
+            foreach (var item in items) {
+                cancellationToken.ThrowIfCancellationRequested();
+                var mayHaveCommitted = false;
+                try {
+                    outcomes.Add(new(Applied: ApplySpec(document.Value, item.SpecJson, item.Source, commitRisk: value => mayHaveCommitted = value).Data));
+                } catch (Exception exception) when (!mayHaveCommitted && exception is not OperationCanceledException) {
+                    outcomes.Add(new(Error: exception.Message));
+                }
+            }
+            return new(Items: outcomes);
+        }
+        if (request.SpecJson is null || request.Source is null)
+            throw BridgeOperationExceptions.BadRequest("Supply a schedule spec and its source.");
         try {
-            return ApplySpec(document.Value, request.SpecJson, request.Source).Data;
+            return new(ApplySpec(document.Value, request.SpecJson, request.Source).Data);
         } catch (JsonValidationException exception) {
             throw BridgeOperationExceptions.BadRequest(string.Join(Environment.NewLine, exception.ValidationErrors));
         }
@@ -68,18 +85,19 @@ internal static class ScheduleBridgeOps {
     ///     The one apply edge for bridge ops: new schedule, then the run in the source pod. The profile is
     ///     read here from the exact JSON the run records, so the recorded input is what the engine consumed.
     /// </summary>
-    internal static (ScheduleSpecApplyData Data, ScheduleCreationResult Result) ApplySpec(Document document, string specJson, PodComposedSource composed, ScriptPodPreparationService? pods = null) {
+    internal static (ScheduleSpecAppliedData Data, ScheduleCreationResult Result) ApplySpec(Document document, string specJson, PodComposedSource composed, ScriptPodPreparationService? pods = null, Action<bool>? commitRisk = null) {
         var source = composed.Root;
-        var spec = ModuleSettingsStorage<SharedScheduleProfile>.ReadPrepared(
-            System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(source.BytesBase64)), specJson, $"{source.Id}:{source.Path}");
-        EngineEdge.RequireReachableCentral(document);
         var (run, inputOutputs) = EngineEdge.StartRun(composed, new {
             operation = "schedule.apply",
             target = EngineEdge.RunTarget(document)
         }, specJson, pods: pods);
         var handled = new List<(bool IsError, string Message)>();
+        var mayHaveCommitted = false;
         ScheduleCreationResult result;
         try {
+            var spec = ModuleSettingsStorage<SharedScheduleProfile>.ReadPrepared(
+                System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(source.BytesBase64)), specJson, $"{source.Id}:{source.Path}");
+            EngineEdge.RequireReachableCentral(document);
             result = RevitDialogs.NoModal(handled, () => {
                 using var transaction = new Transaction(document, $"Apply Schedule: {spec.Name}");
                 _ = transaction.Start();
@@ -90,12 +108,20 @@ internal static class ScheduleBridgeOps {
                 _ = options.SetForcedModalHandling(true);
                 transaction.SetFailureHandlingOptions(options);
                 var created = document.ApplyScheduleProfile(spec);
-                if (transaction.Commit() != TransactionStatus.Committed)
+                // A commit may have landed even if the turn later fails to return a result.
+                mayHaveCommitted = true;
+                commitRisk?.Invoke(true);
+                var status = transaction.Commit();
+                if (status == TransactionStatus.RolledBack) {
+                    mayHaveCommitted = false;
+                    commitRisk?.Invoke(false);
+                }
+                if (status != TransactionStatus.Committed)
                     throw new InvalidOperationException($"Apply Schedule '{spec.Name}' did not commit. Revit posted: {string.Join("; ", handled.Where(h => h.IsError).Select(h => h.Message).DefaultIfEmpty("no message"))}");
                 return created;
             });
-        } catch (Exception exception) {
-            // The transaction rolled back; an unsaved failure receipt must not replace the failure itself.
+        } catch (Exception exception) when (!mayHaveCommitted) {
+            // No schedule committed. Preserve the original failure if the receipt cannot be saved.
             _ = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, "schedule.apply", null, PodRunOutcome.Failed, inputOutputs, exception.Message),
                 EngineEdge.WarningsOutput(handled));
             throw;
@@ -109,7 +135,7 @@ internal static class ScheduleBridgeOps {
         var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run,
             PodReceipt.ForSource(source, "schedule.apply", null, PodRunOutcome.Succeeded, [.. inputOutputs, $"schedule:{result.Schedule.Id.Value()}"], null),
             [("result.json", resultJson), .. EngineEdge.WarningsOutput(handled)]);
-        return (new ScheduleSpecApplyData(result.Schedule.Id.Value(), result.ScheduleName, result.AppliedFields.Count, skipped,
+        return (new ScheduleSpecAppliedData(result.Schedule.Id.Value(), result.ScheduleName, result.AppliedFields.Count, skipped,
             unsaved is null ? result.Warnings : [.. result.Warnings, unsaved], receiptPath), result);
     }
 

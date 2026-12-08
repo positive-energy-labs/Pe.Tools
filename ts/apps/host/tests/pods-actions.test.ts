@@ -13,6 +13,9 @@ import {
   type ActionReceipt,
   type PodMember,
 } from "@pe/agent-contracts";
+import type { HostBridgeEvent } from "@pe/host-internal/bridge";
+import { nativeRequestSchema } from "@pe/host-contracts/decoders";
+import type { ScheduleApply } from "@pe/host-contracts/generated";
 import { commandLeafRefusal } from "../src/bridge.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
@@ -60,12 +63,27 @@ function makeBridge(
   invoke: (
     key: string,
     input: unknown,
+    documentChanged: () => void,
   ) => Effect.Effect<{ value: unknown; requestId: string }, unknown>,
   podDir?: string,
 ) {
   const fence = fixtureFence({ openId: "proj-1" });
   const target = { documentKey: docKey, ranOn: "S1" };
+  const listeners = new Set<(event: HostBridgeEvent) => void>();
+  const documentChanged = () => {
+    for (const listener of listeners)
+      listener({
+        kind: "event",
+        sessionId: "S1",
+        eventName: "document-changed",
+        changedDocuments: [docKey],
+      });
+  };
   const bridge = detachedBridge({
+    subscribe: (listener: (event: HostBridgeEvent) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     list: Effect.succeed([
       sessionView({
         sessionId: "S1",
@@ -120,10 +138,10 @@ function makeBridge(
           };
         });
       }
-      return Effect.map(invoke(key, input), (res) => ({ ...res, target }));
+      return Effect.map(invoke(key, input, documentChanged), (res) => ({ ...res, target }));
     },
   } as never);
-  return { bridge, fence };
+  return { bridge, fence, documentChanged };
 }
 
 const sha = "a".repeat(64);
@@ -202,8 +220,11 @@ test("/pods single schedule plan seals the Work's member and applies its native 
   const natives: string[] = [];
   const { bridge, fence } = makeBridge(
     docKey,
-    (key, input) => {
-      natives.push(`${key}:${JSON.parse((input as { specJson: string }).specJson).Name}`);
+    (key, input, documentChanged) => {
+      const { specJson } = nativeRequestSchema("schedule.apply").parse(input);
+      if (specJson == null) throw new Error("Expected one schedule spec");
+      natives.push(`${key}:${JSON.parse(specJson).Name}`);
+      documentChanged();
       return Effect.succeed({
         requestId: "req-a",
         value: {
@@ -235,7 +256,7 @@ test("/pods single schedule plan seals the Work's member and applies its native 
   });
 });
 
-test("/pods batch runs members sequentially and keeps each member's receipt through a partial failure", async () => {
+async function scheduleBatch(failMiddle = false) {
   const batch: PodMember = { pod: "test-pod", path: "settings/batch/all.json" };
   const { root, podDir } = await makeTempPod({
     "settings/schedules/a.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched A" },
@@ -243,49 +264,104 @@ test("/pods batch runs members sequentially and keeps each member's receipt thro
     "settings/schedules/c.json": { $schema: SCHEDULE_PROFILE_SCHEMA, Name: "Sched C" },
     [batch.path]: {
       $schema: SCHEDULE_BATCH_SCHEMA,
-      ScheduleFiles: ["schedules/a.json", "schedules\\b.json", "schedules/c.json"],
+      ScheduleFiles: [
+        "schedules/a.json",
+        "schedules\\b.json",
+        ...(failMiddle ? ["schedules/c.json"] : []),
+      ],
     },
   });
   const docKey = fixtureDocumentKey("proj-batch");
-  const events: string[] = [];
-  let active = 0;
-  const { bridge, fence } = makeBridge(
+  const created: string[] = [];
+  const natives: string[] = [];
+  const { bridge, fence, documentChanged } = makeBridge(
     docKey,
-    (key, input) => {
-      expect(key).toBe("schedule.apply");
-      const name = (JSON.parse((input as { specJson: string }).specJson) as { Name: string }).Name;
-      const ran = Effect.promise(async () => {
-        expect(++active).toBe(1);
-        events.push(name);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        active--;
-      });
-      // Revit's refusal of one member is a typed native failure, not an ambiguous transport fault.
-      return name === "Sched B"
-        ? Effect.flatMap(ran, () => Effect.fail(new Error("Missing category for Sched B")))
-        : Effect.map(ran, () => ({
-            requestId: `req-${name}`,
-            value: {
-              scheduleId: events.length,
+    (key, input, memberCommitted) =>
+      Effect.sync(() => {
+        natives.push(key);
+        const request = nativeRequestSchema("schedule.apply").parse(input);
+        expect(input).not.toHaveProperty("specJson");
+        if (!request.items) throw new Error("Expected a schedule batch");
+        const items = request.items.map(({ specJson }) => {
+          const name = (JSON.parse(specJson) as { Name: string }).Name;
+          if (failMiddle && name === "Sched B") return { error: "Missing category for Sched B" };
+          created.push(name);
+          memberCommitted();
+          return {
+            applied: {
+              scheduleId: created.length,
               scheduleName: name,
               appliedFieldCount: 2,
               skipped: [],
               warnings: [],
               receiptPath: `/runs/${name}/receipt.json`,
             },
-          }));
-    },
+          };
+        });
+        return { requestId: "req-batch", value: { items } satisfies ScheduleApply.Res.Response };
+      }),
     podDir,
   );
-  const applied = await planThenApply(podsHost(root, bridge, docKey, fence, batch));
+  return {
+    batch,
+    created,
+    natives,
+    documentChanged,
+    send: podsHost(root, bridge, docKey, fence, batch),
+  };
+}
+
+test("/pods creates both schedules in one native dispatch even as commits move the document mark", async () => {
+  const { batch, created, natives, send } = await scheduleBatch();
+  const result = scheduleApplyResultSchema.parse(resultOf(await planThenApply(send)));
+  expect(natives).toEqual(["schedule.apply"]);
+  expect(created).toEqual(["Sched A", "Sched B"]);
+  expect(result).toMatchObject({
+    batch: true,
+    member: batch,
+    succeeded: 2,
+    failed: 0,
+    members: [
+      {
+        path: "settings/schedules/a.json",
+        success: true,
+        scheduleId: 1,
+        receiptPath: "/runs/Sched A/receipt.json",
+      },
+      {
+        path: "settings/schedules/b.json",
+        success: true,
+        scheduleId: 2,
+        receiptPath: "/runs/Sched B/receipt.json",
+      },
+    ],
+  });
+});
+
+test("/pods keeps the successful members and their receipts through a batch member failure", async () => {
+  const { batch, created, natives, send } = await scheduleBatch(true);
+  const applied = await planThenApply(send);
   const result = scheduleApplyResultSchema.parse(resultOf(applied));
-  expect(events).toEqual(["Sched A", "Sched B", "Sched C"]);
-  expect(result).toMatchObject({ batch: true, member: batch, succeeded: 2, failed: 1 });
   expect(result.members.map((m) => [m.path, m.success, m.scheduleName ?? m.error])).toEqual([
     ["settings/schedules/a.json", true, "Sched A"],
     ["settings/schedules/b.json", false, "Missing category for Sched B"],
     ["settings/schedules/c.json", true, "Sched C"],
   ]);
+  expect(natives).toEqual(["schedule.apply"]);
+  expect(created).toEqual(["Sched A", "Sched C"]);
+  expect(result).toMatchObject({ batch: true, member: batch, succeeded: 2, failed: 1 });
+});
+
+test("/pods refuses the whole schedule batch before dispatch when an edit lands after planning", async () => {
+  const { created, natives, documentChanged, send } = await scheduleBatch();
+  const plan = await send("plan", "schedule.apply.preview", { readWorks: {} });
+  expect(resultOf(plan)).toMatchObject({ previewOnly: true });
+  documentChanged();
+  const applied = await send("apply", "schedule.apply", { readWorks: {} });
+  expect(applied).toMatchObject({ state: "failed", notDispatched: true, status: 409, steps: [] });
+  expect(applied.state === "failed" && applied.error).toContain("Plan changed (documentMark)");
+  expect(natives).toEqual([]);
+  expect(created).toEqual([]);
 });
 
 test("/pods plan refuses before sealing when the Work's member is unreadable", async () => {
