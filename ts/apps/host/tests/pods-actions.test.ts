@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NodeFileSystem } from "@effect/platform-node";
 import { Effect } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
@@ -165,7 +166,12 @@ async function runPodCommand(
     publishWork: () => Effect.fail(Error("unused")),
     recorded: () => undefined,
   };
-  return settle(executor.run(ctx, execution) as Effect.Effect<unknown, unknown>);
+  return settle(
+    executor.run(ctx, execution).pipe(Effect.provide(NodeFileSystem.layer)) as Effect.Effect<
+      unknown,
+      unknown
+    >,
+  );
 }
 
 test("raw internal leaf schedule.apply is refused without owning command", () => {

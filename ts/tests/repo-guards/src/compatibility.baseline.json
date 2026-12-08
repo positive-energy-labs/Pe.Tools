@@ -87,10 +87,6 @@
       "reason": "Read-only family inspection may select by key alone."
     },
     {
-      "hit": "ts/apps/host/src/family-actions.ts | target?: DocumentKey,",
-      "reason": "Pod discovery can run without a selected document."
-    },
-    {
       "hit": "ts/apps/host/src/gateway-catalog.ts | documentKey?: string | null,",
       "reason": "Leaf selection includes host and session operations. Document writes acquire a fence separately."
     },

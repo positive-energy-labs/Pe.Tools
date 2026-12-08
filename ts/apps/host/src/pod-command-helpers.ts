@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, type FileSystem } from "effect";
+import { Effect } from "effect";
 import { z } from "zod";
 import type {
   DocumentActTarget,
@@ -18,7 +17,6 @@ import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   actFor,
-  io,
   nativeStep,
   refused,
   StepFailure,
@@ -48,45 +46,31 @@ export type PodDependencies = {
   runPods?: RunPods;
 };
 
-/** Pod I/O runs against the product Pods root unless an owner (the demo lane) supplies its own. */
-export const runPods = <A, E>(
-  deps: PodDependencies,
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
-  options?: { signal?: AbortSignal },
-) =>
-  deps.runPods
-    ? deps.runPods(effect, options)
-    : // effect-edge: island, phase 5
-      Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)), options);
-
 /**
  * The run output a command declares and a native run writes: `state\Runs\<pod-id>`, or `_no-pod`
  * for a supplied draft (homes freeze shape 7). Pure: no write, and no pod is copied anywhere. The
  * pod must exist; its home does not matter, because a run never lands in a home.
  */
-export const sourceRunDirectory = async (
+export const sourceRunDirectoryEffect = Effect.fnUntraced(function* (
   pod: string | null | undefined,
-  deps: PodDependencies,
-  pods: PodContext = { podsRoot: deps.podsRoot },
-) => {
-  if (pod) await runPods(deps, podFolder(pod, pods));
+  pods: PodContext,
+) {
+  if (pod) yield* podFolder(pod, pods);
   return runsDirectory(pod, pods);
-};
+});
 
 /** A conditional member write that refused wrote nothing: a clean refusal, never an unknown effect. */
 export const writeMemberOnce = (
-  deps: PodDependencies,
   request: PodMemberWriteRequest | PodMemberSaveRequest,
   pods: PodContext,
-): Promise<PodMemberWritten> =>
-  runPods(
-    deps,
-    "expectedSha256" in request ? saveMember(request, pods) : writeMember(request, pods),
-  ).catch((error: unknown) => {
-    if (error instanceof LocalOpError && error.statusCode === 409)
-      throw new StepFailure(error.message, 409, "refused");
-    throw error;
-  });
+) =>
+  ("expectedSha256" in request ? saveMember(request, pods) : writeMember(request, pods)).pipe(
+    Effect.mapError((error: unknown) =>
+      error instanceof LocalOpError && error.statusCode === 409
+        ? new StepFailure(error.message, 409, "refused")
+        : error,
+    ),
+  );
 
 /** The `$schema` a family member carries: the library path, no origin. C# owns the shape (`SettingsSchemaUrl.Path`). */
 const familyModelSchema = "/schemas/settings/FamilyFoundry/models.json";
@@ -96,17 +80,16 @@ export const familyPatchSchema = "/schemas/settings/FamilyFoundry/patches.json";
  * The composed member as authored, and the exact root and dependency bytes that one composition read.
  * A native run keeps those bytes; the C# family edge reads the spec's `$schema`.
  */
-export const familySpec = async (
-  deps: PodDependencies,
+export const familySpecEffect = Effect.fnUntraced(function* (
   member: PodMemberSource | PodDraftSource,
   pods: PodContext,
-) => {
-  const { spec, source, dependencies } = await runPods(deps, composedSpec(member, pods));
+) {
+  const { spec, source, dependencies } = yield* composedSpec(member, pods);
   return {
     specJson: spec,
     source: { root: { ...source }, dependencies: dependencies.map((item) => ({ ...item })) },
   };
-};
+});
 
 const capturedModelSchema = z.looseObject({ unmodeled: z.array(z.unknown()).optional() });
 
@@ -127,18 +110,14 @@ export const familyMember = (modelJson: string) => {
 const podContext = (
   deps: PodDependencies,
   bridge: RevitBridge["Service"],
-  target?: DocumentKey,
+  target: DocumentKey,
 ): Effect.Effect<PodContext> =>
   targetHomes(bridge, { documentKey: target }).pipe(
     Effect.map((resolved) => ({
       ...resolved,
       podsRoot: deps.podsRoot,
-      ...(target
-        ? {
-            invokeBridge: (key: string, input: unknown) =>
-              readBridge(bridge, { key: target }, key, input),
-          }
-        : {}),
+      invokeBridge: (key: string, input: unknown) =>
+        readBridge(bridge, { key: target }, key, input),
     })),
   );
 
@@ -165,7 +144,6 @@ export const scopePodContext = Effect.fnUntraced(function* (
  * as `written-member.json` beside its other outputs.
  */
 export const writeCaptureRun = (
-  deps: PodDependencies,
   pods: PodContext,
   at: string,
   written: PodMemberWritten,
@@ -176,48 +154,43 @@ export const writeCaptureRun = (
     ...outputs,
     "written-member.json": `${JSON.stringify({ path: written.path, sha256: written.sha256 }, null, 2)}\n`,
   };
-  return runPods(
-    deps,
-    writeRun(
-      written.pod,
-      `${at.replace(/[:.]/g, "-")}-${digest(written.path).slice(0, 8)}`,
-      {
-        ...files,
-        "receipt.json": `${JSON.stringify(
-          {
-            podId: written.pod,
-            memberPath: null,
-            memberSha256: null,
-            origin: "Operation",
-            operation,
-            planHash: null,
-            outcome: "Succeeded",
-            outputs: Object.keys(files),
-            reason: null,
-          },
-          null,
-          2,
-        )}\n`,
-      },
-      pods,
-    ),
+  return writeRun(
+    written.pod,
+    `${at.replace(/[:.]/g, "-")}-${digest(written.path).slice(0, 8)}`,
+    {
+      ...files,
+      "receipt.json": `${JSON.stringify(
+        {
+          podId: written.pod,
+          memberPath: null,
+          memberSha256: null,
+          origin: "Operation",
+          operation,
+          planHash: null,
+          outcome: "Succeeded",
+          outputs: Object.keys(files),
+          reason: null,
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    pods,
   );
 };
 
 /** Shared native-step and Pod-capture runtime used by family-actions and pods-actions. */
 export function createPodNativeRuntime(
   bridge: RevitBridge["Service"],
+  run: RunPods,
   deps: PodDependencies & { sdk?: SdkReceiptReader } = {},
 ) {
-  const podsFor = (ctx: CommandContext) =>
-    runPods(
-      deps,
-      podContext(
-        deps,
-        bridge,
-        ctx.admission.target.kind === "document" ? ctx.admission.target.key : undefined,
-      ),
-    );
+  const podsForEffect = (ctx: CommandContext): Effect.Effect<PodContext> =>
+    ctx.admission.target.kind === "document"
+      ? podContext(deps, bridge, ctx.admission.target.key)
+      : Effect.succeed({ podsRoot: deps.podsRoot });
+
+  const podsFor = (ctx: CommandContext) => run(podsForEffect(ctx));
 
   const targetOf = (ctx: CommandContext) => {
     if (ctx.admission.target.kind !== "document")
@@ -283,7 +256,7 @@ export function createPodNativeRuntime(
     path?: string,
   ) => {
     const [bound, pods] = await Promise.all([nativeBinding(ctx, requiredKind), podsFor(ctx)]);
-    const runDir = await sourceRunDirectory(pod, deps, pods);
+    const runDir = await run(sourceRunDirectoryEffect(pod, pods));
     return {
       process: bound.process,
       consumes: bound.consumes,
@@ -306,16 +279,20 @@ export function createPodNativeRuntime(
   ) =>
     Effect.gen(function* () {
       const request = { pod, path, content };
-      const pods = yield* io(() => podsFor(ctx));
+      const pods = yield* podsForEffect(ctx);
       const written = yield* execution.step("file", "pod.member.write", request, () =>
-        io(() => writeMemberOnce(deps, request, pods)),
+        writeMemberOnce(request, pods),
       );
-      const run = yield* io(() => writeCaptureRun(deps, pods, at, written, operation, outputs));
-      return { member: { pod: written.pod, path: written.path, sha256: written.sha256 }, run };
+      const runDir = yield* writeCaptureRun(pods, at, written, operation, outputs);
+      return {
+        member: { pod: written.pod, path: written.path, sha256: written.sha256 },
+        run: runDir,
+      };
     });
 
   return {
     podsFor,
+    podsForEffect,
     targetOf,
     lifetimeOf,
     nativeBinding,
