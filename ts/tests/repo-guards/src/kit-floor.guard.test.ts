@@ -1,7 +1,8 @@
 // Kit primitive floor (substrate MAP, Contract 3): `@pe/kit` package.json `exports` is a closed
 // allowlist. Every subpath sits in exactly one group below. Adding an export fails here until it is
-// listed; a new core primitive needs another to leave (CORE_CEILING) or an explicit floor ruling.
-// The two slated lists only shrink: when an owner deletes or relocates an export, drop its row.
+// listed; every group (and the root barrel) has a frozen maximum (CEILINGS), so a new entry needs
+// another in the same group to leave, or an explicit floor ruling. Slated lists should only shrink:
+// when an owner deletes or relocates an export, drop its row and lower its ceiling.
 // The root barrel is closed the same way: browser.ts hands it to standalone Pages as `window.pe.kit`,
 // so Pods reach its names at runtime where no import census can see them.
 import { readFileSync } from "node:fs";
@@ -62,7 +63,6 @@ const CORE = [
   "value-diff",
   "write-action",
 ] as const;
-const CORE_CEILING = 22;
 
 /** The help/teaching overlay: owned boundary, kept whole. */
 const TEACH = ["gesture-glyph", "list-teaching", "teach", "teaching-layout", "use-teach"] as const;
@@ -210,8 +210,26 @@ it("places each export in exactly one group", () => {
   expect([...seen].filter(([, groups]) => groups.length > 1)).toEqual([]);
 });
 
-it("holds core at its ceiling (one in, one out)", () => {
-  expect(CORE.length).toBeLessThanOrEqual(CORE_CEILING);
+/** Frozen maxima: one in, one out per group. Lower these as groups shrink; never raise without a ruling. */
+const CEILINGS = {
+  foundation: 21,
+  core: 22,
+  teach: 5,
+  "slated-for-wc2-cut": 27,
+  "slated-for-wc3-cut": 7,
+  "root-barrel": 58,
+} as const;
+
+it("holds every group at its ceiling (one in, one out)", () => {
+  const sizes = {
+    ...Object.fromEntries(Object.entries(GROUPS).map(([g, keys]) => [g, keys.length])),
+    "root-barrel": ROOT_BARREL.length,
+  };
+  const over = Object.entries(CEILINGS).filter(([g, max]) => (sizes[g] ?? Infinity) > max);
+  expect(
+    over,
+    "group grew past its frozen ceiling: remove one, or raise CEILINGS by ruling",
+  ).toEqual([]);
 });
 
 const barrelNames = () => {
