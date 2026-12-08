@@ -1,10 +1,15 @@
+import { useContext, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
-import { StateCell } from "@pe/kit/lang/cell";
+import { CellHost, StateCell } from "@pe/kit/lang/cell";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Input } from "@pe/kit/lang/input";
-import { CellListSelect } from "@pe/kit/lang/list-popup";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { focusQuiet } from "@pe/kit/lib/utils";
+import { useCellNavigation } from "@pe/kit/table";
 import type { Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import type { SchemaNodeRef } from "@pe/schema-core";
 import { FieldLabelRow, FieldMessages, FieldOptions } from "./field-metadata";
 import {
@@ -134,26 +139,82 @@ function SchemaCell({
     author: "human" as const,
     scale: "row" as const,
   };
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const host = useContext(CellHost);
+  const move = useCellNavigation();
   if (!suggestions) return <StateCell {...facts} refused={issues} onCommit={onChange} />;
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+    focusQuiet(host?.current);
+  };
+  const trimmed = query.trim();
+  const matched = trimmed
+    ? suggestions.filter((s) => s.toLowerCase().includes(trimmed.toLowerCase()))
+    : suggestions;
+  const items: (CommandItem & { pick: string })[] = [
+    ...matched.map((suggestion) => ({
+      value: suggestion,
+      pick: suggestion,
+      label: suggestion,
+      selected: suggestion === text,
+    })),
+    ...(trimmed && !suggestions.includes(trimmed)
+      ? [{ value: `__create__:${trimmed}`, pick: trimmed, label: `use "${trimmed}"` }]
+      : []),
+  ];
   return (
-    <CellListSelect<string>
-      aria-label={path}
-      value={text}
-      display={<StateCell {...facts} />}
-      invalid={issues !== undefined}
-      title={issues}
-      items={suggestions}
-      keyOf={(suggestion) => suggestion}
-      labelOf={(suggestion) => suggestion}
-      row={(suggestion) => ({ label: suggestion })}
-      select="single"
-      selected={[text]}
-      filter="substring"
-      empty="no suggestions"
-      createLabel={(typed) => `use "${typed}"`}
-      onCreate={onChange}
-      onPick={onChange}
-    />
+    <>
+      <TooltipHint content={issues}>
+        <button
+          type="button"
+          tabIndex={-1}
+          data-cell-editor=""
+          data-cell-query=""
+          data-tone={issues !== undefined ? "alarm" : undefined}
+          data-wash={issues !== undefined ? "" : undefined}
+          className="flex h-(--item-h) w-full min-w-0 items-center justify-between gap-1 px-1 face-mono"
+          onClick={(event) => {
+            setQuery(event.currentTarget.dataset.query ?? "");
+            delete event.currentTarget.dataset.query;
+            setOpen(true);
+          }}
+        >
+          <StateCell {...facts} />
+          <span aria-hidden className="text-ink-2">
+            ▾
+          </span>
+        </button>
+      </TooltipHint>
+      {open ? (
+        <Popover open onOpenChange={(next) => (next ? undefined : close())}>
+          <PopoverContent
+            anchor={host?.current ?? undefined}
+            aria-label={path}
+            className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+          >
+            <Command<CommandItem & { pick: string }>
+              label={path}
+              autoFocus
+              query={query}
+              onQueryChange={setQuery}
+              groups={[{ key: "suggestions", label: "", items }]}
+              empty="no suggestions"
+              onPick={(item) => {
+                onChange(item.pick);
+                close();
+              }}
+              onEscape={close}
+              onTab={(back) => {
+                close();
+                return move?.(back ? "left" : "right") ?? false;
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+      ) : null}
+    </>
   );
 }
 

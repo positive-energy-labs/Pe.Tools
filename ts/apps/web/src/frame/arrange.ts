@@ -1,5 +1,5 @@
 import { pane, split, type LayoutNode, type PaneArrangement } from "@pe/agent-contracts";
-import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
+import { SPLIT_FLOOR } from "@pe/kit/lang/pane";
 
 type Entry = [id: string, pane: PaneArrangement];
 const columns = ["start", "main", "end"] as const;

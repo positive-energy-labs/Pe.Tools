@@ -1,8 +1,8 @@
 import { useCallback, useContext, useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { PaneOverlay, PictureReadoutContext } from "./pane";
-import { Button } from "./button";
-import "./lang.css";
+import { PaneOverlay, PictureReadoutContext } from "@pe/kit/lang/pane";
+import { Button } from "@pe/kit/lang/button";
+import "@pe/kit/lang/lang.css";
 
 function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: ReactNode }) {
   return (

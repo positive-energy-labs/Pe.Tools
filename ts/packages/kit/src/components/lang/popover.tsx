@@ -3,6 +3,7 @@ export {
   activeOverlay,
   Popover,
   PopoverTrigger,
+  PopoverContent,
   PopoverClose,
   PopoverTitle,
   PopoverDescription,
@@ -10,6 +11,7 @@ export {
   SubjectBox,
   usePopoverSide,
   sideAwayFrom,
+  type PopoverContentProps,
 } from "./popover-internal";
 
 /** Subject overlays inherit placement; a route cannot pin them over their subject. */

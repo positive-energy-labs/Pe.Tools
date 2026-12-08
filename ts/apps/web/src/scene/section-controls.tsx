@@ -1,8 +1,10 @@
-import { useRef, type PointerEvent, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { ButtonGroup } from "@pe/kit/lang/button-group";
+import { ButtonGroup } from "@pe/kit/lang/button";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Input } from "@pe/kit/lang/input";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { Switcher } from "@pe/kit/lang/switcher";
 import type { SceneView, SceneSection } from "@pe/agent-contracts";
 import type { Bounds } from "@pe/web-kernel/scene/types";
@@ -31,6 +33,7 @@ export function SectionControls({
   proximity?: { radiusFt: number; onChange: (radius: number) => void };
   onEdit?: () => void;
 }) {
+  const [presetOpen, setPresetOpen] = useState(false);
   const section = view.section;
   const current = PRESETS.find((p) => p.value === view.preset)!;
   const setSection = (next: SceneSection | null) => onChange({ ...view, section: next });
@@ -43,27 +46,50 @@ export function SectionControls({
   return (
     <div className="flex flex-col items-start gap-1" data-section-controls="">
       <div className="flex items-center gap-1">
-        <ListPopup
-          face="control"
-          anchor="trigger"
-          trigger={current.label}
-          triggerLabel={`Context preset: ${current.label}`}
-          aria-label="Context preset"
-          items={PRESETS}
-          keyOf={(p) => p.value}
-          labelOf={(p) => p.label}
-          select="single"
-          selected={[view.preset]}
-          empty="No presets"
-          detail={(p) => p.title}
-          row={(p) => ({ label: p.label, title: p.title })}
-          onPick={(p) =>
-            onChange({
-              preset: p.value,
-              section: p.value === "nearby-structure" ? fitSection(subject, padding) : section,
-            })
-          }
-        />
+        <Popover open={presetOpen} onOpenChange={setPresetOpen}>
+          <PopoverTrigger
+            kind="framed"
+            aria-haspopup="listbox"
+            aria-label={`Context preset: ${current.label}`}
+          >
+            <span>{current.label}</span>
+            <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+          </PopoverTrigger>
+          <PopoverContent
+            aria-label="Context preset"
+            className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+          >
+            <Command<CommandItem & { preset: (typeof PRESETS)[number] }>
+              label="Context preset"
+              searchable={false}
+              autoFocus
+              groups={[
+                {
+                  key: "presets",
+                  label: "",
+                  items: PRESETS.map((p) => ({
+                    value: p.value,
+                    label: p.label,
+                    title: p.title,
+                    selected: p.value === view.preset,
+                    preset: p,
+                  })),
+                },
+              ]}
+              empty="No presets"
+              detail={(item) => item.preset.title}
+              onEscape={() => setPresetOpen(false)}
+              onPick={({ preset }) => {
+                onChange({
+                  preset: preset.value,
+                  section:
+                    preset.value === "nearby-structure" ? fitSection(subject, padding) : section,
+                });
+                setPresetOpen(false);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
         <ButtonGroup>
           {onEdit && (
             <Button label="Edit bent section" onClick={onEdit}>

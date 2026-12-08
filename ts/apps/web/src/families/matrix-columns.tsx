@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import {
   familyCellKey,
   showFamilyCell,
@@ -6,12 +6,14 @@ import {
   type FamilyCellValue,
   type MeasuredDisplayUnit,
 } from "@pe/agent-contracts";
-import { useCollectionCell, type CellCollection } from "@pe/kit/lang/cell";
-import { ReadCell } from "@pe/kit/table/cells";
-import { useCellNavigation } from "@pe/kit/table/cell-navigation";
+import { CellHost, useCollectionCell, type CellCollection } from "@pe/kit/lang/cell";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent } from "@pe/kit/lang/popover";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { ReadCell } from "@pe/kit/table";
+import { useCellNavigation } from "@pe/kit/table";
 import { cellFromDraft, StateCell, type CellRefusal, type CellTransition } from "@pe/kit/lang/cell";
 import type { MeasuredAnswer } from "#/host/measured-parse";
-import { CellListSelect } from "@pe/kit/lang/list-popup";
 import { Button } from "@pe/kit/lang/button";
 import type { FamilyCellAddress } from "@pe/agent-contracts";
 import type { Refusal } from "#/route/refusal";
@@ -20,7 +22,7 @@ export type ProposeFamilyCell = (
   value: FamilyCellValue,
   current: string,
 ) => Promise<Refusal | null>;
-import { cn } from "@pe/kit/lib/utils";
+import { cn, focusQuiet } from "@pe/kit/lib/utils";
 
 import type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
 export type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
@@ -213,15 +215,33 @@ function YesNoCell({
   onPick: (choice: string) => ReturnType<ProposeFamilyCell>;
 }) {
   const [refused, setRefused] = useState<string | undefined>();
+  const [open, setOpen] = useState(false);
+  const [initial, setInitial] = useState("");
+  const host = useContext(CellHost);
+  const move = useCellNavigation();
   const rung = cell?.edit;
   const shown = rung ? showFamilyCell(rung.value) : current;
+  const close = () => {
+    setOpen(false);
+    focusQuiet(host?.current);
+  };
   return (
     <span className="relative block w-full min-w-0">
-      <CellListSelect<string>
-        aria-label={`${name} (Yes/No)`}
-        value={shown}
-        invalid={refused != null}
-        display={
+      <TooltipHint content={`${name} is Yes/No: pick Yes or No`}>
+        <button
+          type="button"
+          tabIndex={-1}
+          data-cell-editor=""
+          data-cell-query=""
+          data-tone={refused != null ? "alarm" : undefined}
+          data-wash={refused != null ? "" : undefined}
+          className="flex h-(--item-h) w-full min-w-0 items-center justify-between gap-1 px-1 face-mono"
+          onClick={(event) => {
+            setInitial(event.currentTarget.dataset.query ?? "");
+            delete event.currentTarget.dataset.query;
+            setOpen(true);
+          }}
+        >
           <StateCell
             {...cellFromDraft(cell ?? { edit: null }, {
               value: shown,
@@ -230,23 +250,52 @@ function YesNoCell({
               scale: "row",
             })}
           />
-        }
-        title={`${name} is Yes/No: pick Yes or No`}
-        items={[...YES_NO]}
-        keyOf={(choice) => choice}
-        labelOf={(choice) => choice}
-        row={(choice) => ({ label: choice })}
-        select="single"
-        selected={[shown]}
-        empty="no choices"
-        onPick={(choice) => {
-          void onPick(choice)
-            .then((refusal) => setRefused(refusal?.message))
-            .catch((error: unknown) =>
-              setRefused(error instanceof Error ? error.message : String(error)),
-            );
-        }}
-      />
+          <span aria-hidden className="text-ink-2">
+            ▾
+          </span>
+        </button>
+      </TooltipHint>
+      {open ? (
+        <Popover open onOpenChange={(next) => (next ? undefined : close())}>
+          <PopoverContent
+            anchor={host?.current ?? undefined}
+            aria-label={`${name} (Yes/No)`}
+            className="flex w-[min(14rem,var(--available-width))] flex-col overflow-hidden p-1"
+          >
+            <Command<CommandItem & { choice: string }>
+              label={`${name} (Yes/No)`}
+              initialQuery={initial}
+              autoFocus
+              groups={[
+                {
+                  key: "yes-no",
+                  label: "",
+                  items: YES_NO.map((choice) => ({
+                    value: choice,
+                    label: choice,
+                    selected: choice === shown,
+                    choice,
+                  })),
+                },
+              ]}
+              empty="no choices"
+              onPick={({ choice }) => {
+                close();
+                void onPick(choice)
+                  .then((refusal) => setRefused(refusal?.message))
+                  .catch((error: unknown) =>
+                    setRefused(error instanceof Error ? error.message : String(error)),
+                  );
+              }}
+              onEscape={close}
+              onTab={(back) => {
+                close();
+                return move?.(back ? "left" : "right") ?? false;
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+      ) : null}
       {refused ? (
         <span
           className="absolute inset-y-px right-px z-5 flex max-w-[75%] items-center overflow-hidden px-1"

@@ -2,8 +2,8 @@ import { useMention } from "@pe/kit/lang/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { RevitTarget, revitTarget } from "@pe/kit/lang/revit-target";
-import { useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 /**
  * The per-run panel, the way RHVAC lays one duct out: its straight length, the design loss per
  * 100 ft against its own actual rate, its roughness, the additional SP loss stated on it, and the

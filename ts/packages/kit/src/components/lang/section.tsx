@@ -70,3 +70,5 @@ export function Provenance({ children }: { children: React.ReactNode }) {
   const { provenance } = sectionRecipe();
   return <p className={provenance()}>{children}</p>;
 }
+
+export * from "./accordion";

@@ -6,11 +6,12 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
 import type { Machine } from "@pe/agent-contracts";
 import type { HostActiveDocumentSummary } from "@pe/host-contracts/operation-types";
 import { Button } from "@pe/kit/lang/button";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@pe/kit/lang/hover-card";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@pe/kit/lang/tooltip";
+import { Command } from "@pe/kit/lang/command";
 import {
   Popover,
   PopoverClose,
+  PopoverContent as CommandPopoverContent,
   SubjectPopoverContent as PopoverContent,
   PopoverDescription,
   PopoverTitle,
@@ -18,7 +19,7 @@ import {
 } from "@pe/kit/lang/popover";
 import { ThemeToggle } from "@pe/kit";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -255,53 +256,75 @@ const CHOICES: Choice[] = CATEGORY_OPTIONS.map((o) => ({
   description: o.description ?? undefined,
 }));
 function FacetFilterSpecimen() {
+  const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const choices = [{ value: "", label: "any" }, ...CHOICES];
   return (
-    <ListPopup<Choice>
-      anchor="trigger"
-      face="fill"
-      triggerLabel="category filter"
-      trigger={choices.find((c) => c.value === value)?.label}
-      aria-label="category values"
-      items={choices}
-      keyOf={(c) => c.value}
-      labelOf={(c) => c.label}
-      filter="substring"
-      searchAbove={8}
-      select="single"
-      selected={[value]}
-      empty="no values"
-      onPick={(c) => setValue(c.value)}
-      row={(c) => ({ label: <span className="face-mono">{c.label}</span> })}
-    />
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button kind="quiet" label="category filter" />}>
+        {choices.find((c) => c.value === value)?.label}
+      </PopoverTrigger>
+      <CommandPopoverContent aria-label="category values" className="w-60 p-1">
+        <Command
+          label="category values"
+          placeholder="Search category…"
+          empty="no values"
+          groups={[
+            {
+              key: "values",
+              label: "",
+              items: choices.map((c) => ({
+                value: c.value,
+                label: c.label,
+                selected: c.value === value,
+              })),
+            },
+          ]}
+          onPick={(item) => {
+            setValue(item.value);
+            setOpen(false);
+          }}
+        />
+      </CommandPopoverContent>
+    </Popover>
   );
 }
 
-/** An inline trigger, searchable, two-line rows (the chat head ladder wears the same face). */
+/** An inline trigger, searchable, two-line rows. */
 function PickerChipSpecimen() {
+  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   return (
-    <ListPopup<Choice>
-      anchor="trigger"
-      triggerLabel="Category"
-      trigger={
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button kind="quiet" label="Category" />}>
         <span className="face-mono">
           {CHOICES.find((c) => c.value === picked)?.label ?? "category"}
         </span>
-      }
-      aria-label="Category"
-      items={CHOICES}
-      keyOf={(c) => c.value}
-      labelOf={(c) => c.label}
-      filter="substring"
-      searchPlaceholder="Search category…"
-      select="single"
-      selected={picked ? [picked] : []}
-      empty="no categories"
-      onPick={(c) => setPicked(c.value)}
-      row={(c) => ({ label: c.label, sub: c.description, lines: c.description ? 2 : 1 })}
-    />
+      </PopoverTrigger>
+      <CommandPopoverContent aria-label="Category" className="w-72 p-1">
+        <Command
+          label="Category"
+          placeholder="Search category…"
+          empty="no categories"
+          groups={[
+            {
+              key: "categories",
+              label: "",
+              items: CHOICES.map((c) => ({
+                value: c.value,
+                label: c.label,
+                sub: c.description,
+                selected: c.value === picked,
+              })),
+            },
+          ]}
+          onPick={(item) => {
+            setPicked(item.value);
+            setOpen(false);
+          }}
+        />
+      </CommandPopoverContent>
+    </Popover>
   );
 }
 
@@ -339,6 +362,7 @@ const SPECIMENS = [
 ];
 function PopoverHarness() {
   const [specimen, setSpecimen] = useState("Tooltip");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const Specimen = SPECIMENS.find((item) => item.name === specimen)!.render;
   return (
     <main className="space-y-5 p-3">
@@ -368,20 +392,33 @@ function PopoverHarness() {
           Scroll each edge into view. All seven real kit compositions share the same collision
           boundary.
         </p>
-        <ListPopup
-          anchor="trigger"
-          triggerLabel="Position specimen"
-          trigger={specimen}
-          aria-label="Position specimen"
-          items={SPECIMENS}
-          keyOf={(item) => item.name}
-          labelOf={(item) => item.name}
-          select="single"
-          selected={[specimen]}
-          empty="No specimens"
-          onPick={(item) => setSpecimen(item.name)}
-          row={(item) => ({ label: item.name })}
-        />
+        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+          <PopoverTrigger render={<Button kind="quiet" label="Position specimen" />}>
+            {specimen}
+          </PopoverTrigger>
+          <CommandPopoverContent aria-label="Position specimen" className="w-56 p-1">
+            <Command
+              label="Position specimen"
+              searchable={false}
+              empty="No specimens"
+              groups={[
+                {
+                  key: "specimens",
+                  label: "",
+                  items: SPECIMENS.map((item) => ({
+                    value: item.name,
+                    label: item.name,
+                    selected: item.name === specimen,
+                  })),
+                },
+              ]}
+              onPick={(item) => {
+                setSpecimen(item.value);
+                setPickerOpen(false);
+              }}
+            />
+          </CommandPopoverContent>
+        </Popover>
         <div className="grid h-[560px] grid-cols-3 grid-rows-3 gap-2" key={specimen}>
           {Array.from({ length: 9 }, (_, index) => (
             <div

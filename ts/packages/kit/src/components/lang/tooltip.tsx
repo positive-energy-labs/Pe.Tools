@@ -293,3 +293,5 @@ export function SvgTip({ content }: { content: ReactNode }) {
     </>
   );
 }
+
+export * from "./hover-card";

@@ -25,7 +25,7 @@ import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { ThemeToggle } from "@pe/kit";
-import { ArmingStrip } from "@pe/kit/lang/arming-strip";
+import { ArmingStrip } from "#/machine/arming-strip";
 import { FactChip, Tag } from "@pe/kit/lang/chip";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Section } from "@pe/kit/lang/section";

@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { declutter } from "../src/components/lang/declutter";
+import { declutter } from "./declutter";
 
 test("placement uses bounded free alternatives and drops impossible labels", () => {
   const box = { x: 0, y: 0, width: 20, height: 12 };

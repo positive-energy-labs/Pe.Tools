@@ -1,7 +1,7 @@
 import { actionStatusSchema, actionReceiptSchema } from "@pe/agent-contracts";
 import { useState } from "react";
-import { useList } from "@pe/kit/lang/collection";
-import { ListView } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { ListView } from "@pe/kit/lang/list";
 import { Code, stringify } from "@pe/kit/lang/code";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

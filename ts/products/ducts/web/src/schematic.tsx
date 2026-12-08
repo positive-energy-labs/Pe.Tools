@@ -2,7 +2,7 @@ import { AttentionDocument, useMembers, useMention, type SubjectKey } from "@pe/
 import { useElementAttention } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { Tone } from "@pe/kit/lib/token";
-import { nameOrFallback } from "@pe/kit/lang/subject-text";
+import { nameOrFallback } from "@pe/kit/lang/revit-target";
 import { SvgTip } from "@pe/kit/lang/tooltip";
 import type { IssueKind } from "@pe/ducts-domain/issues";
 /**

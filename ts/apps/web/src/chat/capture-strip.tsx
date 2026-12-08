@@ -13,10 +13,11 @@ import {
   type ToolImage,
 } from "#/workbench/transcript";
 import { Button } from "@pe/kit/lang/button";
-import { ListPopup } from "@pe/kit/lang/list-popup";
-import { Thumb } from "@pe/kit/lang/thumb";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
-import { useCopy } from "@pe/kit/lib/use-copy";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { Thumb } from "#/chat/thumb";
+import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from "@pe/kit/lang/tooltip";
+import { useCopy } from "@pe/kit/lib/utils";
 import { pngBlob } from "#/workbench/thumbnail";
 import type { ChatDraft } from "#/workbench/prompt";
 import { RevitMark } from "./revit-mark";
@@ -147,66 +148,85 @@ export function CaptureStrip({
       role="group"
       aria-label="Captures and files"
     >
-      <ListPopup<(typeof rows)[number]>
-        anchor="trigger"
-        face="icon"
-        side="top"
-        open={open}
-        onOpenChange={onOpenChange}
-        aria-label="Captures and files"
-        triggerLabel="Show the captures and files"
-        title={assets.length ? assetCount(assets) : "No captures or files yet"}
-        trigger={<Images aria-hidden />}
-        header={
-          <div className="flex gap-1">
-            {FILTERS.map(({ word, test }) => {
-              const count = assets.filter(test).length;
-              return (
-                <Button
-                  key={word}
-                  kind="quiet"
-                  label={`${count} ${word}`}
-                  pressed={filter === word}
-                  onClick={() => setFilter(filter === word ? undefined : word)}
-                >
-                  <span className="face-mono">
-                    {count} {word}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-        }
-        items={test ? rows.filter(({ asset }) => test(asset)) : rows}
-        keyOf={({ key }) => key}
-        labelOf={({ asset }) => asset.name}
-        filter="words"
-        empty={
-          filter ? `No ${filter} in this thread` : "Nothing captured or attached in this thread yet"
-        }
-        onPick={({ asset }) => press(asset)}
-        row={({ asset }) => ({
-          lead: <Glyph asset={asset} />,
-          label: asset.name,
-          // A press on a model mentions it, so its source turn is its own action.
-          actions: (
-            <>
-              <Button
-                label={`Go to turn ${asset.turn}`}
-                // Returns nothing: Chromium's scrollIntoView returns a promise, which a Button
-                // would take as its outcome and draw.
-                onClick={() => {
-                  toTurn(asset);
-                }}
-              >
-                <span className="face-mono">#{asset.turn}</span>
-              </Button>
-              <CopyAsset asset={asset} />
-            </>
-          ),
-        })}
-        detail={({ asset }) => <Preview asset={asset} />}
-      />
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <TooltipHint content={assets.length ? assetCount(assets) : "No captures or files yet"}>
+          <PopoverTrigger
+            aria-haspopup="listbox"
+            aria-label="Show the captures and files"
+            className="inline-flex size-(--item-h) shrink-0 cursor-pointer items-center justify-center text-ink-2 data-popup-open:text-ink [&>svg]:size-[1.2em]"
+          >
+            <Images aria-hidden />
+          </PopoverTrigger>
+        </TooltipHint>
+        <PopoverContent
+          side="top"
+          aria-label="Captures and files"
+          className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command<CommandItem & { asset: ThreadAsset }>
+            label="Captures and files"
+            autoFocus
+            header={
+              <div className="flex gap-1">
+                {FILTERS.map(({ word, test: matches }) => {
+                  const count = assets.filter(matches).length;
+                  return (
+                    <Button
+                      key={word}
+                      kind="quiet"
+                      label={`${count} ${word}`}
+                      pressed={filter === word}
+                      onClick={() => setFilter(filter === word ? undefined : word)}
+                    >
+                      <span className="face-mono">
+                        {count} {word}
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
+            }
+            groups={[
+              {
+                key: "assets",
+                label: "",
+                items: (test ? rows.filter(({ asset }) => test(asset)) : rows).map(
+                  ({ asset, key }) => ({
+                    value: key,
+                    asset,
+                    lead: <Glyph asset={asset} />,
+                    label: asset.name,
+                    actions: (
+                      <>
+                        <Button
+                          label={`Go to turn ${asset.turn}`}
+                          onClick={() => {
+                            toTurn(asset);
+                          }}
+                        >
+                          <span className="face-mono">#{asset.turn}</span>
+                        </Button>
+                        <CopyAsset asset={asset} />
+                      </>
+                    ),
+                  }),
+                ),
+              },
+            ]}
+            empty={
+              filter
+                ? `No ${filter} in this thread`
+                : "Nothing captured or attached in this thread yet"
+            }
+            detail={({ asset }) => <Preview asset={asset} />}
+            onEscape={() => onOpenChange(false)}
+            onPick={({ asset }) => {
+              press(asset);
+              onOpenChange(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
       <div className="flex min-w-0 flex-1 gap-1 overflow-hidden">
         {[...rows].reverse().map(({ asset, key }) => (
           <Tooltip

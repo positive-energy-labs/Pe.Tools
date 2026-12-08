@@ -1,5 +1,5 @@
 import { RevitTarget } from "@pe/kit/lang/revit-target";
-import { nameOrFallback } from "@pe/kit/lang/subject-text";
+import { nameOrFallback } from "@pe/kit/lang/revit-target";
 import {
   actionReceiptSchema,
   documentActTargetSchema,

@@ -5,29 +5,17 @@
  * press opens its detail beside it. Consumers: Pea's composer (context window, subagents).
  */
 import type { ReactNode } from "react";
-import type { Tone } from "../../lib/token";
-import { tv } from "../../lib/tv";
-import { Popover, PopoverTrigger } from "./popover-internal";
-import { PopupFrame } from "./list-popup";
-import { TooltipHint } from "./tooltip";
-import "./lang.css";
+import type { Tone } from "@pe/kit/lib/token";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
+import "@pe/kit/lang/lang.css";
 
-const recipe = tv({
-  slots: {
-    hit: "absolute z-[2] flex cursor-pointer items-center justify-center border-0 bg-transparent p-0",
-    track: "relative h-[2px] w-full overflow-hidden bg-line",
-    fill: "absolute inset-y-0 left-0 bg-ink-2 data-tone:bg-current",
-    pip: "size-[6px] flex-none border border-on bg-ink-2 data-tone:bg-current",
-  },
-  variants: {
-    edge: {
-      top: { hit: "inset-x-0 -top-[4px] h-[9px]" },
-      bottom: { hit: "inset-x-0 -bottom-[4px] h-[9px]" },
-      left: { hit: "inset-y-[6px] -left-[6px] w-[12px] flex-col gap-1" },
-      right: { hit: "inset-y-[6px] -right-[6px] w-[12px] flex-col gap-1" },
-    },
-  },
-});
+const EDGE_HIT = {
+  top: "inset-x-0 -top-[4px] h-[9px]",
+  bottom: "inset-x-0 -bottom-[4px] h-[9px]",
+  left: "inset-y-[6px] -left-[6px] w-[12px] flex-col gap-1",
+  right: "inset-y-[6px] -right-[6px] w-[12px] flex-col gap-1",
+} as const;
 
 export type GaugePip = { key: string; tone?: Tone };
 
@@ -59,17 +47,20 @@ export function EdgeGauge({
   /** The detail a press opens. */
   children: ReactNode;
 }) {
-  const { hit, track, fill, pip } = recipe({ edge });
   const level = share === undefined ? 0 : Math.min(1, Math.max(0, share));
   const tone = level >= ALARM ? "alarm" : level >= CAUTION ? "caution" : undefined;
   const across = edge === "top" || edge === "bottom";
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <TooltipHint content={hint}>
-        <PopoverTrigger className={hit()} aria-label={`${label}: ${hint}`} data-edge-gauge={edge}>
+        <PopoverTrigger
+          className={`absolute z-[2] flex cursor-pointer items-center justify-center border-0 bg-transparent p-0 ${EDGE_HIT[edge]}`}
+          aria-label={`${label}: ${hint}`}
+          data-edge-gauge={edge}
+        >
           {across ? (
             <span
-              className={track()}
+              className="relative h-[2px] w-full overflow-hidden bg-line"
               role="meter"
               aria-label={label}
               aria-valuemin={0}
@@ -77,18 +68,31 @@ export function EdgeGauge({
               aria-valuenow={share === undefined ? undefined : level}
               aria-valuetext={hint}
             >
-              <span className={fill()} data-tone={tone} style={{ width: `${level * 100}%` }} />
+              <span
+                className="absolute inset-y-0 left-0 bg-ink-2 data-tone:bg-current"
+                data-tone={tone}
+                style={{ width: `${level * 100}%` }}
+              />
             </span>
           ) : (
-            pips?.map(({ key, tone }) => (
-              <span key={key} className={pip()} data-tone={tone} aria-hidden />
+            pips?.map(({ key, tone: pipTone }) => (
+              <span
+                key={key}
+                className="size-[6px] flex-none border border-on bg-ink-2 data-tone:bg-current"
+                data-tone={pipTone}
+                aria-hidden
+              />
             ))
           )}
         </PopoverTrigger>
       </TooltipHint>
-      <PopupFrame side={edge === "bottom" ? "bottom" : "top"} label={label} purpose="menu">
+      <PopoverContent
+        side={edge === "bottom" ? "bottom" : "top"}
+        aria-label={label}
+        className="flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
         {children}
-      </PopupFrame>
+      </PopoverContent>
     </Popover>
   );
 }

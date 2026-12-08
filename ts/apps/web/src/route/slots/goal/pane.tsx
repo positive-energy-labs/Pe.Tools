@@ -1,5 +1,5 @@
-import { useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 import type { Closer, Goal } from "@pe/agent-contracts/slots";
 import { goalView } from "./index.ts";
 

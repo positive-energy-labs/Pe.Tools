@@ -9,13 +9,13 @@ import {
   type TurnElementNamesRequest,
 } from "@pe/agent-contracts";
 import type { ChatMessage } from "./transcript";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import {
   proseIds,
   SubjectText,
   subjectDocument,
   type NumberedElement,
-} from "@pe/kit/lang/subject-text";
+} from "@pe/kit/lang/revit-target";
 import { useEffect, useState } from "react";
 import { linkableIds } from "./prose";
 import { peClient } from "#/host/pe-client";

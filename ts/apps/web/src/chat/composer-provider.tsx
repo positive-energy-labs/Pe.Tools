@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useAddressVisit } from "#/route/address-transport";
 import {
   resolveLaneChoice,
@@ -7,10 +9,14 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import type { Reading } from "@pe/agent-contracts";
-import { ListPopup } from "@pe/kit/lang/list-popup";
-import { listOf, type Level } from "@pe/kit/lang/collection";
-import { ShedWords } from "@pe/kit/lang/shed-words";
+import { listOf } from "@pe/kit/lang/list";
+import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { ShedWords } from "#/chat/shed-words";
 import { Button } from "@pe/kit/lang/button";
+import { Switcher } from "@pe/kit/lang/switcher";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { ProviderMark } from "#/components/lang/provider-mark";
 import { previousOf } from "#/host/resource-state";
 import { settingsDestination } from "#/machine/model";
@@ -18,7 +24,7 @@ import { useDestination } from "#/navigation/state";
 
 import { LaneRepair } from "#/machine/provider-repair";
 import { laneTitle, useLaneReading } from "#/host/agent-lanes";
-import { choiceKey, laneHits, laneListParts, modelWord, type LaneHit } from "#/host/lane-list";
+import { choiceKey, laneCommandGroups, laneHits, modelWord, type LaneHit } from "#/host/lane-list";
 
 export function useComposerModels(
   session: SessionView | undefined,
@@ -124,15 +130,15 @@ type TraitHit = {
   trait: ModelTrait;
   value: string | boolean;
 };
-type Hit = LaneHit | TraitHit;
+type HitItem = CommandItem & { hit: LaneHit | TraitHit };
 
 /** The picker rung each command opens. The models come first and are grouped by engine and payer,
  *  so "/engine codex" is the model rung searching the Codex sections. */
 export const PICKER_RUNG = { engine: 0, model: 0, reasoning: 1, fast: 2 } as const;
 
-/** The composer's picker: the one lane list (`#/host/lane-list`) in a popover, with the chosen
- *  model's traits as the rungs below it. In a draft a pick chooses engine, payer and model at once
- *  and becomes where new chats start; a started chat lists only its own section. */
+/** The composer's picker: the one lane list (`#/host/lane-list`) in a popover, with segmented tabs
+ *  for the chosen model's traits. In a draft a pick chooses engine, payer and model at once and
+ *  becomes where new chats start; a started chat lists only its own section. */
 export function ProviderControl({
   catalog: { current, lane, selected, lanes, status, failure, startsHere },
   isNew,
@@ -156,17 +162,17 @@ export function ProviderControl({
 }) {
   const go = useDestination();
   const visit = useAddressVisit();
+  const [level, setLevel] = useState(rung ?? 0);
+  useEffect(() => {
+    setLevel(rung ?? 0);
+  }, [rung, open]);
+
   const { hits, hidden } = isNew
     ? laneHits(lanes)
     : laneHits(
         lanes.filter(({ id }) => id === current?.lane),
         { started: true },
       );
-  const list = laneListParts({
-    lanes,
-    ...(isNew ? { startsHere } : {}),
-    action: (entry) => <LaneRepair lane={entry} onNavigate={() => onOpenChange(false)} />,
-  });
   const wordOf = (model: { label: string }) => modelWord(model.label, lane?.engine ?? "");
   const rungs = traitRungs(selected?.traits);
   const reasoning = traitWord(current, rungs[0]?.trait);
@@ -182,59 +188,44 @@ export function ProviderControl({
       options: [...kept.filter(({ id }) => id !== trait.id), { id: trait.id, value }],
     });
   };
-  const levels: Level<Hit>[] = [
-    {
-      label: "Model",
-      crumb: selected ? wordOf(selected) : "Model",
-      independent: true,
-      note: "No models offered. Open Pea settings to manage engines.",
-      // Only a model has traits below it; a section's sentence or extra row ends here.
-      ends: (hit) => hit.kind !== "model",
-      items: () => hits,
-      onPick: (hit) => {
-        if (
-          hit.kind !== "model" ||
-          refusal ||
-          (hit.lane.id === current?.lane && hit.model.model === selected?.model)
-        )
-          return;
-        onPick({ lane: hit.lane.id, model: hit.model.model });
-      },
-    },
-    ...rungs.map(
-      ({ label, trait }): Level<Hit> => ({
-        label,
-        crumb: traitWord(current, trait) ?? label,
-        independent: true,
-        note: selected
-          ? `${wordOf(selected)} has no ${label.toLowerCase()} choice`
-          : "Choose a model first",
-        items: () =>
-          trait && selected
-            ? choicesOf(trait).map(({ id, label }) => ({
-                kind: "trait" as const,
-                key: `trait:${trait.id}:${String(id)}`,
-                label,
-                trait,
-                value: id,
-              }))
-            : [],
-        onPick: (hit) => {
-          if (hit.kind === "trait" && hit.value !== valueOf(current, hit.trait))
-            pickTrait(hit.trait, hit.value);
-        },
-      }),
-    ),
-  ];
-  const chosen =
-    selected && lane && current
-      ? [
-          choiceKey(current),
-          ...rungs.flatMap(({ trait }) =>
-            trait ? [`trait:${trait.id}:${String(valueOf(current, trait))}`] : [],
-          ),
-        ]
-      : [];
+
+  const activeRung = level > 0 ? rungs[level - 1] : undefined;
+  const groups: CommandGroup<HitItem>[] =
+    level === 0
+      ? laneCommandGroups({
+          hits,
+          lanes,
+          currentKey: current ? choiceKey(current) : undefined,
+          startsHere: isNew ? startsHere : undefined,
+          action: (entry) => <LaneRepair lane={entry} onNavigate={() => onOpenChange(false)} />,
+          refusal,
+        })
+      : [
+          {
+            key: activeRung?.word ?? "trait",
+            label: "",
+            items: (() => {
+              const trait = activeRung?.trait;
+              if (!trait || !selected) return [];
+              return choicesOf(trait).map(
+                ({ id, label }): HitItem => ({
+                  value: `trait:${trait.id}:${String(id)}`,
+                  label,
+                  refusal: traitRefusal,
+                  selected: valueOf(current, trait) === id,
+                  hit: {
+                    kind: "trait",
+                    key: `trait:${trait.id}:${String(id)}`,
+                    label,
+                    trait,
+                    value: id,
+                  },
+                }),
+              );
+            })(),
+          },
+        ];
+
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   // The closed control says why there is no model before it asks for one.
   const unchosen =
@@ -245,28 +236,35 @@ export function ProviderControl({
         : hits.some((hit) => hit.kind === "model")
           ? "Choose a model"
           : "No models offered";
+
+  const tabOptions = [
+    { value: "0", label: selected ? wordOf(selected) : "Model", title: "Model" },
+    ...rungs.map(({ label, trait }, i) => ({
+      value: String(i + 1),
+      label: traitWord(current, trait) ?? label,
+      title: label,
+    })),
+  ];
+
   return (
-    <ListPopup<Hit>
-      key={`${rung ?? 0}:${query ?? ""}`}
-      anchor="trigger"
-      face="inline"
-      side="top"
-      open={open}
-      onOpenChange={onOpenChange}
-      disabled={disabled}
-      aria-label="Model, reasoning and fast"
-      triggerLabel={
-        words && selected
-          ? `Choose a model, current ${selected.label}${reasoning ? `, ${reasoning}` : ""}`
-          : unchosen
-      }
-      title={
-        selected && lane
-          ? [laneTitle(lane), selected.label, reasoning].filter(Boolean).join(", ")
-          : unchosen
-      }
-      trigger={
-        <>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <TooltipHint
+        content={
+          selected && lane
+            ? [laneTitle(lane), selected.label, reasoning].filter(Boolean).join(", ")
+            : unchosen
+        }
+      >
+        <PopoverTrigger
+          disabled={disabled}
+          aria-haspopup="listbox"
+          aria-label={
+            words && selected
+              ? `Choose a model, current ${selected.label}${reasoning ? `, ${reasoning}` : ""}`
+              : unchosen
+          }
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1 t-small"
+        >
           {lane && <ProviderMark harness={lane.engine} aria-hidden />}
           {selected ? (
             <ShedWords>
@@ -274,65 +272,101 @@ export function ProviderControl({
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
           ) : (
-            unchosen
+            <span className="min-w-0 truncate">{unchosen}</span>
           )}
-        </>
-      }
-      levels={levels}
-      startLevel={rung ?? 0}
-      initialQuery={query}
-      status={status}
-      failure={failure}
-      {...list}
-      groupOf={(hit) => (hit.kind === "trait" ? undefined : list.groupOf(hit))}
-      detailOf={(hit) => (hit.kind === "trait" ? "" : list.detailOf(hit))}
-      row={(hit) =>
-        hit.kind === "trait"
-          ? { label: hit.label, refusal: traitRefusal }
-          : hit.kind === "model"
-            ? { ...list.row(hit), refusal }
-            : list.row(hit)
-      }
-      searchPlaceholder="Find a model or choice"
-      select="single"
-      selected={chosen}
-      empty="No models offered. Open Pea settings to manage engines."
-      footer={(level) => (
-        <div className="flex items-center justify-between gap-1">
-          <Button
-            kind="quiet"
-            label="Open Pea settings"
-            onClick={() => {
-              onOpenChange(false);
-              go(settingsDestination("pea"), visit());
-            }}
-          >
-            Pea settings
-          </Button>
-          {level === 0 && hidden ? (
-            <span className="t-small text-ink-2">{hidden} more not ready</span>
-          ) : null}
-          {level >= PICKER_RUNG.reasoning ? (
-            <div className="flex gap-1">
-              <Button
-                label="Use the model's defaults"
-                refusal={
-                  !selected
-                    ? "Choose a model first"
-                    : (traitRefusal ??
-                      (current?.options?.length ? undefined : "Already the defaults"))
-                }
-                onClick={() => selected && lane && onPick({ lane: lane.id, model: selected.model })}
-              >
-                Defaults
-              </Button>
-              <Button label="Close the picker" onClick={() => onOpenChange(false)}>
-                Done
-              </Button>
+          <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+        </PopoverTrigger>
+      </TooltipHint>
+      <PopoverContent
+        side="top"
+        aria-label="Model, reasoning and fast"
+        className="flex w-[min(22rem,var(--available-width))] flex-col overflow-hidden p-1"
+      >
+        <Command<HitItem>
+          key={`${level}:${query ?? ""}`}
+          label="Model, reasoning and fast"
+          placeholder="Find a model or choice"
+          initialQuery={query}
+          autoFocus
+          header={
+            <div className="flex flex-col gap-1">
+              <Switcher
+                ariaLabel="Model or trait"
+                value={String(level)}
+                onChange={(next) => setLevel(Number(next))}
+                options={tabOptions}
+              />
+              {status === "pending" ? (
+                <OutcomeLine kind="busy" label="Checking engines…" />
+              ) : status === "failed" ? (
+                <OutcomeLine kind="error" label={failure} />
+              ) : null}
             </div>
-          ) : null}
-        </div>
-      )}
-    />
+          }
+          groups={groups}
+          empty={
+            level === 0
+              ? "No models offered. Open Pea settings to manage engines."
+              : selected && activeRung
+                ? `${wordOf(selected)} has no ${activeRung.label.toLowerCase()} choice`
+                : "Choose a model first"
+          }
+          footer={
+            <div className="flex items-center justify-between gap-1">
+              <Button
+                kind="quiet"
+                label="Open Pea settings"
+                onClick={() => {
+                  onOpenChange(false);
+                  go(settingsDestination("pea"), visit());
+                }}
+              >
+                Pea settings
+              </Button>
+              {level === 0 && hidden ? (
+                <span className="t-small text-ink-2">{hidden} more not ready</span>
+              ) : null}
+              {level >= PICKER_RUNG.reasoning ? (
+                <div className="flex gap-1">
+                  <Button
+                    label="Use the model's defaults"
+                    refusal={
+                      !selected
+                        ? "Choose a model first"
+                        : (traitRefusal ??
+                          (current?.options?.length ? undefined : "Already the defaults"))
+                    }
+                    onClick={() =>
+                      selected && lane && onPick({ lane: lane.id, model: selected.model })
+                    }
+                  >
+                    Defaults
+                  </Button>
+                  <Button label="Close the picker" onClick={() => onOpenChange(false)}>
+                    Done
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          }
+          onEscape={() => onOpenChange(false)}
+          onPick={({ hit }) => {
+            if (hit.kind === "trait") {
+              if (hit.value !== valueOf(current, hit.trait)) pickTrait(hit.trait, hit.value);
+              return;
+            }
+            if (
+              hit.kind !== "model" ||
+              refusal ||
+              (hit.lane.id === current?.lane && hit.model.model === selected?.model)
+            )
+              return;
+            onPick({ lane: hit.lane.id, model: hit.model.model });
+            if (hit.model.traits?.length) setLevel(1);
+            else onOpenChange(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

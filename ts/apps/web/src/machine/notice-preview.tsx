@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
-import { HoverCard, HoverCardTrigger, HoverCardContent } from "@pe/kit/lang/hover-card";
+import { HoverCard, HoverCardTrigger, HoverCardContent } from "@pe/kit/lang/tooltip";
 import { Button } from "@pe/kit/lang/button";
 
 import { Markdown } from "#/workbench/prose";

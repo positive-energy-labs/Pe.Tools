@@ -9,7 +9,7 @@ import { LaneList } from "#/host/lane-list";
 import type { Lane, LaneAct, LaneChoice } from "@pe/agent-contracts/pea-session";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
+import { Accordion, type AccordionGroup } from "@pe/kit/lang/section";
 import { Button } from "@pe/kit/lang/button";
 import { Input } from "@pe/kit/lang/input";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

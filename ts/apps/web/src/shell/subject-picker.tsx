@@ -1,9 +1,12 @@
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { z } from "zod";
 import { useMention } from "@pe/kit/lang/attention";
 import { decode, subjectRefCodeSchema } from "@pe/agent-contracts/subject-ref";
 import { Button } from "@pe/kit/lang/button";
 import { NarrowChip } from "@pe/kit/lang/chip";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { Command, type CommandItem } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import type { RouteGraphWire as RouteGraphJson } from "@pe/agent-contracts";
 import { canonicalEnvironmentInput as identity } from "../../../../packages/agent-contracts/src/route-kernel-environment";
 import { openSet, type OpenSet } from "@pe/web-kernel/shell/subject-set";
@@ -67,6 +70,7 @@ export function SubjectPicker({
   data: RouteGraphJson;
   single?: boolean;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const mention = useMention();
   const subject = subjectOf(mount, data);
   if (!subject) return null;
@@ -101,41 +105,53 @@ export function SubjectPicker({
             </span>
           ))
         ))}
-      <ListPopup
-        anchor="trigger"
-        face="control"
-        triggerLabel={`Choose ${noun}`}
-        trigger={many ? `Choose ${noun}` : open.map((o) => o.label).join(", ") || `Choose ${noun}`}
-        aria-label={noun}
-        items={options}
-        keyOf={(o) => identity(o.id)}
-        labelOf={(o) => o.label}
-        filter="substring"
-        select={many && !single ? "multi" : "single"}
-        selected={selected}
-        empty={`No ${noun} available`}
-        row={(o) => ({
-          label: (
-            <span
-              data-findings-route={data.key}
-              {...(typeof o.id === "string" && decode(o.id).ok
-                ? mention(subjectRefCodeSchema.parse(o.id))
-                : {})}
-            >
-              {o.label}
-            </span>
-          ),
-        })}
-        onPick={(option) => (single ? subject.select([option.id]) : subject.toggle(option.id))}
-        onSelectedChange={
-          many && !single
-            ? (keys) =>
-                subject.select(
-                  options.filter((o) => keys.includes(identity(o.id))).map((o) => o.id),
-                )
-            : undefined
-        }
-      />
+      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+        <PopoverTrigger kind="framed" aria-haspopup="listbox" aria-label={`Choose ${noun}`}>
+          <span className="min-w-0 truncate">
+            {many ? `Choose ${noun}` : open.map((o) => o.label).join(", ") || `Choose ${noun}`}
+          </span>
+          <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={noun}
+          className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
+        >
+          <Command<CommandItem & { optionId: unknown }>
+            label={noun}
+            searchable={options.length > 7}
+            autoFocus
+            groups={[
+              {
+                key: "options",
+                label: "",
+                items: options.map((o) => ({
+                  value: identity(o.id),
+                  keywords: [o.label],
+                  selected: selected.includes(identity(o.id)),
+                  optionId: o.id,
+                  label: (
+                    <span
+                      data-findings-route={data.key}
+                      {...(typeof o.id === "string" && decode(o.id).ok
+                        ? mention(subjectRefCodeSchema.parse(o.id))
+                        : {})}
+                    >
+                      {o.label}
+                    </span>
+                  ),
+                })),
+              },
+            ]}
+            empty={`No ${noun} available`}
+            onEscape={() => setPickerOpen(false)}
+            onPick={(item) => {
+              if (single) subject.select([item.optionId]);
+              else subject.toggle(item.optionId);
+              if (!many || single) setPickerOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
       {many && !single && (
         <>
           <Button

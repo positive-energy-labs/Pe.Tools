@@ -6,6 +6,8 @@
   "exports": {
     "./attention": "./src/attention.tsx",
     "./components/work/band": "./src/components/work/band.tsx",
+    "./declutter": "./src/declutter.ts",
+    "./verdict": "./src/verdict.tsx",
     "./element-index": "./src/element-index.ts",
     "./host/build-stamp": "./src/host/build-stamp.ts",
     "./host/read-fetch": "./src/host/read-fetch.ts",

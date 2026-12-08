@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { workAttributes } from "@pe/kit/lang/work";
+import { workAttributes } from "@pe/kit/lang/pane";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 
 export function LoadingContext({

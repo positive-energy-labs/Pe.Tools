@@ -24,6 +24,9 @@ import { TooltipHint } from "./tooltip";
 import "./pane.css";
 
 export type PaneSide = "start" | "end";
+/** A pane inside a graph layout can ask the layout to reveal another pane by id. */
+export const PaneReveal = createContext<(pane: string) => void>(() => {});
+export const useRevealPane = () => useContext(PaneReveal);
 /** The planes lang.css draws. A frame picks its panes' ground and its splits' own ground from these. */
 export type Ground = "page" | "artifact" | "recess" | "document" | "support" | "desk" | "sheet";
 /** The same title treatment labels a physical rail and its measured page-map projection. */

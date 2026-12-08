@@ -1,11 +1,11 @@
-import { useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 /**
  * What the drawings say about one element on hover or selection: its size, length and flows, each
  * value beside where it came from. A missing value is printed as missing, never left blank.
  */
 import { ISSUE_KINDS } from "./issues.tsx";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 import type { DuctNode, Issue, Segment } from "./encoding.tsx";
 const num = (value: number | null | undefined, unit: string, digits = 0) =>
   value == null ? null : `${value.toFixed(digits)} ${unit}`;

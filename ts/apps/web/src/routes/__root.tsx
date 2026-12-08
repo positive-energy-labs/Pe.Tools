@@ -7,7 +7,7 @@ import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
 import { ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
 import { useEffect, useState } from "react";
-import { WorkOwner } from "@pe/kit/lang/work";
+import { WorkOwner } from "@pe/kit/lang/pane";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
 import { TutorialWorld } from "#/route/help";
 import { referenceTeaching, STARTUP_TEACHING } from "#/route/teaching";

@@ -5,7 +5,7 @@ import type { RevitDetailSchedules, RevitDetailSheets } from "@pe/host-contracts
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Provenance } from "@pe/kit/lang/section";
 import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import { type VizIndex, vizVar } from "#/ops/primitives";
 import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { contentViewport, fitFrame } from "@pe/web-kernel/lib/affine-frame";

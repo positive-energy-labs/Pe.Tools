@@ -1,5 +1,5 @@
 import { sameRef, type Ref } from "../lang/attention";
-import { overscanRows, VIRTUAL_FROM, virtualSpans } from "../lang/collection";
+import { overscanRows, VIRTUAL_FROM } from "../lang/collection";
 import type { Tone } from "../../lib/token";
 import {
   createRef,
@@ -19,7 +19,6 @@ import { createPortal, flushSync } from "react-dom";
 import type { ReactTable, RowData } from "@tanstack/react-table";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 
-import { useDomProjection, useProjection } from "../lang/scroll";
 import { CellHost } from "../lang/cell";
 import { land } from "../lang/land";
 import { Row } from "../lang/row";
@@ -297,28 +296,6 @@ export function MasterTableBody<Row extends RowData>({
         end: item.end - margin,
       }))
     : visibleRows.map((_, index) => ({ index, start: 0, end: 0 }));
-  const damages = visibleRows.map((row) => damage(row.original));
-  const mark = (index: number) => ({
-    tone: damages[index] ? ("alarm" as const) : undefined,
-    selected: selectedKeys?.has(visibleRows[index]!.id) || activeKey === visibleRows[index]!.id,
-  });
-  const version = useMemo(() => ({}), [visibleRows, damage, selectedKeys, activeKey, virtualized]);
-  useProjection(
-    virtualized
-      ? () => virtualSpans(virtual, visibleRows.length, margin, ROW_ESTIMATE, mark)
-      : null,
-    version,
-  );
-  useDomProjection(
-    !virtualized && tbody ? () => tbody.querySelectorAll(":scope > tr[data-key]") : null,
-    (row) => {
-      // Cached DOM rows can outlive a row model until the next observer delivery; a removed row
-      // has no key here, and a position would name a different (or no) row.
-      const index = indexOf.get((row as HTMLElement).dataset.key ?? "");
-      return index === undefined ? {} : mark(index);
-    },
-    version,
-  );
   const tail = virtualized ? virtual.getTotalSize() - (drawn.at(-1)?.end ?? 0) : 0;
 
   // N1: the active row is followed into view only when it was named from elsewhere (a link, the
@@ -526,7 +503,7 @@ export function MasterTableBody<Row extends RowData>({
               active={activeKey === key}
               selected={selectedKeys ? selectedKeys.has(key) : undefined}
               refusal={refusalOf?.(key)}
-              damage={damages[rowIndex]}
+              damage={damage?.(tableRow.original)}
               activeRowRef={activeRowRef}
               className={cn("veil h-(--item-h) scroll-mt-12", rowClassName?.(tableRow.original))}
               onRowClick={onRowClick ? rowClick : undefined}

@@ -1,4 +1,4 @@
-import type { ReachRung } from "@pe/kit/lang/reach";
+import type { ReachRung } from "@pe/kit/lang/attention";
 /**
  * The one 3D renderer's vocabulary: what it draws (`SceneMeshes`), what an answer adds on top
  * (`Layer3D`), and what the pointer is over (`Pick`). Coordinates are host internal feet, z up.

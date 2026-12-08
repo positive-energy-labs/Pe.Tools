@@ -12,8 +12,8 @@ import {
   type RefObject,
 } from "react";
 
-import { ReadCell } from "@pe/kit/table/cells";
-import { CellNavigationProvider, type CellMove } from "@pe/kit/table/cell-navigation";
+import { ReadCell } from "@pe/kit/table";
+import { CellNavigationProvider, type CellMove } from "@pe/kit/table";
 import {
   ParamCell,
   type LiveCells,

@@ -1,6 +1,6 @@
 import { Button } from "@pe/kit/lang/button";
-import { useList } from "@pe/kit/lang/collection";
-import { ListView } from "@pe/kit/lang/list-view";
+import { useList } from "@pe/kit/lang/list";
+import { ListView } from "@pe/kit/lang/list";
 import {
   FAMILY_MODEL_SCHEMA,
   FAMILY_PATCH_SCHEMA,

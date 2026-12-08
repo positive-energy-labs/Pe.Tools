@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { createLiveOrbit, flyTo } from "@pe/kit/lang/live-orbit";
+import { createLiveOrbit, flyTo } from "./live-orbit";
 import { viewportCodec } from "@pe/agent-contracts";
 import type { OrbitViewport } from "@pe/agent-contracts";
 
@@ -267,7 +267,9 @@ test("a codec-rounded Page echo does not fly or cancel a newer gesture", () => {
   const live = { ...saved, yaw: 25 };
   orbit.preview(newer, live);
   const fly = vi.fn();
-  orbit.accept(viewportCodec.decode(viewportCodec.encode(saved)) as OrbitViewport, fly);
+  const decoded = viewportCodec.decode(viewportCodec.encode(saved));
+  if (decoded.kind !== "orbit") throw new Error(`expected orbit, got ${decoded.kind}`);
+  orbit.accept(decoded, fly);
   expect(fly).not.toHaveBeenCalled();
   expect(orbit.read()).toBe(live);
   expect(orbit.owns(newer)).toBe(true);
@@ -279,7 +281,9 @@ test("a rounded URL projection after the exact Page acknowledgement stays still"
   orbit.move(saved);
   orbit.accept(saved);
   const fly = vi.fn();
-  orbit.accept(viewportCodec.decode(viewportCodec.encode(saved)) as OrbitViewport, fly);
+  const decoded = viewportCodec.decode(viewportCodec.encode(saved));
+  if (decoded.kind !== "orbit") throw new Error(`expected orbit, got ${decoded.kind}`);
+  orbit.accept(decoded, fly);
   expect(fly).not.toHaveBeenCalled();
   expect(orbit.read()).toBe(saved);
 });

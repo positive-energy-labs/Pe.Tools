@@ -6,10 +6,10 @@ import type { MachineAccess, MachineSession } from "@pe/agent-contracts";
 
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { FactChip } from "@pe/kit/lang/chip";
-import { useList, emptyListState } from "@pe/kit/lang/collection";
-import { ListView, type ListRowParts } from "@pe/kit/lang/list-view";
+import { useList, emptyListState } from "@pe/kit/lang/list";
+import { ListView, type ListRowParts } from "@pe/kit/lang/list";
 import { PidChip, ShapeCells } from "./process";
-import { Row } from "@pe/kit/lang/row";
+import { Row } from "@pe/kit/lang/list";
 
 import "@pe/kit/lang/lang.css";
 import { TooltipHint } from "@pe/kit/lang/tooltip";

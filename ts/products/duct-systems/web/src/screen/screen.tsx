@@ -31,15 +31,9 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
 import type { SubjectKey } from "@pe/kit/lang/attention";
 import { Button } from "@pe/kit/lang/button";
-import {
-  emptyListState,
-  useList,
-  useValue,
-  type ValueHandle,
-  type ListOptions,
-} from "@pe/kit/lang/collection";
-import { ListView } from "@pe/kit/lang/list-view";
-import { SubjectTextContext } from "@pe/kit/lang/reach";
+import { emptyListState, useList, useValue, type ValueHandle } from "@pe/kit/lang/list";
+import { ListView } from "@pe/kit/lang/list";
+import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { Scroll } from "@pe/kit/lang/scroll";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
@@ -811,49 +805,6 @@ const SystemsList = memo(function SystemsList({
     }),
     [searchable],
   );
-  const fields = useMemo<NonNullable<ListOptions<SystemListItem>["fields"]>>(
-    () => ({
-      airType: {
-        label: "Air type",
-        kind: "text",
-        read: (system) => system.classification,
-        values: [
-          ...new Set([
-            "SupplyAir",
-            "ReturnAir",
-            "ExhaustAir",
-            ...systems.flatMap((system) => system.classification ?? []),
-          ]),
-        ],
-        labels: new Map([
-          ["SupplyAir", "Supply"],
-          ["ReturnAir", "Return"],
-          ["ExhaustAir", "Exhaust"],
-        ]),
-      },
-      status: {
-        label: "Price status",
-        kind: "text",
-        read: (system) => (system.total == null ? "unpriced" : "priced"),
-        values: ["priced", "unpriced"],
-        labels: new Map([
-          ["priced", "Priced"],
-          ["unpriced", "Unpriced"],
-        ]),
-      },
-      needsFix: {
-        label: "Needs a fix",
-        kind: "text",
-        read: (system) => ((notes[system.key]?.fix ?? 0) > 0 ? "yes" : "no"),
-        values: ["yes", "no"],
-        labels: new Map([
-          ["yes", "Yes"],
-          ["no", "No"],
-        ]),
-      },
-    }),
-    [systems, notes],
-  );
   const openSystem = (name: string) =>
     all ? door?.select([systemId(name)]) : door?.toggle(systemId(name));
   const systemListView = useList({
@@ -862,7 +813,6 @@ const SystemsList = memo(function SystemsList({
     rowsOf: () => systems,
     keyOf: systemKey,
     search,
-    fields,
     sorts: SYSTEM_SORTS,
     state: {
       ...emptyListState<"name" | "loss">(),
@@ -911,7 +861,6 @@ const SystemsList = memo(function SystemsList({
           () => <FanFacts facts={fans} nameOf={nameOf} />,
         );
       }}
-      projection={(system) => ({ weight: systemNoteCount(system, notes[system.key]).total })}
       empty={systemsEmpty(coverage)}
     />
   );

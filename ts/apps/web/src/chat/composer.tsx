@@ -17,7 +17,7 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { chordLabel, invokeAction, type ActionDefinition } from "@pe/kit/keys";
-import { ShedWords } from "@pe/kit/lang/shed-words";
+import { ShedWords } from "#/chat/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { Composer, ComposerFrame } from "#/components/lang/conversation";

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Provenance, Section } from "@pe/kit/lang/section";
 import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import {
   asNumber,
   asRecord,

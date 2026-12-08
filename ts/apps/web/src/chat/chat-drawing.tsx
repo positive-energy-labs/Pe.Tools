@@ -9,7 +9,7 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { Work } from "@pe/kit/lang/work";
+import { Work } from "@pe/kit/lang/pane";
 import { RunMark, runState } from "@pe/kit/lang/outcome";
 import { PaneActions } from "#/shell/contributions";
 import { previousOf } from "#/host/resource-state";

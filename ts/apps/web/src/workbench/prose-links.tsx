@@ -6,7 +6,7 @@
 import { cloneElement, createContext, isValidElement, useContext, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCopy } from "@pe/kit/lib/use-copy";
+import { useCopy } from "@pe/kit/lib/utils";
 import { browserAddress, captureVisit, commitHref, historyOf } from "#/route/address-transport";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { openFullWindow } from "#/navigation/surface-host";

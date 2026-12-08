@@ -25,7 +25,6 @@ import {
   type CapabilityCatalog,
   type CapabilityKind,
 } from "@pe/agent-contracts";
-import type { Collection } from "@pe/kit/lang/collection";
 import type { ChatDraft } from "#/workbench/prompt";
 
 export const MENTION_GROUP_CAP = 5;
@@ -177,7 +176,7 @@ export function useMentions(
 ) {
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const collection = useRef<Collection<Capability> | null>(null);
+  const active = useRef<Capability | null>(null);
   const found = mentionQuery(draft.text, caret);
   const query = found?.query;
   const rows = useMemo(
@@ -185,6 +184,16 @@ export function useMentions(
     [catalog, query],
   );
   const open = !dismissed && !blocked && query !== undefined && (rows.length > 0 || explaining);
+  const pick = (row: Capability) => {
+    if (!catalog) return;
+    const next = pickMention(draft, caret, row, catalog);
+    setDraft(next.draft);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      area?.focus();
+      area?.setSelectionRange(next.caret, next.caret);
+    });
+  };
 
   return {
     open,
@@ -195,29 +204,19 @@ export function useMentions(
     dismiss: () => setDismissed(true),
     /** The text changed: the menu may open again. */
     reset: () => setDismissed(false),
-    /** Pass to the list's `onCollection`. */
-    bind: (next: Collection<Capability> | null) => {
-      collection.current = next;
+    /** Pass to `Command`'s `onActiveChange`. */
+    setActive: (next: Capability | null) => {
+      active.current = next;
     },
     /** True when the menu owns the key (Tab picked, or the open list handles it). */
     onKeyDown: (event: KeyboardEvent): boolean => {
       if (!open) return false;
-      const cursor = collection.current?.cursor;
-      if (event.key === "Tab" && !event.shiftKey && cursor) {
+      if (event.key === "Tab" && !event.shiftKey && active.current) {
         event.preventDefault();
-        collection.current?.pick(cursor);
+        pick(active.current);
       }
       return true;
     },
-    pick: (row: Capability) => {
-      if (!catalog) return;
-      const next = pickMention(draft, caret, row, catalog);
-      setDraft(next.draft);
-      setCaret(next.caret);
-      requestAnimationFrame(() => {
-        area?.focus();
-        area?.setSelectionRange(next.caret, next.caret);
-      });
-    },
+    pick,
   };
 }

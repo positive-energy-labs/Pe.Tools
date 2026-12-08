@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { CellLike } from "@pe/agent-contracts";
 import { Save } from "lucide-react";
 
-import { ArmingStrip, armingStripRecipe } from "@pe/kit/lang/arming-strip";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import {
   reviewAddresses,
@@ -17,13 +16,8 @@ import { StateCell } from "@pe/kit/lang/cell";
 import { Tag } from "@pe/kit/lang/chip";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { Button } from "@pe/kit/lang/button";
-import { Legend, legendWord } from "@pe/kit/lang/legend";
-import { tokenRef } from "@pe/kit/lib/token";
-import { Verdict } from "@pe/kit/lang/verdict";
-import { ARMING_SPECIMEN } from "#/design-system/specimens-data";
 
-import { RecipeGrid, SpecimenFrame, type GridVariantProps } from "./recipe-grid";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { SpecimenFrame } from "./recipe-grid";
 
 const noop = () => {};
 
@@ -45,55 +39,6 @@ export function LangWorkflowSpecimens() {
         <div className="flex items-center gap-2">
           <KeyHint>⌘K</KeyHint>
           <KeyHint mute>Esc</KeyHint>
-        </div>
-      </SpecimenFrame>
-      <SpecimenFrame name="Legend" importPath="@pe/kit/lang/legend">
-        <div className="flex items-start gap-6">
-          <Legend
-            label="Velocity"
-            unit="fpm"
-            ramp={{
-              steps: [
-                { key: "a", ink: tokenRef("ink-mute") },
-                { key: "b", ink: tokenRef("caution") },
-                { key: "c", ink: tokenRef("alarm") },
-              ],
-              breaks: ["0", "800", "1,400", "2,100"],
-            }}
-          />
-          <Legend
-            label="Health"
-            rows={[
-              {
-                key: "ok",
-                stroke: { ink: tokenRef("ink"), width: 1, shape: "box" },
-                word: legendWord("clean"),
-              },
-              {
-                key: "open",
-                stroke: { ink: tokenRef("alarm"), width: 2, className: "dash-void" },
-                word: legendWord("open end"),
-                count: 3,
-                says: "A connector has nothing attached; caps are not open ends.",
-              },
-            ]}
-            missing={{
-              key: "missing",
-              stroke: { ink: tokenRef("ink-mute"), width: 1 },
-              word: legendWord("no value"),
-              count: 2,
-            }}
-          />
-        </div>
-      </SpecimenFrame>
-      <SpecimenFrame name="Verdict" importPath="@pe/kit/lang/verdict">
-        <div className="flex items-center gap-1">
-          <TooltipHint content="Clear the staged value">
-            <Verdict kind="clear" onClick={noop} />
-          </TooltipHint>
-          <TooltipHint content="Clear the edit value">
-            <Verdict kind="clear" onClick={noop} />
-          </TooltipHint>
         </div>
       </SpecimenFrame>
       <SpecimenFrame
@@ -127,12 +72,6 @@ export function LangWorkflowSpecimens() {
           reload={noop}
         />
       </SpecimenFrame>
-      <RecipeGrid
-        name="ArmingStrip"
-        importPath="@pe/kit/lang/arming-strip"
-        recipe={armingStripRecipe}
-        render={(props) => <ArmingSpecimen props={props} />}
-      />
       <SpecimenFrame name="ArtifactFrame" importPath="@pe/kit/lang/artifact-frame">
         <ArtifactFrame
           head={<Tag>door 421</Tag>}
@@ -158,30 +97,6 @@ export function LangWorkflowSpecimens() {
         </ArtifactFrame>
       </SpecimenFrame>
     </>
-  );
-}
-
-function ArmingSpecimen({ props }: { props: GridVariantProps }) {
-  const state = props.state;
-  const reason = state === "unarmed" ? "" : ARMING_SPECIMEN.reasonExample;
-  const phase =
-    state === "refused"
-      ? ({ phase: "refused", refusal: ARMING_SPECIMEN.refusal, onReplan: noop } as const)
-      : ({ phase: "arming" } as const);
-  return (
-    <div className="w-[24rem]">
-      <ArmingStrip
-        verb={ARMING_SPECIMEN.verb}
-        target={ARMING_SPECIMEN.target}
-        count={ARMING_SPECIMEN.count}
-        planHash={ARMING_SPECIMEN.planHash}
-        reason={reason}
-        onReasonChange={noop}
-        state={phase}
-        onCommit={noop}
-        onCancel={noop}
-      />
-    </div>
   );
 }
 

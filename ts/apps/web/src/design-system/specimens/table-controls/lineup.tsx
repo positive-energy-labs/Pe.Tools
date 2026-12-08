@@ -10,12 +10,13 @@ import type { RowData } from "@tanstack/react-table";
 
 import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
-import { ListPopup } from "@pe/kit/lang/list-popup";
+import { Command } from "@pe/kit/lang/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import type { QueryCommand, TableState } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
-import { TextCell } from "@pe/kit/table/cells";
-import { emptyTableState } from "@pe/kit/table/view";
-import { defaultFilterQuery } from "@pe/kit/table/query-filters";
+import { Table } from "@pe/kit/table";
+import { TextCell } from "@pe/kit/table";
+import { emptyTableState } from "@pe/kit/table";
+import { defaultFilterQuery } from "@pe/kit/table";
 import { TableFrame } from "#/components/master-table/table-frame";
 import {
   PARAMETER_DATASET,
@@ -26,6 +27,55 @@ import {
 } from "./fixtures";
 
 const DATASETS = [SEGMENT_DATASET, PARAMETER_DATASET] as const;
+
+function PresetPicker({
+  presets,
+  onPick,
+}: {
+  presets: readonly Preset[];
+  onPick: (preset: Preset) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            kind="quiet"
+            label="Example queries"
+            reason="Pick a real query for this table: it writes the box, the chips and the sorts."
+          />
+        }
+      >
+        Example queries
+      </PopoverTrigger>
+      <PopoverContent aria-label="Example queries" className="w-80 p-1">
+        <Command
+          label="Example queries"
+          placeholder="search example queries"
+          empty="no examples"
+          maxHeight="18rem"
+          groups={[
+            {
+              key: "presets",
+              label: "",
+              items: presets.map((item) => ({
+                value: item.id,
+                label: item.label,
+                meta: item.says,
+              })),
+            },
+          ]}
+          onPick={(picked) => {
+            const preset = presets.find((p) => p.id === picked.value);
+            if (preset) onPick(preset);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function Lineup({ dataset }: { dataset: string }) {
   const navigate = useAddressPress();
@@ -56,24 +106,9 @@ export function Lineup({ dataset }: { dataset: string }) {
             {each.label}
           </Button>
         ))}
-        <ListPopup<Preset>
-          anchor="trigger"
-          face="control"
-          trigger="Example queries"
-          triggerLabel="Example queries"
-          title="Pick a real query for this table: it writes the box, the chips and the sorts."
-          items={active.presets}
-          keyOf={(item) => item.id}
-          labelOf={(item) => item.label}
-          detailOf={(item) => item.says}
-          filter="words"
-          searchAbove={0}
-          searchPlaceholder="search example queries"
-          aria-label="Example queries"
-          empty="no examples"
-          maxHeight="18rem"
+        <PresetPicker
+          presets={active.presets}
           onPick={(item) => setState({ ...state, ...item.state })}
-          row={(item) => ({ label: item.label, meta: item.says })}
         />
         <Button
           kind="quiet"

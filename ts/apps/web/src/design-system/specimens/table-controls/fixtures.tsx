@@ -4,10 +4,10 @@
  * Each preset uses the canonical grammar. Domain rules use the same public `passes` seam as Families.
  */
 import type { Column, QueryFilter, QueryVocabulary, TableState } from "@pe/kit/table/model";
-import { resolveStateColumn } from "@pe/kit/table/master-table-columns";
-import { queryCapabilities } from "@pe/kit/table/query-workbench";
+import { resolveStateColumn } from "@pe/kit/table";
+import { queryCapabilities } from "@pe/kit/table";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { conditionValues, passes, readQuery, visibleRows, wordMatches } from "@pe/kit/table/view";
+import { conditionValues, passes, readQuery, visibleRows, wordMatches } from "@pe/kit/table";
 
 // A cell is the row's height and the kit's inset: no vertical padding, so rows stay `--item-h`.
 const mono = "block truncate px-(--item-pad-x) leading-(--item-h) t-small face-mono text-ink-2";

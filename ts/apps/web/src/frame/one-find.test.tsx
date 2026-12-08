@@ -16,7 +16,7 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
-const { BareFind } = await import("./one-find");
+const { BareFind, OneFind, clearFindSnapshotCache } = await import("./one-find");
 
 const reads: Record<string, unknown> = {
   "revit.read.commands.list": {
@@ -85,6 +85,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearFindSnapshotCache();
   delete (window as { chrome?: unknown }).chrome;
 });
 
@@ -195,4 +196,65 @@ test("Esc posts pe.focus-return and never touches the URL", async () => {
   expect(posted).toEqual([{ kind: "pe.focus-return" }]);
   expect(within(document.body).queryByRole("dialog")).toBeNull();
   expect(window.location.search).toBe(search);
+});
+
+test("W1-P1: reopening registered OneFind caches catalog reads by docKey", async () => {
+  const catalogKeys = new Set([
+    "revit.read.commands.list",
+    "revit.catalog.project-browser",
+    "revit.catalog.loaded-families",
+  ]);
+  const catalogCalls = () =>
+    posted.filter((message) => message.kind === "pe.op" && catalogKeys.has(message.key ?? ""));
+
+  const first = render(
+    <OneFind
+      label="Find across the app"
+      placeholder="Find"
+      docKey="doc-1"
+      show={1}
+      query="level"
+      onQuery={() => {}}
+      onEscape={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Level 1 Plan")).toBeTruthy();
+  expect(catalogCalls()).toHaveLength(3);
+
+  // Close and reopen on the same docKey: zero repeat catalog fetches.
+  first.unmount();
+  posted = [];
+  const second = render(
+    <OneFind
+      label="Find across the app"
+      placeholder="Find"
+      docKey="doc-1"
+      show={2}
+      query="level"
+      onQuery={() => {}}
+      onEscape={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Level 1 Plan")).toBeTruthy();
+  expect(catalogCalls()).toHaveLength(0);
+
+  // Switching to a different docKey fetches fresh catalog reads.
+  second.unmount();
+  posted = [];
+  render(
+    <OneFind
+      label="Find across the app"
+      placeholder="Find"
+      docKey="doc-2"
+      show={3}
+      query="level"
+      onQuery={() => {}}
+      onEscape={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Level 1 Plan")).toBeTruthy();
+  expect(catalogCalls()).toHaveLength(3);
 });

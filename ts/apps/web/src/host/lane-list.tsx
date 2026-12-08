@@ -13,8 +13,9 @@ import type {
   Lanes,
   Model,
 } from "@pe/agent-contracts/pea-session";
-import { listOf } from "@pe/kit/lang/collection";
-import { List } from "@pe/kit/lang/list-popup";
+import { listOf } from "@pe/kit/lang/list";
+import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { engineName, laneNeed, laneRefusal, laneTitle } from "./agent-lanes";
 import { previousOf } from "./resource-state";
 
@@ -121,69 +122,63 @@ export function laneHits(
   };
 }
 
-/** The fold that keeps the new-chats model in view: a section folds after `fold` rows, or after
- *  that model's row when it sits lower. The marker is never inside "N more". */
-function laneFold(
-  hits: readonly LaneHit[],
-  fold: number | undefined,
-  startsHere: LaneChoice | undefined,
-) {
-  if (fold === undefined || !startsHere) return fold;
-  const marked = choiceKey(startsHere);
-  const at = hits
-    .filter(({ lane }) => lane.id === startsHere.lane)
-    .findIndex(({ key }) => key === marked);
-  return Math.max(fold, at + 1);
-}
+export type LaneCommandItem = CommandItem & { hit: LaneHit };
 
-/** The list's own parts, for a kit `List` or `ListPopup`: sections, search over model and section
- *  names, each row, and the fold. `startsHere` carries the new-chats marker; `fold` shows that many
- *  rows of a section, then one "N more" row that opens the rest in place. */
-export function laneListParts({
+/** Group `LaneHit` rows into `CommandGroup`s for kit `Command` (used inline and in the composer). */
+export function laneCommandGroups({
+  hits,
   lanes,
+  currentKey,
   startsHere,
   action,
-  fold,
+  refusal,
 }: {
+  hits: readonly LaneHit[];
   lanes: readonly Lane[];
+  currentKey?: string;
   startsHere?: LaneChoice | undefined;
   action?: LaneAction | undefined;
-  fold?: number | undefined;
-}) {
+  refusal?: string | undefined;
+}): CommandGroup<LaneCommandItem>[] {
   const marked = startsHere && choiceKey(startsHere);
-  return {
-    // A section is keyed by its setup, never its title: two setups may read alike.
-    groupOf: (hit: LaneHit) =>
-      hit.kind === "lane" && hit.engine ? `engine:${hit.lane.engine}` : hit.lane.id,
-    groupLabelOf: (group: string) => {
-      const lane = lanes.find(({ id }) => id === group);
-      if (lane) return laneTitle(lane);
-      const engine = group.slice("engine:".length);
-      return engine === "codex" || engine === "claude" ? engineName({ engine }) : group;
-    },
-    detailOf: (hit: LaneHit) => laneTitle(hit.lane),
-    groupCounts: false as const,
-    ...(fold === undefined ? {} : { groupCap: fold }),
-    keyOf: (hit: { key: string }) => hit.key,
-    labelOf: (hit: { label: string }) => hit.label,
-    filter: "substring" as const,
-    row: (hit: LaneHit) =>
+  const byGroup = new Map<string, LaneCommandItem[]>();
+  const labelFor = (group: string) => {
+    const lane = lanes.find(({ id }) => id === group);
+    if (lane) return laneTitle(lane);
+    const engine = group.slice("engine:".length);
+    return engine === "codex" || engine === "claude" ? engineName({ engine }) : group;
+  };
+  for (const hit of hits) {
+    const groupKey = hit.kind === "lane" && hit.engine ? `engine:${hit.lane.engine}` : hit.lane.id;
+    const item: LaneCommandItem =
       hit.kind === "model"
         ? {
+            value: hit.key,
+            hit,
             label: hit.label,
+            keywords: [laneTitle(hit.lane), hit.lane.engine],
+            selected: hit.key === currentKey,
+            refusal,
             ...(hit.key === marked ? { meta: "new chats", title: "New chats start here" } : {}),
           }
-        : // A section's sentence and the caller's own row are notes, not choices: a refused row
-          // is aria-disabled, which would disable the fix and the controls inside it too.
-          hit.kind === "below"
-          ? { label: hit.content, note: true }
+        : hit.kind === "below"
+          ? { value: hit.key, hit, label: hit.content, note: true }
           : {
+              value: hit.key,
+              hit,
               label: <span className="text-ink-2">{hit.label}</span>,
               note: true,
               persistentActions: true,
               actions: action?.(hit.lane, laneNeed(hit.lane)?.act),
-            },
-  };
+            };
+    byGroup.set(groupKey, [...(byGroup.get(groupKey) ?? []), item]);
+  }
+  return [...byGroup].map(([key, items]) => ({
+    key,
+    label: labelFor(key),
+    count: false,
+    items,
+  }));
 }
 
 const FAILURE = "Engine choices could not be read";
@@ -198,7 +193,6 @@ export function LaneList({
   startsHere,
   action,
   below,
-  fold,
   unready,
   off,
   "aria-label": label,
@@ -226,17 +220,26 @@ export function LaneList({
     ...(off ? { off } : {}),
     below,
   });
+  const groups = laneCommandGroups({
+    hits,
+    lanes,
+    currentKey: current ? choiceKey(current) : undefined,
+    startsHere,
+    action,
+  });
   return (
-    <List<LaneHit>
-      aria-label={label}
-      items={hits}
-      {...laneListParts({ lanes, startsHere, action, fold: laneFold(hits, fold, startsHere) })}
-      status={status}
-      failure={FAILURE}
-      select="single"
-      selected={current ? [choiceKey(current)] : []}
+    <Command<LaneCommandItem>
+      label={label}
+      header={
+        status === "pending" ? (
+          <OutcomeLine kind="busy" label="Checking engines…" />
+        ) : status === "failed" ? (
+          <OutcomeLine kind="error" label={FAILURE} />
+        ) : null
+      }
+      groups={groups}
       empty="No models offered."
-      onPick={(hit) =>
+      onPick={({ hit }) =>
         hit.kind === "model" && onChoose({ lane: hit.lane.id, model: hit.model.model })
       }
     />

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Machine } from "@pe/agent-contracts";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { SwitchRow } from "@pe/kit/lang/switch-row";
+import { SwitchRow } from "@pe/kit/lang/switch";
 import { switchRemoteAdministration, switchShare } from "#/host/machine";
 import { hhmm } from "./model";
 import { SEED_REFUSAL } from "./use-machine";

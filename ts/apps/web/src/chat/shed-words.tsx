@@ -9,7 +9,7 @@
  * `--shed-gap` to their spacing (geometry at the call site).
  */
 import { Children, type ReactNode } from "react";
-import "./lang.css";
+import "@pe/kit/lang/lang.css";
 
 export function ShedWords({ children }: { children: ReactNode }) {
   return (

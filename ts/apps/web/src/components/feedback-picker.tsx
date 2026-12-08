@@ -7,7 +7,7 @@ import { MessageSquarePlus, Send } from "lucide-react";
 
 import { Button } from "@pe/kit/lang/button";
 import { HotkeyCommand } from "#/components/lang/hotkey-command";
-import { PopupFrame } from "@pe/kit/lang/list-popup";
+import { PopoverContent } from "@pe/kit/lang/popover";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Textarea } from "@pe/kit/lang/input";
 import { deliverFeedback, sendFeedback, type FeedbackReceipt } from "#/host/feedback";
@@ -216,7 +216,11 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
         onOpenChange={(open, details) => !open && details.reason !== "outside-press" && close()}
       >
         {picked && (
-          <PopupFrame anchor={picked.element} label={NOTE_LABEL}>
+          <PopoverContent
+            anchor={picked.element}
+            aria-label={NOTE_LABEL}
+            className="flex w-auto flex-col overflow-hidden p-1"
+          >
             <div {...{ [CHROME]: "" }} className="flex w-80 flex-col gap-2 px-2 py-1">
               <span className="t-small face-mono text-ink-2">
                 {picked.context.componentName ?? picked.element.tagName.toLowerCase()}
@@ -272,7 +276,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
                 )}
               </div>
             </div>
-          </PopupFrame>
+          </PopoverContent>
         )}
       </Popover.Root>
     </>

@@ -3,8 +3,8 @@ import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { Button } from "@pe/kit/lang/button";
-import { ListView } from "@pe/kit/lang/list-view";
-import { listOf, useList } from "@pe/kit/lang/collection";
+import { ListView } from "@pe/kit/lang/list";
+import { listOf, useList } from "@pe/kit/lang/list";
 import {
   HistoryUnavailableError,
   historyRequest,

@@ -5,8 +5,7 @@
 import type { ComponentProps } from "react";
 import { Check, Undo2, X } from "lucide-react";
 
-import "./lang.css";
-import "./cell.css";
+import "@pe/kit/lang/lang.css";
 
 export type VerdictKind = "take" | "unsuggest" | "clear" | "undo";
 

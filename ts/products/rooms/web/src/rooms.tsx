@@ -1,7 +1,7 @@
 import { Button } from "@pe/kit/lang/button";
 import { useState } from "react";
-import { emptyListState, useList } from "@pe/kit/lang/collection";
-import { PlainList } from "@pe/kit/lang/list-view";
+import { emptyListState, useList } from "@pe/kit/lang/list";
+import { PlainList } from "@pe/kit/lang/list";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import {
   product,

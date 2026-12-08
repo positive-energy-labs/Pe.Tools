@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { SwitchRow } from "@pe/kit/lang/switch-row";
+import { SwitchRow } from "@pe/kit/lang/switch";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
 import { followBeat, shellReadings } from "#/host/resource-stream";

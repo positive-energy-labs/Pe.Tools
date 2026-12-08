@@ -13,7 +13,7 @@ import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
 import { sourceProvenanceSchema, type SourceProvenance } from "@pe/agent-contracts";
 import { Input } from "@pe/kit/lang/input";
 import type { Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import QRCode from "qrcode";
 import type { DeviceListing, Pairing } from "@pe/host-contracts/pe-api";
 import { peClient } from "#/host/pe-client";

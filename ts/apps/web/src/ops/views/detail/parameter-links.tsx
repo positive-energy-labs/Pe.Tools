@@ -6,7 +6,7 @@ import type {
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Provenance } from "@pe/kit/lang/section";
 import { type Column } from "@pe/kit/table/model";
-import { Table } from "@pe/kit/table/table";
+import { Table } from "@pe/kit/table";
 import { KVGrid } from "#/ops/primitives";
 import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { issueLine } from "./schedules";

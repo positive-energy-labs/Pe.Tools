@@ -7,8 +7,8 @@
  * attached images are the same tile.
  */
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { reachProps } from "./reach";
-import "./lang.css";
+import { reachProps } from "@pe/kit/lang/attention";
+import "@pe/kit/lang/lang.css";
 
 export function Thumb({
   src,

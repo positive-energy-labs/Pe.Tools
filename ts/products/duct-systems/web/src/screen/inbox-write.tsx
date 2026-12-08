@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { ListRowParts } from "@pe/kit/lang/list-view";
-import type { ListSearchable } from "@pe/kit/lang/collection";
+import type { ListRowParts } from "@pe/kit/lang/list";
+import type { ListSearchable } from "@pe/kit/lang/list";
 import type { Ref } from "@pe/kit/lang/attention";
 import { compactStatus, type InboxGroup } from "../inbox-rows.ts";
 
@@ -17,7 +17,7 @@ export type RulingRow = Omit<ListRowParts, "actions" | "subject"> & {
   lit?: boolean;
 };
 import type { WriteRow } from "../inbox-rows.ts";
-import { SubjectText } from "@pe/kit/lang/subject-text";
+import { SubjectText } from "@pe/kit/lang/revit-target";
 
 /** The Write row uses the same kernel placement and ticket as the Situation. */
 export interface WriteVerbs {

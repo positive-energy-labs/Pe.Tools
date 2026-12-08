@@ -1,4 +1,4 @@
-import { PANE_OBSTACLES } from "@pe/kit/lang/floater";
+import { PANE_OBSTACLES } from "@pe/kit/lang/pane";
 import {
   createElement,
   Fragment,
