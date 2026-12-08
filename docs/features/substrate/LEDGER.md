@@ -1,20 +1,19 @@
 # substrate ledger
 
-The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles that makes a Pe.Tools dev machine reproducible on Windows and macOS. mise is its base. Wave evidence lives in `.artifacts/mise-swarm/` (gitignored).
+The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles that makes a Pe.Tools dev machine reproducible. mise is its base. The repo layer is `mise.toml` plus `tools/workstation.py` (`mise run setup`, `mise run doctor`); the personal layer is the private `kaitpw/config` repo. The 2026-12-07 cross-examination of the October plan against origin is in `.artifacts/reground-20261207/` (gitignored).
 
 ## Decided
-- 2026-10-05, mise is the substrate, adopted in stages. The core (tools, `mise.lock`, a small task table) lands first; `mise bootstrap`, `mise dot`, `mise skills`, and daemons wait for a Windows proof. kaitpw: "staged is fine, im not naive enough to think that our first try will be perfect".
-- 2026-10-05, two mise configs. The repo `mise.toml` holds repo tools that have no GUI; `~/.config/mise/config.toml` holds general user tools. Runtimes appear in both, and the repo pin wins inside the repo. GUI apps go to a per-OS app manifest, because mise does not install GUI apps.
-- 2026-10-05, mise owns `node`, provisionally, until the Windows kill test in Owed passes or fails. A pass reverses the Vite+-owned Node ruling at `docs/BUILD.md:320`. kaitpw: "vp's node management on windows seems a little fragile".
-- 2026-10-05, the shipped Pea and Pe.Host runtime moves off end-of-life Node 25.7.0 to Node 26 (LTS from 2026-10-28), in its own wave.
-- 2026-10-05, PATH has one owner per entry, and a doctor check fails on drift. The Machine-scope shadowers (nvm4w, Python313, the Chocolatey bin) go by uninstalling their owners, not by editing PATH by hand; one admin step then removes the dead Cursor and Rider entries. The Volta, Roaming\npm, and Programs\nodejs entries are not in the registry: T3 Code injects them at launch. kaitpw: "i rly need to find a long term solution for path management".
-- 2026-10-05, take toolchain upgrades and fix the repo and the environment to match; PowerShell 7 is installed on that basis. kaitpw: "forgoing these types of upgrades is how a repos goes stale and unmaintainable".
+- 2026-10-05, mise is the substrate. It landed 2026-12-06 as `mise.toml` plus the Python setup and doctor (`afa5f97f`), not as the October wave-3 plan.
+- 2026-12-07, two layers. The repo `mise.toml` pins what the repo needs and wins inside the checkout. `kaitpw/config` (private) holds the personal layer per OS: tools, `[bootstrap.packages]`, and `[dotfiles]`; on Windows mise reads it in place through `MISE_CONFIG_DIR`. This replaces the 2026-10-05 plan of a user config plus a separate private dotfiles repo.
+- 2026-12-07, mise owns Node, and the repo pins one exact version, 26.14.0, in `mise.toml`; CI, the installer build, and `docs/BUILD.md` read that one value. Global Vite+ is uninstalled, so the October Vite+-versus-mise kill test is moot. kaitpw: "choose latest and fix whats broken. or be honest about whats physics".
+- 2026-12-07, a tool call never installs anything: `auto_install = false` in the personal layer (`kaitpw/config` `93e3fe0`). `paranoid = true` waits until worktree and crossing tooling run `mise trust`.
+- 2026-12-07, on the Windows desk mise's python and java win: the system-wide Python 3.13 and Microsoft OpenJDK 21 are uninstalled. The Program Files .NET SDK stays, because Visual Studio and Revit work may need it.
+- 2026-10-05, take toolchain upgrades and fix the repo and the environment to match. kaitpw: "forgoing these types of upgrades is how a repos goes stale and unmaintainable".
 - 2026-10-05, tasks default to TypeScript, not PowerShell or Python. Several runners are expected, because the mise `github:` backend will manage some local tools and possibly libraries. kaitpw: "pwsh quoting never seems to work".
-- 2026-10-05, user-global agent configs go to a new private dotfiles repo; `kaitpw/config` stays public for shareable config.
-- 2026-10-05, `Pe.Revit.Sdk` gets a private GitHub remote and a private NuGet feed now; a nuget.org release is the final target, later.
-- 2026-10-05, the substrate serves 1-2 macOS machines and 2-3 Windows machines; 2 Windows machines run Revit. All are owner-administered, so admin steps are allowed.
+- 2026-12-07, `Pe.Revit.Sdk` lives in a private `positive-energy-labs` repo and publishes to that org's GitHub Packages feed; CI restores from it on Blacksmith runners. A nuget.org release is the final target, later.
+- 2026-12-07, machines: the Windows Revit desk, the Linux/WSL workbench for portable work, and a second Windows machine (`DESKTOP-P9VI8IV`). The Mac is a T3 client for remote threads and holds no checkout; UI development there is an idea, not a plan. This replaces the 2026-10-05 scope of 1-2 Macs.
 
-- 2026-10-16, the factory is swell; the `control` skill applies its laws by hand until a `swell.config.ts` exists.
+- 2026-12-07, swell stays the factory, and it needs a UI. The `control` skill was deleted on purpose. kaitpw: "swell is the freshest relflection on my philosophy for a factory".
 - 2026-09-18, sensors produce deterministic evidence; model-authored reports do not enter the error term.
 
 ## Tried & rejected
@@ -29,20 +28,26 @@ The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles t
 - 2026-10-05, `trusted_config_paths = ["~/source/repos"]` as the trust posture. In normal mode a hostile clone in `%TEMP%` showed `untrusted` and its `_.source` script still ran on the first shim call; mise then recorded the clone as trusted. The setting only matters with `paranoid = true`. Also `.explore/` clones live inside Pe.Tools, so any path root includes them. PROVEN[trial, `.artifacts/runs/mise-trial-20261005/exp-trust`, bd50cb55, 2026-10-05].
 - 2026-10-05, `not_found_auto_install = false` as the defense against a shim installing into a fresh data dir. The shim still installed jq in 1.1 s. `auto_install = false` (`MISE_AUTO_INSTALL=0`) is the switch that works: the shim warns and falls through to PATH. PROVEN[trial, `exp-autoinstall`, 2026-10-05].
 - 2026-10-05, the registry name `tokei`. Its default backend is cargo and needs rust. `github:XAMPPRocky/tokei` installs the release exe in 1.3 s.
+- 2026-12-07, the October wave-3 plan as written (a locked 3-platform `mise.lock`, TypeScript file tasks, the PowerShell MSI, `path-fix.ps1`). None of it landed; the December setup replaced it, and the trial branches and trial folder are gone.
 
 ## Owed
-- Rotate the OpenAI project key that sits in plaintext in the Zed, VS Code, and Cursor configs and in user env. Move it behind an env-reading launcher before any dotfile manager tracks those files. The key also appears in past session transcripts under `~/.claude/projects`.
-- Give `Pe.Revit.Sdk` a private remote after a secrets scan of its history; publish the SDK family to a private feed; make Pe.Tools CI restore from it.
-- Node kill test, two arms: Vite+ with `ts/.node-version` against mise-owned Node. Each arm runs `vp run -r test`, `pnpm verify`, a `Pe.Dev.Cli` launch, and `vp pack` from a non-interactive Claude and Herdr shell. Wave 2 found the observed 25.7.0 pin comes from a stale `~/.vite-plus/.session-node-version` (written 2026-06-16), not from vp fragility.
-- `pnpm --dir ts verify` is red at `bd50cb55` on Node 25.7.0 and 26.10.0 alike (knip on `peaClaudeSkillsRoot`, 6 guard files). Every Node claim needs it green first.
-- `product.payloads.json:113` and `product-mirror.test.ts:114` call `corepack`, which Node 25+ does not ship.
-- mise trust posture: `trusted_config_paths` alone is dead (Tried & rejected). Open ruling: `paranoid = true` plus a `mise trust` step in worktree tooling, with or without shims off the agent PATH. Land `auto_install = false` in the user config before any shim reaches a registry PATH.
-- fallow as a possible sensor: `github:fallow-rs/fallow` 3.31.0 installs in 2.9 s and `fallow health --format json` over `ts/` takes 2.4 s (387 findings, score 63.2). It writes a cache at `ts/.fallow`, which must be gitignored before it lands. Reading: `.artifacts/runs/mise-trial-20261005/exp-fallow/health.json`.
-- The page kit's `check.py` got an empty DOM from Edge 154 headless on this box; Chrome renders. The kit now falls through to the next browser on an empty dump.
-- Candidate `mise.toml`, `mise.lock`, and task layer sit on local branches `mise/tools-trial` and `mise/tasks-trial`; wave evidence is in `.artifacts/mise-swarm/w2/SYNTHESIS.md`.
-- Node 26 wave: `pnpm verify` and `vp pack` pass on an exact 26.x pin; the shipped executables embed it.
-- PATH admin cleanup, then the PATH doctor check.
-- Install PowerShell 7; record how Claude Code, Codex, T3, and Herdr shells change.
+- The public Pe.Tools repo still serves commit `e58f8597` to anonymous readers. Its `eng/sdk-feed` holds 491 compiled SDK packages (707 MB, `0.1.0-beta.2` to `beta.129`). No branch, pull request, or fork points at it. Ask GitHub Support to purge it, or accept it.
+- Revoke the OpenAI key in the `revit-api-mcp` arguments of `%APPDATA%\Code\User\mcp.json` (file dated 2025-08-17), and move that server behind an env-reading launcher. Confirm the `OPENAI_API_KEY` in user env is a different, live key.
+- Land the Node 26.14.0 pin (branch `tooling/node26-pin`). Today `mise.toml` and two workflows say `24`, `installer-candidate.yml` says `26.1.0`, and `docs/BUILD.md` says 25.7.0+.
+- Admin console on the desk: `winget uninstall Python.Python.3.13` and `Microsoft.OpenJDK.21`, clear the Machine `JAVA_HOME`, and drop `winget:Python.Python.3.13` from the `kaitpw/config` bootstrap list so it does not come back.
+- Pick one PowerShell 7 owner on the desk. 7.7.0 is installed twice: mise's pinned copy, which wins on PATH, and the Store package that the bootstrap list also names. Scripts that run on a user's machine stay on Windows PowerShell 5.1, the only one Windows ships.
+- `doctor` checks the PATH of a shell where mise is already active. On Windows it must read the Machine-then-User registry order, so it reports a system binary that shadows a mise pin.
+- `setup` wires nothing per clone. Git hooks and the `.claude/skills` link come only from `python .agents/skills/check.py --fix`, which uses `mklink /J` and so works only on Windows. Make setup do both on every OS.
+- Worktree locks may guard a fixed bug. On Git 2.56.1 a scratch repro of `git worktree remove` (plain and `--force`) left an ignored junction's target intact and left the folder behind; Git 2.49.0 emptied the target (October), and the 2026-12-03 incident predates this desk's Git upgrade that day. Re-run on a real pnpm tree and with PowerShell 5.1 `Remove-Item -Recurse`, then delete the `post-checkout` lock or keep it. The 31 T3-made worktrees carry no lock either way.
+- No `mise.lock`: the `python`, `java`, and `dotnet` pins are ranges, so two machines can resolve different patch versions. Decide whether that matters.
+- The setup and doctor are Python, against the 2026-10-05 TypeScript-tasks decision above. Rule on which stands.
+- The personal layer pins python 3.15.2, which is not installed on the desk or the Mac, so every tool call outside a repo prints a warning. Install it or drop the pin.
+- The tracked `nuget.config` names a Windows-only local feed path (`%USERPROFILE%\source\feeds\pe-revit-sdk`); on Linux `tools/workstation.py` writes a scratch config instead. Decide whether the tracked file points at GitHub Packages. Check the org's package storage against the free plan's 500 MB.
+- Decide whether agent settings (Claude, Codex, editor configs, user skills) travel between machines. `kaitpw/config` tracks none of them today.
+- Census `DESKTOP-P9VI8IV` once Claude Code is signed in there; confirm whether it is the second Revit desk.
+- swell has not changed since 2026-10-16 (`8543304`). Owed before a loop can run: a `swell.config.ts`, an always-on machine to host it, pinned sensor tools, and the UI.
+- fallow as a first sensor: `github:fallow-rs/fallow` 3.31.0 installed in 2.9 s and `fallow health --format json` over `ts/` took 2.4 s (2026-10-05). It writes a cache at `ts/.fallow`, which must be gitignored before it lands. No sensor tool is pinned yet.
+- `docs/features/substrate/MAP.md` is the map of crusade `arch-floor-20261206` (ADR 0066), not of this ledger's subject. Move it to its owning feature, or delete it when that effort closes.
 
 - Decide whether the atom inspector needs transient value capture that preserves idle-node disposal. [owed-20261119 tooling-3-015, 1 item]
 - Decide whether the atom inspector needs a recomputation count that includes equal-value results. [owed-20261119 tooling-3-016, 1 item]
