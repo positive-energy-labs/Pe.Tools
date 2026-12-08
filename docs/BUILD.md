@@ -160,6 +160,8 @@ The root [mise.toml](../mise.toml) `[tools] node` entry is the one Node version,
 
 Installers ship this Node: the `pack` verb builds `pea.exe` and `Pe.Host.exe` as Node SEAs from the `node` first on PATH, and `CreateInstallerModule` refuses to pack when that Node differs from the pin. The real floor is the SEA build: tsdown's `exe` option refuses Node below 25.7.0, and the installer rebuild calls Node's own `--build-sea`. Moving the pin changes what installers ship, so it gets a non-author review.
 
+Known Node 26 hazard: from 26.12.0 (26.8.0 is clean), a CommonJS require cycle loaded under an async `module.register()` load hook aborts the process in V8 (`Check failed: module_status == kLinked ...`). `jiti/register` 2.7.0 installs that hook, so `json-schema-to-typescript` crashes under it; `host-typegen.ts` therefore runs on Node's built-in type stripping. Prefer plain `node` for erasable-only scripts until jiti moves to `module.registerHooks()` (unjs/jiti#481).
+
 ## Session launch decision
 
 **No IDE is part of a session's lifecycle.** `pe-revit session` starts, converges, restarts, and stops every Revit this repo drives; there is no Rider plugin, no run/debug configuration in the launch contract, and no bridge to install. The durable model is:
