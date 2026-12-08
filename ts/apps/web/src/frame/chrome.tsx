@@ -13,7 +13,7 @@ import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { GraphLayoutView, reduceLayout } from "@pe/kit";
+import { GraphLayoutView, reduceLayout, type PaneApi } from "@pe/kit";
 import type { PaneItem } from "@pe/kit/lang/pane-resize";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
@@ -26,6 +26,7 @@ import { SituationBand, TimelineButtons } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
 import { arrange, orderedPanes } from "./arrange";
 import { useFrameSolve } from "./pose";
+import { DockFrame } from "./dock";
 import { paneFrame } from "@pe/web-kernel/route/body";
 import { ShellTimelineBand, HistoryControls } from "#/shell/shell-timeline";
 import { PaneActions, usePaneActionSlot } from "#/shell/contributions";
@@ -201,18 +202,11 @@ export function TypedChrome({
             </PopoverBoundary>
           </RouteBand>
           <div ref={frame.host} className="flex size-full min-h-0 min-w-0 flex-1 flex-col">
-            <GraphLayoutView
-              layout={declared}
-              panes={mount.data.panes}
-              verbs={mount.data.verbs}
-              band={mount.data.band}
-              active={active}
-              frame={frame}
-              slots={slots}
-              bodies={Object.fromEntries(
+            {(() => {
+              const bodies = Object.fromEntries(
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,
-                  (pane) => {
+                  (pane: PaneApi) => {
                     const core = spec.core && p.read === spec.core ? mount.value(spec.core) : null;
                     const workFailed = id === status.corePane ? status.workFailure : null;
                     // 5fde6a90 repeated the refusal in every pane. One cause can starve several
@@ -250,8 +244,23 @@ export function TypedChrome({
                     );
                   },
                 ]),
-              )}
-            />
+              );
+              // SPIKE (J-G0-S3): localStorage pe.spike.dock=1 draws the same bodies in dockview.
+              return localStorage.getItem("pe.spike.dock") === "1" ? (
+                <DockFrame panes={spec.panes} bodies={bodies} slots={slots} />
+              ) : (
+                <GraphLayoutView
+                  layout={declared}
+                  panes={mount.data.panes}
+                  verbs={mount.data.verbs}
+                  band={mount.data.band}
+                  active={active}
+                  frame={frame}
+                  slots={slots}
+                  bodies={bodies}
+                />
+              );
+            })()}
           </div>
         </KeyScopeHost>
       </AttentionDocument>

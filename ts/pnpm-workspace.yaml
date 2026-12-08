@@ -44,6 +44,7 @@ catalog:
   "@types/pngjs": 6.0.5
   fast-check: 4.11.0
   "@lucide/icons": 1.21.0
+  dockview-react: 8.9.1
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3
