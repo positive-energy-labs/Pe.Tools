@@ -34,6 +34,7 @@ const reads: Record<string, unknown> = {
     ],
   },
   "revit.catalog.loaded-families": {
+    summary: { totalTypes: 1 },
     families: [
       {
         familyName: "Level Head",
@@ -46,12 +47,16 @@ const reads: Record<string, unknown> = {
     views: [{ viewId: 9, title: "Mech Level 2", viewType: "FloorPlan" }],
   },
   "revit.resolve.references": {
-    candidates: [{ label: "Level 1234", handle: { elementId: 1234, categoryName: "Levels" } }],
+    candidates: [
+      { label: "Level mechanical unit", handle: { elementId: 1234, categoryName: "Levels" } },
+    ],
   },
 };
 let posted: { kind: string; key?: string; request?: unknown }[] = [];
 let listeners: ((event: { data: unknown }) => void)[] = [];
 const deliver = (data: unknown) => act(() => listeners.forEach((hear) => hear({ data })));
+const fence = { incarnationId: "revit-1", openId: "open-1", keyEpoch: 3 };
+const session = "session-1";
 
 beforeEach(() => {
   posted = [];
@@ -87,13 +92,14 @@ afterEach(() => {
   cleanup();
   clearFindSnapshotCache();
   delete (window as { chrome?: unknown }).chrome;
+  vi.clearAllMocks();
 });
 
 async function shown() {
   const user = userEvent.setup();
   render(<BareFind />);
   expect(posted).toContainEqual({ kind: "pe.find.ready" });
-  await deliver({ kind: "pe.find.show", seq: 1, docKey: "doc-1" });
+  await deliver({ kind: "pe.find.show", seq: 1, docKey: "doc-1", fence, session });
   const field = screen.getByRole("combobox");
   expect(document.activeElement).toBe(field);
   return { user, field };
@@ -112,7 +118,7 @@ test("the empty query shows recent views; typing ranks the four Revit groups", a
   expect(screen.queryByText("Level")).toBeNull();
 
   await user.type(field, "level");
-  expect(await screen.findByText("Level 1234")).toBeTruthy();
+  expect(await screen.findByText("Level mechanical unit")).toBeTruthy();
   expect(groupNames()).toEqual(["Commands", "Views", "Families", "Elements"]);
   expect(screen.queryByText("Thin Lines")).toBeNull();
   // W1B-2: Pe.App drops `pe.op` from any URL but exactly `/find`; nothing here may write the URL.
@@ -122,17 +128,52 @@ test("the empty query shows recent views; typing ranks the four Revit groups", a
 test("a facet chip narrows to its group and toggles back", async () => {
   const { user, field } = await shown();
   await user.type(field, "level");
-  await screen.findByText("Level 1234");
+  await screen.findByText("Level mechanical unit");
   await user.click(screen.getByRole("button", { name: "Show only Families" }));
   expect(groupNames()).toEqual(["Families"]);
   await user.click(screen.getByRole("button", { name: "Show only Families" }));
   expect(groupNames()).toHaveLength(4);
 });
 
+test("Enter on Place matching families opens the Families facet with the input still focused", async () => {
+  const { user, field } = await shown();
+  await user.type(field, "Place matching families");
+  await screen.findByText("Place matching families");
+  expect(screen.getByText("1 loaded family type")).toBeTruthy();
+
+  await user.keyboard("{Enter}");
+  expect(groupNames()).toEqual(["Families"]);
+  expect((field as HTMLInputElement).value).toBe("");
+  expect(document.activeElement).toBe(field);
+  expect(host.admitOp).not.toHaveBeenCalled();
+
+  await user.keyboard("{Enter}");
+  expect(host.admitOp).toHaveBeenCalledWith(
+    "revit.apply.family.place",
+    { symbolId: 77 },
+    {
+      key: "doc-1",
+      fence,
+      session,
+    },
+  );
+});
+
+test("an exact element ID remains findable when the resolved label does not contain it", async () => {
+  const { user, field } = await shown();
+  await user.type(field, "1234");
+  expect(await screen.findByText("Level mechanical unit")).toBeTruthy();
+  await user.keyboard("{Enter}");
+  expect(lastOp()).toMatchObject({
+    key: "revit.context.navigate",
+    request: { elementIds: [1234] },
+  });
+});
+
 test("Enter runs each group's verb on the right door", async () => {
   const { user, field } = await shown();
   await user.type(field, "level");
-  await screen.findByText("Level 1234");
+  await screen.findByText("Level mechanical unit");
   await user.keyboard("{Enter}");
   expect(lastOp()).toMatchObject({
     key: "revit.apply.command.execute",
@@ -151,7 +192,15 @@ test("Enter runs each group's verb on the right door", async () => {
   // Placing a family writes the model: journaled on Host, and the overlay leaves first.
   posted = [];
   await user.keyboard("{ArrowUp}{Enter}");
-  expect(host.admitOp).toHaveBeenCalledWith("revit.apply.family.place", { symbolId: 77 }, "doc-1");
+  expect(host.admitOp).toHaveBeenCalledWith(
+    "revit.apply.family.place",
+    { symbolId: 77 },
+    {
+      key: "doc-1",
+      fence,
+      session,
+    },
+  );
   expect(posted).toEqual([{ kind: "pe.focus-return" }]);
 });
 
@@ -231,7 +280,7 @@ test("Esc posts pe.focus-return and never touches the URL", async () => {
   expect(window.location.search).toBe(search);
 });
 
-test("W1-P1: reopening registered OneFind caches catalog reads by docKey", async () => {
+test("W1-P1: reopening registered OneFind caches catalog reads for the same open lifetime", async () => {
   const catalogKeys = new Set([
     "revit.read.commands.list",
     "revit.catalog.project-browser",
@@ -244,7 +293,7 @@ test("W1-P1: reopening registered OneFind caches catalog reads by docKey", async
     <OneFind
       label="Find across the app"
       placeholder="Find"
-      docKey="doc-1"
+      target={{ key: "doc-1", fence, session }}
       show={1}
       query="level"
       onQuery={() => {}}
@@ -262,7 +311,7 @@ test("W1-P1: reopening registered OneFind caches catalog reads by docKey", async
     <OneFind
       label="Find across the app"
       placeholder="Find"
-      docKey="doc-1"
+      target={{ key: "doc-1", fence, session }}
       show={2}
       query="level"
       onQuery={() => {}}
@@ -273,14 +322,14 @@ test("W1-P1: reopening registered OneFind caches catalog reads by docKey", async
   expect(await screen.findByText("Level 1 Plan")).toBeTruthy();
   expect(catalogCalls()).toHaveLength(0);
 
-  // Switching to a different docKey fetches fresh catalog reads.
+  // Reopening the same document under a different fence fetches fresh catalog reads.
   second.unmount();
   posted = [];
   render(
     <OneFind
       label="Find across the app"
       placeholder="Find"
-      docKey="doc-2"
+      target={{ key: "doc-1", fence: { ...fence, openId: "open-2" }, session }}
       show={3}
       query="level"
       onQuery={() => {}}

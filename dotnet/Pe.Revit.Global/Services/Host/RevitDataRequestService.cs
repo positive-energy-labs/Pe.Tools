@@ -343,12 +343,18 @@ internal sealed class RevitDataRequestService {
         if (request.SymbolId is <= 0 or > 9007199254740991L ||
             activeDocument.Value.GetElement(request.SymbolId.ToElementId()) is not FamilySymbol symbol)
             throw BridgeOperationExceptions.BadRequest("symbolId must name a family type in the active project.");
+        if (!ui.CanPlaceElementType(symbol))
+            throw BridgeOperationExceptions.Conflict("Revit cannot place this family type interactively.");
         if (!symbol.IsActive) scope.Transact("Activate family type", () => {
             symbol.Activate();
             return true;
         });
-        try { ui.PromptForFamilyInstancePlacement(symbol); }
-        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { }
+        // Return the API turn before native placement starts; the user's clicks and Escape belong to Revit.
+        try {
+            ui.PostRequestForElementTypePlacement(symbol);
+        } catch (Exception error) when (error is Autodesk.Revit.Exceptions.ArgumentException or Autodesk.Revit.Exceptions.InvalidOperationException) {
+            throw BridgeOperationExceptions.Conflict(error.Message);
+        }
         return new(request.SymbolId);
     }
 

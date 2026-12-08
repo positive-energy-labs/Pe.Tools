@@ -74,8 +74,7 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
         var height = Math.Min(canvas.Height, 420);
         if (!frame.ShowCanvas(new((canvas.Width - width) / 2, Math.Min(canvas.Height / 6, canvas.Height - height), width, height)))
             return false;
-        page.Core.PostWebMessageAsJson(JsonConvert.SerializeObject(
-            new { kind = "pe.find.show", seq = ++this._seq, docKey = target.DocumentKey }));
+        page.Core.PostWebMessageAsJson(FindShowMessage.Serialize(++this._seq, target.DocumentKey, target.Session, target.Fence));
         return true;
     }
 
