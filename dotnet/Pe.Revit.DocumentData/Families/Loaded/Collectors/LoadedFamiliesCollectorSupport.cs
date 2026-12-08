@@ -27,7 +27,7 @@ internal static class LoadedFamiliesCollectorSupport {
             CategoryName = record.CategoryName,
             PlacedInstanceCount = record.PlacedInstanceCount,
             Types = record.Types
-                .Select(type => new CollectedLoadedFamilyTypeRecord(type.TypeName))
+                .Select(type => new CollectedLoadedFamilyTypeRecord(type.TypeName, type.TypeId))
                 .OrderBy(type => type.TypeName, StringComparer.Ordinal)
                 .ToList(),
             Parameters = record.Parameters

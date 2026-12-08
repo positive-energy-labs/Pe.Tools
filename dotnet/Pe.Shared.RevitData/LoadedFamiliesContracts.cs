@@ -96,7 +96,8 @@ public record LoadedFamiliesFilter {
 }
 
 public record LoadedFamilyTypeEntry(
-    string TypeName
+    string TypeName,
+    long TypeId
 );
 
 public record LoadedFamilyCatalogEntry(

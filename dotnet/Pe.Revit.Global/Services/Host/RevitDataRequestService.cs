@@ -311,6 +311,16 @@ internal sealed class RevitDataRequestService {
         return new RibbonCommandPostData(request.CommandId);
     }
 
+    [Op("revit.context.recent-views", OpSubject.View, OpTouches.Metadata, Does = "Read recent views in the active document, most recent first.", Title = "Recent Views", Finds = ["recent", "views", "navigation"], Cost = OpCost.Bounded)]
+    private static RevitRecentViewsData GetRecentViews(NoRequest request, RevitDocument activeDocument) {
+        var document = activeDocument.Value;
+        var ui = RequireUi(document, "window for recent views");
+        return new(MruViewBuffer.Instance.GetMruOrderedViews(ui.Application)
+            .Where(view => view.Document.Equals(document) && !view.IsTemplate)
+            .Select(view => new RevitRecentView(view.Id.Value(), view.Title, view.ViewType.ToString()))
+            .ToList());
+    }
+
     [Op("revit.context.navigate", OpSubject.Document, OpTouches.Metadata, Does = "Activate a view, sheet or schedule, set the selection, or do both in the active Revit window.", Title = "Navigate Revit", Finds = ["view", "sheet", "schedule", "selection"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{\"viewId\":12345}")]
     private static RevitNavigateData NavigateCore(RevitNavigateRequest request, RevitDocument activeDocument, Navigate scope) {
         request.Validate();

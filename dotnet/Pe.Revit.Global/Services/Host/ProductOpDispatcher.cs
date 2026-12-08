@@ -14,29 +14,33 @@ using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Serilog;
 using System.Diagnostics;
+using DbDocument = Autodesk.Revit.DB.Document;
 using SdkWireReply = (string Verdict, string? Code, string? Message, string? ResultJson, string? TouchedJson, string? EvidenceJson);
 
 namespace Pe.Revit.Global.Services.Host;
 
 /// <summary>Product call policy and execution for the SDK operation catalog.</summary>
-public static class ProductOpDispatcher {
+internal static class ProductOpDispatcher {
     // Process lifetime is deliberate: uncertain in-flight operations remain tracked until late settlement.
     internal static readonly BridgeRequestEvidence RequestEvidence = new();
-    public static bool AllowsFind(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
+    internal static bool AllowsFind(OpEffect effect) => effect is OpEffect.Read or OpEffect.Navigate or OpEffect.Handoff;
 
     /// <summary>Queue an authenticated Person request. The admission callback runs before control returns to Revit.</summary>
-    public static async Task<(JObject Frame, bool Forward)> RunFindAsync(
+    internal static async Task<(JObject Frame, bool Forward)> RunFindAsync(
         RevitTaskQueue queue, Op op, Guid requestId, string body, string? expectedOpenId,
         Func<bool> isCurrent, Action? onAdmit, CancellationToken ct) {
         var id = requestId.ToString("D");
         if (!AllowsFind(op.Definition.Effect))
             return FindRefusal("OperationUnavailable", "This operation requires the Host.");
         try {
-            var pending = queue.RunForResult(context =>
-                isCurrent() && context.Application is { } app
-                    ? ExecuteFindAsync(op, app, id, body, expectedOpenId, context.Cancellation)
-                    : Task.FromResult(FindRefusal("StalePage", "The One Find page changed.")),
-                new RevitRunOptions { RequestId = id, Label = op.Key }, ct);
+            var pending = queue.RunForResult(context => {
+                if (!isCurrent() || context.Application is not { } app)
+                    return Task.FromResult(FindRefusal("StalePage", "The One Find page changed."));
+                var document = app.ActiveUIDocument?.Document;
+                var openId = document is null ? null : DocumentTrackerAccessor.Current?.Find(document)?.OpenId;
+                return ExecuteFindAsync(document is not null, openId, expectedOpenId,
+                    () => RunFindAttemptAsync(op, document, openId, id, body, context.Cancellation));
+            }, new RevitRunOptions { RequestId = id, Label = op.Key }, ct);
             if (!pending.IsCompleted) onAdmit?.Invoke();
             var queued = await pending.ConfigureAwait(false);
             return queued.Ok
@@ -50,8 +54,15 @@ public static class ProductOpDispatcher {
     private static (JObject Frame, bool Forward) FindRefusal(string code, string message) =>
         (new JObject { ["verdict"] = BridgeWire.Verdicts.Refused, ["code"] = code, ["detail"] = message }, false);
 
-    private static async Task<(JObject Frame, bool Forward)> ExecuteFindAsync(
-        Op op, UIApplication app, string id, string body, string? expectedOpenId, CancellationToken ct) {
+    internal static Task<(JObject Frame, bool Forward)> ExecuteFindAsync(
+        bool hasDocument, string? openId, string? expectedOpenId, Func<Task<(JObject Frame, bool Forward)>> run) {
+        if (openId != expectedOpenId || hasDocument && openId is null)
+            return Task.FromResult(FindRefusal("stale-fence", "The active Revit document changed. Reopen One Find."));
+        return run();
+    }
+
+    private static async Task<(JObject Frame, bool Forward)> RunFindAttemptAsync(
+        Op op, DbDocument? document, string? openId, string id, string body, CancellationToken ct) {
         const string door = "pe-tools/find";
         JObject Frame(SdkOperationReply reply) => JObject.FromObject(new {
             requestId = id, key = op.Key, verdict = reply.Verdict, code = reply.Code, detail = reply.Message,
@@ -61,15 +72,11 @@ public static class ProductOpDispatcher {
         }, JsonSerializer.Create(SdkOperations.Json));
         try {
             ct.ThrowIfCancellationRequested();
-            var document = app.ActiveUIDocument?.Document;
-            var tracked = document is null ? null : DocumentTrackerAccessor.Current?.Find(document);
-            if (tracked?.OpenId != expectedOpenId || document is not null && tracked is null)
-                throw DocumentActRefused("stale-fence", "The active Revit document changed. Reopen One Find.");
             var target = SdkOperations.Wrap(op.Definition.Needs, document);
             using var process = Process.GetCurrentProcess();
             var start = new DateTimeOffset(process.StartTime.ToUniversalTime());
             var clock = Stopwatch.StartNew();
-            var attempt = OpAttempt.Begin(id, door, op.Key, tracked?.OpenId, OpAttempt.DocumentOf(tracked?.OpenId), body, process.Id, start);
+            var attempt = OpAttempt.Begin(id, door, op.Key, openId, OpAttempt.DocumentOf(openId), body, process.Id, start);
             Log.Debug("One Find SDK attempt admission took {ElapsedMs} ms", clock.Elapsed.TotalMilliseconds);
             if (attempt.Disposition == OpAttempt.Disposition.Replay && attempt.Response is { } replay)
                 return (JObject.Parse(replay), false);

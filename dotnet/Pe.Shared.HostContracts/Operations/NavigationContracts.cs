@@ -11,5 +11,7 @@ public sealed record RevitNavigateRequest(long? ViewId = null, IReadOnlyList<lon
 }
 
 public sealed record RevitNavigateData(long ViewId, IReadOnlyList<long> SelectedElementIds);
+public sealed record RevitRecentView(long ViewId, string Title, string ViewType);
+public sealed record RevitRecentViewsData(IReadOnlyList<RevitRecentView> Views);
 public sealed record RevitPlaceFamilyRequest(long SymbolId);
 public sealed record RevitPlaceFamilyData(long SymbolId);
