@@ -17,6 +17,10 @@ import { Refused } from "@pe/host-internal/refused";
 import { runSdkBoundary, type SdkSession } from "./sdk-session.ts";
 
 type GeneratedOperation = (typeof hostOpCatalog)[number];
+type CatalogTarget = Pick<
+  SdkSession,
+  "sessionId" | "processId" | "processStartUtcUnixMs" | "buildStamp" | "state"
+>;
 type CatalogEntry = { fingerprint: string; rows: Promise<readonly GeneratedOperation[]> };
 const catalogs = new WeakMap<object, Map<string, CatalogEntry>>();
 const generatedByKey = new Map<string, GeneratedOperation>(
@@ -49,7 +53,7 @@ export function boundOperations(value: unknown): readonly GeneratedOperation[] {
 }
 
 /** Registry bindings precede bridge registration. Retain metadata, never a native response/receipt. */
-async function operationRows(bridge: RevitBridge["Service"], target: SdkSession) {
+async function operationRows(bridge: RevitBridge["Service"], target: CatalogTarget) {
   const read = async () => {
     const answer = await runSdkBoundary(
       readBridge<unknown>(bridge, { session: target.sessionId, key: null }, "host.ops.catalog", {}),
@@ -106,7 +110,7 @@ export function requireEligibleCaller(
 export async function operationDefinition(
   key: string,
   bridge: RevitBridge["Service"],
-  target?: SdkSession,
+  target?: CatalogTarget,
 ) {
   const local = tsOnlyOperationCatalog.find((row) => row.key === key);
   if (local) return local;
@@ -115,8 +119,6 @@ export async function operationDefinition(
   if (!target) throw refused("An SDK-resolved attachment is required");
   const definition = (await operationRows(bridge, target)).find((row) => row.key === key);
   if (!definition) throw refused(`This Revit session does not bind '${key}'`);
-  if (!["Read", "TransactRead", "SessionWrite", "ModelWrite"].includes(generated.effect))
-    throw refused(`Unknown operation effect for '${key}'`);
   return {
     ...definition,
     effect: generated.effect,

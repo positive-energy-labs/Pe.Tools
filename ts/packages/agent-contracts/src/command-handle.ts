@@ -4,13 +4,14 @@
  * generated table and types only, never the native catalog or a schema. `handle.ts` re-exports it.
  */
 import type { z } from "zod";
+import { opEffect } from "@pe/host-contracts/generated";
 import type { OpKey, OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import type { PeRouteInput, PeRouteOutput } from "@pe/host-contracts/pe-api";
 import { commandTable, type CommandKey } from "./command-axes.ts";
 import type { httpRoutes } from "./pe-api.ts";
 import type { builtinHostActions } from "./semantic-actions.ts";
 
-export type Effect = "Read" | "TransactRead" | "SessionWrite" | "WorkWrite" | "ModelWrite";
+export type Effect = Exclude<(typeof opEffect)[keyof typeof opEffect], "Unset"> | "WorkWrite";
 export const minted: unique symbol = Symbol("handle");
 export interface CommandHandle<
   K extends string = string,
@@ -61,7 +62,19 @@ type Planned<K extends CommandKey, I> =
     ? { readonly plan: CommandHandle<string, I, unknown, "Read" | "TransactRead"> }
     : unknown;
 
-export const effects = ["Read", "TransactRead", "SessionWrite", "WorkWrite", "ModelWrite"] as const;
+const effectRank = {
+  Read: 0,
+  TransactRead: 1,
+  Navigate: 2,
+  Handoff: 3,
+  SessionWrite: 4,
+  WorkWrite: 5,
+  ModelWrite: 6,
+} satisfies Record<Effect, number>;
+export const effects = [
+  ...Object.values(opEffect).filter((effect) => effect !== "Unset"),
+  "WorkWrite" as const,
+].sort((a, b) => effectRank[a] - effectRank[b]);
 export function mint<S extends object>(shape: S) {
   const branded: S & { readonly [minted]: true } = { ...shape, [minted]: true };
   return Object.freeze(branded);

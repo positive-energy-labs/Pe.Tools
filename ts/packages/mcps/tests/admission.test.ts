@@ -682,7 +682,9 @@ test("native and host-local ops select the write door by effect, regardless of i
   const read = { ...native, effect: "TransactRead", intent: "Mutate" } as const;
   expect(opWrites(read)).toBe(false);
   for (const op of hostOpCatalog)
-    expect(opWrites(op), op.key).toBe(op.effect === "SessionWrite" || op.effect === "ModelWrite");
+    expect(opWrites(op), op.key).toBe(
+      ["Navigate", "Handoff", "SessionWrite", "ModelWrite"].includes(op.effect),
+    );
   for (const op of tsOnlyOperationCatalog) {
     expect(opWrites(op), op.key).toBe(op.effect === "SessionWrite" || op.effect === "ModelWrite");
   }

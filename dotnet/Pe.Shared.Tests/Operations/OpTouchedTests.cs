@@ -14,8 +14,8 @@ namespace Pe.Revit.Tests;
 public sealed class OpTouchedTests {
     private static ObservedChange Commit(string name, bool contained = false) => new("Project1", [name], 1, 2, 0, contained);
     private static readonly string[] CropNames = ["PE temporary crop", "PE restore crop"];
-    private static ScopeFacts Facts(bool used = false, bool posted = false, string[]? own = null, params ScopeRestore[] restores) =>
-        new(used, posted, own ?? [], restores);
+    private static ScopeFacts Facts(bool used = false, string[]? own = null, params ScopeRestore[] restores) =>
+        new(used, own ?? [], restores);
     private static ScopeRestore Crop(bool held) => new("doc-a", "view-uid-1", 4001, ViewTemporary.Crop | ViewTemporary.AnnotationCrop, held);
 
     [Test]
@@ -39,7 +39,7 @@ public sealed class OpTouchedTests {
     // Purger N2. Mutant: drop `|| scope.Undiscarded` from the stray filter and the first line reads `rolledBack`.
     [Test]
     public void A_transact_read_whose_discard_did_not_happen_contained_nothing() {
-        var undiscarded = new ScopeFacts(true, false, [], [], Undiscarded: true);
+        var undiscarded = new ScopeFacts(true, [], [], Undiscarded: true);
         Assert.That(OpRunner.Touch(OpEffect.TransactRead, undiscarded, [Commit("Place verification row", true)], false),
             Is.InstanceOf<Touched.Unauthorized>());
         Assert.That(OpRunner.Touch(OpEffect.TransactRead, undiscarded, [], false),
@@ -91,8 +91,29 @@ public sealed class OpTouchedTests {
         Assert.That(OpRunner.Touch(OpEffect.ModelWrite, scope, [Commit("Pe Apply Schedule"), Commit("Pe Apply Schedule")], false),
             Is.EqualTo(new Touched.Wrote(["Pe Apply Schedule"], 2, 4, 0)).Using<Touched>(Same));
         Assert.That(OpRunner.Touch(OpEffect.SessionWrite, ScopeFacts.None, [Commit("Lens: Pe lens")], false), Is.InstanceOf<Touched.Wrote>());
-        Assert.That(OpRunner.Touch(OpEffect.ModelWrite, Facts(used: true, posted: true), [Commit("Whatever ran first")], false),
+        Assert.That(OpRunner.Touch(OpEffect.Handoff, Facts(used: true), [], false),
             Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.PostedCommand)));
+    }
+
+    [TestCase(OpEffect.Read, true)]
+    [TestCase(OpEffect.Navigate, true)]
+    [TestCase(OpEffect.Handoff, true)]
+    [TestCase(OpEffect.TransactRead, false)]
+    [TestCase(OpEffect.SessionWrite, false)]
+    [TestCase(OpEffect.ModelWrite, false)]
+    public void Find_admits_only_transaction_free_scopes(OpEffect effect, bool allowed) =>
+        Assert.That(ProductOpDispatcher.AllowsFind(effect), Is.EqualTo(allowed));
+
+    [Test]
+    public void Navigate_and_handoff_declare_only_session_actions() {
+        const System.Reflection.BindingFlags methods = System.Reflection.BindingFlags.Public |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+        Assert.That(typeof(Navigate).GetMethods(methods), Is.Empty);
+        Assert.That(typeof(Handoff).GetMethods(methods).Select(method => method.Name), Is.EqualTo(new[] { "Post" }));
+        Assert.Throws<BridgeOperationException>(() => new RevitNavigateRequest().Validate());
+        Assert.Throws<BridgeOperationException>(() => new RevitNavigateRequest(42, [-1]).Validate());
+        Assert.DoesNotThrow(() => new RevitNavigateRequest(42).Validate());
+        Assert.DoesNotThrow(() => new RevitNavigateRequest(ElementIds: [42]).Validate());
     }
 
     [Test]

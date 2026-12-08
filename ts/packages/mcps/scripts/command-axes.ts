@@ -5,6 +5,7 @@ import { tsOnlyOperationCatalog } from "../src/pea/product-operations.generated.
 import { hostActions } from "../src/pea/product-actions.generated.ts";
 import type { Command } from "@pe/agent-contracts";
 import { nativeAxes, type CatalogAxes } from "@pe/agent-contracts/catalog";
+import { effects } from "@pe/agent-contracts/command-handle";
 import type { WriteBoundaryBinding } from "@pe/agent-contracts";
 
 type Definition = Command & { writeBoundary?: WriteBoundaryBinding };
@@ -15,7 +16,6 @@ type Row = {
   plan?: string;
   via: "command" | { route: string };
 };
-const effects = ["Read", "TransactRead", "SessionWrite", "WorkWrite", "ModelWrite"] as const;
 const costs = ["Cheap", "Bounded", "Expensive", "Mutation"];
 const max = <T extends string>(values: readonly T[], order: readonly string[]): T =>
   values.reduce((a, b) => (order.indexOf(a) >= order.indexOf(b) ? a : b));
