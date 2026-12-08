@@ -5,8 +5,10 @@ import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { checkoutRootFrom, sourceHostServiceName } from "@pe/host-contracts/service-identity";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { discoverHostBaseUrl, resolveLaneAndRoot } from "../src/shared/host-config.ts";
-import { serviceFilePath } from "@pe/host-contracts/pe-service";
+import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { contextFetch } from "@pe/runtime/context";
+import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
+import { claimFixtureHost } from "./runtime-host-fixture.ts";
 
 const { sea } = vi.hoisted(() => ({ sea: { bundled: false } }));
 vi.mock("node:sea", async (original) => ({
@@ -16,6 +18,7 @@ vi.mock("node:sea", async (original) => ({
 const executable = process.execPath;
 
 let appBase: string;
+let host: ServiceHostHandle | undefined;
 const sourceRoot = checkoutRootFrom(import.meta.dirname)!;
 beforeEach(() => {
   appBase = mkdtempSync(join(tmpdir(), "pe-runtime-discovery-"));
@@ -27,12 +30,17 @@ beforeEach(() => {
   vi.stubEnv("PE_TOOLS_HOST_BASE_URL", "");
   vi.stubEnv("PE_TOOLS_HOST_SERVICE_NAME", "");
 });
-afterEach(() => {
-  process.execPath = executable;
-  sea.bundled = false;
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  rmSync(appBase, { recursive: true, force: true });
+afterEach(async () => {
+  try {
+    await host?.release();
+  } finally {
+    host = undefined;
+    process.execPath = executable;
+    sea.bundled = false;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(appBase, { recursive: true, force: true });
+  }
 });
 
 /** An SDK install under the stubbed LOCALAPPDATA: its manifest names the root an installed SEA owns. */
@@ -87,27 +95,20 @@ test("installed host contextFetch stamps its canonical installed owner", async (
   await contextFetch("http://127.0.0.1:19999/host/status");
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-pe-runtime-service")).toBe("host");
 });
-function receipt(patch: Record<string, unknown> = {}) {
-  const path = serviceFilePath(
-    join(appBase, "home", ".local-state"),
-    sourceHostServiceName(sourceRoot),
-  );
-  mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(
-    path,
-    JSON.stringify({
-      schemaVersion: 3,
-      instanceId: "test-owner",
-      processStartUtc: new Date().toISOString(),
-      pid: process.pid,
-      port: 19999,
-      lane: "dev",
-      version: "test",
-      token: "test",
-      sourceRoot,
-      ...patch,
-    }),
-  );
+async function receipt({
+  lane = "dev",
+  sourceRoot: checkout = sourceRoot,
+}: {
+  lane?: "dev" | "installed";
+  sourceRoot?: string | null;
+} = {}) {
+  const owner = resolveRuntimeOwner();
+  host = await claimFixtureHost(owner.rootPath, {
+    name: owner.serviceName,
+    port: 19999,
+    lane,
+    sourceRoot: checkout ?? undefined,
+  });
 }
 
 function fakeCheckout(): string {
@@ -127,19 +128,20 @@ test("checkout CLI refuses installed and other checkout selectors", () => {
   expect(() => discoverHostBaseUrl("installed")).toThrow(/checkout CLI/);
   expect(() => discoverHostBaseUrl(fakeCheckout())).toThrow(/Runtime checkout/);
 });
-test("same checkout receipt accepts only its exact URL or checkout selector", () => {
-  receipt();
+test("same checkout receipt accepts only its exact URL or checkout selector", async () => {
+  await receipt();
   for (const selection of [undefined, "dev", sourceRoot, "http://127.0.0.1:19999"])
     expect(discoverHostBaseUrl(selection)).toBe("http://127.0.0.1:19999");
   expect(() => discoverHostBaseUrl("http://127.0.0.1:5180")).toThrow(/verified service/);
 });
-test.each([{ lane: "installed" }, { sourceRoot: "C:/other-checkout" }, { sourceRoot: null }])(
-  "wrong/unknown receipt %j refuses",
-  (patch) => {
-    receipt(patch);
-    expect(() => discoverHostBaseUrl()).toThrow(/Runtime/);
-  },
-);
+test.each([
+  { lane: "installed" },
+  { sourceRoot: "C:/other-checkout" },
+  { sourceRoot: null },
+] as const)("wrong/unknown receipt %j refuses", async (patch) => {
+  await receipt(patch);
+  expect(() => discoverHostBaseUrl()).toThrow(/Runtime/);
+});
 test("source-root spawn plumbing cannot relabel another checkout", () => {
   vi.stubEnv("PE_TOOLS_SOURCE_ROOT", fakeCheckout());
   expect(() => discoverHostBaseUrl()).toThrow(/Runtime checkout/);
