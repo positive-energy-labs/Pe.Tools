@@ -13,14 +13,15 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Newtonsoft.Json" Version="13.0.3"/>
-        <PackageReference Include="NJsonSchema.NewtonsoftJson" Version="11.5.2"/>
-        <PackageReference Include="Pe.Revit.Client" Version="0.1.0-beta.241"/>
+        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+        <PackageReference Include="NJsonSchema.NewtonsoftJson" Version="11.5.2" />
+        <PackageReference Include="Pe.Revit.Client" Version="0.1.0-beta.242" />
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj"/>
-        <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj"/>
+        <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj" />
+        <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj" />
     </ItemGroup>
 
 </Project>
+

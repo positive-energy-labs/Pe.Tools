@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "catalog:",
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.241.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "jsdom": "^28.1.0",
