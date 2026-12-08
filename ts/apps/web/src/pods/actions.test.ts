@@ -4,8 +4,15 @@ import {
   FAMILY_PATCH_SCHEMA,
   SCHEDULE_BATCH_SCHEMA,
   SCHEDULE_PROFILE_SCHEMA,
+  documentKeySchema,
+  routeAddress,
 } from "@pe/agent-contracts";
-import { parseBatchScheduleFiles, parseScheduleApplyOutcome, podMemberKind } from "./actions.tsx";
+import {
+  familyFoundryHref,
+  parseBatchScheduleFiles,
+  parseScheduleApplyOutcome,
+  podMemberKind,
+} from "./actions.tsx";
 
 test("podMemberKind classifies schedule, schedule-batch, family, and other specs", () => {
   expect(podMemberKind(SCHEDULE_PROFILE_SCHEMA)).toBe("schedule");
@@ -68,4 +75,10 @@ test("parseScheduleApplyOutcome preserves per-member partial failure receipts", 
     success: false,
     error: "Category not found",
   });
+});
+
+test("familyFoundryHref preserves bound document target and omits it when Host-only", () => {
+  const docKey = documentKeySchema.parse("project:file:c:/models/probehvac.rvt");
+  expect(familyFoundryHref(docKey)).toBe(routeAddress("families").link({}, { target: docKey }));
+  expect(familyFoundryHref(null)).toBe("/families");
 });

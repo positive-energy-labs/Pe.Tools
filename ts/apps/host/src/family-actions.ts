@@ -694,7 +694,7 @@ export function familyExecutors(
                   placementScope: "AllLoaded",
                 },
                 budget: { maxEntries: names.length, maxSamplesPerEntry: 1000 },
-                includeTempPlacement: true,
+                includeTempPlacement: false,
               },
             );
             readback.readback = {
