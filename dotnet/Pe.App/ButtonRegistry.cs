@@ -2,10 +2,8 @@ using Autodesk.Revit.UI;
 using Pe.App.Commands;
 using Pe.Revit.Loader;
 using Pe.App.Commands.AutoTag;
-using Pe.App.Commands.FamilyFoundry;
 using Pe.App.Commands.Palette;
 using Pe.App.Commands.PeTools;
-using Pe.App.Commands.Schedules;
 
 namespace Pe.App;
 
@@ -57,32 +55,32 @@ public sealed class ButtonRegistry {
             ToolTip = "Open the Pod library in your browser.",
             Container = new ButtonContainer.Panel("Pods")
         }),
-        Register(new ButtonRegistration<CmdScheduleManager> {
+        Register(new ButtonRegistration<CmdPodsScheduleCreator> {
             Text = "Schedule Manager Creator",
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
-            ToolTip = "Create individual schedules or batches from a profile.",
+            ToolTip = "Open Pods filtered to schedule specs and batches in your browser.",
             Container = new ButtonContainer.PullDown("Native Schedules", "Schedules")
         }),
-        Register(new ButtonRegistration<CmdScheduleManagerSerialize> {
+        Register(new ButtonRegistration<CmdPodsScheduleCapture> {
             Text = "Schedule Capture",
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
-            ToolTip = "Capture a schedule definition as a new spec in a pod.",
+            ToolTip = "Open Pods in your browser to capture a schedule definition as a new spec.",
             Container = new ButtonContainer.PullDown("Native Schedules", "Schedules")
         }),
-        Register(new ButtonRegistration<CmdFFManager> {
+        Register(new ButtonRegistration<CmdPodsFFManager> {
             Text = "FF Manager Creator",
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
-            ToolTip = "Manage families in a variety of ways from the Family Foundry.",
+            ToolTip = "Open Pods filtered to Family Foundry specs in your browser.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
-        Register(new ButtonRegistration<CmdFFMigrator> {
+        Register(new ButtonRegistration<CmdPodsFFMigrator> {
             Text = "FF Migrator",
             SmallImage = "Red_16.png",
             LargeImage = "Red_32.png",
-            ToolTip = "Process families in a variety of ways from the Family Foundry.",
+            ToolTip = "Open Pods filtered to Family Foundry migration specs in your browser.",
             Container = new ButtonContainer.PullDown("Native Family Foundry", "Family Foundry")
         }),
         Register(new ButtonRegistration<CmdPltCommands> {

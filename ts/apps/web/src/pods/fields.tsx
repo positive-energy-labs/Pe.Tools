@@ -4,6 +4,7 @@ import { settingsRouteState } from "@pe/agent-contracts";
 import { podsValue } from "../../../../packages/agent-contracts/src/pods-read.ts";
 import { StateCell } from "@pe/kit/lang/cell";
 import { Button } from "@pe/kit/lang/button";
+import { PodActionsBar } from "./actions.tsx";
 import type { PodsContext } from "./route.ts";
 
 type Value = z.output<typeof podsValue>;
@@ -85,11 +86,18 @@ export function MemberFields({ ctx }: { ctx: PodsContext }) {
   const [typedOnly, setTypedOnly] = useState(false);
   const read = ctx.value.value;
   const empty = fieldsEmpty(read);
-  if (empty) return <p className="text-ink-2">{empty}</p>;
+  if (empty)
+    return (
+      <section aria-label="Member fields" className="flex min-w-0 flex-col gap-2 t-small">
+        <PodActionsBar ctx={ctx} />
+        <p className="text-ink-2">{empty}</p>
+      </section>
+    );
   const cells = memberFields(read, ctx.cells.doc),
     note = fieldsNote(read);
   return (
     <section aria-label="Member fields" className="flex min-w-0 flex-col gap-1 t-small">
+      <PodActionsBar ctx={ctx} />
       {note ? (
         <p role="note" className="text-ink-2">
           {note}

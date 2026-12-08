@@ -6,6 +6,7 @@ import { z } from "zod";
 import { contributionKey, packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { type RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
+import { writeIntentSchema } from "./write-intent.ts";
 
 /* ── Field trichotomy — the shared cell over any JSON value.
    A staged `{ value }` assigns JSON; `{ delete: true }` removes the property. ── */
@@ -99,6 +100,7 @@ const settingsRouteDocumentSchema = z.object({
     .default(null)
     .meta({ title: "member read", internal: true }),
   fields: z.record(z.string(), settingsFieldStateSchema).default({}),
+  writeIntent: writeIntentSchema.default({}),
 });
 export type SettingsRouteDocument = z.infer<typeof settingsRouteDocumentSchema>;
 

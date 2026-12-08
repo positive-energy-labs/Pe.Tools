@@ -56,3 +56,23 @@ public sealed class CmdTakeoffsWeb : ProductLaunchCommand {
 public sealed class CmdPodsWeb : ProductLaunchCommand {
     protected override string Route => PeRoutes.Pods.Path;
 }
+
+[Transaction(TransactionMode.Manual)]
+public sealed class CmdPodsScheduleCreator : ProductLaunchCommand {
+    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=schedules";
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class CmdPodsScheduleCapture : ProductLaunchCommand {
+    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=schedule-capture";
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class CmdPodsFFManager : ProductLaunchCommand {
+    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=families";
+}
+
+[Transaction(TransactionMode.Manual)]
+public sealed class CmdPodsFFMigrator : ProductLaunchCommand {
+    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=families";
+}
