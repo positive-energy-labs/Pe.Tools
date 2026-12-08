@@ -154,13 +154,12 @@ test("export command codes match concrete Pe.App command classes and build admis
           ? [join(dir, entry.name)]
           : [],
     );
-  const commands = files(join(import.meta.dirname, "../../../../dotnet/Pe.App/Commands")).flatMap(
-    (path) =>
-      [
-        ...readFileSync(path, "utf8").matchAll(
-          /^public (?:sealed )?class (\w+)\s*:\s*(?:IExternalCommand|ExternalCommand|ViewPaletteBase|FamilyElementsPaletteBase|ProductLaunchCommand)\b/gm,
-        ),
-      ].map((m) => m[1]!),
+  const commands = files(join(import.meta.dirname, "../../../../dotnet/Pe.App")).flatMap((path) =>
+    [
+      ...readFileSync(path, "utf8").matchAll(
+        /^public (?:sealed )?class (\w+)\s*:\s*(?:IExternalCommand|ExternalCommand|ViewPaletteBase|FamilyElementsPaletteBase|ProductLaunchCommand)\b/gm,
+      ),
+    ].map((m) => m[1]!),
   );
   expect([...commandCodes].sort()).toEqual(commands.sort());
   const metadata = { version: stamp.version, build: stamp.build, commit: stamp.commit };
