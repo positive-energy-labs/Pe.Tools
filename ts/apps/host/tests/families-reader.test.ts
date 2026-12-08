@@ -89,7 +89,7 @@ async function makeReadToPlanHarness() {
   const emit = (event: HostBridgeEvent) => {
     for (const listener of listeners) listener(event);
   };
-  const calls: { key: string; input: unknown }[] = [];
+  const calls: { key: string; input: unknown; requestId?: string }[] = [];
   /** A Work write the test lands while the read's native Prepare is in flight. */
   let duringRead: (() => Promise<void>) | undefined;
   /** A Work write landed after the journal's last consume check, at the read's takenAt publish. */
@@ -133,8 +133,15 @@ async function makeReadToPlanHarness() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    invoke: (key: string, input: unknown) => {
-      calls.push({ key, input });
+    invoke: (
+      key: string,
+      input: unknown,
+      _act: unknown,
+      _session: unknown,
+      _selection: unknown,
+      requestId?: string,
+    ) => {
+      calls.push({ key, input, ...(requestId === undefined ? {} : { requestId }) });
       const target = { documentKey: docKey, ranOn: "S1" };
       if (key === "revit.matrix.loaded-families") {
         const req = input as { phase?: string; includeTempPlacement?: boolean };
@@ -328,7 +335,7 @@ async function makeReadToPlanHarness() {
   });
   const runAction = async (
     id: string,
-    key: "families.read" | "families.plan",
+    key: "families.read" | "families.plan" | "families.apply",
     input: Record<string, unknown>,
     targetDoc: DocumentKey = docKey,
     targetFence = fence,
@@ -444,6 +451,12 @@ async function makeReadToPlanHarness() {
         targetFence,
       );
     },
+    runApply: async (id = crypto.randomUUID()) => {
+      const current = (await workspace.read(workKeyVal, "families"))!;
+      return runAction(id, "families.apply", {
+        work: { key: workKeyVal, revision: current.revision },
+      });
+    },
     close: () => rm(dir, { recursive: true, force: true }),
   };
 }
@@ -460,6 +473,30 @@ test("scoped Families read does not self-invalidate via temp placement and seals
     const plan = await h.runPlan();
     expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
     expect(h.calls.some((c) => c.key === "families.plan")).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+// Live Revit 2026 + SDK beta.242 (one-surface-20261208): the preview's prepare-time catalog read
+// carried a hand-minted `<actionId>:prepare:<digest>` wire id. The SDK refuses any id that is not a
+// file-name-safe receipt name (`:` on Windows), so `plan Apply families` never reached Revit.
+test("Apply's prepare-time plan reads dispatch with a receipt-safe native request id", async () => {
+  const h = await makeReadToPlanHarness();
+  try {
+    expect(await h.runRead()).toMatchObject({ state: "succeeded" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await h.stageAirFlow();
+    await h.runApply();
+    const prepared = h.calls.filter(
+      (c) => c.key === "revit.catalog.loaded-families" || c.key === "families.plan",
+    );
+    expect(prepared.map((c) => c.key)).toEqual(["revit.catalog.loaded-families", "families.plan"]);
+    for (const call of prepared)
+      if (call.requestId !== undefined)
+        expect(call.requestId).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        );
   } finally {
     await h.close();
   }
