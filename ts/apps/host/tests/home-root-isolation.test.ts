@@ -300,8 +300,73 @@ test.each(["metadata", "capture"])(
   },
 );
 
-test("a request metadata timeout leaves a background capture able to publish its Pod", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "pe-home-background-join-"));
+test("a foreground rename wins over a background capture when a neighbor's metadata stalls", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-home-background-rename-"));
+  roots.push(root);
+  const target = join(root, "target");
+  const neighbor = join(root, "neighbor");
+  for (const [directory, id] of [
+    [target, "old"],
+    [neighbor, "neighbor"],
+  ] as const) {
+    await fs.mkdir(directory);
+    await fs.writeFile(join(directory, "pod.json"), JSON.stringify({ id }));
+  }
+
+  const oldManifestCaptured = Promise.withResolvers<void>();
+  const neighborCaptureEntered = Promise.withResolvers<void>();
+  const neighborMetadataEntered = Promise.withResolvers<void>();
+  const releaseCapture = Promise.withResolvers<void>();
+  const releaseMetadata = Promise.withResolvers<void>();
+  let foregroundStarted = false;
+  const open = fs.open;
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]) === join(target, "pod.json") && !foregroundStarted) {
+      const close = handle.close.bind(handle);
+      vi.spyOn(handle, "close").mockImplementation(async () => {
+        await close();
+        oldManifestCaptured.resolve();
+      });
+    }
+    return handle;
+  });
+  const readdir = fs.readdir;
+  vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
+    const typed = !!(args[1] && typeof args[1] === "object" && args[1].withFileTypes);
+    if (String(args[0]) === neighbor) {
+      if (typed && !foregroundStarted) {
+        neighborCaptureEntered.resolve();
+        await releaseCapture.promise;
+      } else if (!typed && foregroundStarted) {
+        neighborMetadataEntered.resolve();
+        await releaseMetadata.promise;
+      }
+    }
+    return readdir(...args);
+  });
+
+  const background = listPackages({ podsRoots: root, wait: "background" });
+  try {
+    await Promise.all([oldManifestCaptured.promise, neighborCaptureEntered.promise]);
+    await fs.writeFile(join(target, "pod.json"), '{"id":"renamed"}');
+    foregroundStarted = true;
+    const foreground = listPackages({ podsRoots: root, packageId: "renamed", wait: "request" });
+    await neighborMetadataEntered.promise;
+    expect((await foreground).packages.map((pod) => pod.id)).toEqual(["renamed"]);
+
+    releaseCapture.resolve();
+    expect((await background).packages.map((pod) => pod.id)).toEqual(["renamed"]);
+    expect(() => requireIndexedPackageAvailable("renamed", root)).not.toThrow();
+  } finally {
+    releaseMetadata.resolve();
+    releaseCapture.resolve();
+    await background;
+  }
+});
+
+test("a background capture seeds its own generation while foreground metadata is pending", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-home-background-seed-"));
   roots.push(root);
   const directory = join(root, "slow");
   await fs.mkdir(directory);
@@ -310,38 +375,45 @@ test("a request metadata timeout leaves a background capture able to publish its
   const metadataEntered = Promise.withResolvers<void>();
   const releaseCapture = Promise.withResolvers<void>();
   const releaseMetadata = Promise.withResolvers<void>();
-  let blockMetadata = false;
+  let foregroundStarted = false;
+  let captures = 0;
   const readdir = fs.readdir;
   vi.spyOn(fs, "readdir").mockImplementation(async (...args) => {
-    if (String(args[0]) === directory) {
-      const typed = !!(args[1] && typeof args[1] === "object" && args[1].withFileTypes);
-      if (typed) {
-        captureEntered.resolve();
-        await releaseCapture.promise;
-      } else if (blockMetadata) {
-        metadataEntered.resolve();
-        await releaseMetadata.promise;
-      }
+    const typed = !!(args[1] && typeof args[1] === "object" && args[1].withFileTypes);
+    if (String(args[0]) === directory && typed) {
+      captures++;
+      captureEntered.resolve();
+      await releaseCapture.promise;
+    }
+    if (String(args[0]) === root && !typed && foregroundStarted) {
+      metadataEntered.resolve();
+      await releaseMetadata.promise;
     }
     return readdir(...args);
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const background = listPackages({ podsRoots: root, wait: "background" });
+  let foreground: ReturnType<typeof listPackages> | undefined;
   try {
     await captureEntered.promise;
-    blockMetadata = true;
-    const foreground = expect(listPackages({ podsRoots: root })).rejects.toThrow(
-      /Pod discovery exceeded/,
-    );
+    foregroundStarted = true;
+    foreground = listPackages({ podsRoots: root, wait: "request" });
     await metadataEntered.promise;
-    await vi.advanceTimersByTimeAsync(packageDiscoveryTimeoutMs);
-    await foreground;
     releaseCapture.resolve();
-    expect(onePackage(await background, "slow").id).toBe("slow");
+    const seeded = await background;
+    expect(onePackage(seeded, "slow").id).toBe("slow");
+    expect([...seeded.homeGenerations!.values()]).toEqual([1]);
     expect(() => requireIndexedPackageAvailable("slow", root)).not.toThrow();
+
+    releaseMetadata.resolve();
+    const refreshed = await foreground;
+    expect(onePackage(refreshed, "slow").id).toBe("slow");
+    expect([...refreshed.homeGenerations!.values()]).toEqual([2]);
+    expect(captures).toBe(2);
   } finally {
     releaseMetadata.resolve();
     releaseCapture.resolve();
     await background;
+    await foreground;
   }
 });

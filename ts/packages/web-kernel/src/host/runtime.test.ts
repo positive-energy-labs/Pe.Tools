@@ -23,18 +23,13 @@ test("each host build mismatch reloads once without readmission", async () => {
   });
   const createElement = vi.fn();
   vi.stubGlobal("document", { createElement });
-  const refused = () =>
+  let hostBuild = "current-web";
+  const fetch = vi.fn(async () =>
     Response.json(
       { refusal: { code: "context.missing" } },
-      { status: 403, headers: { "x-pe-web-build": "current-web" } },
-    );
-  let hostBuild = "current-web";
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(refused())
-    .mockImplementation(async () =>
-      Response.json({}, { headers: { "x-pe-web-build": hostBuild } }),
-    );
+      { status: 403, headers: { "x-pe-web-build": hostBuild } },
+    ),
+  );
   vi.stubGlobal("fetch", fetch);
   const { hostFetch } = await import("./runtime.ts");
 
@@ -42,18 +37,22 @@ test("each host build mismatch reloads once without readmission", async () => {
   expect(reload).toHaveBeenCalledTimes(1);
   expect(createElement).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect((await hostFetch("/pe/history")).status).toBe(200);
-  expect(reload).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(31_000);
-  await hostFetch("/pe/history");
+  expect((await hostFetch("/pe/reads/value", { method: "POST" })).status).toBe(403);
   expect(reload).toHaveBeenCalledTimes(1);
-  expect(storage.get("pe.build-reload-pair")).toBe("old-web->current-web");
+  expect(fetch).toHaveBeenCalledTimes(2);
 
   hostBuild = "next-web";
   await hostFetch("/pe/history");
+  expect(reload).toHaveBeenCalledTimes(2);
+  hostBuild = "current-web";
   await hostFetch("/pe/history");
   expect(reload).toHaveBeenCalledTimes(2);
-  expect(storage.get("pe.build-reload-pair")).toBe("old-web->next-web");
+  expect(createElement).not.toHaveBeenCalled();
+  expect(JSON.parse(storage.get("pe.build-reload-pairs")!)).toEqual([
+    "old-web->current-web",
+    "old-web->next-web",
+  ]);
 
   const { requestHostReload } = await import("./runtime.ts");
   requestHostReload();

@@ -36,11 +36,14 @@ export function requestHostReload() {
 }
 
 function reloadForBuildMismatch(clientBuild: string, hostBuild: string) {
-  const key = "pe.build-reload-pair";
+  const key = "pe.build-reload-pairs";
   const pair = `${clientBuild}->${hostBuild}`;
   try {
-    if (sessionStorage.getItem(key) === pair) return;
-    sessionStorage.setItem(key, pair);
+    const stored = z.array(z.string()).safeParse(JSON.parse(sessionStorage.getItem(key) ?? "[]"));
+    const pairs = new Set(stored.success ? stored.data : []);
+    if (pairs.has(pair)) return;
+    pairs.add(pair);
+    sessionStorage.setItem(key, JSON.stringify([...pairs].slice(-16)));
     reloadSystemAddress();
   } catch (error) {
     console.warn("Host reload could not be throttled", error);

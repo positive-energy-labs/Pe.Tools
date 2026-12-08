@@ -72,6 +72,7 @@ test("the running web build gates browser POSTs and is announced on admitted res
       );
     const stale = await post("old");
     expect(stale.status).toBe(403);
+    expect(stale.headers.get("x-pe-web-build")).toBe("current");
     expect(await stale.json()).toEqual({
       refusal: {
         code: "context.missing",

@@ -474,6 +474,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
             status: 403,
             headers: {
               [REFUSAL_HEADER]: identity.refusal.code,
+              ...(options.webBuild ? { "x-pe-web-build": options.webBuild } : {}),
               // A Page reads its own refusal across its opaque origin; the body grants nothing.
               ...(request.headers.origin === OPAQUE_ORIGIN ? pageCors : {}),
             },
@@ -590,10 +591,9 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           request.headers.origin === OPAQUE_ORIGIN
             ? HttpServerResponse.setHeaders(framed, pageCors)
             : framed;
-        const stamped =
-          options.webBuild && !refused
-            ? HttpServerResponse.setHeader(shared, "x-pe-web-build", options.webBuild)
-            : shared;
+        const stamped = options.webBuild
+          ? HttpServerResponse.setHeader(shared, "x-pe-web-build", options.webBuild)
+          : shared;
         return identity.setCookie
           ? HttpServerResponse.setHeader(stamped, "set-cookie", identity.setCookie)
           : stamped;

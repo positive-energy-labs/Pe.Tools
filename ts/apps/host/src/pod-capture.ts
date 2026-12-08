@@ -217,6 +217,7 @@ export function requireIndexedPackageAvailable(
 }
 
 type DiscoveryScan = {
+  readonly scanOrder: number;
   wait: "request" | "background";
   home?: HomePublication;
   authorized?: boolean;
@@ -280,6 +281,7 @@ export async function readPackageWork<T>(
   }
 }
 export type PackageCensus = {
+  readonly scanOrder?: number;
   homeGeneration?: number;
   signature: string | undefined;
   listing: PackageListing;
@@ -294,6 +296,7 @@ const homeControls = new Map<string, { generation: number; failure?: string }>()
 const rootViews = new Map<string, readonly string[]>();
 let homeEpoch = 0;
 let observationSequence = 0;
+let scanSequence = 0;
 
 function homeListing(root: string, unavailable?: string): PackageListing {
   const key = rootsKey(root),
@@ -543,8 +546,6 @@ export async function discoverPackages(
   ) => ReadonlySet<string>,
   home?: HomePublication,
   signaturesEqual = (a: string | undefined, b: string | undefined) => a === b,
-  signatureIncomplete: (signature: string | undefined) => boolean = (signature) =>
-    signature === undefined,
 ): Promise<PackageListing> {
   const key = rootsKey(roots);
   let selected: DiscoveryScan | undefined;
@@ -556,22 +557,6 @@ export async function discoverPackages(
     const cached = completedCensuses.get(key);
     let scan = discovery.get(key);
     const tooOld = scan && !scan.completed && Date.now() - scan.startedAt >= packageScanMaxAgeMs;
-    if (
-      scan &&
-      !scan.completed &&
-      scan.wait === "background" &&
-      !tooOld &&
-      wait === "request" &&
-      signatureIncomplete(signature)
-    ) {
-      // Carry publication to the current home generation without replacing the background
-      // witness or letting the request's deadline mark the background capture as expired.
-      if (home?.current()) {
-        scan.home = home;
-        scan.authorized = true;
-      }
-      return scan.promise;
-    }
     const version = ++observationSequence;
     const observed = observedDirectories?.(signature, cached);
     const observations =
@@ -641,6 +626,7 @@ export async function discoverPackages(
               completedCensuses.set(key, {
                 signature: finished.expired ? undefined : signature,
                 homeGeneration: home.generation,
+                scanOrder: finished.scanOrder,
                 listing: published,
                 observedAt: observedAt(published, latest, finished.observations),
               });
@@ -656,6 +642,7 @@ export async function discoverPackages(
     }
     const stop = new AbortController();
     const current: DiscoveryScan = {
+      scanOrder: ++scanSequence,
       wait,
       home,
       authorized: !home || home.current(),
@@ -692,21 +679,30 @@ export async function discoverPackages(
           const published = publishing
             ? retainUnobserved(listing, latest, current.observations)
             : listing;
+          const lateBackgroundSeed =
+            !publishing &&
+            current.wait === "background" &&
+            (!latest || (latest.scanOrder ?? 0) < current.scanOrder) &&
+            published.packages.length > 0;
           if (publishing) rememberPackageCensus(roots, published);
           current.completed = true;
           current.completedAt = Date.now();
           // A late home snapshot is retained without a reusable witness. Its existing scan
           // keeps the one-reader 5 s window; a later reader must validate/capture afresh.
-          if (publishing && (!current.expired || current.home)) {
+          if ((publishing && (!current.expired || current.home)) || lateBackgroundSeed) {
             // Unknown metadata cannot authorize byte reuse, but it must retain identity and retry
             // markers across repeated IO failures instead of turning the second retry into absence.
             completedCensuses.set(key, {
-              signature: current.expired ? undefined : current.signature,
+              signature: current.expired || lateBackgroundSeed ? undefined : current.signature,
               homeGeneration: current.home?.generation,
+              scanOrder: current.scanOrder,
               listing: published,
               observedAt: observedAt(published, latest, current.observations),
             });
-            if (!current.expired) discovery.delete(key);
+            if (lateBackgroundSeed) rememberPackageCensus(roots, published);
+            // A seed keeps the Pods for identity lookup, without leaving a scan to reuse.
+            if (discovery.get(key) === current && (lateBackgroundSeed || !current.expired))
+              discovery.delete(key);
             current.home?.changed();
           }
           // A superseded capture can still report a valid Pod failure, but a root observation
