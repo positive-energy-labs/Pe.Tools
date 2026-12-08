@@ -283,11 +283,21 @@ function attemptOf(record: Admission) {
   };
 }
 
-function resultOf(record: Admission): UpdateResult {
-  const finishedAtUtc =
+function finishedAt(record: Admission) {
+  return (
     (record.receipt?.state === "abandoned" ? null : record.receipt?.legs.at(-1)?.observedAtUtc) ??
     record.receiptObservedAtUtc ??
-    record.admittedAtUtc;
+    record.admittedAtUtc
+  );
+}
+
+function elapsedBetween(from: string, to: string) {
+  const ms = Date.parse(to) - Date.parse(from);
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+}
+
+function resultOf(record: Admission): UpdateResult {
+  const finishedAtUtc = finishedAt(record);
   const outcome = interpretUpdate(record);
   if (outcome.status === "pending" || outcome.status === "handoff")
     throw Error("An update result requires a terminal outcome.");
@@ -327,6 +337,9 @@ function settledFact(record: Admission, state: FinalUpdateOutcome["status"]): Up
     requestId: record.requestId,
     state,
     version: record.candidate,
+    fromVersion: record.fromVersion,
+    elapsedMs: elapsedBetween(record.admittedAtUtc, finishedAt(record)),
+    receipt: record.receipt,
     detail: record.receipt?.legs.at(-1)?.detail ?? null,
     automatic: record.source === "automatic",
     failedLeg: failed?.name ?? null,

@@ -67,6 +67,8 @@ export const receiptFaultCodeSchema = z.enum([
   "process.unhandled-rejection",
   "bridge.failed",
   "navigation",
+  // The SDK service claim refused this host (policy, owner, or exhausted retries) before it served.
+  "claim.refused",
 ]);
 export type ReceiptFaultCode = z.infer<typeof receiptFaultCodeSchema>;
 /** Why a request was refused: every closed admission code; `refused` when a door names none. */
@@ -136,6 +138,22 @@ export const receiptCountersSchema = z.strictObject({
     .enum(["started", "finished", "failed", "available", "applying", "restarting"])
     .optional(),
   candidateVersion: token.optional(),
+  /** The installed version an update replaced; the export owner validates it as a version. */
+  fromVersion: token.optional(),
+  /** An update's phase timings. Every field is a bounded whole-millisecond count, never text. */
+  downloadMs: milliseconds.optional(),
+  handoffWaitMs: milliseconds.optional(),
+  installMs: milliseconds.optional(),
+  packageVerificationMs: milliseconds.optional(),
+  fileRemovalMs: milliseconds.optional(),
+  fileCopyMs: milliseconds.optional(),
+  hostStartMs: milliseconds.optional(),
+  trayReadyMs: milliseconds.optional(),
+  /** Host boot: process start to the bound listener, the service claim, its attempts, and whether an update handoff preceded it. */
+  bootToListenMs: milliseconds.optional(),
+  claimMs: milliseconds.optional(),
+  claimAttempts: z.number().int().positive().optional(),
+  postUpdate: z.boolean().optional(),
   /** An update's first unfinished leg (an SDK-owned name) and that leg's exit code. */
   failedLeg: token.optional(),
   exitCode: z.number().int().optional(),
