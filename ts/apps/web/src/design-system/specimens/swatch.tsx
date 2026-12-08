@@ -10,6 +10,7 @@ import { LangCellSpecimens } from "./lang-cells";
 import { LangMachineSpecimens } from "./lang-machine";
 import { LangStatusSpecimens } from "./lang-status";
 import { LangPressSpecimens } from "./lang-verbs";
+import { LangCommandSpecimens } from "./lang-command";
 import { LangListSpecimens } from "./lang-list";
 import { LangWorkflowSpecimens } from "./lang-workflow";
 import { UiInputSpecimens } from "./ui-inputs";
@@ -73,6 +74,7 @@ export function SwatchSpecimens() {
           </Link>
         </section>
         <LangListSpecimens />
+        <LangCommandSpecimens />
         <LangChatSpecimens />
         <LangCellSpecimens />
         <LangStatusSpecimens />
