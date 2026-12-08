@@ -530,12 +530,13 @@ export function familyExecutors(
       const { key, input, process } = next.value;
       yield* io(() => current(bridge, target, "project", process));
       next = calls.next(
+        // The dispatcher mints the wire id: the SDK names each receipt file by it and refuses any id
+        // that cannot be one (a composite `<action>:prepare:<digest>` never reached Revit).
         yield* readBridge(
           bridge,
           typeof target === "string" ? { key: target } : target,
           key,
           input,
-          `${ctx.admission.id}:prepare:${digest(canonicalRouteInput(input)).slice(0, 16)}`,
         ),
       );
     }

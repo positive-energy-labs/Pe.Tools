@@ -172,6 +172,18 @@ export const followSdkOp = Effect.fn("RevitBridge.followOp")(function* (
         post = !admitted;
       } else {
         const terminal = matchingSdkFrame(frame, requestId, key);
+        if (
+          !terminal &&
+          frame.requestId === requestId &&
+          frame.verdict === "refused" &&
+          frame.code === BridgeWireCodes.RequestIdUnusable
+        ) {
+          // The SDK refuses an id that cannot name a receipt before it reads the key, so the frame
+          // names the route, not this op. No receipt can ever exist under that id: never sent.
+          const refusal = { ...frame, key };
+          yield* Deferred.succeed(available, "not-sent");
+          return refusal;
+        }
         if (terminal) {
           yield* Deferred.succeed(available, sdkNotDispatched(terminal) ? "not-sent" : "reached");
           if (!awaitsSdkSettlement(terminal)) return terminal;
