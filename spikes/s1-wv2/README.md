@@ -25,11 +25,13 @@ Remove-Item $env:TEMP\pe-s1-wv2.json, $env:TEMP\pe-s1-wv2.log -ErrorAction Silen
 dotnet tool run pe-revit -- session start --project spikes/s1-wv2/S1Wv2.csproj --year 2026
 $id = '<session id printed above, e.g. s1wv2-26-...>'
 dotnet tool run pe-revit -- open (Resolve-Path .artifacts/runs/one-surface-20261208/spikes/s1-model.rvt) --id $id
+# the session gives Revit its own %TEMP% (a GUID subfolder of yours); take the newest log there
+$log = (Get-ChildItem $env:TEMP -Filter pe-s1-wv2.log -Recurse -Depth 2 | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 # wait until the log ends with "run done" (poll; do not sleep inside one long call)
-Get-Content $env:TEMP\pe-s1-wv2.log -Tail 5
+Get-Content $log -Tail 5
 dotnet tool run pe-revit -- stop --id $id --unsaved discard
-Get-Content $env:TEMP\pe-s1-wv2.log -Tail 3   # expect "shutdown disposed cleanly in N ms"
-Copy-Item $env:TEMP\pe-s1-wv2.json, $env:TEMP\pe-s1-wv2.log .artifacts/runs/one-surface-20261208/spikes/
+Get-Content $log -Tail 3   # expect "shutdown disposed cleanly in N ms"
+Copy-Item $log, ([IO.Path]::ChangeExtension($log, '.json')) .artifacts/runs/one-surface-20261208/spikes/
 ```
 
 Read `verdict` in the JSON first, then each phase's `p50/p95/max` and per-rep records. Re-run inside the session with

@@ -288,13 +288,14 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
         await Task.Delay(50);
     }
 
-    // Visibility/Graphics is a modal owned by Revit's UI thread; English title assumed.
+    // Visibility/Graphics is a modal owned by Revit's UI thread; English title assumed. Revit 2026 titles it
+    // "Visibility/Graphic Overrides for <view>" (observed 2026-12-08), so match the shared stem.
     private async Task<nint> WaitDialog(int ms) {
         nint found = 0;
         await this.Until(() => {
             var w = Native.GetForegroundWindow();
             if (w == main || w == 0 || Native.GetWindowThreadProcessId(w, out _) != Native.GetCurrentThreadId()) return false;
-            if (!Native.Title(w).Contains("Visibility/Graphics", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!Native.Title(w).Contains("Visibility/Graphic",StringComparison.OrdinalIgnoreCase)) return false;
             found = w;
             return true;
         }, ms);
@@ -312,11 +313,19 @@ internal sealed class Harness(nint main, Overlay overlay, RevitTaskQueue queue, 
 
     private async Task<bool> EnsureForeground() {
         for (var i = 0; i < 60 && Native.GetForegroundWindow() != main; i++) {
-            if (i == 10) {
-                // ponytail: Alt-tap foreground unlock, spike-only; a product hotkey never needs it.
-                Log("Revit not foreground; forcing with Alt-tap");
+            if (i >= 10 && i % 5 == 0) {
+                // ponytail: foreground-lock bypass, spike-only; a product hotkey never needs it. A background process
+                // cannot take the foreground (the Alt-tap alone lands in the foreground app's queue and was refused on
+                // the 2026-12-08 run), so join the foreground thread's input state for the activation call.
+                var fg = Native.GetForegroundWindow();
+                var fgThread = Native.GetWindowThreadProcessId(fg, out _);
+                var self = Native.GetCurrentThreadId();
+                var attached = fgThread != 0 && fgThread != self && Native.AttachThreadInput(self, fgThread, true);
                 Keys.Send(Keys.Alt);
-                Native.SetForegroundWindow(main);
+                Native.BringWindowToTop(main);
+                var set = Native.SetForegroundWindow(main);
+                if (attached) Native.AttachThreadInput(self, fgThread, false);
+                Log($"Revit not foreground (fg '{Native.Title(fg)}'); forced attach={attached} set={set}");
             }
             await Task.Delay(1000);
         }
@@ -388,6 +397,8 @@ internal static class Native {
     [DllImport("user32.dll")] internal static extern uint SendInput(uint count, KeyInput[] inputs, int size);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool BringWindowToTop(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool AttachThreadInput(uint from, uint to, bool attach);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint hwnd, StringBuilder text, int capacity);
