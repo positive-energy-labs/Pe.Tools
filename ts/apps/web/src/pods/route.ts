@@ -1,7 +1,7 @@
 import * as contracts from "./contract.ts";
-import type { ContextOf } from "@pe/web-kernel/route";
+import type { ContextOf, Verbs } from "@pe/web-kernel/route";
 import { handle } from "@pe/agent-contracts/handle";
-import { read, field, subjectSchema, hostRead } from "@pe/agent-contracts/route";
+import { read, localField, subjectSchema, hostRead } from "@pe/agent-contracts/route";
 import { z } from "zod";
 import { memberWork, settingsRouteState, type Immutable } from "@pe/agent-contracts";
 import { route } from "@pe/web-kernel/route";
@@ -13,6 +13,9 @@ import {
   podMemberCode,
   podMemberOfCode,
 } from "../../../../packages/agent-contracts/src/pods-read.ts";
+
+export const podsViewSchema = z.enum(["all", "schedules", "schedule-capture", "families"]);
+export type PodsView = z.infer<typeof podsViewSchema>;
 
 /** The open member: the subject's one id, a `name` SubjectRef `[pod, path]` (ADR 0035 rule 2). */
 export const member = (page: { member: Immutable<z.output<ReturnType<typeof subjectSchema>>> }) =>
@@ -33,16 +36,28 @@ export const loaded = read(
 );
 export const inventory = read(hostRead(contracts.roster));
 export const fields = {
-  member: field(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
+  member: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
 };
-export const query = { runs: field(podsArgs.shape.runs, "member", "query") };
+export const query = {
+  runs: localField(podsArgs.shape.runs, "member", "query"),
+  view: localField(podsViewSchema, "all", "query"),
+};
 type Page = typeof fields & typeof query;
-export type PodsContext = ContextOf<Page, typeof loaded, typeof settingsRouteState, never>;
+export type PodsVerbs = Verbs<"captureSchedule", "runSchedule">;
+export type PodsContext = ContextOf<
+  Page,
+  typeof loaded,
+  typeof settingsRouteState,
+  never,
+  PodsVerbs
+>;
 export type PodsRosterContext = ContextOf<Page, typeof inventory, typeof settingsRouteState, never>;
 export const module = route({
   key: "pods",
   name: "Pods",
   needs: "host",
+  optionalTarget: "document",
+  focus: null,
   host: "./host.ts",
   directory: {
     group: "Ask / automate",
@@ -86,6 +101,7 @@ export const module = route({
       purpose: "Edit the member’s arbitrary JSON over its saved bytes",
       body: "scroll",
       draw: draw("scroll", () => import("./fields.tsx"), "MemberFields"),
+      verbs: ["runSchedule", "captureSchedule"],
     },
     members: {
       column: "start",
@@ -163,6 +179,23 @@ export const module = route({
             }
           : {};
       },
+    },
+    runSchedule: {
+      handle: handle("schedule.apply"),
+      label: "Run schedule",
+      present: (_result, { page }) => {
+        const ref = member(page);
+        return {
+          sentence: ref
+            ? `Create schedule(s) from ${ref.pod} · ${ref.path}`
+            : "Create schedule(s) from Pod member",
+          rows: ref ? [`${ref.pod}:${ref.path}`] : [],
+        };
+      },
+    },
+    captureSchedule: {
+      handle: handle("schedule.capture"),
+      label: "Capture schedule",
     },
   },
   band: ["open", "adopt", "save", "saveNew"],

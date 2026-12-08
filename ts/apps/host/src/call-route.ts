@@ -123,7 +123,6 @@ import {
   readMember,
   saveMember,
   writeMember,
-  type PodContext,
 } from "./settings.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier } from "./tiered-settings.ts";
@@ -1349,7 +1348,7 @@ const localEntries = {
   }),
   "pod.member.compose": Effect.fnUntraced(function* ({ request, scope, bridge }: LocalCall) {
     return yield* composeMember(yield* decodeRequest("pod.member.compose", request), {
-      ...(yield* podContext(bridge, scope)),
+      ...(yield* scopePodContext(bridge, scope)),
       ...(yield* targetHomes(bridge, scope)),
     });
   }),
@@ -1382,23 +1381,7 @@ const packageError = (key: string, error: unknown) => {
 };
 
 import { targetHomes } from "@pe/host-internal/target-homes";
-
-/** A session-less host composes schema-only; it never pretends a bridge is there. */
-const podContext = Effect.fnUntraced(function* (
-  bridge: RevitBridge["Service"],
-  scope: HostSessionScope | undefined,
-) {
-  if (!scope?.session && !scope?.bridgeSessionId) return {} satisfies PodContext;
-  const session = yield* sdkSession(bridge, scope);
-  if (!session.connected || !session.sessionId) return {} satisfies PodContext;
-  return {
-    invokeBridge: (key, payload) =>
-      // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
-      bridge
-        .invoke(key, payload, null, session.sessionId, { kind: "none" }, undefined)
-        .pipe(Effect.map((result) => result.value)),
-  } satisfies PodContext;
-});
+import { scopePodContext } from "./pod-command-helpers.ts";
 
 const decodeRequest = Effect.fnUntraced(function* <K extends TsOnlyOperationKey>(
   key: K,

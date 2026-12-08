@@ -32,6 +32,7 @@ import { refused } from "@pe/host-internal/command-executor";
 import type { GatewayLocal } from "./gateway-actions.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
+import { podsExecutors } from "./pods-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { lifetime } from "./document-lifetime.ts";
 import { productExecutors } from "./product-executors.generated.ts";
@@ -299,6 +300,7 @@ export function commandRegistry(
   });
   for (const group of [
     familyExecutors(offer.captures, bridge, deps),
+    podsExecutors(bridge, deps),
     instancesExecutors(deps),
     products.executors,
     sheetExecutors(bridge, deps, products.sheets),
