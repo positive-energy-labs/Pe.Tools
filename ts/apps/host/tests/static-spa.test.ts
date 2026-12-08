@@ -26,7 +26,7 @@ test.each(["live", "recorded"])(
       const immutable = "public, max-age=31536000, immutable";
       const requests = [
         { path: "/", status: 200, cache: "no-cache" },
-        { path: "/fans", status: 200, cache: "no-cache" },
+        { path: "/settings", status: 200, cache: "no-cache" },
         { path: "/assets/route", status: 200, cache: "no-cache" },
         { path: "/manifest.json", status: 200, cache: "no-cache" },
         { path: "/assets/missing.js", status: 404, cache: "no-cache" },

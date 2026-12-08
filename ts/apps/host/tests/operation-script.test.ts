@@ -436,17 +436,24 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
     vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });
   });
-  // The real single-flight discovery with a scan in flight that never lands: every reader joins it.
+  // The real single-flight discovery with a request scan in flight that never lands: every script
+  // door reads at request wait, so each joins it. (A background scan would not be joined: request
+  // readers start their own read rather than wait on background budgets.)
   const roots = productPodsRoots();
   const entered = Promise.withResolvers<void>();
-  void discoverPackages(
+  const stalled = discoverPackages(
     roots,
     () => {
       entered.resolve();
       return new Promise(() => {});
     },
-    "background",
+    "request",
     (signal) => podsDiskSignature(roots, isPackageMember, signal),
+  );
+  // Its own request deadline fires while the doors wait; observe it so the rejection is handled.
+  const stalledOutcome = stalled.then(
+    () => undefined,
+    (error: unknown) => error,
   );
   await entered.promise;
   const input = { sourcePath: "checks/engine.csx", workspaceKey: "pdrop" };
@@ -505,6 +512,7 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
     ...pending,
     error: expect.stringContaining("Pod discovery exceeded 5000 ms"),
   });
+  expect(await stalledOutcome).toMatchObject({ code: pending.refusal.code });
 });
 
 it("a failed script's error names the first Error diagnostic's first line, never its stack", () => {
