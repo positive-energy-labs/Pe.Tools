@@ -1,118 +1,120 @@
-# Architecture Floor & SDK Convergence Map
+# Foundation Floor Map
 
-> Live effort map for Crusade `arch-floor-20261206` (Waves 0–1 horizon; pauses before Wave 2 UI).
-> **Pe.Tools base SHA:** `03f97e8b085ed1aaf111bc710f8749a27644bc85`
-> **Pe.Revit.Sdk base SHA (`origin/master`):** `023f2de2d60f9d772ea0d60f6dbabb63ee7160a1`
-> **Integration branch:** `crusade/arch-floor-20261206`
-> **Companion ADR:** `docs/adr/0066-architecture-floor-and-alchemy-cutover.md`
-> **Source manifesto:** `.artifacts/library-floor/ARCHITECTURE-MANIFESTO-DRAFT.md`
+> Live effort map for Crusade `foundation-floor-20261208` (post-`one-surface-20261208`; Waves 0–1 `arch-floor-20261206` and Wave 2 `one-surface-20261208` completed).
+> **Pe.Tools baseline:** post-`one-surface-20261208` (`20a78a22`, 412.2K prod / 147.7K test / 28.1K gen = 587.9K LOC) once merged to `main`
+> **Pe.Revit.Sdk baseline:** `master` @ `b2641425` (`0.1.0-beta.242`)
+> **T3 Code reference:** `.explore/t3code` @ `6bec332fca` (`v0.1.13`)
+> **Companion ADR:** [docs/adr/0067-sqlite-substrate-and-t3-plugin-host.md](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)
+> **Updated manifesto:** `.artifacts/library-floor/ARCHITECTURE-MANIFESTO-DRAFT.md`
 
 ## Nouns and invariants
 
-- **Compass floor (~105K–135K LOC):** The irreducible MEP/Revit capability core. Every wave retires real authored code or an entire failure class; no "both exist" merges (`Move != Delete`).
-- **One Revit Door:** All `Pe.Tools` product operations (104 ops in `OpRegistry.All`) run through `Pe.Revit.Sdk`'s loopback HTTP bridge (`http://127.0.0.1:{port}/`, `X-Pe-Revit-Token`, 16 MiB streamed body cap, disk artifact refs) + token-gated SSE push stream (`GET /events?afterSeq=N`). Zero parallel WebSocket bridge (`BridgeAgent`, `/api/bridge`) and zero NuGet dependencies inside standalone `Pe.Revit.Bridge.dll`.
-- **Truthful native receipts (ADR 0050):** `OpAttempt` + `OpReceipt` carry optional raw-JSON `touched` and `evidence` fields verbatim through `/op/run`, `.response.json`, and `pe-revit op result`. Lost replies stay open until settled by native observation.
-- **Canonical SDK clients:** `Pe.Tools` consumes shipped `@pe/revit-client` (Wave 0 `w0-b2`) and `Pe.Revit.Client` (Wave 1 `w1-3a` after `beta.237` adds `netstandard2.0`, `PeValidateSharedPurity` allowlist, and `internal` Loader copy — zero NuGet alias shims). Product-specific `Secret` token registration & release stay in one `Pe.Tools` file (`service-credentials.ts`) via SDK's `wrapToken` + lifecycle wrappers.
-- **Single Effect release (`4.2.0` via pnpm `catalog:`):** One `catalog:` entry in `ts/pnpm-workspace.yaml` owns `effect@4.2.0`, `@effect/atom-react@4.2.0`, and `@effect/platform-node@4.2.0` across all 16 manifests (no hand-synced 23 pins), with packaged `Pe.Host.exe` SEA boot proven (and Rolldown `NodeSocket.js` workaround empirically verified or deleted).
-- **Bold test-LOC reduction (`>= 2:1` prod:test):** Default to delete rather than adapt; only keep/write non-negotiable invariant tests (physics/math, redaction, ADR 0050/0065 custody/durability, public wire). Real UX proof belongs to `driver`.
-- **kp-pc friendliness:** Respect `placement.toml` local defaults and `python .agents/skills/execute/machine.py run <kind>` memory admission + `PE_LOCAL_MAX_WORKERS=4`. Never run concurrent full suites; clean worktrees only via `python tools/clean.py <path>`.
+- **Zero product capability loss:** Preserve 100% of MEP tools (`Fans`, `Ducts`, `Duct-Systems`, `Takeoffs/Space/Partition/RHVAC`, `Family Foundry`, 3D scene), shared Human+Pea `Work` + undo (extending cleanly to Settings and Pods), `One Find` (Revit 2025/2026 WebView2; 2023/2024 browser-only), `revit.js` facsimile, `teach*`, `host-world`/TLA+, `@pe/browser`, and `.agents/skills/` (`retro`, `modern-web-guidance`, `chrome-extensions`).
+- **Two hard entry gates (Gate 0):** Waves 1–3 cut over **only** if both `g0-s1-sqlite` and `g0-s2-t3-plugin` prove **both technical feasibility AND DX niceness**. Wave 0 (no-regrets cleanup) has zero overlap with Gate 0 and may run in parallel once One Surface merges to `main`.
+- **Honest deletion (`Move != Delete`):** Only distinct authored production lines retired minus replacement glue count. Moves (e.g., copying `CmdTapMaker`/`Benchmarks` to Firm Drive Pods), generated code, and tests are tracked separately. Target across Waves 0–3: **~−95K to −120K net prod LOC**, **~−26K checked-in generated LOC**, and **~−40K to −49K test/guard LOC**.
+- **Explicit session targeting only:** Every non-WebView call requires explicit session targeting; no implicit default session and no Revit selection chips pushed into the chat composer. Only the in-Revit WebView (`One Find` / dockable pane) defaults to its hosting Revit session.
+- **SQLite + Drizzle + Immutable CAS split:** Built-in Node 26 `node:sqlite` (SQLite 3.54.1, **R-Tree** and **FTS5** verified available) via `drizzle-orm/node-sqlite` wrapped in one thin Effect service layer (raw `sql` for R-Tree/FTS5/CTEs). Two local WAL files under machine state root only: `pe.db` (authority, `synchronous=FULL`) and `cache.db` (derived, `synchronous=NORMAL`, rebuildable). Zero SQLite inside `Revit.exe` — C# writes immutable hash-named local spool files via `StoredFile` and Host ingests them. Transport-agnostic immutable SHA-256 CAS objects hold portable JSON `Work` commits, Merkle element digests, `GPK1` geometry packs, and create-only branch/siding announcements (local disk today, cloud sync later).
+- **Single-server `t3-pe` plugin host:** Keep `Pe.Tools` and a thin `t3code-pe` fork (~100 LOC across calm seams only: `server.ts`, `http.ts`, `AppRoot.tsx`, `AppSidebarLayout.tsx`; zero edits to `ChatView`, `ChatComposer`, `MessagesTimeline`, `Sidebar`, `ws.ts`, `Migrations.ts`, `pnpm-workspace.yaml`). Runtime-load compiled `@pe/host-plugin` (`pe-plugin.mjs`) over Node `http`/`ws` so Effect `4.1.5` and `4.2.0` never lockstep. Keep Pe Edge PWA + MSI + slim `Pe.Host.Tray` + bare `/find` WebView2 + `@pe/browser`; embed `/_t3/?embed=pea` inside Pe's MEP-first `R4Frame` (plus `McpAppFrame` inline cards and `[Full T3 ↗]`).
 
 ### 5-Line Seam Contracts
 
-#### W0-B2 · Canonical TS SDK Client (`@pe/revit-client`) *(C# `w0-b1` deferred to Wave 1 `beta.237` -> `w1-3a`, zero shims)*
-1. **Source of Truth:** `Pe.Revit.Sdk` owns CLI envelopes, service discovery, and service receipt mechanics; `product.payloads.json` owns `Pe.Tools` identity.
-2. **Identity Key:** SDK release version (`0.1.0-beta.236`) + contract digest identify the client pair; scoped service name + instance ID + process start identify a launch; PID verifies liveness.
-3. **Effect Stamper & Durability:** After bind, SDK claim persists actual port by atomic receipt replacement; release compares incarnation before deleting; ONE `Pe.Tools` file (`service-credentials.ts`) owns `Secret` registration (`wrapToken`), all 5 release paths, and `Secret`<->`ServiceToken` conversion (falsifier MUST prove Host's *issued* token is redacted in diagnostics, not only disk-read tokens).
-4. **Wire/Package Boundary:** Consume packaged `@pe/revit-client`. Keep `pe-revit-wire.ts` and `product.g.ts` projections. (`Pe.Revit.Client` C# cutover moves to `w1-3a` once `beta.237` fixes `netstandard2.0`, `PeValidateSharedPurity`, and `internal` Loader `PeServiceDiscovery`.)
-5. **Deleted Owner:** Delete `ts/packages/host-contracts/src/vendor/pe-service.ts` (1,043L) and `ts/packages/host-contracts/src/vendor/pe-service-host.ts` (236L) in Wave 0; delete `dotnet/Pe.Shared.HostContracts/Vendor/PeServiceDiscovery.cs` (183L) in `w1-3a` with zero NuGet alias shim.
+#### Contract 1 · Local SQLite Authority (`pe.db`) & Open-Outcome Revit Custody (`g0-s1-sqlite`, `w1-pe-db`)
+1. **Source of Truth:** Local `pe.db` (WAL, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`) owned exclusively by the single Host process via `drizzle-orm/node-sqlite` wrapped in one Effect service; one discard-epoch fence file sits outside `pe.db` to keep command admission closed if `pe.db` is ever discarded.
+2. **Identity Key:** Monotonic `host_fact.seq` for global publication order; `subject(kind, scope_key)` + `revision` for Work optimistic concurrency; caller-minted `command.id` + `intent_sha` + SDK `op_attempt.id` + `OpenFence` for native writes.
+3. **Effect Stamper & Durability:** `command` + `op_attempt` SQL `CHECK` constraints forbid `state='refused'` once `dispatched_ms IS NOT NULL` and forbid native `succeeded`/`failed` without `evidence_sha`. Boot marks prior-incarnation `dispatched` attempts `open` — zero automatic redelivery (ADR 0050). `Save As` rekeys `subject` + `place` + `document_lineage` in one transaction.
+4. **Wire/Package Boundary:** `work.get`, `work.apply`, `work.history` and `/feed?after=<seq>` are the single Work/change door for Web, Pea MCP, Settings (`sink='home-file'`), and Pods; T3 keeps its own `t3.db` and joins only by `run_ref`.
+5. **Deleted Owner:** Flat-file JSONL persistence in `action-journal.ts`, `route-document-store.ts` (`pending-work-moves.json`, `landed-*.json`), `route-workspace.ts` / `work-journal.ts` file folds, `host-log.ts` duplicate log, and non-authored `store.ts` state kinds.
 
-#### W0-C · `parse5` Pod Page Offline Export Scanner
-1. **Source of Truth:** `parse5@8.0.1` HTML AST (`parse` / `parseFragment` with `DefaultTreeAdapterMap`) of `index.html`, validated by `validatePageHtml(original, true)`.
-2. **Identity Key:** `sha256` of final serialized & secret-masked HTML bytes (`pageExportKind.in(input.exports, sha256)`).
-3. **Effect Stamper & Durability:** `exportPage` writes content-addressed `.html` via `writeArtifact` to `input.exports` (machine state, never Page folder).
-4. **Wire/Package Boundary:** `exportPage(input: PageExportInput)` signature and return shape `{ html, sha256, path, provenance }` stay unchanged; zero new deps (`parse5@^8.0.1` already in `ts/apps/host/package.json`); health guard count for `page-export.ts` stays `<= 8`.
-5. **Deleted Owner:** Hand-rolled HTML tag/attribute regexes (`attributes()`, `replaceAsync` HTML pass, regex `<head>`/forbidden-tag/`needsPe` checks) in `ts/apps/host/src/page-export.ts`.
+#### Contract 2 · Derived Cache (`cache.db`), Immutable CAS & Smart Script-Queue Eviction (`w1-cache-cas`)
+1. **Source of Truth:** Immutable SHA-256 CAS objects (`blobs/sha256/<aa>/<sha>`) own portable Design Intent (`Work` JSON commits) and Witnessed Model State (Merkle element digests, `GPK1` geometry packs, create-only branch/siding announcements); `cache.db` (WAL, `synchronous=NORMAL`) is a purely rebuildable local index over them.
+2. **Identity Key:** Physical element identity (`UniqueId` + `VersionGuid` + SDK `Source`) for model history (`model_line`, `model_version`, `element_span`); `(snapshot_id, instance_uid, unique_id)` + `rtree` 3D bbox for spatial reads; 4 typed predicates (`value`, `members` old+new bounds, `exists`, `epoch`) for `job_dep`.
+3. **Effect Stamper & Durability:** C# writes immutable hash-named local spool files via `StoredFile` off the Revit thread (surviving host downtime); Host ingests idempotently into `cache.db`. Queue eviction evaluates predicates to `equal | different | unknown` — reusing deterministic reads, superseding stale calculations, and **never** coalescing writes.
+4. **Wire/Package Boundary:** `DocShadow` RAM cache and `LinkedGeometryStore` `GPK1` packs + native tripwire stay in C# (zero SQLite in `Revit.exe`); `ElementDigestOps` and spatial/siding queries run against `cache.db` even with Revit closed.
+5. **Deleted Owner:** `SyncDigestStore.cs` file-lock spin, gzip delta chain, compaction, and orphan cleanup; `observation-files.ts` / `retained-readings.ts` / `retained-basis.ts` file scans; `pe.state` duplicate Pod Page event reducer.
 
-#### W0-D · Effect `4.2.0` Workspace Upgrade
-1. **Source of Truth:** Single pnpm `catalog:` entry in `ts/pnpm-workspace.yaml` pins `effect@4.2.0`, `@effect/atom-react@4.2.0`, `@effect/platform-node@4.2.0`; all 16 workspace `package.json` manifests reference `catalog:` (`P0-5`); `ts/pnpm-lock.yaml` records exact resolution (confirming `@effect/platform-node-shared@4.2.0`).
-2. **Identity Key:** Every `ts/` package resolves the identical Effect `4.2.0` release; Host WebSocket tests share `runtime`'s `ws@8.23.1` constructor.
-3. **Effect Stamper & Durability:** Update catalog + manifests + lockfile together; verify via fresh `vp i --frozen-lockfile --prefer-offline`, `pnpm verify`, and booting packaged `Pe.Host.exe --no-revit` hitting `/host/status` + `/ops` (`P0-7`: empirically test whether `preserve-node-socket-context` in `ts/apps/host/vite.config.ts:113-118` still matches and is required on `4.2.0` — delete it if not needed).
-4. **Wire/Package Boundary:** Published Effect `4.2.0` exports only; keep Alchemy in `.artifacts/library-floor/alchemy-probe`; preserve all Host wire and persistence contracts.
-5. **Deleted Owner:** 23 hand-duplicated Effect version pins across 16 manifests, stale `@effect/platform-node-shared` `4.0.2` override in `ts/pnpm-workspace.yaml`, removed `NodeSocket.NodeWS` re-export usage in `websocket-lifetime.test.ts`, and redundant crypto-layer wrappers in `fans-native.fixture.ts` and `fans-work-fixture.ts`.
+#### Contract 3 · Plain TanStack Router + `useWork()` Client Shell (`w2-non-editing`, `w2-use-work`)
+1. **Source of Truth:** `pe.db` owns `subject` revisions and `host_fact.seq`; TanStack Router owns URL routing; each route component owns its React rendering.
+2. **Identity Key:** `(work_key, revision)` + global integer `seq` (replacing 6-domain `ShellCut` basis vectors).
+3. **Effect Stamper & Durability:** `useWork(binding, tool)` fetches snapshot `{ doc, revision, seq }`, subscribes to `/feed?after=<seq>`, and posts `work.apply` with `expectedRevision`; cursor gap triggers clean re-snapshot.
+4. **Wire/Package Boundary:** Route-to-host communication uses typed HTTP + `/feed` SSE; `teach*` (`TeachingLayoutView`) and `revit.js` mount directly without Route-Kernel wrappers.
+5. **Deleted Owner:** `typed-mount.ts`, `places-navigation.tsx`, `work-feed-client.ts`, `shell-state.ts` cut-vector machinery, `agent-contracts/route-*` admission graphs, and `@pe/web-kernel` non-scene kernel wrappers.
 
-#### Wave 1 · One Revit Door (`Pe.Revit.Bridge` <-> `Pe.Host`)
-1. **Source of Truth:** `Pe.Revit.Sdk` owns `RevitTaskQueue`, `OpAttempt`, `OpReceipt`, loopback HTTP transport (`http://127.0.0.1:{port}/`, `X-Pe-Revit-Token`, 16 MiB streamed body cap), and push document events (`GET /events?incarnation=<id>&afterSeq=N` or `Last-Event-ID: <incarnation>:<seq>` token-gated SSE — `P0-1`).
-2. **Identity Key:** Caller-minted `requestId` persisted in Host action journal BEFORE `POST /op/run` and reused on lost-reply retries (`P0-8`; old pre-cutover `AttemptDoor` attempts cannot resolve across reinstall); `(incarnationId, monotonic seq)` carried on EVERY SSE event AND resume request (`P0-1`: incarnation mismatch or out-of-window `afterSeq` triggers a full `snapshot` reset).
-3. **Effect Stamper & Durability:** Terminal `/op/run`, `.response.json`, and `pe-revit op result` carry optional raw-JSON `touched` and `evidence` verbatim; `Pe.Tools` decodes them ONCE at its receipt boundary using the generated product schema (`P0-9`, never raw `unknown` into journal/UI); `POST /op/{id}/cancel` cancels cooperatively; SSE emits initial `snapshot` + immediate lifecycle deltas + 750ms trailing-edge debounced `DocumentChanged`.
-4. **Wire/Package Boundary:** Standalone single-DLL `Pe.Revit.Bridge.dll` (zero runtime NuGet deps across `net48` + `net8.0`); bulk scenes stay disk artifact refs (`PSC1`); `Pe.Revit.Sdk` `0.1.0-beta.237` adds `netstandard2.0` to `Pe.Revit.Client`, allowlists it in `PeValidateSharedPurity`, and makes `Pe.Revit.Loader`'s `PeServiceDiscovery` `internal` (`P0-10`). `w1-3a` extracts ONE shared product dispatcher out of `BridgeAgent.cs` (`op.Thread` routing, `OpCallGate.Require`, `RequestEvidence.Begin`, `BeginAttempt` + `ResolvedDocumentAct` fence, `RevitReceiptTransport.EnterRequest` — `P0-2`) that both doors call during cutover (proven with 1 op per handler class: sync read, fenced write, async/cancellable script, non-Revit-thread op).
-5. **Deleted Owner:** `Pe.Tools` parallel WS bridge — 11 C# bridge files + 4 C# WS tests + `Vendor/PeServiceDiscovery.cs` (zero alias shim) + `bridge-admission.ts` + `host-internal/src/dispatch.ts` + `bridge-protocol.ts` + 7 TS WS tests + `op.cancel`.
+#### Contract 4 · Single-Server `t3-pe` Plugin Host & Embedded Conversation (`g0-s2-t3-plugin`, `w3-t3-server`, `w3-t3-embed`)
+1. **Source of Truth:** `t3-pe` owns the single HTTP/WS listener, auth, Tailscale Serve, Guest Share, peer pairing, provider drivers, and thread persistence (`t3.db`); Pe plugin owns `/pe/bridge`, `/pe/mcp`, `/pe/*`, `/work/*`, `/pages/*`, `/find`, and `pe.db`/`cache.db`.
+2. **Identity Key:** Authenticated T3 caller + `run_ref` (`thread:turn`) joined to Pe `command.run_ref` / `host_fact.run_ref`; explicit session ID on every Pe tool call (zero implicit defaults outside in-Revit WebView).
+3. **Effect Stamper & Durability:** Pe's `/pe/bridge` and `/pe/mcp` routes register on the raw Node `http.Server` (`server.ts:397`) before T3 migration 503 gates; Revit writes settle solely on native SDK `OpAttempt` evidence.
+4. **Wire/Package Boundary:** Runtime dynamic `import(T3CODE_PLUGIN_ENTRY)` passes plain Node `http`/`ws` + ~60-line JS bridge (zero shared Effect types between T3's `4.1.5` and Pe's `4.2.0`). Same-origin `<iframe src="/_t3/?embed=pea">` passes only `/pe/*` link navigation, theme sync, and global chords (`Ctrl+K`, `Alt+/`) — **no composer selection chips**.
+5. **Deleted Owner:** `host/src/engine/*` (10.5K), `web/src/chat/*` (4.0K), `web/src/workbench/*` (5.4K), `host/src/chat-browser*.ts` (1.2K), and duplicate `machine`/`share`/`device-routes`/`telemetry` fleet (`~8.5K` net).
+
+#### Contract 5 · Direct UI Primitives, Lean Swatch & CodeMirror 6 (`w0-kit-editor`)
+1. **Source of Truth:** `@base-ui/react`, `cmdk`, `@tanstack/react-table` + `@tanstack/react-virtual`, Tailwind v4, and **CodeMirror 6** own interactive primitive mechanics; `base.css` owns house tokens; `/design-system` owns the single browsable swatch; `teach*` owns tutorial overlays; `revit.js` owns Revit UI facsimiles.
+2. **Identity Key:** Native DOM / Base UI / TanStack Table / CodeMirror state — zero custom global overlay or cell-staging registries in `@pe/kit`.
+3. **Effect Stamper & Durability:** CodeMirror 6 JSON/code editor validates against the single C#-owned JSON Schema (Ajv diagnostics mapped to editor ranges) and edits authored files through `useWork()`.
+4. **Wire/Package Boundary:** `@pe/kit` exposes only thin styled primitives, `teach*`, and the CodeMirror 6 editor component.
+5. **Deleted Owner:** `@pe/kit` `pane-resize`/`graph-layout`/`cell*`/`master-table` (`tanstack-adapter.ts`)/`popover-internal`/`lang.css` bloat; 50 fake-world `/design-system` specimens, HTML demos, prod-in-`src` fixtures; `packages/schema-core` + `web/src/lib/schema-to-field-render`.
 
 ## Ordered deletable slices
 
-*(Estimates uncalibrated until Wave 0 closes.)*
+### Gate 0 — Feasibility & DX Spikes (Must Pass Before Waves 1–3)
 
-Wave: 0 w0-docs w0-a w0-b2 w0-c w0-d w0-b-guards
-Wave-Status: 0 ACTIVE
-Estimate: w0-docs 0.5h 180L +
-Estimate: w0-a 1h 270L -
-Estimate: w0-b2 3.5h 1150L -
-Estimate: w0-c 1.5h 40L +
-Estimate: w0-d 4h 90L +
-Estimate: w0-b-guards 1h 30L -
-
-| Slice | Stage | Repo | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+| Slice | Wave-Status | Machine | Disjoint File Set | Falsifier | Observed Paths |
 |---|---|---|---|---|---|
-| `w0-docs` | 0.1 | `Pe.Tools` | `docs/adr/0066-architecture-floor-and-alchemy-cutover.md`, `docs/ARCHITECTURE.md`, `docs/features/substrate/MAP.md` | Markdown links & ADR format valid | `docs/adr/`, `docs/ARCHITECTURE.md`, `docs/features/substrate/MAP.md` |
-| `w0-a` | 0.1 | `Pe.Tools` | Delete `dotnet/Toon/*`; edit `Pe.Tools.slnx`, `dotnet/Pe.Revit.Global/Pe.Revit.Global.csproj`, `dotnet/Pe.Revit.Global/Services/Aps/ParametersServiceCache.cs`, `dotnet/Pe.Revit.Global/Services/Host/BridgeAgent.cs` | `T-W0-A`: `dotnet build Pe.Tools.slnx` green + zero `Toon` refs | `dotnet/Pe.Revit.Global/`, `Pe.Tools.slnx` |
-| `w0-b1` | 0.1 | `Pe.Tools` | `product.payloads.json`, `dotnet/Pe.Shared.HostContracts/{Pe.Shared.HostContracts.csproj,Transport/HostEndpoint.cs,Vendor/PeServiceDiscovery.cs,AGENTS.md}`, `dotnet/Pe.App/{Pe.App.csproj,Host/TsHostLauncher.cs,Analytics/PostHogAnalytics.cs}`, `dotnet/Pe.Shared.Tests/{Pe.Shared.Tests.csproj,Product/DeploymentRuntimeContractTests.cs,Product/RuntimeOwnershipTests.cs}` | `T-W0-B` (C# half): `dotnet build` (`net48`+`net8.0`) + `Pe.Shared.Tests` green, zero `Vendor/PeServiceDiscovery.cs` | `dotnet/Pe.Shared.HostContracts/`, `dotnet/Pe.App/` |
-| `w0-b2` | 0.1 | `Pe.Tools` | `ts/packages/host-contracts/{package.json,src/service-credentials.ts,src/service-identity.ts,src/vendor/pe-service.ts,src/vendor/pe-service-host.ts,tests/service-write.test.ts}`, `ts/apps/host/src/host-lifecycle.ts`, `ts/apps/host/tests/{diagnostic,host-binding}.test.ts`, `ts/packages/browser/tests/acceptance.test.ts`, `ts/tests/journey-fixtures/jv7-launch.ts`, `ts/tests/repo-guards/src/credential-reveal.guard.test.ts`, `ts/vite.config.ts` | `T-W0-B` (TS half): `diagnostic.test.ts` redaction + `host-binding.test.ts` + `service-write.test.ts` green, zero `vendor/pe-service*.ts` | `ts/packages/host-contracts/src`, `ts/apps/host/src` |
-| `w0-c` | 0.1 | `Pe.Tools` | `ts/apps/host/src/page-export.ts`, `ts/apps/host/tests/page-export.test.ts` | `T-W0-C`: `page-export.test.ts` + `snowdon-acceptance.test.ts` + `kept-pod-discovery.test.ts` green + health count `<= 8` | `ts/apps/host/src/page-export.ts` |
-| `w0-d` | 0.2 *(after `w0-b2`)* | `Pe.Tools` | 16 workspace `package.json` manifests, `ts/packages/runtime/package.json`, `ts/pnpm-workspace.yaml`, `ts/pnpm-lock.yaml`, `ts/apps/host/tests/{websocket-lifetime.test.ts,fans/fans-native.fixture.ts,fans/fans-work-fixture.ts}` (+ any compiler-proven Effect 4.2 fixes) | `T-W0-D` + `J-W0-SEA`: frozen install + `pnpm verify` + `build:payload` + `Pe.Host.exe --no-revit` `/health` + Alchemy `domain.mjs` probe green | `ts/apps/host/src`, `ts/packages/` |
-| `w0-b-guards` | 0.2 *(after `w0-b1`+`w0-b2`)* | `Pe.Tools` | `ts/tests/repo-guards/src/{sdk-state-census.ts,sdk-state.guard.test.ts,sdk-state.baseline.json,health.baseline.json}` | `T-W0-B` ratchet: repo guards reject reintroduced vendored SDK client copies | `ts/tests/repo-guards/src` |
+| `g0-s1-sqlite` | `pending` | Windows desk | Throwaway spike branch: Drizzle `node:sqlite` store behind `ActionJournal` load/commit + R-Tree/FTS5 probe | Existing 8 journal suites pass unchanged; 1,000-kill crash loop (incl. ADR 0050 landed-write/lost-reply) yields 0 false answers; p99 commit `< 15 ms`; single-exe host opens DB; Drizzle + Effect service DX feels clean | `ts/apps/host/src/action-journal.ts` |
+| `g0-s2-t3-plugin` | `pending` | Windows desk | Throwaway `.explore/t3code` branch (~15L `server.ts` plugin hook, 1L `http.ts` `SAMEORIGIN`, ~50L `?embed=pea`) + tiny `pe-plugin.mjs` bundle | Effect `4.1.5` + `4.2.0` coexist in 1 Node process; live T3 turn calls `/pe/mcp` with explicit session; `/pe/bridge` & `/find` work; `Ctrl+K`/`Alt+/` & `/pe/*` transcript link → MEP Desk & `McpAppFrame` card & popovers at 380–440 px feel native; 0 lines in `ChatView`/`Composer`/`ws.ts` | `.explore/t3code/apps/server/src/server.ts`, `.explore/t3code/apps/server/src/http.ts`, `.explore/t3code/apps/web/src/AppRoot.tsx` |
 
-Wave: 1 w1-1a-sdk-bridge w1-1b-cswin32 w1-1c-msi-text w1-1d-nuget-ver w1-1e-sln-trx w1-1f-client-pkg w1-2-sdk-publish w1-3a-bind-ops w1-3b-ts-cutover w1-3c-delete-ws
-Wave-Status: 1 ACTIVE
-Estimate: w1-1a-sdk-bridge 10h 850L +
-Estimate: w1-1b-cswin32 5h 400L -
-Estimate: w1-1c-msi-text 1.5h 60L +
-Estimate: w1-1d-nuget-ver 2.5h 120L -
-Estimate: w1-1e-sln-trx 4h 150L -
-Estimate: w1-1f-client-pkg 1.5h 30L +
-Estimate: w1-2-sdk-publish 1.5h 0L 0
-Estimate: w1-3a-bind-ops 3.5h 200L +
-Estimate: w1-3b-ts-cutover 7h 450L +
-Estimate: w1-3c-delete-ws 4h 3500L -
+### Wave 0 — No-Regrets Foundational Cleanup (Parallel With Gate 0 After One Surface Merges)
 
-| Slice | Stage | Repo | Disjoint File Set | Falsifier (`ROWS.md`) | Observed Paths |
+| Slice | Wave-Status | Machine | Disjoint File Set | Falsifier | Observed Paths |
 |---|---|---|---|---|---|
-| `w1-1a-sdk-bridge` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Loader/{OpAttempt,OpReceipt,ProductOperations,BridgeWire,JournalEvents}.cs`, `Pe.Revit.Bridge/{BridgeHttpServer,BridgeApplication,DocRoutes,StatusRoutes}.cs`, `Pe.Revit.Cli/{OpCommand,BridgeClient}.cs`, `Pe.Revit.Loader.Tests/*` | SDK bridge deterministic tests: `touched`/`evidence`, 16 MiB body stream, `/events?afterSeq=N` SSE + reconnect | `source/Pe.Revit.Bridge`, `source/Pe.Revit.Loader` |
-| `w1-1b-cswin32` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Seat.{Badges,Worker,Automation}/*`, `Pe.Revit.SessionCensus/{ProcessFacts,RevitProcess}.cs` + 4 `.csproj` *(keep `DialogFacts.cs` P/Invokes isolated from standalone `Pe.Revit.Bridge.csproj`)* | `T-W1-HYGIENE` (CsWin32): Seat/Census builds + tests green | `source/Pe.Revit.Seat.*`, `source/Pe.Revit.SessionCensus` |
-| `w1-1c-msi-text` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{MsiCommand,ProductManifest}.cs` + tests | `T-W1-HYGIENE` (MSI manifest text) | `source/Pe.Revit.Cli/MsiCommand.cs` |
-| `w1-1d-nuget-ver` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{Kernel,SdkCommand,UpdateCommand,SdkFeed,RepoContext}.cs`, `Pe.Revit.Cli.csproj` | `T-W1-HYGIENE` (`NuGet.Versioning` prerelease/casing parity tests) | `source/Pe.Revit.Cli` |
-| `w1-1e-sln-trx` | 1.1 | `Pe.Revit.Sdk` | `Pe.Revit.Cli/{Commands,CodeCommand,TestCommand,DepsCommand}.cs`, `Pe.Revit.Cli.csproj` | `T-W1-HYGIENE` (`vs-solutionpersistence` + TRX summary tests) | `source/Pe.Revit.Cli` |
-| `w1-2-sdk-publish` | 1.2 | `Pe.Revit.Sdk` | Merge 1A–1E, emit `clients/ts/generated/pe-revit-contract.ts`, test + pack + publish `0.1.0-beta.237` to local feed | SDK full deterministic suite + feed packages verified | `clients/ts`, `source/` |
-| `w1-3a-bind-ops` | 1.3 | `Pe.Tools` | `pe-revit sdk adopt 0.1.0-beta.237`, `dotnet/Pe.Revit.Global/Services/Host/SdkOperations.cs` (iterate `OpRegistry.All`), `ts/packages/host-contracts` contract sync | All 104 ops registered & callable via SDK `/op/run` | `dotnet/Pe.Revit.Global/Services/Host/SdkOperations.cs` |
-| `w1-3b-ts-cutover` | 1.4 | `Pe.Tools` | `ts/apps/host/src/{bridge,bridge-inventory,action-dispatch}.ts`, `ts/packages/host-internal/src/bridge.ts` | `RevitBridgeLive` passes host bridge tests over SDK HTTP+SSE | `ts/apps/host/src/bridge.ts` |
-| `w1-3c-delete-ws` | 1.5 | `Pe.Tools` | Delete 11 C# WS bridge files + 4 C# WS tests + `bridge-admission.ts` + `host-internal/src/dispatch.ts` + `bridge-protocol.ts` + 7 TS WS tests; rewire `AppCore.cs`, `Runtime.cs`, `CmdPeTools.cs`, `CmdProductLaunch.cs` | `T-W1-BRIDGE-DEL` + `J-W1-REVIT-DOOR` (live controlled Revit dev session) | `dotnet/Pe.App`, `dotnet/Pe.Revit.Global`, `ts/apps/host/src` |
+| `w0-da-delete` | `pending` | Linux workbench | `dotnet/Pe.Dev.RevitAutomation/`, `dotnet/Pe.Dev.Cli/`, `dotnet/Pe.Revit.Automation.Worker/`, `dotnet/Pe.Shared.RevitAutomation/`, `dotnet/Pe.Aps/{DesignAutomation,DataManagement}/`, `product.payloads.json`, `docs/features/host/LEDGER.md` | Solution builds clean on `net48` + `net8.0`; zero dangling refs; deletion commit recorded in host ledger (`−5.6K` prod) | `dotnet/Pe.Dev.RevitAutomation/`, `dotnet/Pe.Aps/` |
+| `w0-pe-app-clean` | `pending` | Windows desk | Copy `CmdTapMaker` + `Benchmarks` to `G:\Shared drives\PE Team Folder\04 PE Software Files\Pe.Tools\Pods` w/ port note; delete `AutoTag`, `Benchmarks`, `CmdTapMaker`, `CmdMep2040`, `dotnet/Pe.Revit.SettingsRuntime/` duplicate schema generator; extend `BridgeOpSchemaGenerator.cs` with value domains | `Pe.App` builds & loads on Revit 2026; Settings JSON Schema + `[FieldOptions]` parity verified (`−5.7K` net prod) | `dotnet/Pe.App/`, `dotnet/Pe.Revit.SettingsRuntime/` |
+| `w0-wire-clean` | `pending` | Linux workbench | Delete `native-effect.generated.ts` + generator; move generated op catalogs to build-time `dist/`; scrub all leftover implicit session-default & composer selection-chip code outside in-Revit WebView | `vp check` + host/web/mcp suites green; grep confirms zero implicit session defaults outside `Pe.App/Find/` + `Pe.Revit.WebView/` (`−9.5K` to `−26K` gen) | `ts/packages/host-contracts/scripts/host-typegen.ts`, `ts/apps/web/src/chat/scope.ts`, `ts/apps/web/src/workbench/` |
+| `w0-kit-editor` | `pending` | Linux workbench | Collapse `ts/packages/kit` custom layout/cell/`master-table`/`lang.css` onto Base UI + `cmdk` + TanStack Table/Virtual + Tailwind (keep `teach*`); add **CodeMirror 6** JSON/code editor; replace 50 fake-world `/design-system` specimens/demos/fixtures + `schema-core` + `schema-to-field-render` with lean browsable `/design-system` swatch | `/design-system` swatch, `/ops` CodeMirror 6 editor, `teach*` (`Alt+/`), `revit.js`, and Fans/Ducts/Families tables pass browser drive (`−20K` to `−23K` net prod) | `ts/packages/kit/`, `ts/apps/web/src/design-system/`, `ts/packages/schema-core/`, `ts/apps/web/src/lib/schema-to-field-render/` |
+| `w0-guards` | `pending` | Linux workbench | Move mechanical ratchet/shape `ts/tests/repo-guards` into oxlint rules; keep real safety guards (`~1.4K`) | `vp lint` enforces retired rules; remaining safety guards pass (`−6.5K` test) | `ts/tests/repo-guards/`, `ts/scripts/oxlint-*.js` |
+
+### Wave 1 — SQLite Authority, Derived Cache, Immutable CAS & Smart Queue Eviction (Gated on `g0-s1-sqlite`)
+
+| Slice | Wave-Status | Machine | Disjoint File Set | Falsifier | Observed Paths |
+|---|---|---|---|---|---|
+| `w1-pe-db` | `pending` | Linux workbench + Windows crash proof | `pe.db` Drizzle schema + migrations + Effect service: `host_fact`, `subject`/`work_edit`/`work_edit_path`, `command`/`op_attempt`/`command_claim`/`command_consumes`, `document_lineage`, `place`, `home_write`, `kv`; delete flat-file journal/work/move/log storage | 8 journal suites + Save As mid-move kill test + Settings/Pod `Work` undo + ADR 0050 crash loop green; zero `pending-work-moves.json` or JSONL journal files | `ts/apps/host/src/action-journal.ts`, `ts/apps/host/src/route-document-store.ts`, `ts/packages/runtime/src/route-workspace.ts`, `ts/packages/host-contracts/src/store.ts` |
+| `w1-cache-cas` | `pending` | Linux workbench + Windows Revit proof | `cache.db` Drizzle schema (`model_line`, `model_version`, `element_span`, `spatial_row` + `rtree`, `reading`/`reading_element`, `doc_change`, `job`/`job_dep`/`dep_state`, `blob`, `fts5`); immutable SHA-256 CAS store; C# local spool writer replacing `SyncDigestStore` lock/chain; 4-predicate smart script-queue eviction; remove `pe.state` duplicate Pod Page reducer | Revit-closed digest diff & R-Tree 3D spatial query match native baseline; 4-predicate queue test proves unrelated edit reuses read, entering duct invalidates via old+new bounds, writes never coalesce; `SyncDigestStore` lock/chain deleted | `dotnet/Pe.Revit.Global/Services/Host/SyncDigestStore.cs`, `ts/packages/host-internal/src/observation-files.ts`, `ts/apps/host/src/pages/pe.js` |
+
+### Wave 2 — Route-Kernel Collapse onto SQLite `Work` + Plain TanStack Router (Gated on Wave 1)
+
+| Slice | Wave-Status | Machine | Disjoint File Set | Falsifier | Observed Paths |
+|---|---|---|---|---|---|
+| `w2-non-editing` | `pending` | Linux workbench | Move 9 non-editing routes (`chat`, `home`, `versions`, `ops`, `settings`, `design-system`, `machine-controls`, `page`, `duct-loss`) to plain TanStack file routes | All 9 routes pass browser navigation, deep links, and `teach*` without Route-Kernel admission | `ts/apps/web/src/routes/`, `ts/apps/web/src/shell/` |
+| `w2-use-work` | `pending` | Linux workbench + Windows Revit proof | Implement `useWork()` + `useReading()` over `/feed?after=<seq>`; migrate `rooms` first to measure real glue, then `families`, `pods`, `duct-systems`, `fans`, `takeoffs`; delete `typed-mount.ts`, `places-navigation.tsx`, `work-feed-client.ts`, `shell-state.ts` cut vectors, and `agent-contracts/route-*` kernel OS | Human + Pea co-edit, stale `expectedRevision` refusal, shared undo, and closed-document Work retention pass across all 6 editing routes + Settings + Pods | `ts/apps/web/src/shell/typed-mount.ts`, `ts/apps/web/src/shell/places-navigation.tsx`, `ts/packages/agent-contracts/src/route-*.ts`, `ts/packages/web-kernel/` |
+
+### Wave 3 — Single-Server `t3-pe` Plugin Host & Embedded Conversation (Gated on `g0-s2-t3-plugin`)
+
+| Slice | Wave-Status | Machine | Disjoint File Set | Falsifier | Observed Paths |
+|---|---|---|---|---|---|
+| `w3-t3-server` | `pending` | Linux workbench + Windows MSI proof | Thin `t3code-pe` fork (~100 LOC diff) runtime-loading bundled `@pe/host-plugin` (`pe-plugin.mjs`) + serving `pe-web/`; delete `host/src/engine/*`, `host/src/chat-browser*.ts`, duplicate `machine`/`share`/`device-routes`/`telemetry`; keep Pe MSI, slim `Pe.Host.Tray`, bare `/find`, `@pe/browser` | Clean Windows Sandbox MSI install & upgrade passes; single Node server serves `/`, `/find`, `/_t3/`, `/pe/mcp`, `/pe/bridge`; Tailscale/pairing reaches Pe; Revit 2025/2026 `One Find` stays `< 30 ms` | `ts/apps/host/src/engine/`, `ts/apps/host/src/machine.ts`, `ts/apps/host/src/share.ts`, `dotnet/Pe.Host.Tray/` |
+| `w3-t3-embed` | `pending` | Windows desk | Mount `/_t3/?embed=pea` inside Pe `R4Frame` (with `[Full T3 ↗]` + `McpAppFrame` inline cards + explicit session targeting only); delete `web/src/chat/*`, `web/src/workbench/*`, duplicate `web/src/machine/*` | End-to-end Revit turn from embedded T3 composer drives MEP Desk live over `/pe/events`, renders inline `McpAppFrame` card, enforces held commands, and preserves `Ctrl+K` / `Alt+/` / full-width 3D scene | `ts/apps/web/src/frame/r4.tsx`, `ts/apps/web/src/chat/`, `ts/apps/web/src/workbench/`, `ts/apps/web/src/machine/` |
 
 ## Deletion criteria
 
-- Delete `docs/features/substrate/MAP.md` after Wave 1 closes and the final `pulse.py` runs (promoting any `Tried & rejected` findings into `docs/features/substrate/LEDGER.md`).
-- Wave 0 closes only when `dotnet/Toon/`, `vendor/pe-service.ts`, `vendor/pe-service-host.ts`, and `Vendor/PeServiceDiscovery.cs` are deleted, `effect@4.2.0` passes `pnpm verify` + `J-W0-SEA`, and zero vendored SDK client copies remain.
-- Wave 1 closes only when `BridgeAgent.cs`, `BridgeConnectionSupervisor.cs`, `/api/bridge`, `bridge-admission.ts`, `dispatch.ts`, and `bridge-protocol.ts` are deleted AND `J-W1-REVIT-DOOR` is stamped `PROVEN` in a controlled Revit dev session.
+- Delete `docs/features/substrate/MAP.md` when `foundation-floor-20261208` closes (promoting any `Tried & rejected` findings to `host`, `design-system`, and `agent` ledgers).
+- Crusade closes **only** when:
+  1. Zero product capability regressions across `Fans`, `Ducts`, `Duct-Systems`, `Takeoffs/Space`, `Family Foundry`, `Pods`, `One Find` (`< 30 ms` warm open / `< 5 ms` queue), `revit.js`, `teach*`, `host-world`/TLA+, and `@pe/browser`.
+  2. ADR 0050 crash-loop and live Revit held-command / undo / explicit-session-targeting falsifiers pass on `pe.db` (`synchronous=FULL`).
+  3. All displaced flat-file stores, Route-Kernel replication layers, `@pe/kit` custom wrappers, fake-world specimens, dead generated files, parked DA projects, and `host/src/engine` + duplicate chat/machine stacks are deleted in the same milestone ("No Both Exist").
+  4. Owner sign-off on: lean `/design-system` swatch + CodeMirror 6 editor + live Revit feel test of embedded T3 beside full-width MEP Desk.
 
 ## Risk tier per surface
 
-- **High-Stakes Triad (require non-author `purger` review before landing):**
-  - `W0-B2` (`wrapToken` `Secret` redaction boundary — credential safety)
-  - `W0-B1` (`Pe.Revit.Client` + `Pe.Revit.Loader` coexistence in desktop payload — installed surface)
-  - `W0-D` (`Pe.Host.exe` SEA boot on `effect@4.2.0` — installed surface)
-  - `W1-1A`, `W1-3A`, `W1-3B`, `W1-3C` (public SDK receipt contract, Revit write custody, and parallel bridge deletion)
-- **Routine (post-merge tip scour by `purger`):**
-  - `W0-DOCS`, `W0-A`, `W0-C`, `W0-B-GUARDS`, `W1-1B..1E`
+- **High-Stakes Triad (non-author review before landing):**
+  - `w1-pe-db` (Revit write custody, ADR 0050 open-outcome settlement, Save As atomicity, discard-epoch fence)
+  - `w0-wire-clean` (public op contract emission & explicit session targeting enforcement)
+  - `w3-t3-server` (installed MSI payload, single-server auth/Guest Share isolation, `Pe.Host.Tray` launch contract)
+- **Routine (trailing tip review):**
+  - `g0-*`, `w0-da-delete`, `w0-pe-app-clean`, `w0-kit-editor`, `w0-guards`, `w1-cache-cas`, `w2-non-editing`, `w2-use-work`, `w3-t3-embed`
 
 ## Decision log
 
-- **2026-12-06 (owner):** Approved stance (`>=50%` Neon, `~50%` Sol, selective Opus; no Muse/Astra), autonomous horizon through Wave 0 + Wave 1 (pause before Wave 2 UI), and background fix track for any pre-existing `base.sha` reds.
-- **2026-12-06 (root ruling on `P0-1..P0-10` + `B-W0-B1`):** Adopted all `purger` pre-code structural catches: (a) deferred C# `w0-b1` cleanly into Wave 1 (`0.1.0-beta.237` fixes `netstandard2.0`, `PeValidateSharedPurity` allowlist, and `internal` Loader `PeServiceDiscovery` -> `w1-3a` deletes `Vendor/PeServiceDiscovery.cs` with zero NuGet alias shim); (b) added `incarnation` to SSE resume wire (`P0-1`); (c) `w1-3a` extracts shared product dispatcher from `BridgeAgent.cs` proven across all 4 handler classes (`P0-2`); (d) `w0-d` moves Effect into pnpm `catalog:` (`P0-5`) and empirically tests/deletes `preserve-node-socket-context` (`P0-7`); (e) `w0-b2` owns all 5 credential release paths + proves Host-issued token redaction (`P0-3`); (f) `w1-3b` persists `requestId` before POST (`P0-8`) and decodes `touched`/`evidence` via generated schema (`P0-9`).
-- **2026-12-06 (owner):** Bold purger & test-LOC reduction mandate (`>= 2:1` prod:test, default to delete rather than adapt, non-negotiable tests only) + root autonomy to fix systemic/WSL repo tooling friction without slowing Wave 0–1 delivery.
+- **2026-12-08 (owner):** Reframed post-One-Surface teardown around **zero product capability loss** and foundational simplification ([ADR 0067](../../adr/0067-sqlite-substrate-and-t3-plugin-host.md)): keep `Fans`, `Ducts`, `Duct-Systems`, `Takeoffs/Space/Partition/RHVAC`, `Family Foundry`, shared Human+Pea `Work`, `revit.js`, `teach*`, `host-world`/TLA+, `@pe/browser`, and `.agents/skills/` (`retro`, `modern-web-guidance`, `chrome-extensions`).
+- **2026-12-08 (owner):** Locked **`drizzle-orm/node-sqlite`** (wrapped in one thin Effect service on Node 26 SQLite 3.54.1 with verified built-in **R-Tree** and **FTS5**) over raw `effect/sql` and local PGlite. De-emphasized Google Drive sync mechanics in favor of clean local SQLite + transport-agnostic immutable CAS fundamentals ready for future cloud sync.
+- **2026-12-08 (owner):** Approved **Gate 0 spikes** (`g0-s1-sqlite` + `g0-s2-t3-plugin`) proving **both feasibility AND DX niceness** before Waves 1–3 cutover, alongside parallel **Wave 0 no-regrets cleanup** (retire parked DA stack with commit recorded in ledger; copy `CmdTapMaker`/`Benchmarks` to Firm Drive Pods; delete `AutoTag`/`CmdMep2040`/`SettingsRuntime` dup generator; delete dead `native-effect.generated.ts`; collapse `@pe/kit` + lean `/design-system` swatch + **CodeMirror 6** JSON/code editor; prune ratchet `repo-guards` → oxlint).
+- **2026-12-08 (owner):** **Zero implicit session or composer selection-chip defaults** anywhere outside the in-Revit WebView; scrub any leftover selection-chip / implicit-default code during `w0-wire-clean` and exclude composer chip injection from the T3 embed bridge.
+- **2026-12-08 (verified):** Six-seat multi-model Muse Counsels A & B (Fable 5.2, Neon, Astra, Muse Wonder Full 1.0) grounded against `20a78a22` and `.explore/t3code` (`6bec332fca`) converged on: two local SQLite WAL files (`pe.db` `FULL` + `cache.db` `NORMAL`), zero SQLite inside Revit, immutable SHA-256 CAS + 4-predicate smart script-queue eviction, and a ~100-line additive `t3-pe` runtime plugin fork preserving Pe's Edge PWA + MSI + `/find` + `@pe/browser`.
