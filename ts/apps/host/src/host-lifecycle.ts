@@ -3,7 +3,7 @@ import { requireHostMount } from "./command-registry.ts";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Context, Deferred, Effect, Layer, Schedule } from "effect";
@@ -23,6 +23,7 @@ import {
   type ServiceHostHandle,
 } from "@pe/host-contracts/pe-service-host";
 import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
+import { trayExecutable } from "./installed-tray.ts";
 import { runtimeOwnerRejection, trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { currentCaller, writeTerminalContext } from "./control.ts";
 
@@ -514,17 +515,7 @@ export async function openWindow(port: number): Promise<void> {
   )
     throw Error("Window page is not this local frontend.");
   await response.body?.cancel();
-  const executable =
-    hostOwnership.lane === "installed"
-      ? join(dirname(hostOwnership.executablePath), "tray", "Pe.Host.Tray.exe")
-      : join(
-          hostOwnership.sourceRoot!,
-          ".artifacts",
-          "build",
-          "Pe.Host.Tray",
-          "Debug.R25",
-          "Pe.Host.Tray.exe",
-        );
+  const executable = trayExecutable();
   if (!existsSync(executable)) throw Error("Native PWA launcher is not built for this runtime.");
   await execHostFile(
     executable,

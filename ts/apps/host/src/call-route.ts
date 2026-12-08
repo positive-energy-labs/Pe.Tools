@@ -56,7 +56,8 @@ import { z } from "zod";
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { ActionJournal } from "./action-journal.ts";
 import { commandLeafRefusal } from "./bridge.ts";
-import { apsAuthLogin, apsAuthLogout, apsAuthStatus, apsAuthToken } from "./aps-auth.ts";
+import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
+import { cloudVersionDownloader } from "./cloud-version.ts";
 import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
 import { CommandRejected, StepFailure } from "@pe/host-internal/command-executor";
@@ -160,9 +161,11 @@ export type CallRouteDispatch = (
 
 /** The `/call` and `/actions` routes over the runtime's one journal service. */
 export const makeCallRoute = Effect.fn("makeCallRoute")(function* (
-  ...args: Parameters<typeof callRoutes> extends [unknown, ...infer Rest] ? Rest : never
+  ...args: Parameters<typeof callRoutes> extends [unknown, unknown, ...infer Rest] ? Rest : never
 ) {
-  return callRoutes(yield* ActionJournalService, ...args);
+  const aps = makeAutodeskSignIn();
+  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
+  return callRoutes(yield* ActionJournalService, aps, ...args);
 });
 
 const recordTurnDocumentRead = (
@@ -181,6 +184,7 @@ const recordTurnDocumentRead = (
 
 function callRoutes(
   operations: ActionJournal,
+  aps: ReturnType<typeof makeAutodeskSignIn>,
   captures?: ObservationFiles,
   actionDeps: FamilyActionDependencies &
     Partial<HostOffers> &
@@ -467,6 +471,7 @@ function callRoutes(
             value: yield* dispatch(key, request, scope, bridge, offered(), {
               caller,
               pointers: composition?.pointers,
+              aps,
             }),
             target: null,
           }
@@ -993,6 +998,7 @@ function callRoutes(
           const files = yield* HomeFiles;
           actionDeps = {
             ...actionDeps,
+            downloadVersion: actionDeps.downloadVersion ?? cloudVersionDownloader(aps),
             marks: yield* HostDocumentMarks,
             pictures: yield* PictureCaptureStore,
             files,
@@ -1050,6 +1056,7 @@ function callRoutes(
                   bridge,
                   offered(),
                   actionDeps.pictures!,
+                  aps,
                   actionDeps.launchShell,
                   scope,
                   context,
@@ -1166,7 +1173,12 @@ const dispatchTsOnlyOperation = Effect.fnUntraced(function* (
   scope: HostSessionScope | undefined,
   bridge: RevitBridge["Service"],
   offer: Offer,
-  via: { caller: Caller; pointers?: ThreadPointers; action?: GatewayLocalContext },
+  via: {
+    caller: Caller;
+    aps: ReturnType<typeof makeAutodeskSignIn>;
+    pointers?: ThreadPointers;
+    action?: GatewayLocalContext;
+  },
 ) {
   // pod.export, pod.import and pod.promote have no local entry: the gateway runs their prepared
   // archive inline (gateway-actions.ts host-leaf), and /call refuses them as mutations.
@@ -1186,6 +1198,7 @@ type LocalCall = {
   bridge: RevitBridge["Service"];
   captures: ObservationFiles;
   caller: Caller;
+  aps: ReturnType<typeof makeAutodeskSignIn>;
   pointers?: ThreadPointers;
   action?: GatewayLocalContext;
 };
@@ -1340,17 +1353,20 @@ const localEntries = {
       ...(yield* targetHomes(bridge, scope)),
     });
   }),
-  "aps.auth.status": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthStatus(yield* decodeRequest("aps.auth.status", request));
+  "aps.auth.status": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.status", request);
+    return yield* autodeskCall(() => aps.status(input));
   }),
-  "aps.auth.login": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthLogin(yield* decodeRequest("aps.auth.login", request));
+  "aps.auth.login": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.login", request);
+    return yield* autodeskCall(() => aps.login(input));
   }),
-  "aps.auth.logout": Effect.fnUntraced(function* (_call: LocalCall) {
-    return yield* apsAuthLogout();
+  "aps.auth.logout": Effect.fnUntraced(function* ({ aps }: LocalCall) {
+    return yield* autodeskCall(aps.logout);
   }),
-  "aps.auth.token": Effect.fnUntraced(function* ({ request }: LocalCall) {
-    return yield* apsAuthToken(yield* decodeRequest("aps.auth.token", request));
+  "aps.auth.token": Effect.fnUntraced(function* ({ request, aps }: LocalCall) {
+    const input = yield* decodeRequest("aps.auth.token", request);
+    return yield* autodeskCall(() => aps.token(input));
   }),
 };
 
@@ -1507,6 +1523,7 @@ function executeGatewayLocal(
   bridge: RevitBridge["Service"],
   offer: Offer,
   pictures: PictureCaptureStore["Service"],
+  aps: ReturnType<typeof makeAutodeskSignIn>,
   launch?: (path: string) => Promise<void>,
   scope?: HostSessionScope,
   action?: GatewayLocalContext,
@@ -1518,6 +1535,7 @@ function executeGatewayLocal(
   if (!operationDeclaration(key)?.shell)
     return dispatchTsOnlyOperation(key, input, scope, bridge, offer, {
       caller: action?.caller ?? { kind: "anonymous" },
+      aps,
       action,
       pointers,
     }).pipe(Effect.provideService(PictureCaptureStore, pictures));

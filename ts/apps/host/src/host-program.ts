@@ -47,11 +47,7 @@ import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { openWindow, prepareHostBinding, resolveHostVersion } from "./host-lifecycle.ts";
 import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
-import {
-  installedTrayArguments,
-  installedTrayExecutable,
-  startInstalledTray,
-} from "./installed-tray.ts";
+import { installedTrayArguments, trayExecutable, startInstalledTray } from "./installed-tray.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
@@ -231,7 +227,7 @@ export const hostProgram = (
         );
         if (open) await openWindow(incumbent.port);
         if (showTray)
-          await execHostFile(installedTrayExecutable(), installedTrayArguments(incumbent, true), {
+          await execHostFile(trayExecutable(), installedTrayArguments(incumbent, true), {
             windowsHide: true,
             timeout: 10_000,
           });

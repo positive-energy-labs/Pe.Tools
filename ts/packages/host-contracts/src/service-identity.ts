@@ -150,8 +150,6 @@ export function stateTree(root: string): StateRoot & {
     agent: state("Agent"),
     /** Derived files of a source in no project home, `<key>.<sha256>` (the derived store's fallback). */
     derived: state(productPathNames.derivedDirectoryName),
-    apsCredentials: state("aps-auth", "credentials.json"),
-    apsTokens: state("aps-auth", "tokens.json"),
     /** The copies Pea opens, so a person's own file is never her scratch. Model copies must not upload. */
     peaWork: state("pea-work"),
     /** The firm and user homes a person chose in Settings (`product-paths` `toldHome`). */
