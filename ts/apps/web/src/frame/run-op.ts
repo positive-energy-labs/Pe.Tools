@@ -5,6 +5,7 @@
  * browser-only), goes through the shell's Host door: reads on `/call`, the rest journaled on
  * `/actions`.
  */
+import { invocationOutcome } from "@pe/agent-contracts";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import type {
   HostOperationKey,
@@ -17,12 +18,19 @@ import { admitOp, readOp } from "#/shell/host-call";
 /**
  * What an op attempt settled to, whichever door answered:
  * - `"ok"` — Revit or Host confirmed success.
- * - `"refused"` — refused before running, or explicitly reported by the door/Host as not run/failed.
+ * - `"refused"` — the door refused the request, or the Host confirmed no dispatch.
+ * - `"failed"` — the Host reported a dispatched failure or cancellation.
  * - `"unknown"` — the request was sent and may already have run (timeout, detached, or post-send error).
  */
 export type OpOutcome<T = unknown> =
   | { ok: true; outcome: "ok"; verdict: string; result: T }
   | { ok: false; outcome: "refused"; verdict: string; error: { code: string; message: string } }
+  | {
+      ok: false;
+      outcome: "failed";
+      verdict: "failed" | "cancelled";
+      error: { code: string; message: string };
+    }
   | { ok: false; outcome: "unknown"; verdict: "unknown"; error: { code: string; message: string } };
 const refused = (code: string, message: string): OpOutcome => ({
   ok: false,
@@ -104,24 +112,36 @@ export async function runOp(
   }
   try {
     const action = await admitOp(key, request, docKey);
-    if (action.state === "succeeded")
-      return {
-        ok: true,
-        outcome: "ok",
-        verdict: "ok",
-        result: "result" in action ? action.result : null,
-      };
     if (action.state === "detached")
       return unknown("Detached", "Revit did not settle in time; the operation may have run.");
-    const message = "error" in action && action.error ? String(action.error) : action.state;
-    return {
-      ok: false,
-      outcome: "refused",
-      verdict: action.state,
-      error: { code: action.state, message },
-    };
+    const { state, reason } = invocationOutcome(action);
+    const error = { code: action.state, message: reason ?? state };
+    switch (state) {
+      case "succeeded":
+        return {
+          ok: true,
+          outcome: "ok",
+          verdict: "ok",
+          result: "result" in action ? action.result : null,
+        };
+      case "refused":
+      case "stale":
+        return { ok: false, outcome: "refused", verdict: state, error };
+      case "failed":
+      case "cancelled":
+        if ("notDispatched" in action && action.notDispatched)
+          return { ok: false, outcome: "refused", verdict: state, error };
+        return { ok: false, outcome: "failed", verdict: state, error };
+      case "outcome-unknown":
+        return unknown(error.code, error.message);
+      case "running":
+        return unknown(error.code, "Revit has not reported an outcome yet.");
+    }
   } catch (error) {
-    return unknown("HostError", error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof Error && "notDispatched" in error && error.notDispatched === true)
+      return refused("HostError", message);
+    return unknown("HostError", message);
   }
 }
 

@@ -108,15 +108,32 @@ test("a write with no document refuses before any door", async () => {
   expect(host.admitOp).not.toHaveBeenCalled();
 });
 
-test("a failed journal row comes back as a refusal", async () => {
-  host.admitOp.mockResolvedValue({ state: "failed", error: "Revit is busy" });
+test.each([
+  ["unknown", "unknown", "unknown"],
+  ["incomplete", "unknown", "unknown"],
+  ["failed", "failed", "failed"],
+  ["cancelled", "failed", "cancelled"],
+] as const)("Host receipt %s is shown as %s", async (state, outcome, verdict) => {
+  host.admitOp.mockResolvedValue({ state, error: "Revit did not finish" });
   expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toEqual({
     ok: false,
-    outcome: "refused",
-    verdict: "failed",
-    error: { code: "failed", message: "Revit is busy" },
+    outcome,
+    verdict,
+    error: { code: state, message: "Revit did not finish" },
   });
 });
+
+test.each(["failed", "cancelled"] as const)(
+  "a %s receipt before dispatch is refused",
+  async (state) => {
+    host.admitOp.mockResolvedValue({ state, notDispatched: true, error: "Revit is busy" });
+    expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toMatchObject({
+      ok: false,
+      outcome: "refused",
+      error: { code: state, message: "Revit is busy" },
+    });
+  },
+);
 
 test("30 s NoReply timeout on the page door returns unknown, not refused", async () => {
   vi.useFakeTimers();
@@ -128,6 +145,17 @@ test("30 s NoReply timeout on the page door returns unknown, not refused", async
     outcome: "unknown",
     verdict: "unknown",
     error: { code: "NoReply" },
+  });
+});
+
+test("a Host rejection that confirms no dispatch is refused", async () => {
+  host.admitOp.mockRejectedValueOnce(
+    Object.assign(new Error("Document closed"), { notDispatched: true }),
+  );
+  expect(await runOp("revit.context.navigate", { viewId: 3 }, "doc-1")).toMatchObject({
+    ok: false,
+    outcome: "refused",
+    error: { code: "HostError", message: "Document closed" },
   });
 });
 
