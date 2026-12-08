@@ -113,7 +113,7 @@ internal static class ScriptFileTemplates {
         | run an entrypoint from a Page | `pe.script(key, { mode })` |
         | follow a workflow Pea already knows | `.agents/skills/` beside this file |
 
-        `/pods` performs no Revit action. It browses, edits, runs entrypoints, and links to the product route that does.
+        `/pods` runs no entrypoint. It browses and edits members, applies and captures schedules, plans and applies Family Foundry specs, and links to the product route for the rest.
 
         ## What a script may reference
 

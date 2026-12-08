@@ -257,7 +257,7 @@ Page code is what skill:@product/skills/make-page steps 3 and 4 describe (pe.tar
 
 To inspect the current toolbar, use pe_find with kind op and query toolbar.ribbon.read, then pe_read the returned op:toolbar.ribbon.read key for the document in question. Find Pages with pe_find kind page and Revit postable commands with kind revit. Use the exact returned keys, including page:@<pod>/pages/<page> and revit:<command-id>, when opening a Page or writing a <pe-do> button.
 
-In Revit 2023 and 2024, open a Page in the browser from its catalog address or from the native Do palette. Embedded Pages, tier gears and toolbar focus shortcuts are available in Revit 2025 and later.
+In Revit 2023 and 2024, open a Page in the browser from its catalog address. Embedded Pages, tier gears and toolbar focus shortcuts are available in Revit 2025 and later.
 
 In those newer versions, each Revit tier has its own gear for choosing or clearing its Page. Firm can use Firm Pages, Project can use Project or Firm Pages, and Mine can use Pages from any of the three homes. Each tier starts unset and shows only its gear until a Page is assigned. When Project needs a home, its leading control shows the folder chooser. Project Home assignment is still pending owner sign-off.
 
@@ -295,13 +295,13 @@ APS Parameters Service is the sole authority for shared parameter definitions. R
 
 Every apply and every entrypoint run writes receipt.json to this machine's state, in Runs/<pod id>/<runId>/, never into the pod: pod id, member path, member SHA-256, op id, plan hash, outcome, and output references. Write useful reports with Artifacts.WriteJson/WriteCsv/WriteText; they land in that same run folder, and return values alone are not a durable file. Inspect diagnostic files after Family Foundry or Schedule runs to refine the authored JSON. Outputs, cache, credentials, and installed binaries are not published. Copy the run folder when sharing output with attribution.
 
-## Every entrypoint is a button
+## Every entrypoint runs by name
 
-A declared entrypoint appears in Revit's Do palette, on the Scripts tab, with two actions: run safe, where document changes are discarded, and run full, where they are kept. The palette rebuilds its list each time it is summoned, so a new entrypoint appears without restarting Revit. It runs in-process on the Revit lane using the host-admitted frozen input; unavailable host admission refuses with its reason.
+A declared entrypoint is listed in the host catalog. You run it with pea script execute; a Page runs it with pe.script(key, { mode }), where safe discards document changes and full keeps them. Revit has no button of its own for entrypoints: a person runs one from a Page. It runs using the host-admitted frozen input; unavailable host admission refuses with its reason.
 
-The entrypoint name and description in pod.json are the button label and its subtitle, and the Pod name is the filter pill. Write all three for the practitioner who presses the button, not for yourself. An entrypoint with no name shows its sourcePath. A Pod whose pod.json is invalid does not appear on the tab at all, and the user cannot see why from Revit, so validate the manifest before you hand it over.
+The entrypoint name and description in pod.json label it wherever it is listed. Write both for the practitioner who runs it, not for yourself. An entrypoint with no name shows its sourcePath. A Pod whose pod.json is invalid contributes no entrypoints at all, so validate the manifest before you hand it over.
 
-A Pod is not a compiled add-in. The ladder is: a script proves the idea, a declared entrypoint makes it a button, and a typed host operation is the promotion after that. The last rung is a repo change and an add-in rebuild, not session work; say so when the user asks for it.
+A Pod is not a compiled add-in. The ladder is: a script proves the idea, a declared entrypoint makes it runnable by name from a Page or from Pea, and a typed host operation is the promotion after that. The last rung is a repo change and an add-in rebuild, not session work; say so when the user asks for it.
 
 ## Loop
 
