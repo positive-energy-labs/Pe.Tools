@@ -209,22 +209,23 @@ const hostInputGraph = <A, E, R, B, F, S>(
 
 const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
+const closeServerSockets = (server: Server) =>
+  Effect.sync(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+
 /**
  * Both source graphs stop listening and retire browser sockets before the platform's own
  * shutdown waits on them. The platform detaches its request handler when the serve scope closes,
  * seconds before it calls `server.close()`; a request landing in between is never answered, and a
  * `close()` that only waits would wait on that socket for good. This finalizer depends on the
- * server, so it runs after the routes are released and before that wait.
+ * server, so it runs after the routes are released and before that wait. It is the idempotent
+ * fallback: {@link socketsClosedAfter} closes the sockets earlier, but only once the routes
+ * have built, so a route graph that fails to build still reaches this one.
  */
 const hostServerLayer = (server: Server, port: number) =>
-  Layer.effectDiscard(
-    Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        server.close();
-        server.closeAllConnections();
-      }),
-    ),
-  ).pipe(
+  Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))).pipe(
     Layer.provideMerge(
       NodeHttpServer.layer(() => server, {
         host: "127.0.0.1",
@@ -234,6 +235,23 @@ const hostServerLayer = (server: Server, port: number) =>
       }),
     ),
   );
+
+/**
+ * Closes the listener and every socket the moment `HttpServer.serve` detaches its handler, BEFORE
+ * the route graph's own finalizers run. `HttpRouter.serve` builds its app layer, then attaches the
+ * handler, and scope finalizers run in reverse: handler detach, then this, then the routes. Once the
+ * handler is detached the platform answers `503 "service unavailable"` on the still-listening
+ * socket, and a route finalizer can take seconds (the T3 sidecar stop waits up to 18s). Without
+ * this a host that dies at startup keeps answering 503 to browsers and traps a peer launch's
+ * port wait (0.7.41 post-MSI repro). `/admin/shutdown` still answers first: serve's own finalizer
+ * lets the in-flight handler complete before this runs.
+ */
+const socketsClosedAfter =
+  (server: Server) =>
+  <A, E, R>(routes: Layer.Layer<A, E, R>) =>
+    Layer.effectDiscard(Effect.addFinalizer(() => closeServerSockets(server))).pipe(
+      Layer.provideMerge(routes),
+    );
 
 function historicalHttpLive(options: HttpLiveOptions) {
   const server = options.nodeServer ?? createServer();
@@ -259,7 +277,10 @@ function historicalHttpLive(options: HttpLiveOptions) {
   return ServiceFileLive.pipe(
     Layer.provideMerge(
       HttpRouter.serve(
-        historicalRoutes(options.inputs, options.webRoot).pipe(Layer.provide(identity)),
+        historicalRoutes(options.inputs, options.webRoot).pipe(
+          Layer.provide(identity),
+          socketsClosedAfter(server),
+        ),
       ).pipe(Layer.provideMerge(hostServerLayer(server, options.port))),
     ),
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
@@ -460,7 +481,11 @@ function liveHttpLive(options: HttpLiveOptions) {
   return ServiceFileLive.pipe(
     Layer.provideMerge(
       HttpRouter.serve(
-        AppRoutes.pipe(Layer.provide(identity), nativeReadRoot(SdkDriverLive, options.inputs)),
+        AppRoutes.pipe(
+          Layer.provide(identity),
+          nativeReadRoot(SdkDriverLive, options.inputs),
+          socketsClosedAfter(nodeServer),
+        ),
         // T3 delegated session IDs exceed the router's default 100-character parameter limit.
         {
           routerConfig: { maxParamLength: maxHeaderSize },

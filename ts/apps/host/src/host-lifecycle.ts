@@ -26,6 +26,9 @@ import { hostOwnership, type HostOwnership } from "./host-ownership.ts";
 import { runtimeOwnerRejection, trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { currentCaller, writeTerminalContext } from "./control.ts";
 
+/** The SDK's refusal when the host's own start time could not be read in time; transient under load. */
+const unverifiedStartTimeReason = "The host process start time could not be verified.";
+
 // The dev script authorizes same-checkout dev takeover only; the SDK owns cooperative retirement.
 const DEV_TAKEOVER_ARGUMENT = "--take-over-host";
 /** The installed host's preferred port (product.payloads.json `preferredPort`); every client reads the bound port from the service file. */
@@ -416,18 +419,28 @@ export const ServiceFileLive = Layer.effectDiscard(
         times: 6,
         schedule: Schedule.spaced("1 second"),
         while: (reason) => {
-          // The SDK exposes lease contention only in its reason text. Match this one refusal;
-          // a disappearing lock can look unreadable at the boundary of an attempt.
+          // The SDK exposes both transient refusals only in their reason text, so match these
+          // exact ones. Policy conflicts and owner refusals are never retried.
+          // Lease contention: a disappearing lock can look unreadable at the boundary of an attempt.
           const busy =
             hostOwnership.lane === "dev" &&
             reason.startsWith(
               `service '${hostOwnership.serviceName}' is busy in another supervisor (`,
             );
           if (busy) console.warn(`Dev host waiting to claim its service: ${reason}`);
-          return busy;
+          // The start-time probe spawns PowerShell under a 3s timeout, which post-install CPU load
+          // can exceed on either lane (0.7.41 sandbox: 3.045s, host died with zero retries).
+          const unverified = reason === unverifiedStartTimeReason;
+          if (unverified) console.warn(`pe-host retrying service claim: ${reason}`);
+          return busy || unverified;
         },
       }),
-      Effect.catch((reason) => Effect.die(new Error(`host service claim refused: ${reason}`))),
+      Effect.catch((reason) =>
+        Effect.sync(() => console.error(`pe-host service claim refused: ${reason}`)).pipe(
+          // The refusal reaches host.log.txt before the unwind starts the finalizers.
+          Effect.andThen(Effect.die(new Error(`host service claim refused: ${reason}`))),
+        ),
+      ),
     );
     // The owner's terminal context belongs to the claim holder alone: written after the claim,
     // removed with it. A host that loses the claim never touches the holder's file.
