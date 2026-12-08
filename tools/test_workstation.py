@@ -55,7 +55,7 @@ class WorkstationTests(unittest.TestCase):
 
     def test_sdk_source_precedence(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()  # the code resolves too; a CI temp dir can be an 8.3 short path
             explicit = root / "explicit-feed"
             explicit.mkdir()
             with patch.dict(os.environ, {"PE_SDK_FEED": str(explicit)}, clear=False):
