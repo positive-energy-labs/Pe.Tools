@@ -1,0 +1,25 @@
+<Project Sdk="Pe.Revit.Sdk">
+    <!-- Throwaway spike J-G0-S1 (crusade one-surface-20261208). Revit 2026 only; no product references
+         (the Pe.Revit.WebView boundary), no WPF, no bundled WebView2 runtime. -->
+    <PropertyGroup>
+        <PeProjectKind>RevitAddin</PeProjectKind>
+        <PeProductKind>RevitBundle</PeProductKind>
+        <PeRevitYears>2026</PeRevitYears>
+        <PeDefaultRevitYear>2026</PeDefaultRevitYear>
+        <Configurations>Debug.R26;Release.R26</Configurations>
+        <Configuration Condition="'$(Configuration)' == ''">Debug.R26</Configuration>
+        <!-- The repo-wide Pe.App.addin name would collide with the product's manifest. -->
+        <PeRevitAddinManifestFileName>S1Wv2.addin</PeRevitAddinManifestFileName>
+        <PeRevitRuntimeDescriptorFileName>S1Wv2.runtime.json</PeRevitRuntimeDescriptorFileName>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+        <!-- Harness only (Dispatcher sync context for its async loop); the overlay itself is WPF-free. -->
+        <UseWPF>true</UseWPF>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)" />
+        <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)" />
+        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+        <!-- Revit 2026 ships the managed WebView2 assemblies and loader; compile against them only. -->
+        <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" />
+    </ItemGroup>
+</Project>
