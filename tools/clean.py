@@ -23,12 +23,9 @@ from pathlib import Path
 CHECKOUT = Path(__file__).resolve().parents[1]
 TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-# tools/git-hooks/post-checkout locks every new worktree with this reason: git worktree remove follows the
-# node_modules links into pnpm's shared store and empties packages every checkout uses. This tool does not.
 # Sibling checkouts this tool may remove whole: this repo's scratch copies, and the SDK repo's worktrees,
 # which agents make beside this checkout and otherwise could only remove with git worktree remove.
 SIBLING_REPOS = ('Pe.Revit.Sdk',)
-STORE_LOCK = 'node_modules links into the shared pnpm store; remove with python tools/clean.py <path>'
 
 
 def git(*args, at=None):
@@ -111,9 +108,7 @@ def empty_registered_head(tree):
     for record in registered.stdout.split('\0\0'):
         fields = {name: value for name, _, value in (field.partition(' ') for field in record.split('\0'))}
         if 'worktree' in fields and Path(fields['worktree']).resolve() == tree:
-            if 'locked' not in fields or fields['locked'] == STORE_LOCK:
-                return fields.get('HEAD')
-            return None
+            return None if 'locked' in fields else fields.get('HEAD')
     return None
 
 
@@ -140,7 +135,7 @@ def at_risk(tree):
         return unreadable
     if not held.stdout.strip():
         return 'detached commits no branch or tag points to'
-    if lock and lock.exists() and lock.read_text(errors='replace').strip() != STORE_LOCK:
+    if lock and lock.exists():
         return 'a locked worktree'
     return None
 
@@ -217,7 +212,7 @@ def clean(raw, allowed, force=False, serial=False):
             else:
                 purge(trash)
                 deleting = 'in place'
-    # Unlock only once the folder is gone: a half-deleted worktree keeps its lock, so plain git still refuses it.
+    # Unlock only once the folder is gone: a half-deleted forced worktree keeps its lock, so plain git still refuses it.
     for tree, owner in owners.items():
         if owner and Path(owner).exists() and not tree.exists():
             for step in (['unlock', str(tree)], ['prune']):  # prune skips locked entries

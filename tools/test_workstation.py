@@ -5,11 +5,15 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import workstation
+
+# The fakes answer with mise.toml's pin, so a pin bump does not turn doctor's other rows into blocks.
+NODE_PIN = tomllib.loads((workstation.ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
 
 
 class WorkstationTests(unittest.TestCase):
@@ -113,11 +117,12 @@ class WorkstationTests(unittest.TestCase):
     def test_doctor_json_exits_zero_without_revit_on_portable_windows(self):
         def fake_probe(*args, **_kwargs):
             responses = {
-                ("node", "--version"): "v24.10.0\n",
+                ("node", "--version"): f"v{NODE_PIN}\n",
                 ("pnpm", "--version"): "11.13.1\n",
                 ("java", "-version"): 'openjdk version "21.0.5"\n',
                 ("dotnet", "--list-sdks"): "10.0.203 [sdk]\n",
                 ("dotnet", "--list-runtimes"): "Microsoft.NETCore.App 8.0.21 [shared]\n",
+                ("git", "--version"): "git version 2.56.1.windows.1\n",
             }
             if args in responses:
                 return subprocess.CompletedProcess(args, 0, responses[args], "")
@@ -149,8 +154,17 @@ class WorkstationTests(unittest.TestCase):
             self.assertEqual(0, rc)
             rows = {r["check"]: r for r in json.loads(buf.getvalue())}
             self.assertEqual("ok", rows["dotnet"]["state"])
+            self.assertEqual("ok", rows["git"]["state"])
             self.assertEqual("info", rows["Revit years"]["state"])
             self.assertEqual("info", rows["Signing certs"]["state"])
+
+    def test_windows_git_floor_blocks_the_release_that_followed_junctions(self):
+        self.assertTrue(workstation.check_windows_git("git version 2.54.0.windows.1\n")[0])
+        self.assertTrue(workstation.check_windows_git("git version 2.56.1.windows.1\n")[0])
+        ok, detail = workstation.check_windows_git("git version 2.53.0.windows.3\n")
+        self.assertFalse(ok)
+        self.assertIn("pnpm store", detail)
+        self.assertFalse(workstation.check_windows_git("")[0])
 
     def test_probe_failure_surfaces_untrusted_mise_instead_of_mise_version(self):
         untrusted = subprocess.CompletedProcess(
@@ -166,11 +180,12 @@ class WorkstationTests(unittest.TestCase):
     def test_doctor_warns_without_blocking_on_warm_cache_only(self):
         def fake_probe(*args, **_kwargs):
             responses = {
-                ("node", "--version"): "v24.10.0\n",
+                ("node", "--version"): f"v{NODE_PIN}\n",
                 ("pnpm", "--version"): "11.13.1\n",
                 ("java", "-version"): 'openjdk version "21.0.5"\n',
                 ("dotnet", "--list-sdks"): "10.0.203 [sdk]\n",
                 ("dotnet", "--list-runtimes"): "Microsoft.NETCore.App 8.0.21 [shared]\n",
+                ("git", "--version"): "git version 2.56.1.windows.1\n",
             }
             if args in responses:
                 return subprocess.CompletedProcess(args, 0, responses[args], "")
@@ -202,6 +217,7 @@ class WorkstationTests(unittest.TestCase):
                 rc = workstation.doctor(as_json=True)
             self.assertEqual(0, rc)
             rows = {r["check"]: r for r in json.loads(buf.getvalue())}
+            self.assertNotIn("git", rows, "no junctions off Windows, so no Git floor there")
             self.assertEqual("warn", rows["SDK source"]["state"])
             self.assertIn("gh auth refresh -s read:packages", rows["SDK source"]["detail"])
 

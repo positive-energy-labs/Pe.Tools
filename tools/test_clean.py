@@ -100,21 +100,9 @@ class CleanTests(unittest.TestCase):
         self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
         self.assertNotIn(tree, clean.worktrees())
 
-    def test_new_worktrees_get_the_store_lock_which_this_tool_accepts(self):
-        repo, _ = self.repo()
-        git(repo, 'config', 'core.hooksPath', str(clean.CHECKOUT / 'tools' / 'git-hooks'))
-        tree = self.base / 'hooked'
-        git(repo, 'worktree', 'add', '-q', str(tree), '-b', 'hooked')
-        lock = repo / '.git' / 'worktrees' / tree.name / 'locked'
-        self.assertEqual(lock.read_text().strip(), clean.STORE_LOCK)
-        allowed = self.as_checkout(repo)
-        self.assertTrue(clean.clean(str(tree), allowed)['removed'])
-        self.assertNotIn(tree, clean.worktrees())
-
     @unittest.skipUnless(os.name == 'nt', 'an open file blocks deletion only on Windows')
     def test_retry_an_emptied_worktree_after_its_folder_is_released(self):
         repo, tree = self.repo()
-        git(repo, 'worktree', 'lock', '--reason', clean.STORE_LOCK, str(tree))
         self.as_checkout(repo)
         with subprocess.Popen(
             [sys.executable, '-u', '-c', 'print("ready"); input()'], cwd=tree,
@@ -134,13 +122,13 @@ class CleanTests(unittest.TestCase):
         self.assertNotIn(tree, clean.worktrees())
 
     @unittest.skipUnless(os.name == 'nt', 'an open file blocks deletion only on Windows')
-    def test_a_failed_delete_keeps_the_lock(self):
+    def test_a_failed_forced_delete_keeps_the_lock(self):
         repo, tree = self.repo()
-        git(repo, 'worktree', 'lock', '--reason', clean.STORE_LOCK, str(tree))
+        git(repo, 'worktree', 'lock', str(tree))
         allowed = self.as_checkout(repo)
         with open(tree / 'a.txt'):  # held open: neither the rename nor the in-place delete can finish
             with self.assertRaises(OSError):
-                clean.clean(str(tree), allowed)
+                clean.clean(str(tree), allowed, force=True)
         self.assertTrue((repo / '.git' / 'worktrees' / tree.name / 'locked').exists(), 'plain git must still refuse it')
         self.assertIn('git cannot read', clean.clean(str(tree), allowed)['refused'])  # half gone, so --force
         self.assertTrue(clean.clean(str(tree), allowed, force=True)['removed'])
@@ -169,6 +157,59 @@ class CleanTests(unittest.TestCase):
         self.assertTrue(wait_gone(self.base), 'the stale renamed tree is finished off')
         self.assertTrue(keep.exists())
         self.assertIsNotNone(clean.purge_refusal(Path.home() / '.trash-x-0123abcd', allowed))
+
+
+@unittest.skipUnless(os.name == 'nt', 'NTFS junctions exist only on Windows')
+class JunctionTests(unittest.TestCase):
+    """Deleting a worktree must never empty what its node_modules junctions point to (pnpm's shared store).
+    Git for Windows before 2.54.0 did (2026-12-03: 130 packages); doctor's Git floor rests on this test."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix='junction-test-')).resolve()
+        self.addCleanup(lambda: (wait_gone(self.base), clean.purge(self.base)))
+        self.canary = self.base / 'store' / 'pkg'
+        self.canary.mkdir(parents=True)
+        (self.canary / 'index.js').write_text('canary')
+        self.repo = self.base / 'repo'
+        self.repo.mkdir()
+        git(self.repo, 'init', '-q')
+        (self.repo / '.gitignore').write_text('node_modules/\n')
+        git(self.repo, 'add', '-A')
+        git(self.repo, *ME, 'commit', '-qm', 'a')
+
+    def worktree(self, name):
+        tree = self.base / name
+        git(self.repo, 'worktree', 'add', '-q', str(tree), '-b', name)
+        link = tree / 'node_modules' / 'pkg'
+        link.parent.mkdir()
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(self.canary)], check=True, capture_output=True)
+        self.assertTrue(os.path.isjunction(link))
+        self.addCleanup(lambda: os.path.isjunction(link) and os.rmdir(link))  # unlink, never descend
+        return tree
+
+    def assert_canary_intact(self):
+        self.assertEqual((self.canary / 'index.js').read_text(), 'canary', 'the junction target was emptied')
+
+    def test_git_worktree_remove_leaves_the_junction_target(self):
+        for flags in ([], ['--force']):
+            with self.subTest(flags=flags):
+                tree = self.worktree('plain' if not flags else 'forced')
+                # Git 2.56.1 exits 0 and leaves the folder behind; what must hold is that it ran and spared the target.
+                subprocess.run(['git', '-C', str(self.repo), 'worktree', 'remove', *flags, str(tree)], capture_output=True)
+                listed = subprocess.run(['git', '-C', str(self.repo), 'worktree', 'list', '--porcelain'],
+                                        capture_output=True, text=True, check=True).stdout
+                self.assertNotIn(tree.name, listed, 'git refused the remove, so this proves nothing')
+                self.assert_canary_intact()
+
+    def test_clean_leaves_the_junction_target(self):
+        checkout, clean.CHECKOUT = clean.CHECKOUT, self.repo
+        self.addCleanup(setattr, clean, 'CHECKOUT', checkout)
+        for serial in (True, False):  # in place, then the detached background delete
+            with self.subTest(serial=serial):
+                tree = self.worktree(f'cleaned-{serial}')
+                self.assertTrue(clean.clean(str(tree), clean.roots(), serial=serial)['removed'])
+                self.assertTrue(wait_gone(self.base))
+                self.assert_canary_intact()
 
 
 if __name__ == '__main__':

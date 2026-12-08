@@ -37,6 +37,13 @@ jobs:
       - name: Test offload placement and transport
         run: python .agents/skills/execute/place.py selftest
 
+      # Includes the junction tests: deleting a worktree must never empty the shared pnpm store.
+      - name: Test worktree cleanup on this runner's Git
+        working-directory: tools
+        run: |
+          git --version
+          python test_clean.py -v
+
       - name: Configure SDK feed
         run: python .agents/skills/execute/place.py sdk-feed
 

@@ -250,6 +250,28 @@ def version_matches(versions, expected):
     return any(v == expected or v.startswith(expected + ".") for v in versions)
 
 
+# Git for Windows before 2.54.0 followed NTFS junctions in `git worktree remove` and emptied their
+# targets; a worktree's ts/node_modules entries are junctions into pnpm's shared store, so one remove
+# emptied packages every checkout uses (2026-12-03: 130). Fixed by git-for-windows/git#6151, shipped in
+# 2.54.0 (build-extra ReleaseNotes.md). tools/test_clean.py pins it on Windows. Elsewhere there are no junctions.
+WINDOWS_GIT_FLOOR = (2, 54, 0)
+
+
+def check_windows_git(version_out):
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", version_out)
+    floor = ".".join(map(str, WINDOWS_GIT_FLOOR))
+    if not found:
+        return False, f"missing (need {floor}+)"
+    version = tuple(map(int, found.groups()))
+    detail = version_out.strip().removeprefix("git version ")
+    if version >= WINDOWS_GIT_FLOOR:
+        return True, f"{detail} (floor {floor})"
+    return False, (
+        f"{detail}: below {floor}, `git worktree remove` follows node_modules junctions and empties "
+        "the shared pnpm store; update with `winget upgrade Git.Git`"
+    )
+
+
 def check_dotnet(wanted, sdk_out, runtime_out, required_sdk):
     sdks = parse_versions(sdk_out)
     runtimes = parse_versions(runtime_out)
@@ -425,6 +447,9 @@ def doctor(as_json=False):
     )
 
     if system == "Windows":
+        git_res = probe("git", "--version")
+        git_ok, git_detail = check_windows_git(git_res.stdout if git_res.returncode == 0 else "")
+        row("git", "ok" if git_ok else "block", git_detail)
         inventory_res = probe(*powershell(WINDOWS_INVENTORY))
         if inventory_res.returncode == 0 and inventory_res.stdout.strip():
             inventory = json.loads(inventory_res.stdout)

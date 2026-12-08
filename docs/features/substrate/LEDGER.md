@@ -13,6 +13,7 @@ The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles t
 - 2026-12-07, `Pe.Revit.Sdk` lives in a private `positive-energy-labs` repo and publishes to that org's GitHub Packages feed; CI restores from it on Blacksmith runners. A nuget.org release is the final target, later.
 - 2026-12-07, the public repo keeps serving old commit `e58f8597`, whose `eng/sdk-feed` holds 491 compiled SDK packages (`0.1.0-beta.2` to `beta.129`). Accepted; no purge. kaitpw: "its not private bc i wanna hide".
 - 2026-12-07, machines: the Windows Revit desk, the Linux/WSL workbench for portable work, and a second Windows machine (`DESKTOP-P9VI8IV`). The Mac is a T3 client for remote threads and holds no checkout; UI development there is an idea, not a plan. This replaces the 2026-10-05 scope of 1-2 Macs.
+- 2026-12-07, new worktrees are no longer locked; `mise run doctor` blocks Git for Windows below 2.54.0 instead, the release whose `git worktree remove` stopped following junctions (git-for-windows/git#6151) into the shared pnpm store, and a Windows-only `tools/test_clean.py` test pins it. The `post-checkout` lock missed every worktree T3 Code made anyway.
 
 - 2026-12-07, swell stays the factory, and it needs a UI. The `control` skill was deleted on purpose. kaitpw: "swell is the freshest relflection on my philosophy for a factory".
 - 2026-09-18, sensors produce deterministic evidence; model-authored reports do not enter the error term.
@@ -35,7 +36,6 @@ The substrate is the declared set of tools, runtimes, tasks, env, and dotfiles t
 - Revoke, on the OpenAI dashboard, the key that sat in VS Code's `mcp.json` until 2026-12-07. It is removed from that file, but VS Code Settings Sync copied it (`sync/mcp/lastSyncmcp.json`), and it is in old session transcripts. The old Revit docs MCP is retired in favour of Pea's docs tools.
 - `doctor` checks the PATH of a shell where mise is already active. On Windows it must read the Machine-then-User registry order, so it reports a system binary that shadows a mise pin.
 - `setup` wires nothing per clone. Git hooks and the `.claude/skills` link come only from `python .agents/skills/check.py --fix`, which uses `mklink /J` and so works only on Windows. Make setup do both on every OS.
-- Worktree locks may guard a fixed bug. On Git 2.56.1 a scratch repro of `git worktree remove` (plain and `--force`) left an ignored junction's target intact and left the folder behind; Git 2.49.0 emptied the target (October), and the 2026-12-03 incident predates this desk's Git upgrade that day. Re-run on a real pnpm tree and with PowerShell 5.1 `Remove-Item -Recurse`, then delete the `post-checkout` lock or keep it. The 31 T3-made worktrees carry no lock either way.
 - No `mise.lock`: the `python`, `java`, and `dotnet` pins are ranges, so two machines can resolve different patch versions. Decide whether that matters.
 - The setup and doctor are Python, against the 2026-10-05 TypeScript-tasks decision above. Rule on which stands.
 - The Mac's personal layer pins python 3.15.2 and bat but has neither installed; run `mise install` there.
