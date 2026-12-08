@@ -1,6 +1,7 @@
 """Unit tests for cross-OS workstation diagnostics and setup helpers."""
 import io
 import json
+import ntpath
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,10 @@ import xml.etree.ElementTree as ET
 import workstation
 
 # The fakes answer with mise.toml's pin, so a pin bump does not turn doctor's other rows into blocks.
+WIRED = [
+    workstation.Wiring("Git hooks", "ok", "core.hooksPath = /repo/tools/git-hooks"),
+    workstation.Wiring("Skills link", "ok", ".claude/skills -> .agents/skills"),
+]
 NODE_PIN = tomllib.loads((workstation.ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["node"]
 
 
@@ -50,7 +55,7 @@ class WorkstationTests(unittest.TestCase):
 
     def test_sdk_source_precedence(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()  # the code resolves too; a CI temp dir can be an 8.3 short path
             explicit = root / "explicit-feed"
             explicit.mkdir()
             with patch.dict(os.environ, {"PE_SDK_FEED": str(explicit)}, clear=False):
@@ -148,12 +153,17 @@ class WorkstationTests(unittest.TestCase):
                 ),
                 patch.object(workstation, "chromium_launches", return_value=True),
                 patch.object(workstation, "sdk_model", return_value=model),
+                patch.object(workstation, "clone_wiring", return_value=WIRED),
+                patch.object(workstation, "windows_saved_path_rows", return_value=[("PATH node", "warn", "C:/x")]),
                 patch("sys.stdout", buf),
             ):
                 rc = workstation.doctor(as_json=True)
             self.assertEqual(0, rc)
             rows = {r["check"]: r for r in json.loads(buf.getvalue())}
             self.assertEqual("ok", rows["dotnet"]["state"])
+            self.assertEqual("warn", rows["PATH node"]["state"])
+            self.assertEqual("ok", rows["Git hooks"]["state"])
+            self.assertEqual("ok", rows["Skills link"]["state"])
             self.assertEqual("ok", rows["git"]["state"])
             self.assertEqual("info", rows["Revit years"]["state"])
             self.assertEqual("info", rows["Signing certs"]["state"])
@@ -212,14 +222,188 @@ class WorkstationTests(unittest.TestCase):
                 ),
                 patch.object(workstation, "chromium_launches", return_value=True),
                 patch.object(workstation, "sdk_model", return_value=model),
+                patch.object(workstation, "clone_wiring", return_value=[
+                    workstation.Wiring("Git hooks", "missing", "core.hooksPath was unset"), WIRED[1],
+                ]),
                 patch("sys.stdout", buf),
             ):
                 rc = workstation.doctor(as_json=True)
             self.assertEqual(0, rc)
             rows = {r["check"]: r for r in json.loads(buf.getvalue())}
+            self.assertEqual("warn", rows["Git hooks"]["state"], "unwired hooks warn; setup fixes them")
+            self.assertFalse(any(name.startswith("PATH ") for name in rows), "the saved-PATH check is Windows-only")
             self.assertNotIn("git", rows, "no junctions off Windows, so no Git floor there")
             self.assertEqual("warn", rows["SDK source"]["state"])
             self.assertIn("gh auth refresh -s read:packages", rows["SDK source"]["detail"])
+
+
+def git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def make_dir_link(link, target):
+    """A directory link the way this OS makes one: a junction on Windows, a symlink elsewhere."""
+    if os.name == "nt":
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+class CloneWiringTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "repo"
+        (self.root / ".agents/skills/demo").mkdir(parents=True)
+        (self.root / ".agents/skills/demo/SKILL.md").write_text("demo\n", encoding="utf-8")
+        (self.root / ".claude").mkdir()
+        git(self.root, "init", "-q")
+        self.hooks = self.root.as_posix() + "/tools/git-hooks"
+
+    def config(self, key, root=None):
+        return workstation.git_text(root or self.root, "config", "--local", "--get", key)
+
+    def test_reports_then_wires_then_stays_idempotent(self):
+        before = {w.check: w for w in workstation.clone_wiring(self.root)}
+        self.assertEqual({"missing"}, {w.state for w in before.values()})
+        self.assertEqual("", self.config("core.hooksPath"), "a check must not write")
+        self.assertFalse(os.path.lexists(self.root / ".claude/skills"), "a check must not write")
+
+        fixed = {w.check: w for w in workstation.clone_wiring(self.root, fix=True)}
+        self.assertEqual({"fixed"}, {w.state for w in fixed.values()})
+        self.assertEqual(self.hooks, self.config("core.hooksPath"))
+        self.assertEqual("true", self.config("merge.regen.driver"))
+        link = self.root / ".claude/skills"
+        self.assertTrue(workstation.is_link(link))
+        self.assertTrue((link / "demo/SKILL.md").is_file())
+
+        again = workstation.clone_wiring(self.root, fix=True)
+        self.assertEqual({"ok"}, {w.state for w in again})
+
+    def test_worktree_takes_hooks_from_the_main_checkout(self):
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
+        tree = self.root.parent / "repo-wt"
+        git(self.root, "worktree", "add", "-q", str(tree))
+        (tree / ".agents/skills").mkdir(parents=True)
+        workstation.clone_wiring(tree, fix=True)
+        self.assertEqual(self.hooks, self.config("core.hooksPath", tree))
+        self.assertTrue(workstation.is_link(tree / ".claude/skills"))
+
+    def test_replaces_a_stale_hooks_path_and_says_what_it_was(self):
+        git(self.root, "config", "core.hooksPath", "/old/checkout/tools/git-hooks")
+        hooks = workstation.wire_git_hooks(self.root, fix=True)
+        self.assertEqual("fixed", hooks.state)
+        self.assertIn("/old/checkout/tools/git-hooks", hooks.detail)
+        self.assertEqual(self.hooks, self.config("core.hooksPath"))
+
+    def test_never_replaces_a_real_directory(self):
+        real = self.root / ".claude/skills"
+        real.mkdir()
+        (real / "mine.md").write_text("keep\n", encoding="utf-8")
+        result = workstation.wire_skills_link(self.root, fix=True)
+        self.assertEqual("conflict", result.state)
+        self.assertIn("real directory", result.detail)
+        self.assertEqual("keep\n", (real / "mine.md").read_text(encoding="utf-8"))
+
+    def test_never_replaces_a_link_pointing_elsewhere(self):
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        make_dir_link(self.root / ".claude/skills", elsewhere)
+        result = workstation.wire_skills_link(self.root, fix=True)
+        self.assertEqual("conflict", result.state)
+        self.assertIn("elsewhere", result.detail)
+        self.assertEqual(os.path.realpath(elsewhere), os.path.realpath(self.root / ".claude/skills"))
+
+
+MISE = r"C:\Users\dev\AppData\Local\mise"
+SHIMS = MISE + r"\shims"
+PINS = {"node": NODE_PIN, "pnpm": "11.13.1", "python": "3.13", "java": "temurin-21", "dotnet": ["10.0", "8.0"]}
+SHIM_FILES = {SHIMS + "\\" + tool + ".exe" for tool in PINS}
+
+
+def fake_lookup(files, outputs, dead=()):
+    """A filesystem of `files` whose directories exist unless named in `dead`; `outputs` keyed by (exe, args)."""
+    dirs = {ntpath.normcase(ntpath.dirname(f)) for f in files}
+    return workstation.PathLookup(
+        is_dir=lambda d: ntpath.normcase(ntpath.normpath(d)) in dirs and d not in dead,
+        is_file=lambda f: f in files,
+        run=lambda exe, args: outputs.get((exe, tuple(args))),
+    )
+
+
+def rows_of(machine, user, lookup):
+    rows = workstation.saved_path_rows(machine, user, PINS, lookup, MISE, "10.0")
+    return {name.removeprefix("PATH "): (state, detail) for name, state, detail in rows}
+
+
+class SavedPathTests(unittest.TestCase):
+    def test_shim_wins(self):
+        rows = rows_of(r"C:\Windows\system32", SHIMS, fake_lookup(SHIM_FILES, {}))
+        self.assertEqual({"ok"}, {state for state, _ in rows.values()})
+        self.assertIn("mise shim", rows["node"][1])
+
+    def test_system_binary_wins_and_satisfies_the_pin(self):
+        python = r"C:\Program Files\Python313\python.exe"
+        lookup = fake_lookup(SHIM_FILES | {python}, {(python, ("--version",)): "Python 3.13.5\n"})
+        state, detail = rows_of(r"C:\Program Files\Python313", SHIMS, lookup)["python"]
+        self.assertEqual("warn", state)
+        self.assertIn(python, detail)
+        self.assertIn("beats mise's shim", detail)
+        self.assertIn("satisfies pin 3.13", detail)
+
+    def test_system_binary_wins_and_misses_the_pin(self):
+        java = r"C:\Program Files\Microsoft\jdk-17\bin\java.exe"
+        lookup = fake_lookup(SHIM_FILES | {java}, {(java, ("-version",)): 'openjdk version "17.0.12" 2024-07-16\n'})
+        state, detail = rows_of(r"C:\Program Files\Microsoft\jdk-17\bin", SHIMS, lookup)["java"]
+        self.assertEqual("block", state)
+        self.assertIn(java, detail)
+        self.assertIn("does not satisfy pin 21", detail)
+
+    def test_dotnet_with_runtimes_but_no_sdk_blocks(self):
+        dotnet = r"C:\Program Files\dotnet\dotnet.exe"
+        outputs = {
+            (dotnet, ("--list-sdks",)): "",
+            (dotnet, ("--list-runtimes",)): (
+                "Microsoft.NETCore.App 8.0.21 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]\n"
+                "Microsoft.NETCore.App 10.0.1 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]\n"
+            ),
+        }
+        state, detail = rows_of("C:\\Program Files\\dotnet\\", SHIMS, fake_lookup(SHIM_FILES | {dotnet}, outputs))["dotnet"]
+        self.assertEqual("block", state)
+        self.assertIn(dotnet, detail)
+        self.assertIn("runtimes: 8.0, 10.0", detail)
+
+    def test_dotnet_with_the_pinned_sdk_only_warns(self):
+        dotnet = r"C:\Program Files\dotnet\dotnet.exe"
+        outputs = {
+            (dotnet, ("--list-sdks",)): "10.0.203 [C:\\Program Files\\dotnet\\sdk]\n",
+            (dotnet, ("--list-runtimes",)): "Microsoft.NETCore.App 8.0.21 [x]\nMicrosoft.NETCore.App 10.0.5 [x]\n",
+        }
+        state, _ = rows_of(r"C:\Program Files\dotnet", SHIMS, fake_lookup(SHIM_FILES | {dotnet}, outputs))["dotnet"]
+        self.assertEqual("warn", state)
+
+    def test_dead_entry_is_skipped(self):
+        gone = r"C:\Program Files\nodejs"
+        lookup = fake_lookup(SHIM_FILES | {gone + r"\node.exe"}, {}, dead={gone})
+        machine = f"%SystemRoot%;{gone};;  ;\"C:\\Windows\""
+        self.assertEqual("ok", rows_of(machine, SHIMS, lookup)["node"][0])
+
+    def test_tool_missing_everywhere_blocks(self):
+        rows = rows_of(r"C:\Windows", r"C:\Users\dev\bin", fake_lookup({r"C:\Windows\notepad.exe"}, {}))
+        state, detail = rows["pnpm"]
+        self.assertEqual("block", state)
+        self.assertIn("not on it either", detail)
+
+    def test_shim_match_ignores_case(self):
+        pnpm = r"c:\users\DEV\appdata\local\MISE\shims\pnpm.cmd"
+        lookup = fake_lookup({pnpm}, {})
+        self.assertEqual("ok", rows_of("", ntpath.dirname(pnpm), lookup)["pnpm"][0])
+
+    def test_machine_path_beats_user_path(self):
+        node = r"D:\tools\node.exe"
+        lookup = fake_lookup(SHIM_FILES | {node}, {(node, ("--version",)): "v20.1.0\n"})
+        self.assertEqual("ok", rows_of("", f"{SHIMS};D:\\tools", lookup)["node"][0])
+        self.assertEqual("block", rows_of(r"D:\tools", SHIMS, lookup)["node"][0])
 
 
 if __name__ == "__main__":

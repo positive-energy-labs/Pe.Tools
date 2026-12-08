@@ -4,6 +4,7 @@ import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
+import ntpath
 import os
 from pathlib import Path
 import platform
@@ -291,6 +292,187 @@ def check_dotnet(wanted, sdk_out, runtime_out, required_sdk):
     return (sdk_ok and others_ok), detail
 
 
+def wanted_versions(pin):
+    """A mise.toml pin as the version prefixes a probe must report."""
+    return [pin.removeprefix("temurin-")] if isinstance(pin, str) else list(pin)
+
+
+# Per-clone wiring: git config and the skills link that a clone or worktree needs and git does not carry.
+# This is the one owner; `setup` applies it, `doctor` reports it, and `.agents/skills/check.py` verifies it.
+@dataclass(frozen=True)
+class Wiring:
+    check: str
+    state: str  # "ok" | "fixed" | "missing" | "conflict"
+    detail: str
+
+
+def git_text(root, *args):
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def wire_git_hooks(root, fix):
+    # Hooks come from the main checkout, so a worktree cut from an older branch still runs today's hooks.
+    common = git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        return Wiring("Git hooks", "missing", f"{root} is not a git checkout")
+    hooks = os.path.dirname(common).replace("\\", "/") + "/tools/git-hooks"
+    wanted = {"core.hooksPath": hooks, "merge.regen.driver": "true"}
+    wrong = {key: git_text(root, "config", "--local", "--get", key) for key in wanted}
+    wrong = {key: current for key, current in wrong.items() if current != wanted[key]}
+    if not wrong:
+        return Wiring("Git hooks", "ok", f"core.hooksPath = {hooks}")
+    said = "; ".join(f"{key} was {current or 'unset'}" for key, current in wrong.items())
+    if not fix:
+        return Wiring("Git hooks", "missing", f"{said}; want core.hooksPath = {hooks} (run `mise run setup`)")
+    for key in wrong:
+        subprocess.run(["git", "config", "--local", key, wanted[key]], cwd=root, check=True)
+    return Wiring("Git hooks", "fixed", f"set core.hooksPath = {hooks} ({said})")
+
+
+def is_link(path):
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def wire_skills_link(root, fix):
+    link, target = Path(root) / ".claude" / "skills", Path(root) / ".agents" / "skills"
+    shown = ".claude/skills -> .agents/skills"
+    if is_link(link):
+        if os.path.realpath(link) == os.path.realpath(target):
+            return Wiring("Skills link", "ok", shown)
+        # Never replace a link someone pointed elsewhere; say so and let them decide.
+        return Wiring("Skills link", "conflict", f"{link} points to {os.readlink(link)}, not {target}; remove it and rerun setup")
+    if link.exists():
+        return Wiring("Skills link", "conflict", f"{link} is a real directory, not a link; remove it and rerun setup")
+    if not fix:
+        return Wiring("Skills link", "missing", f"{link} does not exist (run `mise run setup`)")
+    link.parent.mkdir(exist_ok=True)
+    if os.name == "nt":
+        # A junction needs no Developer Mode or elevation, which a Windows symlink does.
+        subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], check=True, stdout=subprocess.DEVNULL)
+    else:
+        link.symlink_to(Path("..") / ".agents" / "skills", target_is_directory=True)
+    return Wiring("Skills link", "fixed", f"created {shown}")
+
+
+def clone_wiring(root=ROOT, fix=False):
+    return [wire_git_hooks(root, fix), wire_skills_link(root, fix)]
+
+
+# Saved-PATH check (Windows). A plain shell resolves tools through the Machine `Path`, then the User `Path`,
+# from the registry; mise's shims sit on the User `Path`, so any system copy on the Machine `Path` wins there
+# even when doctor's own probes (inside a mise task) pass. The decision is pure over its inputs so it is
+# tested on any OS; `read_saved_path` alone touches the registry.
+SAVED_PATH_TOOLS = {
+    "node": ("--version",),
+    "pnpm": ("--version",),
+    "python": ("--version",),
+    "java": ("-version",),
+    "dotnet": ("--list-sdks",),
+}
+DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+
+
+@dataclass(frozen=True)
+class PathLookup:
+    is_dir: object  # (path) -> bool
+    is_file: object  # (path) -> bool
+    run: object  # (exe, args) -> combined output, or None when it fails to run
+
+
+def split_path(value):
+    return [entry.strip().strip('"') for entry in (value or "").split(";") if entry.strip().strip('"')]
+
+
+def path_winner(entries, tool, pathext, lookup):
+    """First file a plain Windows shell runs for `tool`: each directory in order, each PATHEXT in order."""
+    for entry in entries:
+        if not lookup.is_dir(entry):
+            continue  # a dead entry: the shell skips it too
+        for ext in pathext:
+            candidate = ntpath.join(entry, tool + ext.lower())
+            if lookup.is_file(candidate):
+                return candidate
+    return None
+
+
+def under(path, folder):
+    path, folder = ntpath.normcase(ntpath.normpath(path)), ntpath.normcase(ntpath.normpath(folder))
+    return path == folder or path.startswith(folder.rstrip("\\") + "\\")
+
+
+def saved_path_rows(machine_path, user_path, pins, lookup, mise_dir, required_sdk, pathext=DEFAULT_PATHEXT):
+    """Rows saying which binary a plain shell runs for each pinned tool, and whether it meets the pin."""
+    entries = split_path(machine_path) + split_path(user_path)
+    extensions = [ext for ext in pathext.split(";") if ext]
+    shims = ntpath.join(mise_dir, "shims")
+    shims_on_path = any(under(entry, shims) for entry in entries)
+    rows = []
+    for tool, args in SAVED_PATH_TOOLS.items():
+        name, wanted = f"PATH {tool}", wanted_versions(pins[tool])
+        winner = path_winner(entries, tool, extensions, lookup)
+        if winner is None:
+            where = "" if shims_on_path else f"; mise's shims ({shims}) are not on it either"
+            rows.append((name, "block", f"no {tool} on the saved Machine+User PATH{where}"))
+            continue
+        if under(winner, mise_dir):
+            rows.append((name, "ok", f"mise shim ({winner})"))
+            continue
+        output = lookup.run(winner, args)
+        if tool == "dotnet":
+            runtimes = lookup.run(winner, ("--list-runtimes",)) or ""
+            satisfied, found = check_dotnet(wanted, output or "", runtimes, required_sdk)
+            found = found.removesuffix(f" (pin {', '.join(wanted)})")
+        else:
+            versions = parse_versions(output or "")
+            satisfied = bool(versions) and all(version_matches(versions, w) for w in wanted)
+            found = ", ".join(versions[:4]) or "no version"
+        if output is None:
+            satisfied, found = False, "does not run"
+        beats = "beats mise's shim" if shims_on_path else "runs; mise's shims are not on the saved PATH"
+        verdict = "satisfies" if satisfied else "does not satisfy"
+        rows.append((
+            name,
+            "warn" if satisfied else "block",
+            f"{winner} {beats}: {found}, {verdict} pin {', '.join(wanted)}",
+        ))
+    return rows
+
+
+def read_saved_path():
+    """The Machine and User `Path` values a newly started Windows shell composes, expanded."""
+    import winreg
+
+    def value(hive, key):
+        try:
+            with winreg.OpenKey(hive, key) as handle:
+                raw, kind = winreg.QueryValueEx(handle, "Path")
+        except OSError:
+            return ""
+        return winreg.ExpandEnvironmentStrings(raw) if kind == winreg.REG_EXPAND_SZ else raw
+
+    machine = value(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")
+    return machine, value(winreg.HKEY_CURRENT_USER, "Environment")
+
+
+def mise_data_dir():
+    configured = os.environ.get("MISE_DATA_DIR")
+    return configured or ntpath.join(os.environ.get("LOCALAPPDATA", ""), "mise")
+
+
+def run_winner(exe, args):
+    # Probe from ts like the in-task rows: the root has no package.json, so pnpm there obeys a parent's pin.
+    result = probe(exe, *args, cwd=ROOT / "ts")
+    return result.stdout + result.stderr if result.returncode == 0 else None
+
+
+def windows_saved_path_rows(pins):
+    machine, user = read_saved_path()
+    lookup = PathLookup(is_dir=os.path.isdir, is_file=os.path.isfile, run=run_winner)
+    pathext = os.environ.get("PATHEXT", DEFAULT_PATHEXT)
+    return saved_path_rows(machine, user, pins, lookup, mise_data_dir(), dotnet_sdk_major_minor(), pathext)
+
+
 def chromium_launches():
     if not BROWSER.is_dir():
         return False
@@ -399,8 +581,7 @@ def doctor(as_json=False):
     }.items():
         # Probe from ts: the root has no package.json, so pnpm there obeys a pin in a parent folder.
         result = probe(*cmd, cwd=ROOT / "ts")
-        pin = pins[tool]
-        wanted = [pin.removeprefix("temurin-")] if isinstance(pin, str) else pin
+        wanted = wanted_versions(pins[tool])
         if result.returncode != 0:
             row(tool, "block", probe_failure_detail(result, wanted))
             continue
@@ -412,8 +593,7 @@ def doctor(as_json=False):
             f"{', '.join(versions[:6]) or 'missing'} (pin {', '.join(wanted)})",
         )
 
-    dotnet_pin = pins["dotnet"]
-    wanted_dotnet = [dotnet_pin] if isinstance(dotnet_pin, str) else dotnet_pin
+    wanted_dotnet = wanted_versions(pins["dotnet"])
     sdks_res = probe("dotnet", "--list-sdks")
     runtimes_res = probe("dotnet", "--list-runtimes")
     if sdks_res.returncode != 0:
@@ -426,6 +606,13 @@ def doctor(as_json=False):
             dotnet_sdk_major_minor(),
         )
         row("dotnet", "ok" if dotnet_ok else "block", dotnet_detail)
+
+    if system == "Windows":
+        for name, state, detail in windows_saved_path_rows(pins):
+            row(name, state, detail)
+
+    for wired in clone_wiring():
+        row(wired.check, "ok" if wired.state == "ok" else "warn", wired.detail)
 
     source = resolve_sdk_source()
     source_state = "block" if source.kind == "missing" else "warn" if source.kind == "cache" else "ok"
@@ -475,6 +662,10 @@ def setup():
     def run(*args, cwd=ROOT, env=None):
         print(f"Setup: {' '.join(args[:4])}", flush=True)
         return run_command(*args, cwd=cwd, env=env)
+
+    for wired in clone_wiring(fix=True):
+        if wired.state != "ok":
+            print(f"Setup: {wired.check}: {wired.detail}", flush=True)
 
     failed = run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
     if BROWSER.is_dir() and not chromium_launches():

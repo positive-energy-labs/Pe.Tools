@@ -44,6 +44,11 @@ jobs:
           git --version
           python test_clean.py -v
 
+      # Includes the skills-link junction and the saved-PATH decision; the registry reader stays untested here.
+      - name: Test workstation setup and doctor
+        working-directory: tools
+        run: python test_workstation.py -v
+
       - name: Configure SDK feed
         run: python .agents/skills/execute/place.py sdk-feed
 

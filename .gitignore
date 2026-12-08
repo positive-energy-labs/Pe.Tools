@@ -59,7 +59,7 @@ lerna-debug.log*
 # local SDK feed - nupkgs are build artifacts, not source (until NuGet publish)
 eng/sdk-feed/*.nupkg
 __pycache__/
-.claude/skills/
+/.claude/skills
 .explore/
 
 # machine-local data that must never be committed or bundled: client fixtures, the SDK feed. See .private/README.md
