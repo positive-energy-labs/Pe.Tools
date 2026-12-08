@@ -49,6 +49,10 @@ overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3
 patchedDependencies:
+  # cmdk 1.1.1 caches the selected row id only on its own value writes, so a controlled `value`,
+  # a same-value reselect, or a row re-mounting by filter leaves `aria-activedescendant` stale.
+  # The patch re-derives it after every store emit. Drop when upstream ships the fix.
+  cmdk@1.1.1: patches/cmdk@1.1.1.patch
   vite-plus@0.2.1: patches/vite-plus@0.2.1.patch
 peerDependencyRules:
   allowAny:
