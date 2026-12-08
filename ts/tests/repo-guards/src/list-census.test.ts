@@ -36,6 +36,7 @@ const ALLOWED = new Set([
   "components/lang/row.tsx",
   "components/lang/collection.ts",
   "components/lang/list-popup.tsx",
+  "components/lang/command.tsx", // Contract 3 (one-surface-20261208): the cmdk command list is the one picker primitive now; the old-name rule still bans cmdk/Command elsewhere.
   "knobs/floater.tsx", // Dev-only native controls under the 2026-10-24 ruling; never a product list or production bundle.
 ]);
 const OLD =

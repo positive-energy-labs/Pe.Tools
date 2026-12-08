@@ -46,6 +46,7 @@ const CORE = [
   "button-group",
   "chip",
   "collection",
+  "command",
   "dialog",
   "empty",
   "hover-card",
@@ -213,7 +214,11 @@ it("places each export in exactly one group", () => {
 /** Frozen maxima: one in, one out per group. Lower these as groups shrink; never raise without a ruling. */
 const CEILINGS = {
   foundation: 21,
-  core: 22,
+  // Contract 3 floor ruling (one-surface-20261208): `command` enters CORE ahead of its paired
+  // cuts; `wa-2-one-find` deletes `find-sheet` (slated-for-wc2-cut 27 -> 26) and `wc-2-kit-cuts`
+  // retires list-search/search-control/list-popup/go-to onto it, so the total export count is
+  // net-flat by wave 1 close. No other ceiling moves for it.
+  core: 23,
   teach: 5,
   "slated-for-wc2-cut": 27,
   "slated-for-wc3-cut": 7,
