@@ -547,6 +547,7 @@ export async function discoverPackages(
   home?: HomePublication,
   signaturesEqual = (a: string | undefined, b: string | undefined) => a === b,
 ): Promise<PackageListing> {
+  const callOrder = ++scanSequence;
   const key = rootsKey(roots);
   let selected: DiscoveryScan | undefined;
   let expired = false;
@@ -557,6 +558,7 @@ export async function discoverPackages(
     const cached = completedCensuses.get(key);
     let scan = discovery.get(key);
     const tooOld = scan && !scan.completed && Date.now() - scan.startedAt >= packageScanMaxAgeMs;
+    const crossWait = scan && wait === "request" && scan.wait === "background";
     const version = ++observationSequence;
     const observed = observedDirectories?.(signature, cached);
     const observations =
@@ -572,6 +574,7 @@ export async function discoverPackages(
       scan &&
       (tooOld ||
         changed ||
+        crossWait ||
         (scan.completed &&
           (wait === "background" || Date.now() - scan.completedAt >= packageDiscoveryTimeoutMs)))
     ) {
@@ -642,7 +645,7 @@ export async function discoverPackages(
     }
     const stop = new AbortController();
     const current: DiscoveryScan = {
-      scanOrder: ++scanSequence,
+      scanOrder: callOrder,
       wait,
       home,
       authorized: !home || home.current(),
@@ -683,6 +686,10 @@ export async function discoverPackages(
             !publishing &&
             current.wait === "background" &&
             (!latest || (latest.scanOrder ?? 0) < current.scanOrder) &&
+            (!latest ||
+              current.home === undefined ||
+              latest.homeGeneration === undefined ||
+              latest.homeGeneration < current.home.generation) &&
             published.packages.length > 0;
           if (publishing) rememberPackageCensus(roots, published);
           current.completed = true;

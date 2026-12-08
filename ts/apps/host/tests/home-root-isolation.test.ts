@@ -3,9 +3,10 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { capturePackage, listPackages, onePackage } from "../src/packages.ts";
+import { capturePackage, listPackages, onePackage, type PackageListing } from "../src/packages.ts";
 import {
   backgroundHomeTimeoutMs,
+  discoverPackages,
   packageDiscoveryTimeoutMs,
   packagePodWorkTimeoutMs,
   stopPackageDiscovery,
@@ -415,5 +416,94 @@ test("a background capture seeds its own generation while foreground metadata is
     releaseCapture.resolve();
     await background;
     await foreground;
+  }
+});
+
+test.each([
+  ["older metadata finishes after foreground publication", true],
+  ["equal unavailable signatures cannot share a background capture", false],
+] as const)("%s", async (_name, stallMetadata) => {
+  const root = await fs.mkdtemp(join(tmpdir(), "pe-home-publication-"));
+  roots.push(root);
+  const listing = (id: string): PackageListing => ({
+    packages: [
+      {
+        id,
+        name: id,
+        version: "1",
+        folder: "target",
+        directory: join(root, "target"),
+        entrypoints: [],
+        members: [],
+        diagnostics: [],
+        contributions: [],
+      },
+    ],
+    unreadable: [],
+  });
+  const old = listing("old");
+  const renamed = listing("renamed");
+  const release = Promise.withResolvers<void>();
+  const captureStarted = Promise.withResolvers<void>();
+  const signature = stallMetadata ? "fresh" : "unavailable";
+  let generation = 1;
+  const home = (value: number) => ({
+    generation: value,
+    current: () => generation === value,
+    changed: vi.fn(),
+  });
+  const backgroundHome = home(1);
+  const foregroundHome = home(2);
+  const background = discoverPackages(
+    root,
+    async (_roots, signal) => {
+      captureStarted.resolve();
+      if (!stallMetadata) await release.promise;
+      signal.throwIfAborted();
+      return old;
+    },
+    "background",
+    async () => {
+      if (stallMetadata) await release.promise;
+      return stallMetadata ? "stale" : "unavailable";
+    },
+    undefined,
+    undefined,
+    undefined,
+    backgroundHome,
+  );
+  try {
+    if (!stallMetadata) await captureStarted.promise;
+    generation = 2;
+    const foreground = discoverPackages(
+      root,
+      async () => renamed,
+      "request",
+      async () => signature,
+      undefined,
+      undefined,
+      undefined,
+      foregroundHome,
+    );
+    // Let foreground select while the old capture is pending, even on a broken implementation.
+    if (!stallMetadata) {
+      await Promise.resolve();
+      release.resolve();
+    }
+    expect(await foreground).toBe(renamed);
+    release.resolve();
+    expect(await background).toBe(old);
+    expect(backgroundHome.changed).not.toHaveBeenCalled();
+    expect(foregroundHome.changed).toHaveBeenCalledTimes(1);
+
+    const observe = vi.fn(async () => signature);
+    await discoverPackages(root, async () => old, "request", observe);
+    expect(observe).toHaveBeenCalledWith(
+      expect.any(AbortSignal),
+      expect.objectContaining({ listing: renamed, homeGeneration: 2 }),
+    );
+  } finally {
+    release.resolve();
+    await background;
   }
 });

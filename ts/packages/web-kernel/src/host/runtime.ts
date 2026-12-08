@@ -50,6 +50,14 @@ function reloadForBuildMismatch(clientBuild: string, hostBuild: string) {
   }
 }
 
+function checkBuildMismatch(response: Response): boolean {
+  if (!browserHasWindow() || !webBuildStamp?.build) return false;
+  const hostBuild = response.headers.get("x-pe-web-build");
+  if (!hostBuild || hostBuild === webBuildStamp.build) return false;
+  reloadForBuildMismatch(webBuildStamp.build, hostBuild);
+  return true;
+}
+
 export const isMissingHostContext = async (response: Response) =>
   response.status === 403 &&
   contextRefusal.safeParse(
@@ -106,13 +114,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
   // Writes wait for in-flight re-admission so a refused write can be replayed in order.
   if (write && readmitting) await readmitting;
   const response = await readFetch(url, { ...init, headers });
-  if (browserHasWindow() && webBuildStamp?.build) {
-    const hostWebBuild = response.headers.get("x-pe-web-build");
-    if (hostWebBuild && hostWebBuild !== webBuildStamp.build) {
-      reloadForBuildMismatch(webBuildStamp.build, hostWebBuild);
-      return response;
-    }
-  }
+  if (checkBuildMismatch(response)) return response;
   if (!(await isMissingHostContext(response))) return response;
   // A stream body is spent; every other write is sent again under the context the navigation minted.
   const again =
@@ -122,6 +124,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
           init?.signal?.throwIfAborted();
           return readFetch(url, { ...init, headers });
         });
+  if (checkBuildMismatch(again)) return again;
   if (write && (again === response || (await isMissingHostContext(again)))) requestHostReload();
   return again;
 }
