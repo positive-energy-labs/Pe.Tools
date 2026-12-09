@@ -713,6 +713,60 @@ describe("pe.db Work and Save As", () => {
     expect(listed.records.map((record) => record.targetKey)).toEqual(["k1", "k2"]);
   });
 
+  test("listState keeps rows totaling LIST_BYTES exactly and truncates at LIST_BYTES + 1", async () => {
+    const LIST_BYTES = 32 * 1024 * 1024;
+    const db = open(tempDb());
+    const store = peDbRouteDocumentStore(() => db);
+    const totalStoredBytes = () =>
+      decodeSafeInteger(
+        (
+          db.raw
+            .prepare(
+              `SELECT coalesce(sum(
+                length(cast(doc_json as blob)) +
+                coalesce((SELECT sum(length(cast(record_json as blob))) FROM work_edit WHERE subject_id = subject.id), 0)
+              ), 0) AS total FROM subject`,
+            )
+            .get() as { total: unknown }
+        ).total,
+      );
+
+    await store.setState({
+      targetKey: "k1",
+      route: "fans",
+      value: envelope(1, { payload: "a".repeat(6 * 1024 * 1024) }),
+    });
+    await store.setState({
+      targetKey: "k2",
+      route: "fans",
+      value: { payload: "b".repeat(12 * 1024 * 1024) },
+    });
+
+    const overhead = Buffer.byteLength(JSON.stringify({ payload: "" }));
+    const remaining = LIST_BYTES - totalStoredBytes();
+    await store.setState({
+      targetKey: "k3",
+      route: "fans",
+      value: { payload: "c".repeat(remaining - overhead) },
+    });
+    expect(totalStoredBytes()).toBe(LIST_BYTES);
+
+    const exact = await store.listState!();
+    expect(exact.truncated).toBe(false);
+    expect(exact.records.map((record) => record.targetKey)).toEqual(["k1", "k2", "k3"]);
+
+    await store.setState({
+      targetKey: "k3",
+      route: "fans",
+      value: { payload: "c".repeat(remaining - overhead + 1) },
+    });
+    expect(totalStoredBytes()).toBe(LIST_BYTES + 1);
+
+    const over = await store.listState!();
+    expect(over.truncated).toBe(true);
+    expect(over.records.map((record) => record.targetKey)).toEqual(["k1", "k2"]);
+  });
+
   test("decodeSafeInteger converts safe bigint/number and rejects unsafe values loudly", () => {
     expect(decodeSafeInteger(0n)).toBe(0);
     expect(decodeSafeInteger(42n)).toBe(42);
