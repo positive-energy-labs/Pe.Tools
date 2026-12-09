@@ -1,13 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type {
-  InputHTMLAttributes,
-  LabelHTMLAttributes,
-  ReactNode,
-  TextareaHTMLAttributes,
-} from "react";
+import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 import { Popover } from "../overlay/popover.tsx";
 import { OutcomeLine } from "./button.tsx";
-import { settle, type Outcome } from "./command.ts";
+import { settle, type Act, type Outcome } from "./command.ts";
 
 /** Local pending for a control with no command name (cell, switch): busy until `fn` settles. */
 export function useSettle<B>() {
@@ -22,18 +17,15 @@ export function useSettle<B>() {
 }
 
 /** The one framed field: the frame shows at rest, carries the focus mark for its input, and holds the unit (pressing it edits). */
-const Field = (p: { unit?: string; children: ReactNode }) => (
-  <label data-control>
+const Field = (p: { unit?: string; damage?: boolean; children: ReactNode }) => (
+  <label data-control data-damage={p.damage || undefined}>
     {p.children}
     {p.unit && <span className="text-ink-2">{p.unit}</span>}
   </label>
 );
 
-export const Input = ({
-  unit,
-  ...p
-}: InputHTMLAttributes<HTMLInputElement> & { unit?: string }) => (
-  <Field unit={unit}>
+export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => (
+  <Field>
     <input {...p} />
   </Field>
 );
@@ -42,13 +34,12 @@ export const Textarea = (p: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
     <textarea {...p} />
   </Field>
 );
-export const Label = (p: LabelHTMLAttributes<HTMLLabelElement>) => (
-  <label {...p} className="text-ink-2" />
-);
 
 export interface CellProps {
   label: string;
   value: unknown;
+  /** Revit's value now. If it moves while an edit is open or staged, the cell shows drift (the one alarm, L664). */
+  model?: unknown;
   /** Unsaved (bold); Pea's stage wears the pea tone. */
   staged?: "human" | "pea";
   unit?: string;
@@ -64,14 +55,18 @@ export interface CellProps {
   /** Choice cells: list's menu face, mounted on edit only. */
   pick?: (choose: (value: unknown) => void) => ReactNode;
   /** Pending until this settles, even when the value comes back equal; a reject restores the draft. */
-  commit: (value: unknown) => unknown;
+  commit: (value: unknown) => ReturnType<Act>;
 }
 
 /** A value in its frame. Click or Enter edits; Enter or blur commits; Escape restores. */
 export function Cell(p: CellProps) {
   const [[draft, setDraft], [s, go]] = [useState<string | null>(null), useSettle<string>()];
   const [ref, id] = [useRef<HTMLInputElement>(null), useId()];
-  const shown = (p.format ?? ((v) => (v == null ? "" : String(v as string))))(p.value);
+  const fmt = p.format ?? ((v) => (v == null ? "" : String(v as string)));
+  const [shown, base] = [fmt(p.value), useRef(p.model)];
+  if (draft === null && !p.staged) base.current = p.model; // the model the edit stands on
+  const drift = p.model !== undefined && fmt(p.model) !== fmt(base.current);
+  const hint = p.locked || (drift ? `Revit has ${fmt(p.model)}` : null);
   const save = async (text: string, value: () => unknown) => {
     setDraft(null);
     const o = await go(text, async () => p.commit(await value()));
@@ -86,15 +81,12 @@ export function Cell(p: CellProps) {
   const failed = draft !== null && s.outcome?.kind !== "ok" && s.outcome;
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      <Field unit={p.unit}>
+      <Field unit={p.unit} damage={drift}>
         <input
           {...{ ref, placeholder: p.placeholder, "aria-label": p.label, "data-tone": p.staged }}
           {...{ "data-staged": p.staged, "aria-busy": !!s.busy || undefined }}
-          {...(p.locked && {
-            "aria-disabled": true,
-            "data-hint": p.locked,
-            "aria-description": p.locked,
-          })}
+          {...(hint && { "data-hint": hint, "aria-description": hint })}
+          aria-disabled={!!p.locked || undefined}
           readOnly={draft === null || !!p.pick}
           value={draft ?? s.busy ?? shown}
           onClick={edit}
@@ -113,7 +105,7 @@ export function Cell(p: CellProps) {
       {failed && <OutcomeLine {...failed} />}
       {p.pick && draft !== null && (
         <Popover id={id} label={p.label} trigger={() => null} onToggle={(o) => o || setDraft(null)}>
-          {p.pick((v) => save((p.format ?? String)(v), () => v))}
+          {p.pick((v) => save(fmt(v), () => v))}
         </Popover>
       )}
     </span>

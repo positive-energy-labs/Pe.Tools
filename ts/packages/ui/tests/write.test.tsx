@@ -1,7 +1,15 @@
 /** write registry and chord labels (src/write/SPEC.md falsifiers 1–3, as amended by COHESION). */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { Button, chordLabel, commands, press, useCommand } from "../src/write/index.tsx";
+import {
+  Button,
+  Cell,
+  Switch,
+  chordLabel,
+  commands,
+  press,
+  useCommand,
+} from "../src/write/index.tsx";
 import type { Outcome } from "../src/write/index.tsx";
 
 afterEach(cleanup);
@@ -83,6 +91,63 @@ describe("registry", () => {
     expect(commands().map((c) => c.name)).toContain("--pe.t.bye");
     unmount();
     expect(commands().map((c) => c.name)).not.toContain("--pe.t.bye");
+  });
+});
+
+describe("audit rulings (COHESION, write loss audit)", () => {
+  it("native attributes pass through; own props never reach the DOM; children give the face", () => {
+    render(
+      <Button
+        label="open"
+        commandfor="pop"
+        command="toggle-popover"
+        aria-expanded={false}
+        data-x="1"
+      >
+        <b>rich</b>
+      </Button>,
+    );
+    const b = screen.getByRole("button", { name: "open" });
+    expect([b.getAttribute("commandfor"), b.getAttribute("command"), b.dataset.x]).toEqual([
+      "pop",
+      "toggle-popover",
+      "1",
+    ]);
+    expect([b.getAttribute("aria-expanded"), b.hasAttribute("label"), b.textContent]).toEqual([
+      "false",
+      false,
+      "rich",
+    ]);
+  });
+
+  it("a named button keeps its own command over a passed one", () => {
+    render(<Button name="--pe.t.own" label="own" commandfor="x" act={() => undefined} />);
+    expect(screen.getByRole("button").getAttribute("commandfor")).toBe("pe-commands");
+  });
+
+  it("kit-shaped returns fail to compile", () => {
+    // @ts-expect-error a string refusal is not an Outcome
+    void (<Cell label="c" value={1} commit={() => "nope"} />);
+    // @ts-expect-error neither is a { message } refusal
+    void (<Switch label="s" checked act={() => ({ message: "nope" })} />);
+  });
+
+  it("a switch prints its refusal under its row", () => {
+    render(<Switch label="updates" checked={false} refusal="managed by IT" act={() => null} />);
+    expect(screen.getByText("managed by IT").dataset.tone).toBe("caution");
+  });
+
+  it("a cell shows drift when the model moves under an open edit, and not at rest", async () => {
+    const { rerender } = render(<Cell label="w" value={10} model={10} commit={() => null} />);
+    const input = screen.getByRole("textbox");
+    await act(async () => input.click());
+    rerender(<Cell label="w" value={10} model={12} commit={() => null} />);
+    expect(input.closest("[data-control]")!.hasAttribute("data-damage")).toBe(true);
+    expect(input.dataset.hint).toBe("Revit has 12");
+    await act(async () =>
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+    expect(input.closest("[data-control]")!.hasAttribute("data-damage")).toBe(false);
   });
 });
 

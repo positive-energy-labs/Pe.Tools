@@ -25,15 +25,18 @@
     border-color: transparent;
     background-color: transparent;
   }
-  [data-control="commit"] {
+  /* A refused commit drops its fill; the ring draws outside the fill, never on its edge (L16). */
+  [data-control="commit"]:not([aria-disabled="true"]) {
     border-color: transparent;
     background-color: var(--commit);
     color: var(--page);
+    outline-offset: 2px;
   }
   :is(button, label)[data-control]:not([data-control="commit"], [aria-disabled="true"]):hover {
     background-color: var(--hover);
   }
-  [aria-disabled="true"] {
+  /* Control state is ground's; this greys write's own controls only, never a list option. */
+  :is([data-control], [data-control] *)[aria-disabled="true"] {
     color: var(--ink-mute);
     cursor: default;
   }
@@ -65,7 +68,6 @@
   }
   [data-control] textarea {
     field-sizing: content;
-    min-block-size: 3lh;
   }
   [data-control] ::placeholder,
   input[aria-busy="true"] {
