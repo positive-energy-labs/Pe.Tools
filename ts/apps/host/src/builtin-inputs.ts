@@ -64,7 +64,11 @@ import { hostTimeline } from "./reads/work-timeline.ts";
 import { peaSessionPort } from "./reads/shell-timeline.ts";
 import { readInvalidations } from "./reads/invalidations.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
-import { onSettingWritten, watchSettingTiers } from "./tiered-settings.ts";
+import {
+  onSettingWritten,
+  reconcileAllSettingOwners,
+  watchSettingTiers,
+} from "./tiered-settings.ts";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { graphRoute, graphRouteIds, registeredReads } from "./reads/routes.ts";
 import { ResourceConnectionOwner } from "./request-services.ts";
@@ -279,7 +283,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     (changed) => {
       const stopFiles = files.subscribe?.((name) => {
         changed(name);
-        if (name === "firm") changed("settings");
+        if (name === "firm") {
+          changed("settings");
+          void reconcileAllSettingOwners("firm", "external");
+        }
       });
       settingWatches = watchSettingTiers(() => changed("settings"));
       const stopSettings = onSettingWritten(() => changed("settings"));

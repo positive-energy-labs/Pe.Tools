@@ -19,8 +19,12 @@ import {
   saveApertureGateway,
   watchApertureSettings,
 } from "../src/aperture-gateway.ts";
+import { hostPeDb } from "../src/host-ownership.ts";
+import { writeHomesConfig } from "../src/content-roots.ts";
+import { peDbSchema } from "@pe/host-internal/sqlite";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { writeSettingTier } from "../src/tiered-settings.ts";
 import { human } from "./callers.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
 
@@ -862,5 +866,299 @@ test("reconcileAperture is idempotent and external edits to Settings/aperture.js
   } finally {
     stopWatch();
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("P46 hold #1: refused Undo compensates T3 when a concurrent file edit wins CAS during apply", async () => {
+  const userInstances = { codex: { driver: "codex" } };
+  const t3 = fakeProviderInstances(userInstances);
+  let interrupt = false;
+  unbind = bindT3ProviderInstances({
+    read: t3.read,
+    apply: async (mutations) => {
+      const result = await t3.apply(mutations);
+      if (interrupt) {
+        interrupt = false;
+        writeFileSync(
+          readTier("user", "aperture", null).path!,
+          JSON.stringify({ gateway: false, note: "external edit during T3 apply" }),
+        );
+      }
+      return result;
+    },
+  });
+  const path = readTier("user", "aperture", null).path!;
+  rmSync(path, { force: true });
+  expect(await saveApertureGateway({ gateway }, answering(listing))).not.toHaveProperty("refused");
+  expect(await saveApertureGateway({ gateway: null })).not.toHaveProperty("refused");
+  const h = settingsTimelineHarness();
+  const before = await h.read();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  interrupt = true;
+  try {
+    const lastRow = () =>
+      hostPeDb()
+        .db.select()
+        .from(peDbSchema.homeWrite)
+        .orderBy(peDbSchema.homeWrite.seq)
+        .all()
+        .at(-1);
+    expect(lastRow()!.undoneAt).toBeNull();
+    const result = await h.undo(before.undo);
+    expect(result).toMatchObject({ ok: false, kind: "refused" });
+    expect(lastRow()!.undoneAt).toBeNull();
+    expect(readTier("user", "aperture", null).json).toEqual({
+      gateway: false,
+      note: "external edit during T3 apply",
+    });
+    // All-or-nothing: T3 must be compensated back so no Aperture lanes remain after the refused Undo.
+    expect(await t3.read()).toEqual(userInstances);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("P46 hold #2: watcher does not stamp unapplied concurrent edit B as reconciled after applying A", async () => {
+  const a = "https://hold2-watch-a.example.ts.net";
+  const b = "https://hold2-watch-b.example.ts.net";
+  const path = readTier("user", "aperture", null).path!;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ gateway: false }));
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  let replace = true;
+  unbind = bindT3ProviderInstances({
+    read: async () => {
+      if (replace) {
+        replace = false;
+        writeFileSync(path, JSON.stringify({ gateway: b }));
+      }
+      return t3.read();
+    },
+    apply: t3.apply,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  const stop = watchApertureSettings();
+  try {
+    writeFileSync(path, JSON.stringify({ gateway: a }));
+    await expect
+      .poll(async () => Object.keys(await t3.read()).toSorted())
+      .toEqual(
+        ["codex", apertureInstanceId(b, "messages"), apertureInstanceId(b, "responses")].toSorted(),
+      );
+    expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: b });
+    expect(Object.keys(await t3.read())).not.toContain(apertureInstanceId(a, "messages"));
+  } finally {
+    stop();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("P46 hold #3: external firm-tier Aperture edits are watched and converge T3", async () => {
+  const drive = mkdtempSync(join(tmpdir(), "pe-hold3-firm-"));
+  const firm = join(drive, "04 PE Software Files", "Pe.Tools");
+  const firmPath = join(firm, "Settings", "aperture.json");
+  mkdirSync(dirname(firmPath), { recursive: true });
+  writeFileSync(firmPath, JSON.stringify({ gateway }));
+  const userPath = readTier("user", "aperture", null).path!;
+  rmSync(userPath, { force: true });
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  let stop = () => {};
+  try {
+    expect(await reconcileAperture()).not.toHaveProperty("refused");
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gateway, "messages"));
+
+    stop = watchApertureSettings();
+    const nextGateway = "https://next-firm.example.ts.net";
+    writeFileSync(firmPath, JSON.stringify({ gateway: nextGateway }));
+    await expect
+      .poll(async () => Object.keys(await t3.read()).toSorted())
+      .toEqual(
+        [
+          "codex",
+          apertureInstanceId(nextGateway, "messages"),
+          apertureInstanceId(nextGateway, "responses"),
+        ].toSorted(),
+      );
+    const status = await apertureStatus(answering(listing));
+    expect(status).toMatchObject({
+      gateway: nextGateway,
+      from: "firm",
+      lanes: [{ state: "current" }, { state: "current" }],
+    });
+  } finally {
+    stop();
+    globalThis.fetch = originalFetch;
+    vi.unstubAllEnvs();
+    rmSync(drive, { recursive: true, force: true });
+  }
+});
+
+test("P46 hold #4: boot never applies gateway A's cached models to gateway B saved while A's probe is in flight", async () => {
+  const a = "https://hold4-boot-a.example.ts.net";
+  const b = "https://hold4-boot-b.example.ts.net";
+  const listingA = {
+    data: [row("claude-from-a", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const listingB = {
+    data: [row("claude-from-b", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const path = readTier("user", "aperture", null).path!;
+  rmSync(path, { force: true });
+  expect(await saveApertureGateway({ gateway: a }, answering(listingA))).not.toHaveProperty(
+    "refused",
+  );
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith(a)) {
+      await pending;
+      return new Response(JSON.stringify(listingA));
+    }
+    return new Response(JSON.stringify(listingB));
+  };
+  try {
+    const boot = refreshApertureOnStart(() => {});
+    expect(await saveApertureGateway({ gateway: b }, answering(listingB))).not.toHaveProperty(
+      "refused",
+    );
+    expect(await t3.read()).toMatchObject({
+      [apertureInstanceId(b, "messages")]: { config: { customModels: ["claude-from-b"] } },
+    });
+    release();
+    await boot;
+    expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: b });
+    expect(await t3.read()).toMatchObject({
+      [apertureInstanceId(b, "messages")]: { config: { customModels: ["claude-from-b"] } },
+    });
+  } finally {
+    release();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("P50: non-Aperture Settings Undo leaves live Aperture T3 lanes untouched and succeeds even if T3/gateway fail", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  let applyCalls = 0;
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: (mutations) => {
+      applyCalls += 1;
+      return t3.apply(mutations);
+    },
+  });
+  const aperturePath = readTier("user", "aperture", null).path!;
+  rmSync(aperturePath, { force: true });
+  expect(await saveApertureGateway({ gateway }, answering(listing))).not.toHaveProperty("refused");
+  const liveBefore = await t3.read();
+  applyCalls = 0;
+
+  // Save and Undo an unrelated setting (`toolbar`) while Aperture lanes are live.
+  const toolbarPath = readTier("user", "toolbar", null).path!;
+  mkdirSync(dirname(toolbarPath), { recursive: true });
+  writeFileSync(toolbarPath, JSON.stringify({ ribbon: "page:@pages/before" }));
+  const savedToolbar = writeSettingTier({
+    owner: "toolbar",
+    tier: "user",
+    path: ["ribbon"],
+    value: "page:@pages/after",
+    expectedSha256: readTier("user", "toolbar", null).sha256,
+  });
+  expect(savedToolbar).toMatchObject({ ok: true });
+
+  const h = settingsTimelineHarness();
+  const timeline = await h.read();
+  expect(timeline.undo).toMatchObject({ home: toolbarPath });
+  expect(await h.undo(timeline.undo)).toMatchObject({ ok: true });
+  expect(readTier("user", "toolbar", null).json).toEqual({ ribbon: "page:@pages/before" });
+  expect(applyCalls).toBe(0);
+  expect(await t3.read()).toEqual(liveBefore);
+
+  // Also verify non-Aperture Undo still succeeds when both T3 and gateway are unavailable.
+  const savedAgain = writeSettingTier({
+    owner: "toolbar",
+    tier: "user",
+    path: ["ribbon"],
+    value: "page:@pages/after-2",
+    expectedSha256: readTier("user", "toolbar", null).sha256,
+  });
+  expect(savedAgain).toMatchObject({ ok: true });
+  unbind();
+  unbind = bindT3ProviderInstances({
+    read: async () => {
+      throw Error("T3 unavailable");
+    },
+    apply: async () => {
+      throw Error("T3 unavailable");
+    },
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = refusing;
+  try {
+    const timeline2 = await h.read();
+    expect(timeline2.undo).toMatchObject({ home: toolbarPath });
+    expect(await h.undo(timeline2.undo)).toMatchObject({ ok: true });
+    expect(readTier("user", "toolbar", null).json).toEqual({ ribbon: "page:@pages/before" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("P51: changing the firm home via writeHomesConfig reconciles Aperture T3 lanes to the new firm default", async () => {
+  const drive = mkdtempSync(join(tmpdir(), "pe-p51-firm-home-"));
+  const firmA = join(drive, "firm-a", "04 PE Software Files", "Pe.Tools");
+  const firmB = join(drive, "firm-b", "04 PE Software Files", "Pe.Tools");
+  const gwA = "https://p51-firm-a.example.ts.net";
+  const gwB = "https://p51-firm-b.example.ts.net";
+  mkdirSync(join(firmA, "Settings"), { recursive: true });
+  mkdirSync(join(firmB, "Settings"), { recursive: true });
+  writeFileSync(join(firmA, "Settings", "aperture.json"), JSON.stringify({ gateway: gwA }));
+  writeFileSync(join(firmB, "Settings", "aperture.json"), JSON.stringify({ gateway: gwB }));
+  const userPath = readTier("user", "aperture", null).path!;
+  rmSync(userPath, { force: true });
+
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    await writeHomesConfig({ firm: firmA });
+    await expect
+      .poll(async () => Object.keys(await t3.read()).toSorted())
+      .toEqual(
+        [
+          "codex",
+          apertureInstanceId(gwA, "messages"),
+          apertureInstanceId(gwA, "responses"),
+        ].toSorted(),
+      );
+
+    await writeHomesConfig({ firm: firmB });
+    await expect
+      .poll(async () => Object.keys(await t3.read()).toSorted())
+      .toEqual(
+        [
+          "codex",
+          apertureInstanceId(gwB, "messages"),
+          apertureInstanceId(gwB, "responses"),
+        ].toSorted(),
+      );
+
+    await writeHomesConfig({ firm: null });
+    await expect.poll(() => t3.read()).toEqual({ codex: { driver: "codex" } });
+  } finally {
+    globalThis.fetch = originalFetch;
+    await writeHomesConfig({ firm: null }).catch(() => {});
+    rmSync(drive, { recursive: true, force: true });
   }
 });

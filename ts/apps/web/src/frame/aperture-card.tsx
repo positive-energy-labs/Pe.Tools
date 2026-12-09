@@ -30,13 +30,17 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
   const [pending, startTransition] = useTransition();
   const requestSeq = useRef(0);
   const lastSavedGateway = useRef("");
-  const show = (next: ApertureStatus, syncInput = true) => {
+  const inputRef = useRef("");
+  const updateGateway = (value: string) => {
+    inputRef.current = value;
+    setGateway(value);
+  };
+  const show = (next: ApertureStatus, forceInput = true) => {
     setStatus(next);
     const nextGateway = next.gateway ?? "";
-    if (syncInput || nextGateway !== lastSavedGateway.current) {
-      lastSavedGateway.current = nextGateway;
-      setGateway(nextGateway);
-    }
+    const isDirty = inputRef.current !== lastSavedGateway.current;
+    lastSavedGateway.current = nextGateway;
+    if (forceInput || !isDirty) updateGateway(nextGateway);
   };
   useEffect(() => {
     setStatus(null);
@@ -104,7 +108,7 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
           face="mono"
           value={gateway}
           placeholder={status?.firmGateway ?? "https://aperture.example.ts.net"}
-          onChange={(event) => setGateway(event.target.value)}
+          onChange={(event) => updateGateway(event.target.value)}
         />
       </Label>
       {reading?.state === "off" ? (

@@ -275,14 +275,22 @@ registerTimelineSource({
 });
 
 /** A tier's home for the target model: its folder and its name, or why there is none. */
-/** Watch the concrete user/project files consumed by this read owner, including absent files. */
-export function watchSettingTiers(changed: () => void) {
-  const watching = new Map<string, () => void>();
+/** Watch the concrete user/project (and optionally firm) files consumed by this read owner, including absent files. */
+export function watchSettingTiers(changed: () => void, options?: { includeFirm?: boolean }) {
+  const watching = new Map<string, { path: string; close: () => void }>();
+  const includeFirm = options?.includeFirm === true;
   return {
     read(owner: string, pointer?: string | null) {
       const tiers = readSettingTiers(owner, pointer);
       for (const tier of tiers) {
-        if (tier.tier === "firm" || tier.path === null || watching.has(tier.path)) continue;
+        if ((!includeFirm && tier.tier === "firm") || tier.path === null) continue;
+        const key = `${tier.tier}:${owner}`;
+        const existing = watching.get(key);
+        if (existing?.path === tier.path) continue;
+        if (existing) {
+          existing.close();
+          watching.delete(key);
+        }
         const path = resolve(tier.path);
         let previous = JSON.stringify(tier);
         let base = dirname(path);
@@ -297,18 +305,23 @@ export function watchSettingTiers(changed: () => void) {
           }
           changed();
         };
-        const watcher = watch(base, { recursive: true, persistent: false }, (_event, file) => {
-          const hint = file === null ? null : resolve(base, file.toString());
-          const ancestor = hint === null ? "" : relative(hint, path);
-          if (hint === null || (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")) refresh();
-        });
-        watcher.on("error", changed);
-        watching.set(tier.path, () => watcher.close());
+        try {
+          const watcher = watch(base, { recursive: true, persistent: false }, (_event, file) => {
+            const hint = file === null ? null : resolve(base, file.toString());
+            const ancestor = hint === null ? "" : relative(hint, path);
+            if (hint === null || (!ancestor.startsWith(`..${sep}`) && ancestor !== "..")) refresh();
+          });
+          watcher.on("error", changed);
+          watching.set(key, { path: tier.path, close: () => watcher.close() });
+        } catch {
+          // A firm root on an inaccessible or unwatchable share must not break user-tier watches.
+          if (tier.tier !== "firm") throw new Error(`Unable to watch ${base}`);
+        }
       }
       return tiers;
     },
     close() {
-      for (const stop of watching.values()) stop();
+      for (const entry of watching.values()) entry.close();
       watching.clear();
     },
   };

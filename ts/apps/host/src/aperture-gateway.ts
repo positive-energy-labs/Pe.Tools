@@ -335,10 +335,35 @@ function savedGateway(): SavedGateway {
   return resolveSavedGateway(readGatewayValue("user"), readGatewayValue("firm"));
 }
 
+type DiskShas = { readonly userSha: string; readonly firmSha: string };
+
+function readDiskShas(): DiskShas {
+  return {
+    userSha: readTier("user", "aperture", null).sha256 ?? "",
+    firmSha: readTier("firm", "aperture", null).sha256 ?? "",
+  };
+}
+
+const formatDiskShas = ({ userSha, firmSha }: DiskShas): string => `${userSha}:${firmSha}`;
+
 function diskSignature(): string {
-  const userSha = readTier("user", "aperture", null).sha256 ?? "";
-  const firmSha = readTier("firm", "aperture", null).sha256 ?? "";
-  return `${userSha}:${firmSha}`;
+  return formatDiskShas(readDiskShas());
+}
+
+/** Revert only Pe-owned `aperture-*` instances mutated between `before` and `after`. */
+function compensateOwnedInstances(
+  before: Readonly<Record<string, unknown>>,
+  after: Readonly<Record<string, unknown>>,
+) {
+  const ids = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...ids]
+    .filter((id) => ownedId.test(id) && canonical(before[id]) !== canonical(after[id]))
+    .toSorted()
+    .map((instanceId) =>
+      before[instanceId] === undefined
+        ? { operation: "remove" as const, instanceId }
+        : { operation: "upsert" as const, instanceId, instance: before[instanceId] },
+    );
 }
 
 function statusOf(
@@ -447,25 +472,32 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
 }
 
 type ReconcileCommitResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly sha256?: string | null }
   | { readonly ok: false; readonly status: 409 | 422; readonly message: string };
 
 type RemovePolicy = "all" | "other-gateways" | "none";
+
+type TaggedGatewayReading = {
+  readonly gateway: string;
+  readonly reading: GatewayReading;
+};
 
 type ReconcileApertureOptions = {
   /** Override fetch for probing `GET <gateway>/v1/models` (defaults to `globalThis.fetch`). */
   fetchImpl?: typeof fetch;
   /** Removal policy: `"all"` (default), `"other-gateways"` (same-gateway refresh), or `"none"` (boot). */
   remove?: RemovePolicy | ((savedBefore: SavedGateway) => RemovePolicy);
-  /** Pre-fetched reading (e.g. cached across boot retries for the same gateway). */
-  reading?: GatewayReading;
+  /** Pre-fetched reading keyed by gateway origin (never reused for a different gateway). */
+  reading?: TaggedGatewayReading;
   /**
    * Optional transactional write: reconciles T3 against `target` first, and runs `commit` inside
    * the aperture lock only after T3 apply succeeds (preserving P26: failed probe or T3 503 writes
-   * nothing to `Settings/aperture.json`).
+   * nothing to `Settings/aperture.json`). If `commit` fails (e.g. concurrent file CAS loss),
+   * mutated Pe-owned T3 instances are compensated back to their pre-apply snapshot before returning.
    */
   transaction?: {
     target: SavedGateway;
+    commitTier: "user" | "firm";
     expectedTier?: "user" | "firm";
     expectedSha256?: string | null;
     commit: (savedBefore: SavedGateway) => ReconcileCommitResult | null;
@@ -497,7 +529,9 @@ export async function reconcileAperture(
     const reading =
       target.gateway === null
         ? null
-        : (suppliedReading ?? (await readGatewayModels(target.gateway, fetchImpl)));
+        : suppliedReading && suppliedReading.gateway === target.gateway
+          ? suppliedReading.reading
+          : await readGatewayModels(target.gateway, fetchImpl);
     if (reading && !reading.ok) return { refused: true, status: 502, message: reading.problem };
 
     const result = await withApertureLock(
@@ -509,6 +543,8 @@ export async function reconcileAperture(
             status: 503,
             message: "Pe is running outside T3: no T3 settings.",
           };
+        const beforeShas = readDiskShas();
+        const beforeSignature = formatDiskShas(beforeShas);
         const savedBefore = savedGateway();
         if (transaction) {
           if (
@@ -534,25 +570,44 @@ export async function reconcileAperture(
           typeof options.remove === "function"
             ? options.remove(savedBefore)
             : (options.remove ?? "all");
+        let existing: Readonly<Record<string, unknown>>;
         let current: Readonly<Record<string, unknown>>;
+        let mutations: ReturnType<typeof planAperture>;
         try {
-          const existing = await seam.read();
-          const mutations = planAperture(
-            target.gateway,
-            reading?.ok ? reading.models : [],
-            existing,
-            { remove },
-          );
+          existing = await seam.read();
+          mutations = planAperture(target.gateway, reading?.ok ? reading.models : [], existing, {
+            remove,
+          });
           current = mutations.length ? await seam.apply(mutations) : existing;
         } catch (error) {
           return t3Unavailable(error);
         }
         if (transaction) {
           const wrote = transaction.commit(savedBefore);
-          if (wrote && !wrote.ok)
+          if (wrote && !wrote.ok) {
+            if (mutations.length) {
+              const revert = compensateOwnedInstances(existing, current);
+              if (revert.length) await seam.apply(revert).catch(() => {});
+            }
+            lastReconciled = undefined;
             return { refused: true, status: wrote.status, message: wrote.message };
+          }
+          const appliedSignature =
+            wrote?.ok && wrote.sha256 !== undefined
+              ? formatDiskShas({
+                  userSha:
+                    transaction.commitTier === "user" ? (wrote.sha256 ?? "") : beforeShas.userSha,
+                  firmSha:
+                    transaction.commitTier === "firm" ? (wrote.sha256 ?? "") : beforeShas.firmSha,
+                })
+              : beforeSignature;
+          lastReconciled = { seam, signature: appliedSignature };
+          return statusOf(savedGateway(), reading, current);
         }
-        lastReconciled = { seam, signature: diskSignature() };
+        // Stamp only the disk state we actually read and applied; if disk changed concurrently
+        // during seam.read()/seam.apply(), loop immediately so the newer edit is never suppressed.
+        lastReconciled = { seam, signature: beforeSignature };
+        if (diskSignature() !== beforeSignature) return "reread";
         return statusOf(savedGateway(), reading, current);
       },
     );
@@ -594,6 +649,7 @@ export async function saveApertureGateway(
         : (savedBefore) => (savedBefore.gateway !== target.gateway ? "all" : "other-gateways"),
     transaction: {
       target,
+      commitTier: "user",
       commit: (savedBefore) => {
         const user = readTier("user", "aperture", null);
         const userGateway = gatewayValueOf(user.json);
@@ -610,16 +666,21 @@ export async function saveApertureGateway(
           { managedBy: "PUT /pe/aperture" },
         );
         return wrote.ok
-          ? { ok: true }
+          ? { ok: true, sha256: wrote.sha256 }
           : { ok: false, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
       },
     },
   });
 }
 
+const activeApertureWatchers = new Set<() => void>();
+
 // Register the single reconciler on `tiered-settings.ts` so generic Undo/Redo and external file
 // edits converge T3 provider instances through `reconcileAperture`.
 registerSettingReconciler("aperture", async (context) => {
+  if (context.source === "external" && context.tier === "firm") {
+    for (const refreshWatch of activeApertureWatchers) refreshWatch();
+  }
   if (!t3) {
     const wrote = context.commit?.();
     return { ok: true, wrote };
@@ -647,12 +708,13 @@ registerSettingReconciler("aperture", async (context) => {
       remove: "all",
       transaction: {
         target,
+        commitTier: context.tier === "firm" ? "firm" : "user",
         expectedTier: context.tier === "project" ? undefined : context.tier,
         expectedSha256: context.expectedSha256,
         commit: () => {
           committed = context.commit!();
           return committed.ok
-            ? { ok: true }
+            ? { ok: true, sha256: committed.sha256 }
             : {
                 ok: false,
                 status: 409,
@@ -669,20 +731,28 @@ registerSettingReconciler("aperture", async (context) => {
 });
 
 /**
- * Watch `Settings/aperture.json` on disk so external edits converge T3 provider instances through
- * the registered Aperture reconciler even before Settings is opened.
+ * Watch every tier `savedGateway()` reads (`user` and `firm` `Settings/aperture.json`) so external
+ * edits converge T3 provider instances through the registered Aperture reconciler even before
+ * Settings is opened.
  */
 export function watchApertureSettings(): () => void {
-  const watcher = watchSettingTiers(() => {});
-  watcher.read("aperture");
-  return () => watcher.close();
+  const watcher = watchSettingTiers(() => {}, { includeFirm: true });
+  const refreshWatch = () => {
+    watcher.read("aperture");
+  };
+  refreshWatch();
+  activeApertureWatchers.add(refreshWatch);
+  return () => {
+    activeApertureWatchers.delete(refreshWatch);
+    watcher.close();
+  };
 }
 
 /**
  * On plugin start: bring T3 in line with the saved gateway (a firm default provisions without a
  * click). T3's settings come up after the plugin loads, so a not-ready seam is retried briefly.
- * Boot refresh only upserts and never removes, and re-reads the saved gateway on every retry so
- * a newer save in the boot window is never undone.
+ * Boot refresh only upserts and never removes, and keys any cached reading by gateway identity so a
+ * newer save in the boot window is never overwritten by an earlier gateway's models.
  */
 export async function refreshApertureOnStart(log: (line: string) => void) {
   let cached: { gateway: string; reading: Extract<GatewayReading, { ok: true }> } | null = null;
@@ -696,7 +766,7 @@ export async function refreshApertureOnStart(log: (line: string) => void) {
     }
     const result = await reconcileAperture({
       remove: "none",
-      reading: cached.reading,
+      reading: cached,
     });
     if (!("refused" in result)) {
       log(`aperture: reconciled ${result.lanes.length} lane(s) for ${result.gateway ?? "none"}`);
