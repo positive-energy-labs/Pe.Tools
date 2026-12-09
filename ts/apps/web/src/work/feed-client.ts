@@ -1,6 +1,7 @@
 import { FEED_PATH, feedCursorSchema, feedFactSchema, type FeedFact } from "@pe/agent-contracts";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
+import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 
 export interface FeedSubscriber {
   /** One host fact, in `seq` order, never twice. */
@@ -54,7 +55,7 @@ export class FeedClient {
    * the stream's start; a subscriber that read while the stream could not open hears `gap` when it does.
    */
   ready(): Promise<void> {
-    if (this.cursor !== null || this.blind) return Promise.resolve();
+    if (this.cursor !== null || this.blind || currentFixture() !== null) return Promise.resolve();
     return (this.settled ??= new Promise((resolve) => (this.settle = resolve)));
   }
 
@@ -73,6 +74,7 @@ export class FeedClient {
 
   private open() {
     if (this.source || this.retry || !this.subscribers.size) return;
+    if (currentFixture() !== null) return this.unseen();
     if (browserHasDocument() && document.visibilityState === "hidden") return this.unseen();
     const source = (this.source = this.connect(this.cursor));
     const cursorOf = (event: Event) =>
