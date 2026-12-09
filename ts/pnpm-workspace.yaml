@@ -56,6 +56,7 @@ catalog:
   "@lezer/highlight": ^1.2.5
   "@lezer/common": ^1.5.0
   "@tanstack/react-table": 9.1.2
+  drizzle-orm: 1.0.0-rc.6
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3
