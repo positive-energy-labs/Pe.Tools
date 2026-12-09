@@ -1,24 +1,24 @@
 import { useId, type ReactNode } from "react";
 import { useHint } from "../overlay/hint.tsx";
 import { OutcomeLine } from "./button.tsx";
+import type { Act } from "./command.ts";
 import { useSettle } from "./field.tsx";
 
 const hinted = (text?: string | null) => text && { "data-hint": text, "aria-description": text };
 const word = (v: unknown) => (v == null || v === "" ? "blank" : String(v as string));
 
 /** Old → new; a missing value is a word, never zero. */
-export const ValueDiff = (p: { from: unknown; to: unknown; unit?: string }) => (
+export const ValueDiff = (p: { from: unknown; to: unknown }) => (
   <span>
     <span className="text-ink-2">{word(p.from)}</span> → {word(p.to)}
-    {p.unit && ` ${p.unit}`}
   </span>
 );
 
 type SwitchProps = {
   label: string;
   checked: boolean;
-  /** A host write; the switch draws `next` until it settles, and a refusal beside it. */
-  act: (next: boolean) => unknown;
+  /** A host write; the switch draws `next` until it settles, and a refused or failed line beside it. */
+  act: (next: boolean) => ReturnType<Act>;
   refusal?: string | null;
   says?: string;
 };
@@ -41,13 +41,12 @@ export function Switch(p: SwitchProps & { row?: boolean }) {
       <span>
         {p.label}
         {p.says && <span className="block text-ink-2">{p.says}</span>}
+        {p.refusal && <span {...{ "data-tone": "caution", className: "block" }}>{p.refusal}</span>}
       </span>
       {s.outcome && s.outcome.kind !== "ok" && <OutcomeLine {...s.outcome} />}
     </label>
   );
 }
-/** A switch with its sentence on a row of its own. */
-export const SwitchRow = (p: SwitchProps) => <Switch {...p} row />;
 
 /** The one exclusive choice among 2–5 options: a native radio group, arrow keys for free. */
 export function Switcher<T extends string>(p: {
@@ -77,9 +76,8 @@ export function Switcher<T extends string>(p: {
   );
 }
 
-/** A fact: an optional label and a mono value; dashed = estimated, not measured. */
+/** A fact: a mono value; dashed = estimated, not measured. */
 export const Chip = (p: {
-  label?: string;
   children: ReactNode;
   tone?: "caution" | "alarm" | "done" | "pea";
   hint?: string;
@@ -90,7 +88,6 @@ export const Chip = (p: {
     data-tone={p.tone}
     className={`inline-flex items-baseline gap-1 rounded-(--radius) border border-line px-1 ${p.dashed ? "border-dashed" : ""}`}
   >
-    {p.label && <span className="text-ink-2">{p.label}</span>}
     <span className="font-mono">{p.children}</span>
   </span>
 );

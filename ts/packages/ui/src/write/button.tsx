@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { ButtonHTMLAttributes as Attrs, ReactNode, Ref } from "react";
 import { Hint } from "../overlay/hint.tsx";
 import { Popover } from "../overlay/popover.tsx";
 import {
@@ -10,8 +11,12 @@ import {
   type Presser,
 } from "./command.ts";
 
-type Look = {
+/** Native attributes pass through (`commandfor`/`command`, `aria-*`, `data-*`), so a write button can open a popover or dialog. */
+type Pass = Omit<Attrs<HTMLButtonElement>, "disabled" | "title" | "className" | "onClick" | "name">;
+type Look = Pass & {
+  /** The accessible name; also the face unless `children` gives a rich one (thumbnail, key hint, two lines). */
   label: string;
+  children?: ReactNode;
   icon?: ReactNode;
   iconOnly?: boolean;
   kind?: "quiet" | "framed" | "commit";
@@ -22,7 +27,7 @@ type Look = {
 };
 /** The consumer's reviewed command supplies the body; Apply runs `apply` on the originating name. */
 export type Plan = { sentence: string; rows: readonly ReactNode[]; apply: Act };
-type Local = { onPress: () => void; busy?: boolean; pressed?: boolean; type?: "submit" };
+type Local = { onPress?: () => void; busy?: boolean; pressed?: boolean };
 type Shared = { name: CommandName } & (
   | { act: Act }
   | { plan: (input: unknown, by: Presser) => Promise<Plan | Outcome> | Plan | Outcome }
@@ -30,14 +35,16 @@ type Shared = { name: CommandName } & (
 export type ButtonProps = Look & (Local | Shared);
 
 const arrow = { back: "←", forward: "→", out: "↗" };
+const own = /^(label|icon|iconOnly|kind|nav|hint|refusal|onPress|busy|pressed|name|act|plan)$/;
 
-function Face(p: Look & Partial<Local> & { ref?: Ref<HTMLButtonElement>; command?: string }) {
+function Face(p: Look & Local & { ref?: Ref<HTMLButtonElement>; name?: CommandName }) {
   const hint = p.refusal || p.hint || (p.iconOnly ? p.label : "");
   const inert = !!p.refusal || p.busy;
   const face = (t: { interestfor?: string }) => (
     <button
+      {...Object.fromEntries(Object.entries(p).filter(([k]) => !own.test(k)))}
       {...t}
-      {...(p.command && { commandfor: "pe-commands", command: p.command })}
+      {...(p.name && { commandfor: "pe-commands", command: p.name })}
       {...{
         ref: p.ref,
         type: p.type ?? "button",
@@ -53,7 +60,7 @@ function Face(p: Look & Partial<Local> & { ref?: Ref<HTMLButtonElement>; command
       <span className="inline-flex items-center gap-1">
         {p.nav === "back" && arrow.back}
         {p.icon}
-        {!p.iconOnly && p.label}
+        {!p.iconOnly && (p.children ?? p.label)}
         {p.nav && p.nav !== "back" && arrow[p.nav]}
       </span>
     </button>
@@ -90,7 +97,9 @@ export function OutcomeLine(
       className="inline-flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
     >
       {p.by === "pea" && <span data-tone="pea">pea</span>}
-      <span className="truncate">{p.text}</span>
+      <span className={p.kind === "error" ? "truncate underline decoration-wavy" : "truncate"}>
+        {p.text}
+      </span>
       <OutcomeDetails detail={p.detail} />
     </output>
   );
@@ -122,7 +131,7 @@ function Named(p: Look & Shared) {
   useEffect(() => plan && show(), [plan]);
   return (
     <>
-      <Face {...p} {...{ ref, command: p.name, busy: !!s.busy, pressed: plan && true }} />
+      <Face {...p} {...{ ref, busy: !!s.busy, pressed: plan && true }} />
       {/* The slot is always there and takes the row's rest, so a landing outcome moves nothing (W7). */}
       <OutcomeLine {...(s.outcome ?? blank)} />
       {plan && (
