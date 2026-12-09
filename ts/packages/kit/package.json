@@ -72,6 +72,7 @@
     "lucide-react": "1.21.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-resizable-panels": "catalog:",
     "tailwind-merge": "^3.0.2",
     "zod": "catalog:"
   },
