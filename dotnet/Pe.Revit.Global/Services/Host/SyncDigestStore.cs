@@ -8,6 +8,7 @@ using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,11 +20,15 @@ namespace Pe.Revit.Global.Services.Host;
 ///     Thin immutable local spool writer for element version digests at synchronize (ADR 0067, Contract 2).
 ///     Per machine, one folder per SDK Source holds immutable hash-named <c>&lt;sha256&gt;.json.gz</c> spool files
 ///     written via <see cref="StoredFile.WriteAtomic" /> off the Revit thread (surviving host downtime) plus a
-///     best-effort <c>journal.jsonl</c>. Host ingests spool files idempotently into <c>cache.db</c> + CAS.
+///     best-effort <c>journal.jsonl</c>. Each source keeps a bounded window of snapshots.
 ///     Zero SQLite, zero file locks, zero mutable delta chains inside Revit.
 /// </summary>
 public static class SyncDigestStore {
+    internal const int SnapshotLimit = 64;
     private static readonly ChangeCounter Changed = new();
+    private static readonly ConcurrentDictionary<string, LastSnapshot> Latest = new(StringComparer.Ordinal);
+    private static volatile SyncDigestPolicy _policy = new();
+    private sealed record LastSnapshot(DateTime? WrittenUtc);
     private static readonly object WriterGate = new();
     private static Task _writer = Task.CompletedTask;
 
@@ -34,13 +39,27 @@ public static class SyncDigestStore {
     ///     hangs on the raw Revit event because only the raw event carries <c>RevitAPIEventStatus</c>.
     /// </summary>
     public static void Wire(IDocumentTracker documents, ControlledApplication application) {
+        void Warm(TrackedDocument tracked) {
+            var document = tracked.Resolve();
+            if (!document.IsWorkshared) return;
+            var source = PeDocumentIdentity.SourceOf(document).Value;
+            Enqueue(source, directory => {
+                _policy = ReadPolicy();
+                LoadLatest(source, directory);
+            });
+        }
+        foreach (var tracked in documents.Open) Warm(tracked);
+        documents.Opened += Warm;
         documents.Changed += (tracked, change) => {
             if (tracked.Resolve().IsWorkshared)
                 Changed.Add(tracked.Key.Value, change.GetAddedElementIds().Concat(change.GetModifiedElementIds())
                     .Concat(change.GetDeletedElementIds()).Select(id => id.Value()));
         };
         documents.Closed += key => Changed.Forget(key.Value);
-        documents.KeyChanged += (tracked, oldKey) => Changed.Rekey(oldKey.Value, tracked.Key.Value);
+        documents.KeyChanged += (tracked, oldKey) => {
+            Changed.Rekey(oldKey.Value, tracked.Key.Value);
+            Warm(tracked);
+        };
         application.DocumentSynchronizedWithCentral += (_, synchronized) => {
             try {
                 if (Digests((int)synchronized.Status))
@@ -57,15 +76,18 @@ public static class SyncDigestStore {
 
     private static void OnSynchronized(RevitDocument document, string key) {
         var source = PeDocumentIdentity.SourceOf(document).Value;
-        var directory = DirectoryOf(source);
-        var policy = ReadPolicy();
+        var policy = _policy;
         var ids = Changed.Peek(key);
-        var latestPath = TryResolveSpoolFile(directory, earliest: false);
-        TimeSpan? sinceLast = latestPath is not null ? DateTime.UtcNow - File.GetLastWriteTimeUtc(latestPath) : null;
+        TimeSpan? sinceLast = Latest.TryGetValue(source, out var latest) && latest.WrittenUtc is { } written
+            ? DateTime.UtcNow - written : null;
         var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
             sinceLast?.TotalSeconds, Written: false);
         if (!policy.ShouldWrite(ids.Count, sinceLast)) {
-            Enqueue(directory, () => Append(directory, entry), restore: null);
+            Enqueue(source, directory => {
+                _policy = ReadPolicy();
+                _ = Directory.CreateDirectory(directory);
+                Append(directory, entry);
+            });
             return;
         }
 
@@ -74,25 +96,45 @@ public static class SyncDigestStore {
             var clock = Stopwatch.StartNew();
             var digest = document.CollectElementVersionDigest();
             entry = entry with { Written = true, CollectMs = clock.ElapsedMilliseconds, Rows = digest.Rows.Count };
-            Enqueue(directory, () => _ = Store(directory, digest, entry), restore: () => Changed.Add(key, taken));
+            Enqueue(source, directory => {
+                // A synchronize can beat the warming task or a previous spool write. Recheck
+                // the policy in writer order, using only the captured digest off the Revit thread.
+                _policy = ReadPolicy();
+                var previous = LoadLatest(source, directory).WrittenUtc;
+                TimeSpan? elapsed = previous is { } timestamp ? entry.At.UtcDateTime - timestamp : null;
+                if (!_policy.ShouldWrite(taken.Count, elapsed)) {
+                    Changed.Add(key, taken);
+                    _ = Directory.CreateDirectory(directory);
+                    Append(directory, entry with { Written = false, Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
+                    return;
+                }
+                var path = Store(directory, digest, entry with { Policy = _policy, SinceLastSeconds = elapsed?.TotalSeconds });
+                Latest[source] = new LastSnapshot(File.GetLastWriteTimeUtc(path));
+            }, restore: () => Changed.Add(key, taken));
         } catch {
             Changed.Add(key, taken); // a failed collect loses no count
             throw;
         }
     }
 
-    // One ordered background writer per process off the Revit thread.
-    private static void Enqueue(string directory, Action write, Action? restore) {
+    // One ordered background writer per process. No Revit object crosses into these tasks.
+    private static void Enqueue(string source, Action<string> write, Action? restore = null) {
         lock (WriterGate) _writer = _writer.ContinueWith(_prev => {
             try {
-                _ = Directory.CreateDirectory(directory);
-                write();
+                write(DirectoryOf(source));
             } catch (Exception error) {
                 restore?.Invoke();
-                Log.Warning(error, "Sync digest spool write failed at {Directory}", directory);
+                Log.Warning(error, "Sync digest spool write failed for {Source}", source);
             }
         }, TaskScheduler.Default);
     }
+
+    private static LastSnapshot LoadLatest(string source, string directory) =>
+        Latest.GetOrAdd(source, _ => {
+            var path = TryResolveSpoolFile(directory, earliest: false);
+            if (path is not null) Retain(directory, path);
+            return new LastSnapshot(path is null ? null : File.GetLastWriteTimeUtc(path));
+        });
 
     /// <summary>
     ///     Writes one immutable hash-named spool file (<c>&lt;sha256&gt;.json.gz</c>) via create-only
@@ -114,8 +156,27 @@ public static class SyncDigestStore {
             Sha256 = hash,
             NumberOfSaves = digest.NumberOfSaves
         });
+        Retain(directory, spoolPath);
         return spoolPath;
     }
+
+    private static void Retain(string directory, string latest) {
+        try {
+            foreach (var expired in SnapshotFiles(directory).Where(path => path != latest)
+                         .OrderByDescending(File.GetLastWriteTimeUtc)
+                         .ThenBy(path => path, StringComparer.Ordinal).Skip(SnapshotLimit - 1)) {
+                try { File.Delete(expired); }
+                catch (IOException error) { Log.Warning(error, "Sync digest snapshot still in use at {Path}", expired); }
+                catch (UnauthorizedAccessException error) { Log.Warning(error, "Cannot remove sync digest snapshot at {Path}", expired); }
+            }
+        } catch (Exception error) {
+            Log.Warning(error, "Could not enforce sync digest retention at {Directory}", directory);
+        }
+    }
+
+    private static IEnumerable<string> SnapshotFiles(string directory) =>
+        Directory.EnumerateFiles(directory, "*.json.gz")
+            .Where(path => IsSha256(Path.GetFileName(path)[..^".json.gz".Length]));
 
     /// <summary>Resolve the earliest (<paramref name="earliest" /> = true) or latest immutable spool file for a Source.</summary>
     internal static string ResolveSpoolFile(string source, string storeRoot, bool earliest) =>
@@ -126,7 +187,7 @@ public static class SyncDigestStore {
         if (!Directory.Exists(directory)) return null;
         var journalPath = Path.Combine(directory, "journal.jsonl");
         if (File.Exists(journalPath)) {
-            var ordered = new List<string>();
+            string? last = null;
             foreach (var line in File.ReadLines(journalPath)) {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try {
@@ -135,14 +196,14 @@ public static class SyncDigestStore {
                     var sha = obj.Value<string>("Sha256");
                     if (!IsSha256(sha)) continue;
                     var candidate = Path.Combine(directory, $"{sha}.json.gz");
-                    if (File.Exists(candidate)) ordered.Add(candidate);
+                    if (!File.Exists(candidate)) continue;
+                    if (earliest) return candidate;
+                    last = candidate;
                 } catch { /* ignore damaged journal line */ }
             }
-            if (ordered.Count > 0) return earliest ? ordered[0] : ordered[^1];
+            if (last is not null) return last;
         }
-        var files = Directory.GetFiles(directory, "*.json.gz")
-            .Where(path => IsSha256(Path.GetFileName(path)[..^".json.gz".Length]))
-            .OrderBy(File.GetLastWriteTimeUtc)
+        var files = SnapshotFiles(directory).OrderBy(File.GetLastWriteTimeUtc)
             .ThenBy(path => path, StringComparer.Ordinal)
             .ToArray();
         return files.Length == 0 ? null : earliest ? files[0] : files[^1];
