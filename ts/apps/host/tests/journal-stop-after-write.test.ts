@@ -1,6 +1,7 @@
+import { storedAction } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
@@ -146,12 +147,8 @@ async function fixture(shape: Shape) {
   });
   return {
     journal,
-    /** The newest stored revision of one action, read from the journal file, not from memory. */
-    stored: async (id: string) =>
-      (await readFile(join(dir, "partition-operations.json"), "utf8"))
-        .split("\n")
-        .flatMap((line) => (line ? [JSON.parse(line).receipt?.body?.value] : []))
-        .findLast((value) => value?.id === id),
+    /** The newest stored revision of one action, read from `pe.db`, not from memory. */
+    stored: async (id: string) => storedAction(dir, id)?.body.value as Record<string, any>,
     replied,
     ran,
     waiting,

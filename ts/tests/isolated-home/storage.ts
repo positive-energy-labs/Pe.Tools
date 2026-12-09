@@ -4,9 +4,12 @@ import { basename, dirname, relative, resolve } from "node:path";
 import { afterAll } from "vite-plus/test";
 import { stateTree } from "../../packages/host-contracts/src/service-identity.ts";
 import type { StateDirectory } from "../../packages/host-contracts/src/kinds.ts";
+import { closeAllSharedPeDbs } from "../../packages/host-internal/src/sqlite/pe-db.ts";
 
 const temporaryRoots = new Set<string>();
 afterAll(() => {
+  // An open shared `pe.db` pins its directory on Windows (`EBUSY`): close them before removing.
+  closeAllSharedPeDbs();
   for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 

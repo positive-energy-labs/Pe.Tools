@@ -1,5 +1,5 @@
-import { HostLog } from "../src/host-log.ts";
-import { HostLogService } from "../src/receipt-services.ts";
+import { hostFactsFixture, removeTestRoot, workStoreFixture } from "./storage.ts";
+import { HostFactsService } from "../src/receipt-services.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -14,11 +14,11 @@ const RevitBridgeLive = RevitBridgeDetached();
 import { nativeReadRoot } from "../src/app.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { NodeServices, NodeHttpClient } from "@effect/platform-node";
-import { CaptureStore } from "../src/observation-store.ts";
+import { CaptureStore, RetainedReadings } from "@pe/host-internal/sqlite";
 import type { NativeReadInput } from "@pe/host-internal/native-read";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { unavailableFieldOptions, journalAt, callRouteOver } from "./effect-test.ts";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
@@ -42,8 +42,6 @@ import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 import { settle } from "./effect-test.ts";
@@ -151,7 +149,7 @@ export async function fixture(
       ),
     ),
   );
-  const timelineLog = new HostLog(stateFixture(join(dir, "timeline-log")), Date.now);
+  const timelineLog = hostFactsFixture(join(dir, "timeline-log"));
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
   let reads!: Effect.Success<ReturnType<typeof makeReadOwner>>;
   const fixtureRoutes = (options: Parameters<typeof makeReadOwner>[1]) =>
@@ -200,7 +198,7 @@ export async function fixture(
   const web = HttpRouter.toWebHandler(
     fixtureRoutes({
       machine: recorded.machine,
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
       initialize: async (current) => {
         workspace = current;
       },
@@ -292,7 +290,7 @@ export async function fixture(
       Layer.provide(
         Layer.mergeAll(
           CaptureStore.layer(stateFixture(join(dir, "captures"))),
-          Layer.succeed(HostLogService, timelineLog),
+          Layer.succeed(HostFactsService, timelineLog),
         ),
       ),
     ),
@@ -460,7 +458,7 @@ export async function fixture(
       nativeHold?.release.resolve();
       for (const hold of holds.values()) hold.release.resolve();
       await web.dispose();
-      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      await removeTestRoot(dir);
     },
   };
 }

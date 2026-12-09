@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { ledgerFixture } from "./storage.ts";
@@ -23,7 +24,6 @@ import { listPackages } from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { createContributionContent } from "../src/content-catalog.ts";
 import { exportPod } from "../src/pod-transfer.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { asCaller, human } from "./callers.ts";
 import { pictureCaptures } from "./effect-test.ts";
 
@@ -126,7 +126,7 @@ async function bootstrap(machine: Machine, home: string) {
   await content.read();
   await content.close();
   await imported;
-  await fileRouteDocumentStore(stateFixture(join(machine.state, "Work"))).setState({
+  await workStoreFixture(join(machine.state, "Work")).setState({
     targetKey: "document:one",
     route: "pipe-systems",
     value: { rows: [machine.name] },
@@ -213,7 +213,8 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Pages", "example--tour", "events.jsonl"),
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
-    expect(held.filter((path) => path.startsWith(`Work${sep}`))).toHaveLength(1);
+    // Work is one machine-local database, never a home file.
+    expect(held).toContain(join("Work", "pe.db"));
     expect(
       held.filter((path) => path.startsWith(join("Pages", "todo", "exports") + sep)),
     ).toHaveLength(1);

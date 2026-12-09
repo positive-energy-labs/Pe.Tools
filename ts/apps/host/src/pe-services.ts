@@ -2,7 +2,7 @@ import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
 import { discoveryMachine, readingKey, routeAddress } from "@pe/agent-contracts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
@@ -26,7 +26,7 @@ import { unwatchFile, watchFile } from "node:fs";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
-import { hostOwnership, hostState } from "./host-ownership.ts";
+import { hostOwnership, hostState, hostWorkStore } from "./host-ownership.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
@@ -59,7 +59,6 @@ import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
 import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
-import { fileRouteDocumentStore } from "./route-document-store.ts";
 import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
 import { openThreadWork } from "./thread-work-context.ts";
@@ -78,7 +77,7 @@ function* hostPeRoutes(
   update: UpdateReader["Service"] = makeInstalledUpdateReader(),
   share?: MachineShareAdapter,
   hostWork?: HostWork,
-  captures?: ObservationFiles,
+  captures?: CacheReadings,
   telemetry: ReceiptExporter = missingTelemetry(),
   engine?: Pick<
     SessionEnginePort,
@@ -471,9 +470,7 @@ function* hostPeRoutes(
     inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
     workspace: hostWork?.workspace,
     registrations,
-    ...(hostWork
-      ? {}
-      : { store: fileRouteDocumentStore(stateScope(hostState(), hostState().work)) }),
+    ...(hostWork ? {} : { store: hostWorkStore() }),
     turnElementNames: (request) =>
       readJournalTurnElementNames(journal, request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));

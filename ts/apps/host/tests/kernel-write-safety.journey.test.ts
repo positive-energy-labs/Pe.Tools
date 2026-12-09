@@ -1,9 +1,9 @@
+import { workStoreFixture } from "./storage.ts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { recordRead } from "../src/read-fences.ts";
 import { selectedAct } from "./effect-test.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { roomsWork } from "@pe/rooms-contract/product";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import capturedWalk from "@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json" with { type: "json" };
@@ -22,12 +22,10 @@ import {
   type Touched,
   type WorkKey,
 } from "@pe/agent-contracts";
-import { tools } from "@pe/mcps/product-actions";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testRegistry } from "./effect-test.ts";
 import { bindControl } from "../src/control.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { nativeFixture } from "./fans/fans-native.fixture.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
@@ -36,8 +34,6 @@ import { resolvePodActScript } from "../src/operation-script.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { Effect, Layer } from "effect";
 import { HttpServer } from "effect/http";
-import { productPodsRootPath } from "../src/product-paths.ts";
-import { stopPackageDiscovery } from "../src/pod-capture.ts";
 
 const terminalSubject = elementSubject(capturedWalk.nodes.find((node) => node.id === 8718801)!);
 
@@ -50,7 +46,7 @@ async function fixture(withPage = false) {
     new RouteWorkspace({
       publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }, { spec: roomsWork }],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
     });
   let workspace = makeWorkspace();
   const key = {

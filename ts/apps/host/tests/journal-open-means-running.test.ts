@@ -1,6 +1,6 @@
+import { seedJournalEntries } from "./storage.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
@@ -108,7 +108,7 @@ async function journalWith(rows: object[]) {
       }),
     );
   });
-  await writeFile(join(dir, "partition-operations.json"), lines.join("\n") + "\n");
+  await seedJournalEntries(dir, lines);
   const host = Scope.makeUnsafe();
   const journal = Context.get(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),

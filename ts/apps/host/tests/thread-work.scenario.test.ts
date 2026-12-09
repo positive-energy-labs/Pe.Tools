@@ -1,4 +1,4 @@
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { workStoreFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { actAs } from "./callers.ts";
 import { rm } from "node:fs/promises";
@@ -9,7 +9,6 @@ import { expect, test } from "vite-plus/test";
 import { createRouteRegistrations } from "@pe/mcps";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { openShellState } from "../src/places.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
@@ -19,7 +18,7 @@ test("explicit Pea opens travel live through world and cannot address another co
   const shell = openShellState(stateTree(root));
   const options = {
     registrations: createRouteRegistrations(),
-    store: fileRouteDocumentStore(stateFixture(root)),
+    store: workStoreFixture(root),
     observeHostResource: hostResourceObserver(),
   };
   const app = createPeRoutes({ ...options, shell });

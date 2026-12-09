@@ -1,3 +1,4 @@
+import { workStoreFixture } from "../storage.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
@@ -42,9 +43,8 @@ import type { ReadSources } from "../../src/reads/inputs.ts";
 import { Publications } from "../../src/reads/publications.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
 import { calcPort } from "../ducts/ducts-read.fixture.ts";
-import { fileRouteDocumentStore } from "../../src/route-document-store.ts";
 import { createPeRoutes } from "../../src/pe-routes.ts";
-import { CaptureStore } from "../../src/observation-store.ts";
+import { CaptureStore } from "@pe/host-internal/sqlite";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope, SdkSession, SdkDriver } from "../../src/sdk-session.ts";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
@@ -81,7 +81,7 @@ export async function nativeFixture(
     const saved = new RouteWorkspace({
       publicationActor: () => workActorOf(currentCaller()),
       registrations: [],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
     });
     const context = await settle(
       Layer.buildWithScope(
@@ -367,7 +367,7 @@ export async function nativeFixture(
       journal,
       workspace: saved,
       registrations: [],
-      store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+      store: workStoreFixture(join(dir, "work")),
       navigation: {
         documents: async () => [
           {

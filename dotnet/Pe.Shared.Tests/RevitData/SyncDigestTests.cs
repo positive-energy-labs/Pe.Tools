@@ -2,10 +2,11 @@ using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pe.Revit.Global.Services.Host;
 using Pe.Shared.RevitData;
+using System.Security.Cryptography;
 
 namespace Pe.Shared.Tests.RevitData;
 
-/// <summary>The sync digest policy and the stored checkpoint chain, without Revit.</summary>
+/// <summary>The sync digest policy and immutable hash-named local spool writer, without Revit.</summary>
 [TestFixture]
 public sealed class SyncDigestTests {
     private string _folder = null!;
@@ -25,134 +26,65 @@ public sealed class SyncDigestTests {
             Assert.That(gated.ShouldWrite(50, TimeSpan.FromMinutes(1)), Is.True, "count reached");
             Assert.That(gated.ShouldWrite(49, TimeSpan.FromMinutes(59)), Is.False, "neither threshold reached");
             Assert.That(gated.ShouldWrite(1, Hour), Is.True, "interval reached");
-            Assert.That(gated.ShouldWrite(1, null), Is.True, "no stored digest: the first change writes the base");
+            Assert.That(gated.ShouldWrite(1, null), Is.True, "no stored digest: the first change writes");
             Assert.That(gated.ShouldWrite(0, Hour), Is.False, "interval alone with zero changes does not write");
         });
     }
 
     [Test]
-    public void The_stored_chain_replays_to_the_latest_digest_exactly() {
-        var v1 = Digest(1, Row(1, 'a', 0), Row(2, 'a', 0), Row(3, 'a', 0), Row(4, 'a', null));
-        var v2 = Digest(2, Row(1, 'a', 0), Row(2, 'b', 5), Row(4, 'a', null), Row(7, 'a', 1)); // 2 changed, 3 gone, 7 new
-        // 1 keeps its VersionGuid but moves its box and takes a new element id (a worksharing renumber), which the
-        // version diff alone would call unchanged; the delta must carry it anyway.
-        var v3 = Digest(3, Row(4, 'c', 2), Row(7, 'a', 1), Row(9, 'a', 0), Row(1, 'a', 3) with { ElementId = 11 });
+    public void Store_writes_immutable_hash_named_spool_files_and_deduplicates_idempotently() {
+        var v1 = Digest(1, Row(1, 'a', 0), Row(2, 'a', 0));
+        var v2 = Digest(2, Row(1, 'a', 0), Row(2, 'b', 5), Row(7, 'a', 1));
 
-        foreach (var digest in new[] { v1, v2, v3 }) {
-            SyncDigestStore.Store(this._folder, digest, Entry());
-        }
+        var p1 = SyncDigestStore.Store(this._folder, v1, Entry());
+        var p1Again = SyncDigestStore.Store(this._folder, v1, Entry());
+        var p2 = SyncDigestStore.Store(this._folder, v2, Entry());
 
-        var deltas = Directory.GetFiles(Path.Combine(this._folder, "deltas"));
+        var spoolFiles = Directory.GetFiles(this._folder, "*.json.gz");
         var journal = File.ReadAllLines(Path.Combine(this._folder, "journal.jsonl")).Select(JObject.Parse).ToList();
-        var replayed = SyncDigestStore.Replay(this._folder);
-        var latestBytes = File.ReadAllBytes(Path.Combine(this._folder, "latest.json.gz"));
-        var expected = v3.Rows.OrderBy(row => row.ElementId).ToList();
+
         Assert.Multiple(() => {
-            Assert.That(deltas, Has.Length.EqualTo(2), "one base, then one delta per later checkpoint");
-            Assert.That(replayed.Rows, Is.EqualTo(expected), "the chain rebuilds every row of the latest");
-            Assert.That(Serialized(replayed), Is.EqualTo(latestBytes), "byte for byte");
-            Assert.That((replayed.DocumentKey, replayed.DocumentVersionGuid, replayed.NumberOfSaves, replayed.Path),
-                Is.EqualTo((v3.DocumentKey, v3.DocumentVersionGuid, v3.NumberOfSaves, v3.Path)), "and its document header");
-            Assert.That(journal.Select(line => ((int?)line["DeltaRows"], (int?)line["DeletedRows"])),
-                Is.EqualTo(new[] { ((int?)304, (int?)0), (2, 1), (3, 1) }), "deltas carry only what moved");
+            Assert.That(p1Again, Is.EqualTo(p1), "identical digest deduplicates to the same SHA-256 path");
+            Assert.That(spoolFiles, Has.Length.EqualTo(2), "one immutable spool file per distinct digest");
+            Assert.That(File.Exists(Path.Combine(this._folder, ".lock")), Is.False, "no lock files");
+            Assert.That(Directory.Exists(Path.Combine(this._folder, "deltas")), Is.False, "no mutable delta chain");
+            Assert.That(Path.GetFileName(p1), Is.EqualTo($"{Sha(File.ReadAllBytes(p1))}.json.gz"));
+            Assert.That(Path.GetFileName(p2), Is.EqualTo($"{Sha(File.ReadAllBytes(p2))}.json.gz"));
+            Assert.That(SyncDigestStore.TryResolveSpoolFile(this._folder, earliest: true), Is.EqualTo(p1));
+            Assert.That(SyncDigestStore.TryResolveSpoolFile(this._folder, earliest: false), Is.EqualTo(p2));
+            Assert.That(journal, Has.Count.EqualTo(3));
+            Assert.That(journal[^1].Value<string>("Sha256"), Is.EqualTo(Sha(File.ReadAllBytes(p2))));
         });
     }
 
     [Test]
-    public void A_broken_latest_discards_the_chain_and_starts_a_new_base() {
-        SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
-        SyncDigestStore.Store(this._folder, Digest(2, Row(1, 'b', 0)), Entry());
-        File.WriteAllText(Path.Combine(this._folder, "latest.json.gz"), "not gzip");
-
-        var v3 = Digest(3, Row(1, 'c', 0), Row(2, 'a', 0));
-        SyncDigestStore.Store(this._folder, v3, Entry());
-
-        Assert.Multiple(() => {
-            Assert.That(Directory.Exists(Path.Combine(this._folder, "deltas")), Is.False, "the old deltas are gone");
-            Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(v3)));
-        });
-    }
-
-    [Test]
-    public void The_routine_check_starts_a_fresh_base_over_a_tampered_latest_or_a_missing_delta() {
-        foreach (var damage in new Action<string>[] {
-            folder => { // latest replaced by other valid bytes: the chain no longer ends at it
-                using var file = File.Create(Path.Combine(folder, "latest.json.gz"));
-                ElementVersionDigests.Write(file, Digest(2, Row(1, 'f', 0)));
-            },
-            folder => File.Delete(Path.Combine(folder, "deltas", "000002.json.gz")), // the last delta
-            folder => File.Delete(Path.Combine(folder, "deltas", "000001.json.gz")), // a gap
-        }) {
-            var folder = Path.Combine(this._folder, Guid.NewGuid().ToString("N"));
-            foreach (var saves in new[] { 1, 2, 3 }) SyncDigestStore.Store(folder, Digest(saves, Row(1, (char)('a' + saves), 0)), Entry());
-            damage(folder);
-            var v4 = Digest(4, Row(1, 'e', 0), Row(2, 'a', 0));
-            SyncDigestStore.Store(folder, v4, Entry());
-
-            Assert.Multiple(() => {
-                Assert.That(Directory.Exists(Path.Combine(folder, "deltas")), Is.False, "the broken chain is cleared");
-                Assert.That(Serialized(SyncDigestStore.Replay(folder)), Is.EqualTo(Serialized(v4)), "and a fresh base is latest");
-            });
+    public void A_concurrent_reader_of_a_spool_file_never_blocks_or_corrupts_later_writes() {
+        var p1 = SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
+        using (new FileStream(p1, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            var p2 = SyncDigestStore.Store(this._folder, Digest(2, Row(1, 'b', 1)), Entry());
+            Assert.That(File.Exists(p2), Is.True);
         }
+        Assert.That(Directory.GetFiles(this._folder, "*.json.gz"), Has.Length.EqualTo(2));
     }
 
     [Test]
-    public void A_full_replay_refuses_a_delta_that_does_not_start_where_the_chain_ends() {
-        SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
-        SyncDigestStore.Store(this._folder, Digest(2, Row(1, 'b', 0)), Entry());
-        var path = Path.Combine(this._folder, "deltas", "000001.json.gz");
-        ElementVersionDelta delta;
-        using (var file = File.OpenRead(path)) delta = ElementVersionDigests.ReadDelta(file);
-        using (var file = File.Create(path)) ElementVersionDigests.WriteDelta(file, delta with { From = "not the base" });
-
-        _ = Assert.Throws<InvalidDataException>(() => SyncDigestStore.Replay(this._folder));
+    public void Unrounded_boxes_survive_the_spool_round_trip_exactly() {
+        var row = new ElementVersionRow(1, "uid-1", Guid.NewGuid(), -2008000,
+            new ElementVersionBox(0.1 + 0.2, 1.0 / 3, Math.PI, 1e-17, 123456.789012345678, -0.0));
+        var path = SyncDigestStore.Store(this._folder, Digest(1, row), Entry());
+        using var stream = File.OpenRead(path);
+        var loaded = ElementVersionDigests.Read(stream);
+        Assert.That(loaded.Rows.Single(r => r.UniqueId == "uid-1"), Is.EqualTo(row));
     }
 
     [Test]
-    public void Deltas_that_would_outweigh_the_base_compact_into_a_new_base_that_replays_exactly() {
-        // No filler: every delta rewrites most of a small digest, so the chain outgrows its base within a few syncs.
-        static ElementVersionDigest Small(int saves) => new("k", "Model", null, Guid.Empty, saves, false,
-            Enumerable.Range(1, 20).Select(id => Row(id, (char)('a' + saves % 6), saves)).ToList());
-        var compacted = new List<bool>();
-        for (var saves = 1; saves <= 6; saves++) {
-            SyncDigestStore.Store(this._folder, Small(saves), Entry());
-            compacted.Add((bool?)JObject.Parse(File.ReadAllLines(Path.Combine(this._folder, "journal.jsonl")).Last())["Compacted"] == true);
-        }
-
-        Assert.Multiple(() => {
-            Assert.That(compacted, Has.Some.True, "the bound was reached");
-            Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(Small(6))), "the compacted chain rebuilds latest");
-            var deltaBytes = Directory.Exists(Path.Combine(this._folder, "deltas"))
-                ? Directory.GetFiles(Path.Combine(this._folder, "deltas")).Sum(path => new FileInfo(path).Length) : 0;
-            Assert.That(deltaBytes, Is.LessThanOrEqualTo(new FileInfo(Path.Combine(this._folder, "base.json.gz")).Length));
-        });
-    }
-
-    /// <summary>The routine write on a real store: <c>PE_SYNC_DIGEST_LATEST</c> names a stored latest.json.gz.</summary>
-    [Test]
-    public void A_routine_write_on_a_real_digest_costs_the_same_at_any_chain_length() {
-        var source = Environment.GetEnvironmentVariable("PE_SYNC_DIGEST_LATEST");
-        if (string.IsNullOrEmpty(source) || !File.Exists(source)) Assert.Ignore("PE_SYNC_DIGEST_LATEST names no stored digest");
-        ElementVersionDigest real;
-        using (var file = File.OpenRead(source)) real = ElementVersionDigests.Read(file);
-        var times = new List<long>();
-        for (var step = 1; step <= 30; step++) {
-            var rows = real.Rows.ToList();
-            rows[step] = rows[step] with { VersionGuid = Guid.NewGuid() }; // one changed element per sync
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            SyncDigestStore.Store(this._folder, real with { NumberOfSaves = real.NumberOfSaves + step, Rows = rows }, Entry());
-            times.Add(clock.ElapsedMilliseconds);
-        }
-        TestContext.Progress.WriteLine($"[PE_SYNC_DIGEST] rows={real.Rows.Count} base write ms={times[0]} routine ms={string.Join(",", times.Skip(1))}");
-        Assert.That(SyncDigestStore.Replay(this._folder).Rows, Has.Count.EqualTo(real.Rows.Count));
-    }
-
-    [Test]
-    public void A_lost_journal_line_does_not_fail_a_write_that_landed() {
-        _ = Directory.CreateDirectory(Path.Combine(this._folder, "journal.jsonl")); // the journal cannot be appended
+    public void A_lost_journal_line_does_not_fail_a_spool_write_that_landed() {
+        _ = Directory.CreateDirectory(Path.Combine(this._folder, "journal.jsonl"));
         var v1 = Digest(1, Row(1, 'a', 0));
-        Assert.DoesNotThrow(() => SyncDigestStore.Store(this._folder, v1, Entry()), "so Guarded restores no counts");
-        Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(v1)));
+        string path = null!;
+        Assert.DoesNotThrow(() => path = SyncDigestStore.Store(this._folder, v1, Entry()));
+        Assert.That(File.Exists(path), Is.True);
+        Assert.That(SyncDigestStore.TryResolveSpoolFile(this._folder, earliest: false), Is.EqualTo(path));
     }
 
     [Test]
@@ -171,7 +103,7 @@ public sealed class SyncDigestTests {
         var taken = counter.Take("a");
         var afterTake = counter.Peek("a");
         counter.Add("a", [5]);
-        counter.Add("a", taken); // a failed store restores what it took
+        counter.Add("a", taken);
         counter.Forget("c");
 
         Assert.Multiple(() => {
@@ -182,10 +114,9 @@ public sealed class SyncDigestTests {
         });
     }
 
-    private static byte[] Serialized(ElementVersionDigest digest) {
-        using var buffer = new MemoryStream();
-        ElementVersionDigests.Write(buffer, digest);
-        return buffer.ToArray();
+    private static string Sha(byte[] bytes) {
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
     }
 
     private static SyncDigestStore.JournalEntry Entry() =>
@@ -195,10 +126,7 @@ public sealed class SyncDigestTests {
         new(id, $"uid-{id}", new Guid(new string(version, 8) + "-0000-0000-0000-000000000000"), -2008000,
             x is { } min ? new ElementVersionBox(min, 0, 0, min + 1, 1, 1) : null);
 
-    // 300 unchanged filler rows keep the base larger than a few deltas, so these chains do not compact.
-    private static readonly ElementVersionRow[] Filler = Enumerable.Range(1000, 300).Select(id => Row(id, 'f', 0)).ToArray();
-
     private static ElementVersionDigest Digest(int saves, params ElementVersionRow[] rows) =>
         new("project:file:c:/local.rvt", "Model", "c:/local.rvt", new Guid($"00000000-0000-0000-0000-{saves:D12}"), saves, false,
-            rows.Concat(Filler).OrderBy(row => row.ElementId).ToList());
+            rows.OrderBy(row => row.ElementId).ToList());
 }

@@ -1,4 +1,4 @@
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { workStoreFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { Cause, Context, Effect, Exit, Layer, Scope } from "effect";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -18,7 +18,6 @@ import { builtinEnrollments, type BuiltinEnrollment } from "../src/builtin-enrol
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -31,7 +30,7 @@ function workspace() {
   return {
     workspace: new RouteWorkspace({
       registrations: [],
-      store: fileRouteDocumentStore(stateFixture(root)),
+      store: workStoreFixture(root),
     }),
   };
 }
@@ -142,7 +141,7 @@ test("Pea's catalog lists admitted Work; the constructor guard keeps one registr
   roots.push(root);
   const ws = new RouteWorkspace({
     registrations: constructorWorkRegistrations(registrations),
-    store: fileRouteDocumentStore(stateFixture(root)),
+    store: workStoreFixture(root),
   });
   const run = await open(ws);
   try {
@@ -180,7 +179,7 @@ test("Pea's catalog lists admitted Work; the constructor guard keeps one registr
   // Falsifier: without the guard the admitted owner collides with the constructor seat.
   const unguarded = new RouteWorkspace({
     registrations,
-    store: fileRouteDocumentStore(stateFixture(root)),
+    store: workStoreFixture(root),
   });
   const collided = await open(unguarded);
   expect(collided.service).toBeUndefined();

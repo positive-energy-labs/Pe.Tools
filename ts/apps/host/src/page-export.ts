@@ -98,6 +98,42 @@ const replaceAsync = async (
 };
 
 /** Pin the source graph and a host-stamped event log into one network-independent presentation. */
+/** Offline-only Page runtime embedded solely into standalone HTML exports. */
+export const OFFLINE_PAGE_RUNTIME = `function offlinePage(exported) {
+  let mounted = false;
+  const pe = {
+    exported,
+    page: exported.page,
+    doc: exported.document?.key ?? null,
+    kitReady: Promise.resolve(null),
+    target: async () => exported.document && { title: exported.document.title },
+    state: async ({ reduce, base, render = () => {}, local = [] }) => {
+      if (mounted) throw Error("pe.state may be called only once per Page");
+      mounted = true;
+      const k = { state: base };
+      let seq = 0;
+      for (const row of exported.events) {
+        if (row.seq <= seq) continue;
+        k.state = reduce(k.state, row.event, { origin: row.origin, seq: row.seq, at: row.at });
+        seq = row.seq;
+      }
+      render(k.state);
+      k.fire = (event) => {
+        if (event.type === "nav" || local.includes(event.type)) {
+          const next = reduce(k.state, event, { origin: "page", seq, at: new Date().toISOString() });
+          if (next === k.state) return false;
+          k.state = next;
+          render(k.state);
+          return true;
+        }
+        return Promise.reject(Error("An exported Page cannot append events"));
+      };
+      return k;
+    },
+  };
+  return pe;
+}`;
+
 export async function exportPage(input: PageExportInput) {
   const root = await realpath(input.directory);
   const files = new Map<string, PinnedFile>();
@@ -213,15 +249,9 @@ export async function exportPage(input: PageExportInput) {
     }
   };
   inspect(tree);
-  const source = needsPe ? await hostLibrary("/pages/pe.js") : "";
-  const start = source.indexOf("/*pe:offline-state:start*/");
-  const end = source.indexOf("/*pe:offline-state:end*/");
-  if (needsPe && (start < 0 || end <= start))
-    throw Error("pe.js must mark its offline-safe Page state block");
-  const stateSource = needsPe ? source.slice(start, end) : "";
   const offline = `(() => {
 const exported = JSON.parse(document.getElementById("pe-export").textContent);
-${stateSource}
+${OFFLINE_PAGE_RUNTIME}
 window.pe = offlinePage(exported);
 })();`;
   let hasKit = false;

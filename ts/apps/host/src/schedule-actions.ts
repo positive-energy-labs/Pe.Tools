@@ -1,4 +1,4 @@
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { runSdkBoundary } from "./sdk-session.ts";
 import { currentDocument, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
@@ -28,7 +28,7 @@ const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
 
 export async function readSchedule(
   raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
-  captures: ObservationFiles,
+  captures: CacheReadings,
   bridge: RevitBridge["Service"],
   deps: { sdk?: SdkReceiptReader } = {},
 ) {

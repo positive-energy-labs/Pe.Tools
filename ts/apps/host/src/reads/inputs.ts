@@ -23,7 +23,7 @@ import {
   shellTimelineLogFact,
   type PeaSessionPort,
 } from "./shell-timeline.ts";
-import type { HostLog } from "../host-log.ts";
+import type { HostFacts } from "../host-facts.ts";
 import { workTimelineInput } from "./work-timeline.ts";
 import type { HostMarks } from "../document-marks.ts";
 import type { WorkInputRunner } from "../work-inputs.ts";
@@ -59,7 +59,7 @@ export function inputPort(options: {
   revision: InputPort["revision"];
   leaves?: import("@pe/agent-contracts").HostRouteModule["leaves"];
   /** Absent on a lane with no action journal: the Timeline is then refused, never built without receipts. */
-  shellLog?: HostLog;
+  shellLog?: HostFacts;
   peaSessions?: PeaSessionPort;
   timeline?: ReturnType<typeof import("./work-timeline.ts").hostTimeline>;
 }): InputPort {

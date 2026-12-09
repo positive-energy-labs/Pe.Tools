@@ -1,10 +1,11 @@
-import { ObservationFiles } from "@pe/host-internal/observation-files";
+import { CacheReadings } from "@pe/host-internal/sqlite";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { detachedBridge, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
+import { detachedBridge, testRegistry, journalAt, testOffer } from "./effect-test.ts";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { peDbFixture, removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { type ActionJournal } from "../src/action-journal.ts";
 import { bindControl } from "../src/control.ts";
@@ -14,41 +15,26 @@ const run = { thread: "thread", turn: "turn" };
 const caller: Caller = { kind: "pea", context: "host-minted", thread: run.thread, run, root: run };
 import { createHash } from "node:crypto";
 import { Effect, Schema } from "effect";
-import { NodeServices } from "@effect/platform-node";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { saveMember } from "../src/settings.ts";
 import { podMemberSaveRequestSchema } from "@pe/host-contracts/operation-types";
 
 const terminalAppend = vi.hoisted(() => ({ close: undefined as (() => void) | undefined }));
-vi.mock("node:fs/promises", async (original) => {
-  const fs = await original<typeof import("node:fs/promises")>();
+vi.mock("../src/journal-rows.ts", async (original) => {
+  const rows = await original<typeof import("../src/journal-rows.ts")>();
   return {
-    ...fs,
-    open: async (...args: Parameters<typeof fs.open>) => {
-      const handle = await fs.open(...args);
-      const write = handle.write.bind(handle);
-      if (args[1] === "r+") {
-        handle.write = (async (
-          buffer: Buffer,
-          offset: number,
-          length: number,
-          position: number,
-        ) => {
-          const result = await write(buffer, offset, length, position);
-          if (
-            terminalAppend.close &&
-            buffer
-              .subarray(offset, offset + result.bytesWritten)
-              .toString()
-              .trim()
-              .split("\n")
-              .some((line) => JSON.parse(line).receipt?.body?.value?.state === "succeeded")
-          )
-            terminalAppend.close();
-          return result;
-        }) as typeof handle.write;
-      }
-      return handle;
+    ...rows,
+    // A run close that lands while the terminal revision commits, before the journal notifies.
+    writeJournal: async (...args: Parameters<typeof rows.writeJournal>) => {
+      await rows.writeJournal(...args);
+      if (
+        terminalAppend.close &&
+        args[1].receipts.some(
+          ({ receipt }) =>
+            receipt.body.kind === "action" && receipt.body.value.state === "succeeded",
+        )
+      )
+        terminalAppend.close();
     },
   };
 });
@@ -65,7 +51,7 @@ async function files() {
   runs.register(run);
   bindControl({ runs, acquired: () => null });
   const bridge = detachedBridge();
-  const captures = new ObservationFiles(
+  const captures = new CacheReadings(
     stateFixture(join(dir, "captures")),
     join(dir, "aps.json"),
     () => new Date().toISOString(),
@@ -121,7 +107,7 @@ async function files() {
       runs.closeAll();
       await journal.close();
       await captures.close();
-      await rm(dir, { recursive: true, force: true });
+      await removeTestRoot(dir);
     },
   };
 }
@@ -181,7 +167,14 @@ test("Pea's real member saves ask nobody, freeze input and preserve identity thr
     f.compose(restarted);
     expect((await restarted.read({ kinds: ["turn"] })).length).toBeLessThanOrEqual(2);
     expect((await restarted.list()).map((row) => row.id).sort()).toEqual(["a", "b", "uncertain"]);
-    expect((await readFile(f.path, "utf8")).trim().split("\n").length).toBeLessThan(30);
+    // Pruning bounds telemetry facts in pe.db itself, not only in the loaded projection.
+    expect(
+      peDbFixture(dirname(f.path))
+        .raw.prepare(
+          "SELECT count(*) AS n FROM host_fact WHERE json_extract(payload_json, '$.body.kind') = 'turn'",
+        )
+        .get(),
+    ).toEqual({ n: expect.toSatisfy((n: number) => n <= 2) });
     expect((await restarted.invoke(f.request("a"), crossing)).state).toBe("succeeded");
     expect((await restarted.list(undefined, "uncertain"))[0]!.state).toBe("unknown");
     expect(f.writes()).toBe(3);

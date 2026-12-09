@@ -1,5 +1,5 @@
+import { workStoreFixture } from "../storage.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
 import { NativeReads } from "../../src/native-reads.ts";
@@ -37,7 +37,6 @@ import type { ReadSources } from "../../src/reads/inputs.ts";
 import { Publications } from "../../src/reads/publications.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
 import { calcPort } from "../ducts/ducts-read.fixture.ts";
-import { fileRouteDocumentStore } from "../../src/route-document-store.ts";
 import { createPeRoutes } from "../../src/pe-routes.ts";
 
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
@@ -56,7 +55,7 @@ export async function nativeFixture(
   const dir = await mkdtemp(join(tmpdir(), "fans-recorded-"));
   const saved = new RouteWorkspace({
     registrations: [],
-    store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+    store: workStoreFixture(join(dir, "work")),
   });
   const context = await settle(
     Layer.buildWithScope(Layer.mergeAll(admittedBuiltinsLayer(saved), RunRegistry.layer), scope),
@@ -180,7 +179,7 @@ export async function nativeFixture(
   const api = createPeRoutes({
     workspace: saved,
     registrations: [],
-    store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+    store: workStoreFixture(join(dir, "work")),
     navigation: {
       documents: async () => [
         { key: docKey, session: connection.target.session, fence: target.fence, address },

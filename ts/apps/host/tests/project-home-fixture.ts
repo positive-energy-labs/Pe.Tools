@@ -4,7 +4,8 @@ import type { Catalogs } from "@pe/ducts-contract/duct-catalog";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { actAs } from "./callers.ts";
 import { afterEach, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeFixture } from "./fans/fans-work-fixture.ts";
@@ -21,7 +22,7 @@ export async function projectFixture(
   otherDocuments: BridgeStateSnapshot["openDocuments"] = [],
 ) {
   const root = await mkdtemp(join(tmpdir(), "pe-run-pointer-"));
-  closes.push(() => rm(root, { recursive: true, force: true }));
+  closes.push(() => removeTestRoot(root));
   const firm = join(root, "04 PE Software Files", "Pe.Tools");
   const project = join(root, "Projects", "Example", "Pe.Tools");
   for (const home of [firm, project]) await mkdir(home, { recursive: true });

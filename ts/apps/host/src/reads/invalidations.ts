@@ -4,7 +4,7 @@ import {
   workKey,
   workKeySchema,
   shellTimelineArgsSchema,
-  type HostLogEntry,
+  type HostFactEntry,
 } from "@pe/agent-contracts";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
 import type { HostMarks } from "../document-marks.ts";
@@ -27,7 +27,7 @@ export function readInvalidations(
   subscribeReceipts?: (changed: () => void) => () => void,
   /** The Machine's InputClock (machine.ts `publish`): typed stamps, never parsed output. */
   subscribeMachine?: (stamped: (clock: ClockStamp) => void) => () => void,
-  subscribeShellLog?: (changed: (entry: HostLogEntry) => void) => () => void,
+  subscribeShellLog?: (changed: (entry: HostFactEntry) => void) => () => void,
   /** The session engine's run views changed. */
   subscribePeaSessions?: (changed: () => void) => () => void,
 ) {

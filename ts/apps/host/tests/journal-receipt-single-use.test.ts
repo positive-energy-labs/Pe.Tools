@@ -1,6 +1,6 @@
+import { seedJournalEntries } from "./storage.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
@@ -86,27 +86,22 @@ async function journalAfter(first: object) {
     ...first,
   });
   const ids = [1, 2, 3].map((n) => `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`);
-  await writeFile(
-    join(dir, "partition-operations.json"),
-    [
-      { version: 8 },
-      { mapping: [JSON.stringify(["action", value.id]), ids[0]] },
-      { mapping: [JSON.stringify(["action-request", value.id]), ids[1]] },
-      {
-        receipt: persistedReceiptSchema.parse({
-          schema: 1,
-          id: ids[2],
-          revision: 1,
-          at: value.startedAt,
-          stamp: null,
-          join: { actionId: ids[0], requestId: ids[1] },
-          body: { kind: "action", value },
-        }),
-      },
-    ]
-      .map((line) => JSON.stringify(line))
-      .join("\n") + "\n",
-  );
+  await seedJournalEntries(dir, [
+    { version: 8 },
+    { mapping: [JSON.stringify(["action", value.id]), ids[0]] },
+    { mapping: [JSON.stringify(["action-request", value.id]), ids[1]] },
+    {
+      receipt: persistedReceiptSchema.parse({
+        schema: 1,
+        id: ids[2],
+        revision: 1,
+        at: value.startedAt,
+        stamp: null,
+        join: { actionId: ids[0], requestId: ids[1] },
+        body: { kind: "action", value },
+      }),
+    },
+  ]);
   const host = Scope.makeUnsafe();
   const journal = Context.get(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),

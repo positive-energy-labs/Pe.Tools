@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
@@ -39,7 +40,7 @@ import { HomeFiles } from "@pe/host-internal/home-files";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { MachineOwner } from "../src/machine.ts";
 import { readWorkCensus } from "../src/navigation.ts";
-import { createPeRoutes, fileRouteDocumentStore } from "../src/pe-routes.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { createShellState } from "../src/shell-state.ts";
@@ -74,7 +75,7 @@ test("HTTP Work shares edits by document key independently of thread targets", a
     outside,
     { ...row("foreign", "detached", "relative-detached.rvt" as typeof a.address) },
   ];
-  const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
+  const store = workStoreFixture(join(directory, "work"));
   const app = createPeRoutes({
     registrations: [{ spec: tools.ducts.work }],
     store,
@@ -262,7 +263,7 @@ const path = `http://host/pe/route-state/test?target=${encodeURIComponent(open.t
 test("HTTP unsaved Work survives workspace recreation under its SDK key", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-"));
   try {
-    const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
+    const store = workStoreFixture(join(directory, "work"));
     const shell = createShellState({
       incarnation: 1,
       initial: {

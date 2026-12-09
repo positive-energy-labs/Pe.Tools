@@ -1,6 +1,5 @@
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -9,6 +8,7 @@ import {
   type RetainedOriginalTarget,
 } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
+import { journalDigest, seedJournalEntries } from "./storage.ts";
 
 test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop refuses a settled action", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-receipt-controls-"));
@@ -19,7 +19,7 @@ test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop re
     processIncarnation: { pid: 82836, startedAt: 1000 },
   };
   const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-  const lines = [JSON.stringify({ version: 8 })];
+  const lines: string[] = [];
   for (const [index, target] of [historical, { kind: "host" as const }].entries()) {
     const id = index === 0 ? "historical" : "current";
     const value = persistedActionReceiptSchema.parse({
@@ -55,9 +55,8 @@ test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop re
       }),
     );
   }
-  const path = join(directory, "partition-operations.json"),
-    original = Buffer.from(lines.join("\n") + "\n");
-  await writeFile(path, original);
+  await seedJournalEntries(directory, lines);
+  const original = journalDigest(directory);
   const native = await fixtureNative(directory),
     post = native.actions();
   const control = (verb: string, id: string) =>
@@ -82,7 +81,7 @@ test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop re
     expect(cancelled.status).toBe(409);
     expect(await cancelled.text()).toContain("only an active action can be cancelled");
     expect(native.calls).toEqual([]);
-    expect(await readFile(path)).toEqual(original);
+    expect(journalDigest(directory)).toEqual(original);
   } finally {
     await native.close();
   }

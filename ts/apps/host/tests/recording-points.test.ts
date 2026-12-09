@@ -3,6 +3,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { openCacheDbSync } from "@pe/host-internal/sqlite";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
@@ -237,12 +238,14 @@ effectTest("point bindings reopen the exact A/B recipe without live inputs", () 
     ).toBe("recording.point");
     // A late incomplete OTHER body still invalidates the whole bound graph, not just that selection.
     const record = yield* f.reader.readSets.get(f.work);
-    yield* Effect.promise(() =>
-      writeFile(
-        join(f.dir, "read-sets", `${f.work}.json`),
-        JSON.stringify({ ...record, state: "incomplete" }),
-      ),
-    );
+    const db = openCacheDbSync(join(f.dir, "cache.db"));
+    try {
+      db.raw
+        .prepare(`UPDATE reading SET metadata_json = ? WHERE id = ?`)
+        .run(JSON.stringify({ ...record, state: "incomplete" }), `recording:read-set:${f.work}`);
+    } finally {
+      db.close();
+    }
     expect(yield* problem(f.points.open(doc, f.point.id, consumer("A"), recipe))).toBe(
       "recording.context",
     );
@@ -255,36 +258,39 @@ effectTest(
     Effect.gen(function* () {
       const f = yield* fixture;
       const binding = f.point.bindings.find((binding) => binding.instance === "B")!;
-      const file = join(f.dir, "read-sets", `${binding.readSetId}.json`),
-        aggregate = yield* f.reader.readSets.get(binding.readSetId);
+      const aggregate = yield* f.reader.readSets.get(binding.readSetId);
+      const setRow = (id: string, value: unknown) => {
+        const db = openCacheDbSync(join(f.dir, "cache.db"));
+        try {
+          db.raw
+            .prepare(`UPDATE reading SET metadata_json = ? WHERE id = ?`)
+            .run(JSON.stringify(value), id);
+        } finally {
+          db.close();
+        }
+      };
       for (const changed of [
         { ...aggregate, identity: { ...identity, catalog: "foreign" } },
         { ...aggregate, dependencies: { ...aggregate.dependencies, cycle: aggregate.id } },
       ]) {
-        yield* Effect.promise(() => writeFile(file, JSON.stringify(changed)));
+        setRow(`recording:read-set:${binding.readSetId}`, changed);
         expect(yield* problem(f.points.open(doc, f.point.id, consumer("B"), recipe))).toBe(
           "recording.mismatch",
         );
       }
-      yield* Effect.promise(() =>
-        writeFile(
-          file,
-          JSON.stringify({
-            ...aggregate,
-            dependencies: { ...aggregate.dependencies, another: f.a },
-          }),
-        ),
-      );
+      setRow(`recording:read-set:${binding.readSetId}`, {
+        ...aggregate,
+        dependencies: { ...aggregate.dependencies, another: f.a },
+      });
       expect(yield* problem(f.points.open(doc, f.point.id, consumer("B"), recipe))).toBe(
         "recording.ambiguous",
       );
-      yield* Effect.promise(() => writeFile(file, JSON.stringify(aggregate)));
-      const pointFile = join(f.dir, "points", `${f.point.id}.json`);
+      setRow(`recording:read-set:${binding.readSetId}`, aggregate);
       for (const changed of [
         { ...f.point, takingRange: { ...f.point.takingRange, start: f.point.takingRange.end } },
         { ...f.point, identity: { ...identity, build: "foreign" } },
       ]) {
-        yield* Effect.promise(() => writeFile(pointFile, JSON.stringify(changed)));
+        setRow(`recording:point:${f.point.id}`, changed);
         expect(yield* problem(f.points.open(doc, f.point.id, consumer("B"), recipe))).toBe(
           "recording.mismatch",
         );

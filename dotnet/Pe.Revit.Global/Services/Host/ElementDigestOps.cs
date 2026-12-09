@@ -42,8 +42,8 @@ internal static class ElementDigestOps {
         var derived = home is null ? null : Path.Combine(home, "Derived");
         var (beforePath, beforeRoot) = Resolve(request.Before, root, derived);
         var (afterPath, afterRoot) = Resolve(request.After, root, derived);
-        var (before, after) = SyncDigestStore.ReadPair(beforePath, afterPath, root,
-            path => Read(path, path == beforePath ? beforeRoot : afterRoot));
+        var before = Read(beforePath, beforeRoot);
+        var after = Read(afterPath, afterRoot);
         before = WithSource(before, request.Before);
         after = WithSource(after, request.After);
         cancellationToken.ThrowIfCancellationRequested();
@@ -88,7 +88,7 @@ internal static class ElementDigestOps {
         if (hasPath == hasSource || (hasPath && reference.Base))
             throw new ArgumentException("Give either a digest path or a Source. Base is only valid with a Source.");
         var input = hasSource
-            ? Path.Combine(SyncDigestStore.DirectoryOf(reference.Source!, storeRoot), reference.Base ? "base.json.gz" : "latest.json.gz")
+            ? SyncDigestStore.ResolveSpoolFile(reference.Source!, storeRoot, earliest: reference.Base)
             : reference.Path!;
         if (!System.Text.RegularExpressions.Regex.IsMatch(input, @"^[A-Za-z]:[\\/][^:]+\.json\.gz$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             throw new ArgumentException("A digest must have a local absolute .json.gz path.");

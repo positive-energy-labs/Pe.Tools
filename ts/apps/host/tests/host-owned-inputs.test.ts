@@ -1,3 +1,4 @@
+import { workStoreFixture } from "./storage.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -21,8 +22,7 @@ import { PictureCaptures, PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { RetainedReadings } from "@pe/host-internal/sqlite";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   openRecordingReader,
@@ -80,7 +80,7 @@ test("recorded host-local inputs and immutable capture files replay without a li
         inputs,
         lane.kind === "live"
           ? {
-              store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
+              store: workStoreFixture(join(dir, "work")),
               live: {
                 owner: new RetainedReadings(),
                 native: Layer.succeed(HostNativeRead, {

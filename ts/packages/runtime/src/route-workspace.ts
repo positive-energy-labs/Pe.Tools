@@ -113,9 +113,6 @@ export interface RouteDocumentStore {
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
-    unreadable: number;
-    /** The store's own names for the unreadable files, so a caller holding a link can match it. */
-    unreadableFiles?: string[];
     truncated: boolean;
   }>;
 }
@@ -227,8 +224,10 @@ export function memoryLanding() {
 /** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
 export class SaveAsOccupied extends Error {
   readonly code = "save-as.occupied";
-  constructor(readonly routes: readonly string[]) {
+  readonly routes: readonly string[];
+  constructor(routes: readonly string[]) {
     super(`Save As Work destination is occupied for '${routes.join("', '")}'.`);
+    this.routes = routes;
   }
 }
 
@@ -321,7 +320,9 @@ export class RouteWorkspace {
     return value;
   }
 
-  constructor(private readonly options: RouteWorkspaceOptions) {
+  private readonly options: RouteWorkspaceOptions;
+  constructor(options: RouteWorkspaceOptions) {
+    this.options = options;
     const limits = options.workHistoryLimits ?? DEFAULT_WORK_HISTORY_LIMITS;
     if (![limits.maxCount, limits.maxBytes].every((n) => Number.isSafeInteger(n) && n >= 0))
       throw Error("Invalid Work history limits");
@@ -539,7 +540,6 @@ export class RouteWorkspace {
         return {
           works: [],
           unreadable: 0,
-          unreadableFiles: [],
           truncated: false,
           available: false,
         };
@@ -600,8 +600,7 @@ export class RouteWorkspace {
       ).flat();
       return {
         works,
-        unreadable: census.unreadable + invalidIdentities,
-        unreadableFiles: census.unreadableFiles ?? [],
+        unreadable: invalidIdentities,
         truncated: census.truncated,
         available: true,
       };
@@ -1596,7 +1595,7 @@ export class RouteWorkspace {
       await this.ready;
       const store = this.#store;
       const saved = await store.listState?.();
-      if (saved?.truncated || saved?.unreadable)
+      if (saved?.truncated)
         throw Error(
           "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
         );

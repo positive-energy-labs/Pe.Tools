@@ -1,7 +1,6 @@
 import { requireHostMount } from "./command-registry.ts";
 import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import { stateScope } from "@pe/host-contracts/service-identity";
 import { currentCaller, workActorOf } from "./control.ts";
 import {
   contentHomes,
@@ -14,17 +13,17 @@ import { join } from "node:path";
 import { admitNativeCaller } from "./native-read-policy.ts";
 import { captureInput, replayInput, type RecordedInput } from "@pe/host-internal/input-recording";
 import { nativeInputIdentity } from "@pe/host-internal/input-recording";
-import { CaptureStore } from "./observation-store.ts";
 import { HomeFiles, isProductHome } from "@pe/host-internal/home-files";
-import { createRetainedBasis } from "@pe/host-internal/retained-basis";
 import {
+  CaptureStore,
   RETAINED_FRAME,
   RetainedReadings,
+  createRetainedBasis,
   retainedReadingOf,
   retainedNative,
   retainedReadings,
   retainedRequest,
-} from "@pe/host-internal/retained-readings";
+} from "@pe/host-internal/sqlite";
 import { bindWork, type RetainedReadingEnvelope } from "@pe/agent-contracts";
 import { productFiles } from "./product-executors.generated.ts";
 import { readLocal } from "./local-inputs.ts";
@@ -59,8 +58,8 @@ import type { QueueHolder } from "@pe/agent-contracts/value";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { historyPoseSchema, addressSchema } from "@pe/agent-contracts";
-import type { HostLogEntry } from "@pe/agent-contracts";
-import { ActionJournalService, HostLogService } from "./receipt-services.ts";
+import type { HostFactEntry } from "@pe/agent-contracts";
+import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
 import { peaSessionPort } from "./reads/shell-timeline.ts";
 import { readInvalidations } from "./reads/invalidations.ts";
@@ -103,10 +102,9 @@ import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { hostNativeReadFor } from "./recorded-native-read.ts";
 import { recordedPeRoutes, type HostWork, type PeInvocationFactory } from "./pe-routes.ts";
-import { hostOffer, hostState } from "./host-ownership.ts";
+import { hostOffer, hostState, hostWorkStore } from "./host-ownership.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { markReadings } from "./resource-adapters.ts";
-import { fileRouteDocumentStore } from "./route-document-store.ts";
 import { HostSessionInventory } from "./session-inventory.ts";
 import { hostMachineClock } from "./machine.ts";
 import { staticSpaLayer } from "./static-spa.ts";
@@ -273,7 +271,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const timelineJournal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
   const shellLog = recorded
     ? undefined
-    : Option.getOrUndefined(yield* Effect.serviceOption(HostLogService));
+    : Option.getOrUndefined(yield* Effect.serviceOption(HostFactsService));
   const peaSessions = peaSessionPort();
   let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
   const invalidations = readInvalidations(
@@ -297,7 +295,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     },
     timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
     options.machine ?? hostMachineClock,
-    shellLog && ((changed: (entry: HostLogEntry) => void) => shellLog.subscribe(changed)),
+    shellLog && ((changed: (entry: HostFactEntry) => void) => shellLog.subscribe(changed)),
     peaSessions.subscribe,
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
@@ -1596,7 +1594,7 @@ export const defaultReadOwner = (
     };
     return yield* makeReadOwner(inputs, {
       ...options,
-      store: options.store ?? fileRouteDocumentStore(stateScope(hostState(), hostState().work)),
+      store: options.store ?? hostWorkStore(),
       live: { ...live, owner: retainedReadings(yield* RevitBridge) },
     });
   });

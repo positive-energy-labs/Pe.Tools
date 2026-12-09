@@ -1,25 +1,19 @@
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { workStoreFixture } from "./storage.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname } from "node:path";
 import { mkdtempWork as mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { readdir, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, workKey } from "@pe/agent-contracts";
 import { createPeRoutes } from "../src/pe-routes.ts";
-import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 
-test("the thread-work Reading skips an unreadable record silently", async () => {
+test("the thread-work Reading skips an undecodable record silently and keeps it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-thread-work-discard-"));
   const key = bindWork("thread-work-discard", null);
-  const name =
-    createHash("sha256")
-      .update(`${key.route}:${workKey(key)}`)
-      .digest("hex") + ".json";
   const spec = {
     route: key.route,
     title: "Work",
@@ -38,12 +32,12 @@ test("the thread-work Reading skips an unreadable record silently", async () => 
   });
   let release: (() => void) | undefined;
   try {
-    await writeFile(
-      join(dir, name),
-      '{"format":"route-state-record-v2","targetKey":"x","value":{"trunc',
-    );
+    // A row its route's decoder rejects reads as absent and stays as stored (the owner's ruling).
+    const store = workStoreFixture(dir);
+    const rejected = { version: 1, schemaVersion: 2, revision: 1, doc: { note: 5 } };
+    await store.setState({ targetKey: workKey(key), route: key.route, value: rejected });
     const app = createPeRoutes({
-      store: fileRouteDocumentStore(stateFixture(dir)),
+      store,
       registrations: [{ spec }],
     });
     const frames: unknown[] = [];
@@ -58,7 +52,7 @@ test("the thread-work Reading skips an unreadable record silently", async () => 
     expect((await app.fetch(new Request(`http://host/pe/route-state/${key.route}`))).status).toBe(
       200,
     );
-    expect(await readdir(dir)).toEqual([name]);
+    expect(await store.getState({ targetKey: workKey(key), route: key.route })).toEqual(rejected);
     await expect.poll(() => unread(frames.at(-1)), { timeout: 10_000, interval: 250 }).toEqual([]);
   } finally {
     release?.();

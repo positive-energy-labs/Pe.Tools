@@ -1,4 +1,4 @@
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { authorSchema } from "@pe/agent-contracts";
 import { openAct } from "./read-fences.ts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
@@ -344,7 +344,7 @@ const appliedSomething = (result: unknown) => {
 
 /** Stable entries share domain transforms; only bind owns invocation-local facts. */
 export function familyExecutors(
-  captures: ObservationFiles,
+  captures: CacheReadings,
   bridge: RevitBridge["Service"],
   deps: FamilyActionDependencies = {},
 ) {
@@ -1221,7 +1221,7 @@ export async function readFamily(
     target?: DocumentActTarget & { session?: string };
     scope: unknown;
   },
-  captures: ObservationFiles,
+  captures: CacheReadings,
   bridge: RevitBridge["Service"],
   deps: FamilyActionDependencies = {},
 ) {

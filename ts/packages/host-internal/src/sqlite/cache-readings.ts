@@ -1,50 +1,40 @@
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { Clock, Context, Effect, Layer } from "effect";
+import { z } from "zod";
 import {
-  read as readStoredFile,
-  updateState,
-  stateKind,
-  type StateDirectory,
-  type StoredFile,
-} from "@pe/host-contracts/kinds";
-import { writeArtifact } from "./write-artifact.ts";
-import { CaptureKinds } from "./kept-captures.ts";
-import { scheduleReadingSchema, type ScheduleReading } from "@pe/agent-contracts";
-
-/** Enough of a retained reading to choose the latest one per subject without trusting the rest. */
-function retainedStamp(value: unknown): { workspaceId: string; capturedAt: string } | null {
-  const v = value as { workspaceId?: unknown; capturedAt?: unknown } | null;
-  return typeof v?.workspaceId === "string" && typeof v.capturedAt === "string"
-    ? { workspaceId: v.workspaceId, capturedAt: v.capturedAt }
-    : null;
-}
-import { Demand, type DemandValue } from "@pe/runtime";
-import {
-  familyCaptureSchema,
   canonicalRouteInput,
+  documentKeySchema,
+  familiesReadProgressSchema,
+  familyCaptureSchema,
+  scheduleReadingSchema,
+  summarizeFamiliesObservation,
   workKey,
   workKeySchema,
-  familiesReadProgressSchema,
+  type AppliedFilter,
+  type DocumentKey,
+  type FamiliesMatrixEnvelope,
+  type FamiliesObservation,
+  type FamiliesObservationSummary,
   type FamiliesReadProgress,
   type FamilyCapture,
   type HistoryRow,
+  type ScheduleReading,
   type WorkKey,
 } from "@pe/agent-contracts";
-import { createHash } from "node:crypto";
-import { z } from "zod";
-import { mkdir, readFile, readdir, writeFile, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import {
-  summarizeFamiliesObservation,
-  type FamiliesObservation,
-  type FamiliesObservationSummary,
-  documentKeySchema,
-  type DocumentKey,
-  type AppliedFilter,
-  type FamiliesMatrixEnvelope,
-} from "@pe/agent-contracts";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
+import { Demand, type DemandValue } from "@pe/runtime";
+import { createCasStore, type CasStore } from "../cas/index.ts";
+import { CaptureKinds } from "../kept-captures.ts";
+import { openCacheDbSync, recordBlobRow } from "./cache-db.ts";
+import type { OpenedSqliteDatabase } from "./open.ts";
+
 export type { FamiliesObservation } from "@pe/agent-contracts";
 
 /** Matrix topics and progress pointers are addressed by document key, so a reopen finds them. */
 export const keyOf = (target: DocumentKey) => target;
+
 const issues = z.array(
   z.looseObject({ code: z.string(), severity: z.string(), message: z.string() }),
 );
@@ -96,6 +86,7 @@ const familiesObservationSchema = z.object({
       .nullish(),
   }),
 });
+
 type JsonArtifactReference = {
   path: string;
   url: string;
@@ -117,6 +108,16 @@ type ApsParameterCacheReference =
       reason: string;
     };
 
+type ProgressManifest = {
+  observation: Omit<FamiliesObservation, "result">;
+  records: string[];
+};
+
+const progressManifestSchema = z.object({
+  observation: familiesObservationSchema.omit({ result: true }),
+  records: z.array(familiesObservationSchema.shape.id),
+});
+
 const artifactOf = (path: string, url: string, bytes: Buffer): JsonArtifactReference => ({
   path: resolve(path),
   url,
@@ -127,35 +128,9 @@ const artifactOf = (path: string, url: string, bytes: Buffer): JsonArtifactRefer
 
 const familyObservationId = (id: string) => familiesObservationSchema.shape.id.parse(id);
 
-type ProgressManifest = { observation: Omit<FamiliesObservation, "result">; records: string[] };
-const progressManifestSchema = z.object({
-  observation: familiesObservationSchema.omit({ result: true }),
-  records: z.array(familiesObservationSchema.shape.id),
-});
-/**
- * A capture rejected by the current decoder reads as missing after reset. An I/O failure preserves
- * the capture and refuses the read (ADR 0065).
- */
-const captureKind = <T>(schema: z.ZodType<T>) =>
-  stateKind({
-    schema,
-    place: (_parts: readonly string[]) => "Captures",
-    segments: (parts: readonly string[]) => parts,
-  });
-const pointerKind = stateKind({
-  schema: z.string(),
-  parse: (text) => text,
-  place: (_parts: readonly string[]) => "Captures",
-  segments: (parts: readonly string[]) => parts,
-});
-function storedCapture<T>(file: StoredFile<T, "state">): T | null {
-  const read = readStoredFile(file);
-  if (read.kind === "unavailable") throw read.error;
-  return read.kind === "ok" ? read.value : null;
-}
-const missingCapture = (path: string) =>
-  Object.assign(Error(`ENOENT: no readable capture at '${path}'`), { code: "ENOENT" });
-/** A progress revision in the completed-reading envelope; `families` may be empty for a parts reply. */
+const missingCapture = (label: string) =>
+  Object.assign(Error(`ENOENT: no readable capture '${label}'`), { code: "ENOENT" });
+
 const progressReading = (manifest: ProgressManifest, families: unknown[]) => ({
   ...manifest.observation,
   result: {
@@ -169,7 +144,9 @@ const progressReading = (manifest: ProgressManifest, families: unknown[]) => ({
   },
 });
 
-/** The store's scope closed: this write was refused before it touched a file. */
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The store's scope closed: this write was refused before it touched `cache.db` or CAS. */
 export class CaptureStoreClosed extends Error {
   readonly _tag = "CaptureStoreClosed";
   constructor() {
@@ -177,29 +154,38 @@ export class CaptureStoreClosed extends Error {
   }
 }
 
-export class ObservationFiles {
-  /** The captures products declare, by kind. The readings below are the platform's own. */
+/**
+ * Derived reading & observation store backed by `cache.db` (`reading` / `reading_element` / `blob`)
+ * and immutable SHA-256 CAS (`blobs/sha256/<aa>/<sha>`). Replaces flat-file `ObservationFiles`.
+ */
+export class CacheReadings {
   readonly kept: CaptureKinds;
+  readonly cas: CasStore;
+  readonly db: OpenedSqliteDatabase;
   private readonly reads = new Demand();
   private readonly familiesSaves = new Map<string, Promise<unknown>>();
-  /** Progressive reads this process is running; a stored "reading" revision outside it was interrupted. */
   private readonly liveReads = new Set<string>();
   private readonly listeners = new Set<(key: string) => void>();
-  constructor(
-    readonly storage: StateDirectory,
-    private readonly apsCachePath: string,
-    /** The wall stamp on a completed reading; the store's layer supplies `Clock`'s. */
-    private readonly now: () => string,
-  ) {
-    this.kept = new CaptureKinds(storage);
+  private closing = false;
+  private readonly writes = new Set<Promise<unknown>>();
+  // Plain fields, not parameter properties: Node's type stripping runs this file without a build.
+  readonly storage: StateDirectory;
+  private readonly apsCachePath: string;
+  private readonly now: () => string;
+
+  constructor(storage: StateDirectory, apsCachePath: string, now: () => string) {
+    this.storage = storage;
+    this.apsCachePath = apsCachePath;
+    this.now = now;
+    this.cas = createCasStore(storage.path);
+    this.db = openCacheDbSync(join(storage.path, "cache.db"));
+    this.kept = new CaptureKinds(storage, this.db, this.cas);
   }
+
   get directory(): StateDirectory["path"] {
     return this.storage.path;
   }
 
-  /** Close joins admitted writes and refuses later writes before they touch disk. */
-  private closing = false;
-  private readonly writes = new Set<Promise<unknown>>();
   private admit<T>(write: () => Promise<T>): Promise<T> {
     if (this.closing) return Promise.reject(new CaptureStoreClosed());
     const running = write();
@@ -216,11 +202,13 @@ export class ObservationFiles {
     this.familiesSaves.clear();
     this.liveReads.clear();
     this.listeners.clear();
+    this.db.close();
   }
 
   private notify(key: string) {
     for (const listener of this.listeners) listener(key);
   }
+
   private subscribe(key: string, notify: () => void) {
     const accept = (changed: string) => {
       if (changed === key) notify();
@@ -230,6 +218,47 @@ export class ObservationFiles {
       this.listeners.delete(accept);
     };
   }
+
+  private getPointer(slot: string, scopeKey: string): string | null {
+    const row = this.db.raw
+      .prepare(`SELECT blob_sha FROM reading WHERE id = ?`)
+      .get(`ptr:${slot}:${scopeKey}`) as { readonly blob_sha: string | null } | undefined;
+    return row?.blob_sha ?? null;
+  }
+
+  private setPointer(slot: string, scopeKey: string, targetId: string, stamp: string): void {
+    this.db.raw
+      .prepare(
+        `INSERT INTO reading (id, kind, scope_key, blob_sha, state, pointer_slot, captured_at, completed_at, metadata_json)
+         VALUES (?, 'pointer', ?, ?, 'ready', ?, ?, ?, '{}')
+         ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at`,
+      )
+      .run(`ptr:${slot}:${scopeKey}`, scopeKey, targetId, slot, stamp, stamp);
+  }
+
+  private deletePointer(slot: string, scopeKey: string): void {
+    this.db.raw.prepare(`DELETE FROM reading WHERE id = ?`).run(`ptr:${slot}:${scopeKey}`);
+  }
+
+  private readCasJson<T>(blobSha: string, schema: z.ZodType<T>, label: string): T {
+    let bytes: Buffer | null;
+    try {
+      bytes = this.cas.getBytes(blobSha);
+    } catch {
+      throw missingCapture(label);
+    }
+    if (!bytes) throw missingCapture(label);
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(bytes.toString("utf8"));
+    } catch {
+      throw missingCapture(label);
+    }
+    const parsed = schema.safeParse(parsedJson);
+    if (!parsed.success) throw missingCapture(label);
+    return parsed.data;
+  }
+
   observeFamily(
     scope: WorkKey,
     listener: (value: DemandValue<FamilyCapture[]>) => void,
@@ -248,7 +277,6 @@ export class ObservationFiles {
     );
   }
 
-  /** The typed route reads the same full observation as the explicit Families command. */
   observeFamilies(
     work: WorkKey,
     listener: (value: DemandValue<FamiliesObservation | null>) => void,
@@ -262,11 +290,6 @@ export class ObservationFiles {
     );
   }
 
-  /**
-   * The families matrix Reading's envelope (MAP ruling 3): the last completed matrix read of this
-   * document over this filter, as its taken-at and its body's id. The body stays on disk, fetched
-   * by id over RPC; a completed read (`saveFamilies`) publishes a new envelope.
-   */
   observeFamiliesMatrix(
     target: DocumentKey,
     filter: AppliedFilter,
@@ -277,7 +300,7 @@ export class ObservationFiles {
       `${key}:${canonicalRouteInput(filter)}`,
       async () => {
         const progress = await this.familiesProgress(target, filter);
-        if (progress)
+        if (progress) {
           return {
             reading: {
               at: progress.work.binding === "document" ? progress.work.target : null,
@@ -286,19 +309,22 @@ export class ObservationFiles {
             },
             bodyVersion: progress.id,
           };
-        const latest = (await this.familiesReadings())
-          .filter(
-            (read) =>
-              keyOf(read.document) === keyOf(target) &&
-              canonicalRouteInput(read.filter) === canonicalRouteInput(filter),
+        }
+        const filterKey = canonicalRouteInput(filter);
+        const row = this.db.raw
+          .prepare(
+            `SELECT id, blob_sha FROM reading
+             WHERE kind = 'families' AND document_key = ? AND filter_key = ?
+             ORDER BY completed_at DESC, id DESC LIMIT 1`,
           )
-          .sort((a, b) => b.completedAt.localeCompare(a.completedAt))[0];
+          .get(target, filterKey) as { readonly id: string; readonly blob_sha: string } | undefined;
+        if (!row) return null;
+        const latest = await this.families(row.id).catch(() => null);
         return latest
           ? {
               reading: {
                 at: latest.work.binding === "document" ? latest.work.target : null,
                 version: null,
-                // A readback re-read what the apply touched, after the apply's own change.
                 observedAt: latest.readback ? latest.completedAt : latest.capturedAt,
               },
               bodyVersion: latest.id,
@@ -311,114 +337,145 @@ export class ObservationFiles {
   }
 
   async saveSchedule(value: Omit<ScheduleReading, "id">): Promise<ScheduleReading> {
-    const id = createHash("sha256").update(canonicalRouteInput(value)).digest("hex");
+    const id = sha256(canonicalRouteInput(value));
     const reading = scheduleReadingSchema.parse({ ...value, id });
-    const directory = join(this.directory, "schedules");
-    await writeArtifact(
-      directory,
-      captureKind(scheduleReadingSchema).in(this.storage, ["schedules", `${id}.json`]),
-      JSON.stringify(reading),
-    );
+    const bytes = Buffer.from(JSON.stringify(reading), "utf8");
+    const put = this.cas.putBytes(bytes);
+    const nowMs = Date.now();
+    this.db.raw.exec("BEGIN IMMEDIATE");
+    try {
+      recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+      this.db.raw
+        .prepare(
+          `INSERT INTO reading (id, kind, scope_key, document_key, blob_sha, state, captured_at, completed_at, metadata_json)
+           VALUES (?, 'schedule', ?, ?, ?, 'ready', ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at`,
+        )
+        .run(
+          id,
+          reading.workspaceId,
+          reading.document,
+          put.sha256,
+          reading.capturedAt,
+          reading.capturedAt,
+          JSON.stringify({ workspaceId: reading.workspaceId, capturedAt: reading.capturedAt }),
+        );
+      this.db.raw.exec("COMMIT");
+    } catch (error) {
+      this.db.raw.exec("ROLLBACK");
+      throw error;
+    }
     return reading;
   }
-  /** A reading without per-target evidence cannot arm a push. */
+
   async schedule(id: string): Promise<ScheduleReading> {
     scheduleReadingSchema.shape.id.parse(id);
-    const parsed = scheduleReadingSchema.safeParse(await this.storedSchedule(id));
-    if (!parsed.success)
+    const row = this.db.raw
+      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'schedule'`)
+      .get(id) as { readonly blob_sha: string | null } | undefined;
+    if (!row?.blob_sha) {
       throw Error(
         `Schedule reading ${id.slice(0, 12)} lacks the per-target evidence a push needs; re-read the schedule.`,
       );
+    }
+    const bytes = this.cas.getBytes(row.blob_sha);
+    const parsed = bytes
+      ? scheduleReadingSchema.safeParse(JSON.parse(bytes.toString("utf8")))
+      : null;
+    if (!parsed?.success) {
+      throw Error(
+        `Schedule reading ${id.slice(0, 12)} lacks the per-target evidence a push needs; re-read the schedule.`,
+      );
+    }
     return parsed.data;
   }
-  /** Every retained reading of one Work subject, newest first: its History (ruling 57). */
+
   async scheduleHistory(workspaceId: string): Promise<HistoryRow[]> {
-    const names = await readdir(join(this.directory, "schedules")).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      },
-    );
-    const stamps = await Promise.all(
-      names
-        .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-        .map(async (name) => {
-          const id = name.slice(0, -5);
-          const stamp = retainedStamp(await this.storedSchedule(id).catch(() => null));
-          return stamp?.workspaceId === workspaceId
-            ? [{ id, at: stamp.capturedAt, label: "grid read" }]
-            : [];
-        }),
-    );
-    return stamps.flat().sort((a, b) => b.at.localeCompare(a.at));
+    const rows = this.db.raw
+      .prepare(
+        `SELECT id, captured_at FROM reading
+         WHERE kind = 'schedule' AND scope_key = ?
+         ORDER BY captured_at DESC`,
+      )
+      .all(workspaceId) as { readonly id: string; readonly captured_at: string }[];
+    return rows.map((row) => ({ id: row.id, at: row.captured_at, label: "grid read" }));
   }
-  /** The Work's latest retained reading; null when the host holds none (a catalog pick, unread). */
+
   async scheduleWork(workspaceId: string): Promise<ScheduleReading | null> {
     const latest = (await this.scheduleHistory(workspaceId))[0];
     return latest ? this.schedule(latest.id) : null;
   }
-  private async storedSchedule(id: string): Promise<unknown> {
-    const path = join(this.directory, "schedules", `${id}.json`);
-    // JSON null is no reading, so `unknown` loses nothing by reading it as missing.
-    const stored = storedCapture(
-      captureKind(z.unknown()).in(this.storage, ["schedules", `${id}.json`]),
-    );
-    if (stored == null) throw missingCapture(path);
-    return stored;
-  }
+
   async saveFamily(
     value: Omit<FamilyCapture, "id">,
     current?: () => Promise<void>,
   ): Promise<FamilyCapture> {
-    const id = createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const id = sha256(JSON.stringify(value));
     const capture = familyCaptureSchema.parse({ id, ...value });
-    const directory = join(this.directory, "family");
     await current?.();
-    await writeArtifact(
-      directory,
-      captureKind(familyCaptureSchema).in(this.storage, ["family", `${id}.json`]),
-      JSON.stringify(capture),
-    );
-    // Published immutable bytes may already have another consumer; cancellation never deletes them.
+    const put = this.cas.putBytes(Buffer.from(JSON.stringify(capture), "utf8"));
+    const scopeKey = canonicalRouteInput(value.key);
+    const nowMs = Date.now();
+    this.db.raw.exec("BEGIN IMMEDIATE");
+    try {
+      recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+      this.db.raw
+        .prepare(
+          `INSERT INTO reading (id, kind, scope_key, blob_sha, state, captured_at, completed_at, metadata_json)
+           VALUES (?, 'family', ?, ?, 'ready', ?, ?, '{}')
+           ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha`,
+        )
+        .run(id, scopeKey, put.sha256, capture.capturedAt, capture.capturedAt);
+      this.db.raw.exec("COMMIT");
+    } catch (error) {
+      this.db.raw.exec("ROLLBACK");
+      throw error;
+    }
     await current?.();
-    this.notify(`family:${canonicalRouteInput(value.key)}`);
+    this.notify(`family:${scopeKey}`);
     return capture;
   }
+
   async family(id: string, signal?: AbortSignal): Promise<FamilyCapture> {
     familyCaptureSchema.shape.id.parse(id);
     signal?.throwIfAborted();
-    const path = join(this.directory, "family", `${id}.json`);
-    const stored = storedCapture(
-      captureKind(familyCaptureSchema).in(this.storage, ["family", `${id}.json`]),
-    );
-    if (!stored) throw missingCapture(path);
-    return stored;
+    const row = this.db.raw
+      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'family'`)
+      .get(id) as { readonly blob_sha: string | null } | undefined;
+    if (!row?.blob_sha) throw missingCapture(`family/${id}`);
+    return this.readCasJson(row.blob_sha, familyCaptureSchema, `family/${id}`);
   }
+
   async savedFamilyText(id: string): Promise<{ path: string; text: string }> {
     familyCaptureSchema.shape.id.parse(id);
-    const path = join(this.directory, "family", `${id}.json`);
-    return { path, text: await readFile(path, "utf8") };
+    const row = this.db.raw
+      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'family'`)
+      .get(id) as { readonly blob_sha: string | null } | undefined;
+    if (!row?.blob_sha) throw missingCapture(`family/${id}`);
+    const bytes = this.cas.getBytes(row.blob_sha);
+    if (!bytes) throw missingCapture(`family/${id}`);
+    return { path: this.cas.pathOf(row.blob_sha), text: bytes.toString("utf8") };
   }
+
   async familyReadings(scope: WorkKey, signal?: AbortSignal): Promise<FamilyCapture[]> {
-    const names = await readdir(join(this.directory, "family")).catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return [];
-        throw error;
-      },
-    );
-    const values = await Promise.all(
-      names
-        .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-        .map((name) => this.family(name.slice(0, -5), signal)),
-    );
-    return values
-      .filter((value) => canonicalRouteInput(value.key) === canonicalRouteInput(scope))
-      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+    signal?.throwIfAborted();
+    const scopeKey = canonicalRouteInput(scope);
+    const rows = this.db.raw
+      .prepare(
+        `SELECT id FROM reading WHERE kind = 'family' AND scope_key = ? ORDER BY captured_at DESC`,
+      )
+      .all(scopeKey) as { readonly id: string }[];
+    const values: FamilyCapture[] = [];
+    for (const row of rows) {
+      values.push(await this.family(row.id, signal));
+    }
+    return values.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
   }
-  /** One latest pointer per durable Families Work; full observations remain immutable. */
-  saveFamilies(...args: Parameters<ObservationFiles["writeFamilies"]>) {
+
+  saveFamilies(...args: Parameters<CacheReadings["writeFamilies"]>) {
     return this.admit(() => this.writeFamilies(...args));
   }
+
   private async writeFamilies(
     value: Omit<FamiliesObservation, "id" | "completedAt" | "result"> & { result: unknown },
     expectedLatestId?: string,
@@ -426,38 +483,63 @@ export class ObservationFiles {
     const work = workKey(value.work);
     if (value.progress) this.liveReads.delete(value.progress.runId);
     const completedAt = this.now();
-    const id = createHash("sha256")
-      .update(JSON.stringify({ ...value, completedAt }))
-      .digest("hex");
+    const id = sha256(JSON.stringify({ ...value, completedAt }));
     const observation = familiesObservationSchema.parse({
       ...value,
       id,
       completedAt,
     }) as FamiliesObservation;
-    const key = createHash("sha256").update(work).digest("hex");
-    const directory = join(this.directory, "families");
+    const key = sha256(work);
+
     const save = async () => {
-      const pointer = join(directory, `${key}.latest`);
-      if (expectedLatestId) {
-        const latestId = await readFile(pointer, "utf8").catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-        if (latestId !== expectedLatestId)
-          throw Error("A newer Families reading replaced the readback basis");
+      const put = this.cas.putBytes(Buffer.from(JSON.stringify(observation), "utf8"));
+      const nowMs = Date.now();
+      const summary = summarizeFamiliesObservation(observation);
+      this.db.raw.exec("BEGIN IMMEDIATE");
+      try {
+        if (expectedLatestId) {
+          const latestId = this.getPointer("families-latest", key);
+          if (latestId !== expectedLatestId) {
+            throw Error("A newer Families reading replaced the readback basis");
+          }
+        }
+        recordBlobRow(this.db.raw, put.sha256, "observation", put.sizeBytes, nowMs);
+        this.db.raw
+          .prepare(
+            `INSERT INTO reading (id, kind, scope_key, document_key, filter_key, blob_sha, state, captured_at, completed_at, metadata_json)
+             VALUES (?, 'families', ?, ?, ?, ?, 'ready', ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at, metadata_json = excluded.metadata_json`,
+          )
+          .run(
+            id,
+            work,
+            observation.document,
+            canonicalRouteInput(observation.filter),
+            put.sha256,
+            observation.capturedAt,
+            observation.completedAt,
+            JSON.stringify(summary),
+          );
+        const insertEl = this.db.raw.prepare(
+          `INSERT OR REPLACE INTO reading_element (reading_id, unique_id, element_id) VALUES (?, ?, ?)`,
+        );
+        for (const fam of observation.result.families) {
+          insertEl.run(id, fam.familyUniqueId, fam.familyId);
+        }
+        this.setPointer("families-latest", key, id, completedAt);
+        this.setPointer("families-display", key, id, completedAt);
+        this.db.raw.exec("COMMIT");
+      } catch (error) {
+        try {
+          this.db.raw.exec("ROLLBACK");
+        } catch {
+          // Preserve primary error.
+        }
+        throw error;
       }
-      await writeArtifact(
-        directory,
-        captureKind(familiesObservationSchema).in(this.storage, ["families", `${id}.json`]),
-        JSON.stringify(observation),
-      );
-      updateState(
-        pointerKind.in(this.storage, ["families", `${key}.latest`]),
-        () => id,
-        (bytes) => bytes,
-      );
-      await this.displayPointer(value.work, id);
+      this.notify(`families-reading:${work}`);
     };
+
     const pending = (this.familiesSaves.get(key) ?? Promise.resolve())
       .catch((error) => {
         console.error("captures: asynchronous operation failed", error);
@@ -473,6 +555,7 @@ export class ObservationFiles {
     this.notify(`families-matrix:${keyOf(value.document)}`);
     return observation;
   }
+
   async saveFamiliesReadback(
     sourceId: string,
     document: DocumentKey,
@@ -497,8 +580,9 @@ export class ObservationFiles {
       ) ||
       verified.families.length !== names.size ||
       [...names].some((name) => !verified.families.some((family) => family.familyName === name))
-    )
+    ) {
       throw Error("Targeted Families readback did not return every applied family completely");
+    }
     const byName = new Map(verified.families.map((family) => [family.familyName, family]));
     const priorVerified = new Map(
       source.readback?.verifiedFamilies.map((row) => [row.name, row.at]),
@@ -532,172 +616,172 @@ export class ObservationFiles {
       sourceId,
     );
   }
+
   async latestFamilies(work: WorkKey): Promise<FamiliesObservation | null> {
-    const key = createHash("sha256").update(workKey(work)).digest("hex");
-    const directory = join(this.directory, "families");
-    const id = await readFile(join(directory, `${key}.latest`), "utf8").catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      },
-    );
+    const key = sha256(workKey(work));
+    const id = this.getPointer("families-latest", key);
     if (!id) return null;
     const record = await this.families(id);
-    if (workKey(record.work) !== workKey(work))
+    if (workKey(record.work) !== workKey(work)) {
       throw Error("Families observation Work does not match its latest pointer");
-    return record;
-  }
-  /** Display can restore partial work; planning uses the completed latestFamilies baseline. */
-  async displayedFamilies(work: WorkKey): Promise<FamiliesObservation | null> {
-    const key = createHash("sha256").update(workKey(work)).digest("hex");
-    const id = await readFile(join(this.directory, "families", `${key}.display`), "utf8").catch(
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      },
-    );
-    if (!id) return this.latestFamilies(work);
-    const record = await this.families(id);
-    if (workKey(record.work) !== workKey(work))
-      throw Error("Families display belongs to another Work");
+    }
     return record;
   }
 
-  private async displayPointer(work: WorkKey, id: string) {
-    const key = createHash("sha256").update(workKey(work)).digest("hex");
-    updateState(
-      pointerKind.in(this.storage, ["families", `${key}.display`]),
-      () => id,
-      (bytes) => bytes,
-    );
-    this.notify(`families-reading:${workKey(work)}`);
+  async displayedFamilies(work: WorkKey): Promise<FamiliesObservation | null> {
+    const key = sha256(workKey(work));
+    const id = this.getPointer("families-display", key);
+    if (!id) return this.latestFamilies(work);
+    const record = await this.families(id);
+    if (workKey(record.work) !== workKey(work)) {
+      throw Error("Families display belongs to another Work");
+    }
+    return record;
   }
 
   async families(id: string): Promise<FamiliesObservation> {
     return (await this.familiesFile(id)).record;
   }
+
   private async familiesFile(id: string) {
     familyObservationId(id);
-    let path = join(this.directory, "families", `${id}.json`);
     const schema = familiesObservationSchema.refine(
       (record) => record.id === id,
       "Families observation ID does not match its file",
     );
-    const whole = storedCapture(captureKind(schema).in(this.storage, ["families", `${id}.json`]));
-    if (whole) return { record: whole as FamiliesObservation, path, bytes: await readFile(path) };
+    const whole = this.db.raw
+      .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = 'families'`)
+      .get(id) as { readonly blob_sha: string | null } | undefined;
+    if (whole?.blob_sha) {
+      const record = this.readCasJson(
+        whole.blob_sha,
+        schema,
+        `families/${id}`,
+      ) as FamiliesObservation;
+      const bytes = this.cas.getBytes(whole.blob_sha)!;
+      return { record, path: this.cas.pathOf(whole.blob_sha), bytes };
+    }
     const manifest = await this.progressManifest(id);
-    if (!manifest) throw missingCapture(path);
-    path = join(this.directory, "families", "progress", "artifacts", `${id}.json`);
+    if (!manifest) throw missingCapture(`families/${id}`);
     const families = manifest.records.map((hash) => {
-      const record = join(this.directory, "families", "records", `${hash}.json`);
-      const stored = storedCapture(
-        captureKind(z.unknown()).in(this.storage, ["families", "records", `${hash}.json`]),
-      );
-      if (stored == null) throw missingCapture(record);
-      return stored;
+      let bytes: Buffer | null;
+      try {
+        bytes = this.cas.getBytes(hash);
+      } catch {
+        throw missingCapture(`families/records/${hash}`);
+      }
+      if (!bytes) throw missingCapture(`families/records/${hash}`);
+      return JSON.parse(bytes.toString("utf8")) as unknown;
     });
-    // Composed in memory from a manifest and its records, so a failure here is not a stored file's.
-    const bytes = Buffer.from(JSON.stringify(progressReading(manifest, families)));
+    const bytes = Buffer.from(JSON.stringify(progressReading(manifest, families)), "utf8");
     const record = schema.parse(JSON.parse(bytes.toString("utf8"))) as FamiliesObservation;
-    return { record, path, bytes };
+    const materialized = this.cas.putBytes(bytes);
+    return { record, path: materialized.path, bytes };
   }
 
-  /** Null when `id` is not a progress revision. A "reading" revision whose run is not live here (host
-   *  restart, or an earlier revision of a settled run) can never finish, so it reads as failed. */
   private async progressManifest(id: string): Promise<ProgressManifest | null> {
     familyObservationId(id);
-    const manifest = storedCapture(
-      captureKind(progressManifestSchema).in(this.storage, ["families", "progress", `${id}.json`]),
-    );
-    if (!manifest) return null;
+    const row = this.db.raw
+      .prepare(`SELECT metadata_json FROM reading WHERE id = ? AND kind = 'families-progress'`)
+      .get(id) as { readonly metadata_json: string } | undefined;
+    if (!row) return null;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(row.metadata_json);
+    } catch {
+      return null;
+    }
+    const parsed = progressManifestSchema.safeParse(parsedJson);
+    if (!parsed.success) return null;
+    const manifest = parsed.data;
     const progress = manifest.observation.progress;
-    if (progress?.state === "reading" && !this.liveReads.has(progress.runId))
+    if (progress?.state === "reading" && !this.liveReads.has(progress.runId)) {
       manifest.observation.progress = {
         ...progress,
         state: "failed",
         message: "This read is no longer running; read again.",
       };
+    }
     return manifest;
   }
 
   private progressKey(target: DocumentKey, filter: AppliedFilter) {
-    return createHash("sha256")
-      .update(canonicalRouteInput([target, filter]))
-      .digest("hex");
+    return sha256(canonicalRouteInput([target, filter]));
   }
 
-  /** Per-family blobs are written once. Tiny immutable manifests project each revision for the existing envelope. */
-  saveFamiliesProgress(...args: Parameters<ObservationFiles["writeFamiliesProgress"]>) {
+  saveFamiliesProgress(...args: Parameters<CacheReadings["writeFamiliesProgress"]>) {
     return this.admit(() => this.writeFamiliesProgress(...args));
   }
+
   private async writeFamiliesProgress(
     value: Omit<FamiliesObservation, "id" | "completedAt"> & { progress: FamiliesReadProgress },
   ) {
     if (value.progress.state === "reading") this.liveReads.add(value.progress.runId);
     else this.liveReads.delete(value.progress.runId);
-    const folder = join(this.directory, "families");
-    const records = await Promise.all(
-      value.result.families.map(async (record) => {
-        const text = JSON.stringify(record);
-        const hash = createHash("sha256").update(text).digest("hex");
-        await writeArtifact(
-          folder,
-          captureKind(z.unknown()).in(this.storage, ["families", "records", `${hash}.json`]),
-          text,
-        );
-        return hash;
-      }),
-    );
+
+    const nowMs = Date.now();
+    const records: string[] = [];
+    for (const record of value.result.families) {
+      const put = this.cas.putBytes(Buffer.from(JSON.stringify(record), "utf8"));
+      records.push(put.sha256);
+    }
     const { result: _, ...metadata } = value;
     const completedAt = this.now();
-    const id = createHash("sha256")
-      .update(JSON.stringify([metadata, completedAt, records]))
-      .digest("hex");
+    const id = sha256(JSON.stringify([metadata, completedAt, records]));
     const observation = { ...metadata, id, completedAt };
-    await writeArtifact(
-      folder,
-      captureKind(progressManifestSchema).in(this.storage, ["families", "progress", `${id}.json`]),
-      JSON.stringify({ observation, records }),
-    );
-    updateState(
-      pointerKind.in(this.storage, [
-        "families",
-        "progress",
-        `${this.progressKey(value.document, value.filter)}.latest`,
-      ]),
-      () => id,
-      (bytes) => bytes,
-    );
-    await this.displayPointer(value.work, id);
+    const work = workKey(value.work);
+    const wKey = sha256(work);
+    const pKey = this.progressKey(value.document, value.filter);
+
+    this.db.raw.exec("BEGIN IMMEDIATE");
+    try {
+      for (const hash of records) {
+        const info = this.cas.stat(hash);
+        if (info) recordBlobRow(this.db.raw, hash, "family-record", info.sizeBytes, nowMs);
+      }
+      this.db.raw
+        .prepare(
+          `INSERT INTO reading (id, kind, scope_key, document_key, filter_key, state, captured_at, completed_at, metadata_json)
+           VALUES (?, 'families-progress', ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET metadata_json = excluded.metadata_json, state = excluded.state`,
+        )
+        .run(
+          id,
+          work,
+          value.document,
+          canonicalRouteInput(value.filter),
+          value.progress.state,
+          value.capturedAt,
+          completedAt,
+          JSON.stringify({ observation, records }),
+        );
+      this.setPointer("families-progress", pKey, id, completedAt);
+      this.setPointer("families-display", wKey, id, completedAt);
+      this.db.raw.exec("COMMIT");
+    } catch (error) {
+      this.db.raw.exec("ROLLBACK");
+      throw error;
+    }
+
+    this.notify(`families-reading:${work}`);
     this.notify(`families-matrix:${keyOf(value.document)}`);
     return { ...observation, result: value.result };
   }
 
   private async familiesProgress(target: DocumentKey, filter: AppliedFilter) {
-    const pointer = join(
-      this.directory,
-      "families",
-      "progress",
-      `${this.progressKey(target, filter)}.latest`,
-    );
-    const id = await readFile(pointer, "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+    const id = this.getPointer("families-progress", this.progressKey(target, filter));
     return id ? ((await this.progressManifest(id))?.observation ?? null) : null;
   }
 
   async clearFamiliesProgress(target: DocumentKey, filter: AppliedFilter) {
-    await rm(
-      join(this.directory, "families", "progress", `${this.progressKey(target, filter)}.latest`),
-      { force: true },
-    );
+    this.deletePointer("families-progress", this.progressKey(target, filter));
     this.notify(`families-matrix:${keyOf(target)}`);
   }
+
   async familiesArtifact(id: string): Promise<Buffer> {
     return (await this.familiesFile(id)).bytes;
   }
-  /** Display revisions transfer only newly completed immutable family records. */
+
   async familiesParts(id: string) {
     const manifest = await this.progressManifest(id);
     if (!manifest) return { reading: await this.families(id), records: null };
@@ -706,19 +790,16 @@ export class ObservationFiles {
       records: manifest.records,
     };
   }
-  async familyRecord(hash: string) {
+
+  async familyRecord(hash: string): Promise<Buffer> {
     familyObservationId(hash);
-    return readFile(join(this.directory, "families", "records", `${hash}.json`));
+    const bytes = this.cas.getBytes(hash);
+    if (!bytes) throw missingCapture(`families/records/${hash}`);
+    return bytes;
   }
+
   async familiesReference(id: string) {
     const { record, path, bytes } = await this.familiesFile(id);
-    if (record.progress && record.progress.state !== "complete") {
-      // Materialize a full artifact only when requested, not on every incremental display revision.
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, bytes, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-      });
-    }
     const { result, ...reading } = record;
     return {
       ...reading,
@@ -734,6 +815,7 @@ export class ObservationFiles {
       apsParametersCache: (await this.apsParameterCache(id)).reference,
     };
   }
+
   private async apsParameterCache(
     id: string,
   ): Promise<{ reference: ApsParameterCacheReference; bytes: Buffer | null }> {
@@ -742,15 +824,17 @@ export class ObservationFiles {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    if (!bytes)
+    if (!bytes) {
       return {
         reference: { source, status: "missing", reason: "No saved APS parameter cache exists." },
         bytes: null,
       };
+    }
     try {
       const parsed: unknown = JSON.parse(bytes.toString("utf8"));
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(Reflect.get(parsed, "Results")))
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(Reflect.get(parsed, "Results"))) {
         throw Error("Results array missing");
+      }
     } catch {
       return {
         reference: {
@@ -762,7 +846,7 @@ export class ObservationFiles {
       };
     }
     const modifiedAt = (await stat(this.apsCachePath)).mtime.toISOString();
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const digest = createHash("sha256").update(bytes).digest("hex");
     return {
       reference: {
         source,
@@ -770,36 +854,64 @@ export class ObservationFiles {
         modifiedAt,
         artifact: artifactOf(
           this.apsCachePath,
-          `/families/readings?id=${id}&format=parameters-cache&sha256=${sha256}`,
+          `/families/readings?id=${id}&format=parameters-cache&sha256=${digest}`,
           bytes,
         ),
       },
       bytes,
     };
   }
+
   async apsParameterCacheArtifact(id: string, expectedSha256: string): Promise<Buffer> {
     await this.families(id);
     if (!/^[a-f0-9]{64}$/.test(expectedSha256)) throw Error("APS cache SHA-256 required");
     const { reference: cache, bytes } = await this.apsParameterCache(id);
     if (cache.status !== "ready") throw Error(cache.reason);
     if (!bytes) throw Error("APS parameter cache bytes are unavailable");
-    if (cache.artifact.sha256 !== expectedSha256)
+    if (cache.artifact.sha256 !== expectedSha256) {
       throw Error("APS parameter cache changed since this reference; request a fresh reference.");
+    }
     return bytes;
   }
+
   async familiesReadings(): Promise<FamiliesObservationSummary[]> {
-    const directory = join(this.directory, "families");
-    const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    });
+    const rows = this.db.raw
+      .prepare(
+        `SELECT id, metadata_json FROM reading
+         WHERE kind = 'families'
+         ORDER BY completed_at DESC, id DESC`,
+      )
+      .all() as { readonly id: string; readonly metadata_json: string }[];
     const readings: FamiliesObservationSummary[] = [];
-    // ponytail: scan immutable files until a measured archive size warrants a metadata index.
-    for (const name of names.filter((name) => /^[a-f0-9]{64}\.json$/.test(name))) {
-      readings.push(summarizeFamiliesObservation(await this.families(name.slice(0, -5))));
+    for (const row of rows) {
+      try {
+        readings.push(JSON.parse(row.metadata_json) as FamiliesObservationSummary);
+      } catch {
+        readings.push(summarizeFamiliesObservation(await this.families(row.id)));
+      }
     }
-    return readings.sort(
-      (a, b) => b.completedAt.localeCompare(a.completedAt) || b.id.localeCompare(a.id),
-    );
+    return readings;
   }
+}
+
+/** Effect service for host-wide `cache.db` + CAS reading/observation storage. */
+export class CaptureStore extends Context.Service<CaptureStore, CacheReadings>()(
+  "pe/CaptureStore",
+) {
+  static readonly layer = (
+    directory: StateDirectory,
+    apsCachePath = join(directory.path, "parameters-service-cache.json"),
+  ) =>
+    Layer.effect(
+      CaptureStore,
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const clock = yield* Clock.Clock;
+          return new CacheReadings(directory, apsCachePath, () =>
+            new Date(clock.currentTimeMillisUnsafe()).toISOString(),
+          );
+        }),
+        (captures) => Effect.promise(() => captures.close()),
+      ),
+    );
 }
