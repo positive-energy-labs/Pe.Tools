@@ -1,6 +1,6 @@
 import { appliedTableOf, tableOf, type Priced } from "@pe/ducts-web/priced";
 /** proto: copied from losses-view.tsx (round 3, E2 Rules section). */
-import { cellPatches, type RouteStatePatch } from "@pe/agent-contracts";
+import { cellPatches, type RouteStatePatch } from "@pe/host-contracts/agent";
 import { type DuctsDesign } from "@pe/duct-systems-contract/ducts";
 import { fanWriteSegments } from "@pe/fans-contract/product";
 import { LOSS_RULES, ruleByKey } from "@pe/ducts-domain/loss-rules";

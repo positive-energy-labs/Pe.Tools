@@ -7,7 +7,7 @@ import {
   workTimelineSchema,
   type Caller,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { RouteWorkspace } from "@pe/runtime";
 import { withInvocationContext } from "@pe/runtime/context";
 import { createPeRoutes } from "../src/pe-routes.ts";

@@ -4,7 +4,7 @@ import { fetchSceneArtifact } from "./artifact";
 import { decodeScene, SCENE_FORMAT, type Psc1Metadata } from "./psc1";
 import { sceneCache, type ResourceHandle } from "./scene-cache";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { sceneRequest } from "./host";
 
 export type SceneSource =

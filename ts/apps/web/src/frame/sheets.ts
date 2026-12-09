@@ -1,4 +1,4 @@
-import { pane, split } from "@pe/agent-contracts";
+import { pane, split } from "@pe/host-contracts/agent";
 
 /** The embedded conversation's pane (frame/t3-embed.tsx): the narrowest width T3's embed lays out
  *  at, the width the dock opens at, and the width it stops growing toward. T3 owns everything

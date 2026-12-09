@@ -10,7 +10,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import type { DemandValue } from "../../../packages/runtime/src/demand.ts";
 import type { HostInputContext } from "./input-context.ts";
-import type { Caller, Pointer, Pointers } from "@pe/agent-contracts";
+import type { Caller, Pointer, Pointers } from "@pe/host-contracts/agent";
 
 /**
  * The pointer surface (ADR 0030 rule 10), injected into the call route. Session

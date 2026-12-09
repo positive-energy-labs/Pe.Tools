@@ -3,7 +3,7 @@
  * from a draft (origin `SuppliedDraft`) belongs to no member, so only the pod scope can show it.
  */
 import type { ListRowParts } from "@pe/kit/lang/list";
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { Run } from "#/route/pods";
 
 /** Where a run's source came from, said as the person reads it. */

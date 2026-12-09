@@ -1,12 +1,12 @@
 import { expect, test } from "vite-plus/test";
-import { bindWork } from "@pe/agent-contracts";
+import { bindWork } from "@pe/host-contracts/agent";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { bodyOf, evaluate, type InputPort } from "@pe/host-internal/reads/evaluator";
 import { product, regionCode } from "@pe/rooms-contract/product";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import "../product.ts";
 
 const ref = fixtureDocumentKey("s/snowdon");

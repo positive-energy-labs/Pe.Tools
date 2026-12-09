@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { rosterRow, type RevitBridge } from "./bridge.ts";
 
 /**

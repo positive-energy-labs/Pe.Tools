@@ -1,6 +1,6 @@
 import { hostState } from "./host-ownership.ts";
 import { workActorOf } from "./control.ts";
-import { hostAuthoredRefusal, refusalText } from "@pe/agent-contracts";
+import { hostAuthoredRefusal, refusalText } from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
 
 import { command, io, refused, StepFailure } from "@pe/host-internal/command-executor";

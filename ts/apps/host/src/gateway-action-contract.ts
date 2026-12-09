@@ -1,4 +1,4 @@
-import { nativeProcessSchema } from "@pe/agent-contracts";
+import { nativeProcessSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { refused, StepFailure } from "@pe/host-internal/command-executor";

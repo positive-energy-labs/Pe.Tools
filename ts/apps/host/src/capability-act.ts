@@ -24,7 +24,7 @@ import {
   type DocumentKey,
   type DocumentExecutionTarget,
   type PlaceOpenIdentity,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { commands } from "@pe/mcps/product-actions";
 import {
@@ -68,7 +68,7 @@ const capabilityScope = (target: CapabilityActRequest["target"]): HostSessionSco
 };
 
 type ScriptSource = {
-  mode?: import("@pe/agent-contracts").ScriptMode;
+  mode?: import("@pe/host-contracts/agent").ScriptMode;
   sourceBundle: unknown;
 };
 function executionOutcome(key: string, raw: unknown, immediate: unknown): CapabilityActOutcome {

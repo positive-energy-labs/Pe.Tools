@@ -10,8 +10,8 @@ import {
   type Immutable,
   type ReadingState,
   type WorkKey,
-} from "@pe/agent-contracts";
-import type { HostRead } from "@pe/agent-contracts/route";
+} from "@pe/host-contracts/agent";
+import type { HostRead } from "@pe/host-contracts/agent/route";
 import { peClient } from "#/host/pe-client";
 import { readableRefusal } from "#/route/readable-refusal";
 import { useReading } from "./use-reading";

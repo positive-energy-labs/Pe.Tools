@@ -29,8 +29,8 @@ import {
   type ActionStatus,
   type DocumentKey,
   type ShellTimelineEvent,
-} from "@pe/agent-contracts";
-import { isActiveRun } from "@pe/agent-contracts/pea-session";
+} from "@pe/host-contracts/agent";
+import { isActiveRun } from "@pe/host-contracts/agent/pea-session";
 import { PendingEdits } from "./pending-edits";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {

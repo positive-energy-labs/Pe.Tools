@@ -3,8 +3,8 @@
  * SDK's (`row.case`, the bridge observation); nothing here infers either, and nothing reads the
  * host bridge socket as a phase (connected-or-not left product chrome, host ledger 2026-10-09).
  */
-import { unsaved } from "@pe/agent-contracts";
-import type { MachineSession } from "@pe/agent-contracts";
+import { unsaved } from "@pe/host-contracts/agent";
+import type { MachineSession } from "@pe/host-contracts/agent";
 import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
 
 type SessionObservation = MachineSession["row"];

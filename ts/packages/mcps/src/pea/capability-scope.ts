@@ -1,4 +1,4 @@
-import type { Capability } from "@pe/agent-contracts";
+import type { Capability } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type {
   CapabilityContent,

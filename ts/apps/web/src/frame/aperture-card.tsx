@@ -5,7 +5,7 @@
  */
 import { useEffect, useState, useTransition } from "react";
 import type { z } from "zod";
-import type { httpRoutes } from "@pe/agent-contracts/pe-api";
+import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { Button } from "@pe/kit/lang/button";
 import { Input, Label } from "@pe/kit/lang/input";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

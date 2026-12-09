@@ -14,7 +14,7 @@ import { onePackage, type AdmittedPackage } from "./packages.ts";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { sameOpenFence, type ActionReceipt } from "@pe/agent-contracts";
+import { sameOpenFence, type ActionReceipt } from "@pe/host-contracts/agent";
 import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";

@@ -1,13 +1,13 @@
 /** One body per declared reading. Each maps a native read to the shape the declaration gives it. */
 import { z } from "zod";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import {
   stagedAdoptChoices,
   takeoffCaptureSchema,
   takeoffCaptureSummarySchema,
 } from "@pe/rooms-contract/takeoffs";
-import { native } from "@pe/agent-contracts/handle";
-import type { HostBodies } from "@pe/agent-contracts/product";
+import { native } from "@pe/host-contracts/agent/handle";
+import type { HostBodies } from "@pe/host-contracts/agent/product";
 import { readZoneMeta } from "./takeoff-adoption.ts";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { hostFile } from "@pe/host-internal/product";

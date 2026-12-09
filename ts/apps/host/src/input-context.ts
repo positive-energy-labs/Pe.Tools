@@ -1,4 +1,4 @@
-import { inputKinds, type InputKind, type SourceProvenance } from "@pe/agent-contracts";
+import { inputKinds, type InputKind, type SourceProvenance } from "@pe/host-contracts/agent";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { nativeDispatchDeclaration } from "./command-registry.ts";
 import { Context, Layer } from "effect";

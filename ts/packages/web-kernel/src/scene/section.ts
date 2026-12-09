@@ -1,4 +1,4 @@
-import type { SceneSection } from "@pe/agent-contracts";
+import type { SceneSection } from "@pe/host-contracts/agent";
 import type { Bounds, ClipVolume } from "./types.ts";
 import {
   axisBounds,

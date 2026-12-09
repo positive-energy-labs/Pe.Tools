@@ -1,4 +1,4 @@
-import type { MachineSession } from "@pe/agent-contracts";
+import type { MachineSession } from "@pe/host-contracts/agent";
 import type { RecentDocument } from "@pe/host-contracts/pe-revit-contract";
 
 type HeldModel = NonNullable<MachineSession["documents"]>[number];

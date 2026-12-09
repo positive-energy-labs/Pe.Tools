@@ -4,8 +4,8 @@ import {
   documentKeySchema,
   message,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
-import { productWrites } from "@pe/agent-contracts/product";
+} from "@pe/host-contracts/agent";
+import { productWrites } from "@pe/host-contracts/agent/product";
 import { expect, it } from "vite-plus/test";
 import { product, roomsWork, takeoffsWork } from "./product.ts";
 import {

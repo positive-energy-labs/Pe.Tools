@@ -20,14 +20,14 @@ vi.mock("@pe/host-contracts/decoders", async (original) => {
     },
   };
 });
-vi.mock("@pe/agent-contracts", async (original) => ({
-  ...(await original<typeof import("@pe/agent-contracts")>()),
+vi.mock("@pe/host-contracts/agent", async (original) => ({
+  ...(await original<typeof import("@pe/host-contracts/agent")>()),
   nativeOutputSchema: (key: string) => {
     schemas.output(key);
     return { parse: (value: unknown) => value };
   },
 }));
-vi.mock("../../../packages/agent-contracts/src/call-policy.ts", () => ({
+vi.mock("../../../packages/host-contracts/src/agent/call-policy.ts", () => ({
   callPolicies: { "capture.test": { capture: true } },
 }));
 import { projectNativeOutput } from "../src/native-output.ts";

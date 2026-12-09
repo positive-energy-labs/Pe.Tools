@@ -5,7 +5,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { coloursOf } from "@pe/ducts-web/colours";
 const LINES = "t-small grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1";
 import type { LossesWork } from "@pe/ducts-web/work";
-import { cellPatches } from "@pe/agent-contracts";
+import { cellPatches } from "@pe/host-contracts/agent";
 const AIR_WORDS: Record<DuctAirType, string> = {
   supply: "Supply air",
   return: "Return air",

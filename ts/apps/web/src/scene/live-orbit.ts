@@ -1,6 +1,6 @@
-import { viewportCodec } from "@pe/agent-contracts";
+import { viewportCodec } from "@pe/host-contracts/agent";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { OrbitViewport } from "@pe/agent-contracts";
+import type { OrbitViewport } from "@pe/host-contracts/agent";
 type Bounds = {
   minX: number;
   minY: number;

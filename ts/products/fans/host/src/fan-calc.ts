@@ -7,8 +7,8 @@ import {
 import { body, type ReadContext } from "@pe/host-internal/read-graph";
 import * as contracts from "@pe/fans-contract/contract";
 import { networkCalcs } from "@pe/fans-domain/calc/network-calcs";
-import { native } from "@pe/agent-contracts/handle";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { native } from "@pe/host-contracts/agent/handle";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { ductsDesign } from "@pe/duct-systems-contract/ducts";
 import { ductsInputsSchema } from "@pe/ducts-contract/duct-inputs";
 import {

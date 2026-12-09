@@ -1,6 +1,6 @@
-import type { ExecutionTarget, Immutable, ReadingState } from "@pe/agent-contracts";
-import type { PictureScope } from "@pe/agent-contracts/slots";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
+import type { ExecutionTarget, Immutable, ReadingState } from "@pe/host-contracts/agent";
+import type { PictureScope } from "@pe/host-contracts/agent/slots";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { valueOf } from "@pe/ducts-web/context";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
 import { ductElements } from "@pe/ducts-web/identity";

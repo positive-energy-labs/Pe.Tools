@@ -10,7 +10,7 @@ import {
   References,
   Schema,
 } from "effect";
-import type { Origin, RegisteredRun, RunRef } from "@pe/agent-contracts";
+import type { Origin, RegisteredRun, RunRef } from "@pe/host-contracts/agent";
 
 /** A run refuses this command: no run, an ended run, or a run a person stopped. */
 class RunRefused extends Schema.TaggedError<RunRefused>()("RunRefused", {

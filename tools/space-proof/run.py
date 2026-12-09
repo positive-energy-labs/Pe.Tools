@@ -361,7 +361,7 @@ def load_artifact(art):
 
 def page_requests(ids, context):
     """The two calls the /ducts model picture makes with its default `halo` layer on (main `df45210a`): scene/picture/picture.tsx
-    `captureRequest` (sorted ids, maxTriangles 3,000,000, radius = page `contextRadiusFt`, default 10 in agent-contracts
+    `captureRequest` (sorted ids, maxTriangles 3,000,000, radius = page `contextRadiusFt`, default 10 in host-contracts/agent
     routes/picture.ts; scene/host.ts's 15 is never used by the picture), then scene/picture/read.ts `useCapture` (focus first with
     padding 0 and `none`, context after focus arrives). The ids are the pinned members, not the page's members + stubs."""
     base = {"elementIds": ids, "maxTriangles": 3_000_000}

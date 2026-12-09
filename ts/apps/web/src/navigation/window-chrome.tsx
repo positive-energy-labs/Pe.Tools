@@ -3,7 +3,7 @@ import { browserAddress, historyOf, useAddressVisit, captureVisit } from "#/rout
 import { useEffect, useState, type RefObject } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { ExternalLink, Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
-import { routeAt } from "@pe/agent-contracts";
+import { routeAt } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { useScopeKeys } from "@pe/kit/keys";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";

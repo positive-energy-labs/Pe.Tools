@@ -28,7 +28,7 @@ import { mintContext as registeredMintContext, retireContext } from "../src/cont
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { HOST_CONTEXT_HEADER, HOST_ENGINE_CALL_HEADER } from "@pe/host-contracts/contracts";
-import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
+import type { Caller, ReceiptStamp, Touched } from "@pe/host-contracts/agent";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { installFakeSdkCli, type FakeSdkCliHandler } from "./sdk-cli-fixture.ts";
 import { join } from "node:path";
@@ -107,8 +107,8 @@ export async function fixtureNative(
         requestId: string;
         operation: string;
         resolved: {
-          key: import("@pe/agent-contracts").DocumentKey;
-          fence: import("@pe/agent-contracts").OpenFence;
+          key: import("@pe/host-contracts/agent").DocumentKey;
+          fence: import("@pe/host-contracts/agent").OpenFence;
         } | null;
         value: unknown;
         touched?: Touched;

@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { bindWork, familyCellKey, type DocumentKey } from "@pe/agent-contracts";
+import { bindWork, familyCellKey, type DocumentKey } from "@pe/host-contracts/agent";
 import { tools } from "@pe/mcps/product-actions";
 import { memoryLanding, RouteWorkspace } from "@pe/runtime";
 import { STALE_READ } from "../src/document-marks.ts";
@@ -35,7 +35,7 @@ afterAll(() => {
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import type { HostBridgeEvent } from "@pe/host-internal/bridge";
 
 test("recorded Families read traverses the real action declaration, enriches the actual cached records and publishes Work", async () => {

@@ -17,14 +17,14 @@ import {
   type RouteStateSpec,
   type PackageProjection,
   type ViewRoute,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { isTsOnlyOperationKey } from "./product-operations.generated.ts";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { opWrites } from "../shared/admission.ts";
 import type { SkillSnapshot } from "./skill-publication.ts";
 import type { CapabilitySources } from "./capabilities.ts";
 export type OpsCatalogEntry = HostOperationDefinition & {
-  principal?: readonly import("@pe/agent-contracts").Principal[];
+  principal?: readonly import("@pe/host-contracts/agent").Principal[];
 };
 export function podCapabilities(): Capability[] {
   return [];

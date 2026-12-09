@@ -7,10 +7,10 @@ import {
   workKey,
   type RouteStatePatch,
   type StepRef,
-} from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
-import { sheetCells as productSheetCells } from "@pe/agent-contracts/product";
-import type { SheetBinding, SheetSlot } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
+import { sheetCells as productSheetCells } from "@pe/host-contracts/agent/product";
+import type { SheetBinding, SheetSlot } from "@pe/host-contracts/agent/slots";
 import { fansDocumentSchema, fansRouteState } from "@pe/fans-contract/fans";
 import {
   product as roomsProduct,

@@ -3,7 +3,7 @@ import {
   revitWindowCapturePath,
   revitWindowObservationSchema,
   type RevitWindowCaptureRequest,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { contextFetch, invocationContext } from "@pe/runtime/context";
 import { z } from "zod";
 import { deliverCapturePng } from "./capture-png.ts";

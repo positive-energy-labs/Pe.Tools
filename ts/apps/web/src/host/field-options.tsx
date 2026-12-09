@@ -5,7 +5,7 @@ import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { previousOf, type FieldOptionsData } from "#/work/host-reading";
-import type { Reading } from "@pe/agent-contracts";
+import type { Reading } from "@pe/host-contracts/agent";
 
 export type FieldOption = {
   value: string;

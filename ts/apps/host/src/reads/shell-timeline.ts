@@ -12,8 +12,8 @@ import {
   type ShellTimeline,
   type ShellTimelineEvent,
   type WorkWriteAck,
-} from "@pe/agent-contracts";
-import { isActiveRun, type SessionView } from "@pe/agent-contracts/pea-session";
+} from "@pe/host-contracts/agent";
+import { isActiveRun, type SessionView } from "@pe/host-contracts/agent/pea-session";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import { DateTime } from "effect";
 import { z } from "zod";

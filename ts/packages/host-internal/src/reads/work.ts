@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { documentKeySchema, executionTargetSchema, workKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema, executionTargetSchema, workKeySchema } from "@pe/host-contracts/agent";
 import { leaf, read } from "./door.ts";
 
 const targetSchema = z.union([documentKeySchema, executionTargetSchema]);

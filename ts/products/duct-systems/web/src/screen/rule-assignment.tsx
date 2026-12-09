@@ -1,4 +1,4 @@
-import { cellPatches } from "@pe/agent-contracts";
+import { cellPatches } from "@pe/host-contracts/agent";
 import { LOSS_RULES } from "@pe/ducts-domain/loss-rules";
 import { useState } from "react";
 import type { LossesWork } from "@pe/ducts-web/work";

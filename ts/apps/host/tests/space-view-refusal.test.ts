@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { spaceViewSchema, emptySpaceCut } from "@pe/agent-contracts/space-view";
+import { spaceViewSchema, emptySpaceCut } from "@pe/host-contracts/agent/space-view";
 
 const common = {
   scene: "a".repeat(64),

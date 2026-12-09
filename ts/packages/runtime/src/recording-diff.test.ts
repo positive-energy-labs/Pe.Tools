@@ -4,12 +4,12 @@ import {
   type DocumentKey,
   type SubjectRefCode,
   type UniqueId,
-} from "../../agent-contracts/src/subject-ref.ts";
+} from "../../host-contracts/src/agent/subject-ref.ts";
 import type {
   RecordingDiffEntry,
   RecordingDiffKey,
   RecordingDiffSnapshot,
-} from "../../agent-contracts/src/recording-diff.ts";
+} from "../../host-contracts/src/agent/recording-diff.ts";
 import { diffKeyed } from "./recording-diff.ts";
 // The first two nodes and document metadata from the retained MUAS recording at da9a4041.
 import actual from "./fixtures/muas-correspondence.json" with { type: "json" };

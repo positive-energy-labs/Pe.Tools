@@ -6,7 +6,7 @@ import {
   nativeReceiptResponseSchema,
   type NativeProcess,
   type ReceiptFact,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireVerdictsTerminal,
@@ -17,7 +17,7 @@ import {
   type OpReceiptResult,
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
-import type { ActionStep } from "@pe/agent-contracts";
+import type { ActionStep } from "@pe/host-contracts/agent";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
 import {
   fetchBridgeOp,
@@ -37,7 +37,7 @@ import {
   sdkOpPath,
 } from "./sdk-bridge-frame.ts";
 
-export type { NativeProcess } from "@pe/agent-contracts";
+export type { NativeProcess } from "@pe/host-contracts/agent";
 
 const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
 const terminalVerdictSchema = z.enum(BridgeWireVerdictsTerminal);

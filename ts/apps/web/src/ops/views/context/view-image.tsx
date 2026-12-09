@@ -4,7 +4,7 @@ import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
  * names the registered sha; an unregistered taking (a sheet, an uncropped view) is still kept, in the picture store.
  */
 import type { RevitContextViewImage } from "@pe/host-contracts/generated";
-import { captureUrl } from "@pe/agent-contracts";
+import { captureUrl } from "@pe/host-contracts/agent";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 

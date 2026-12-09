@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { openerOf, placeFieldsOf, routeAddress } from "@pe/agent-contracts";
+import { openerOf, placeFieldsOf, routeAddress } from "@pe/host-contracts/agent";
 import { ductsFanCalcSchema } from "../fan-calc-data.ts";
 import { fansReadArgs, fansCalcData } from "../fans-read.ts";
 import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };

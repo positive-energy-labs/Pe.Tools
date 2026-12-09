@@ -6,7 +6,7 @@ import {
   type Machine,
   type Reading,
   type UpdateResult,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@pe/kit/lang/dialog";

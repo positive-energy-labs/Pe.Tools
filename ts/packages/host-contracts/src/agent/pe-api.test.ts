@@ -72,7 +72,7 @@ it("Pages executes the same serialized client with encoded path parameters", asy
 });
 
 it("host registrations cannot add a Pe route outside the table", () => {
-  const host = join(import.meta.dirname, "../../../apps/host/src");
+  const host = join(import.meta.dirname, "../../../../apps/host/src");
   for (const file of ["app.ts", "pe-routes.ts", "pages-route.ts"]) {
     const source = readFileSync(join(host, file), "utf8");
     expect(source).not.toMatch(/(?:router\.add|HttpRouter\.add)\([^\n]*["']\/pe\//);
@@ -120,7 +120,7 @@ it("every action control is in the HTTP contract", async () => {
 });
 
 it("route consumers cannot recreate Pe paths beside the contract", () => {
-  const root = join(import.meta.dirname, "../../../apps/host");
+  const root = join(import.meta.dirname, "../../../../apps/host");
   for (const file of [
     "src/plugins-handler.ts",
     "src/resource-adapters.ts",

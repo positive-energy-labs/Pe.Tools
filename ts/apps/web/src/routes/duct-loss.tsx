@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy } from "react";
-import type { ReadingState } from "@pe/agent-contracts";
+import type { ReadingState } from "@pe/host-contracts/agent";
 import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
 import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { useHostValue } from "#/route/host-value";

@@ -76,7 +76,7 @@ function fullChecks(): Step[] {
     // PeRoutes.generated.cs derives from the route manifest.
     [
       "route links C#",
-      resolve(root, "packages/agent-contracts"),
+      resolve(root, "packages/host-contracts"),
       [process.execPath, "scripts/route-links-cs.ts", "--check"],
     ],
     [

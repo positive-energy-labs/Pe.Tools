@@ -1,4 +1,4 @@
-import type { ParamSpec } from "@pe/agent-contracts";
+import type { ParamSpec } from "@pe/host-contracts/agent";
 
 type OverlayRung = "edit";
 /** How the patch reaches this cell: an explicit `types` entry, a uniform `value`, a direct alias, or a formula. */

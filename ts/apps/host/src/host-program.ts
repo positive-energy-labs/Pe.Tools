@@ -20,7 +20,7 @@ import {
 
 import { createHash } from "node:crypto";
 import { type StateDirectory } from "@pe/host-contracts/kinds";
-import type { ReceiptStamp } from "@pe/agent-contracts";
+import type { ReceiptStamp } from "@pe/host-contracts/agent";
 import { HostInputContext } from "./input-context.ts";
 import {
   nativeCatalogIdentity,

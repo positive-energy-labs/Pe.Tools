@@ -4,12 +4,12 @@ import {
   type DuctsInputs,
 } from "@pe/ducts-contract/duct-inputs";
 import { slotLayer } from "@pe/ducts-contract/system-work";
-import { cellSource, type CellLayer, type SheetSlot } from "@pe/agent-contracts/slots";
-import { settingLayer, NO_SHARED_ROOT } from "@pe/agent-contracts/setting-owners";
-import { sheetCells } from "@pe/agent-contracts/product";
+import { cellSource, type CellLayer, type SheetSlot } from "@pe/host-contracts/agent/slots";
+import { settingLayer, NO_SHARED_ROOT } from "@pe/host-contracts/agent/setting-owners";
+import { sheetCells } from "@pe/host-contracts/agent/product";
 import { product } from "@pe/duct-systems-contract/product";
 import { ductsSettings, ENGINE_DEFAULT_NO_SHARED_ROOT } from "@pe/ducts-contract/product";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 
 type DesignRead = {
   readonly criteria?: DuctsInputs["criteria"];

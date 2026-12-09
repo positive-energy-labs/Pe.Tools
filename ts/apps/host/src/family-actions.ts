@@ -1,5 +1,5 @@
 import type { CacheReadings } from "@pe/host-internal/sqlite";
-import { authorSchema } from "@pe/agent-contracts";
+import { authorSchema } from "@pe/host-contracts/agent";
 import { openAct } from "./read-fences.ts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
@@ -51,7 +51,7 @@ import {
   parseContributionKey,
   type FamiliesRouteDocument,
   type WorkPath,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commands, tools } from "@pe/mcps/product-actions";
 import type { PodMemberWritten } from "@pe/host-contracts/operation-types";
 import type {
@@ -73,7 +73,11 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { z } from "zod";
-import { consumedSchema, type Consumed as Dependency, type WorkHandle } from "@pe/agent-contracts";
+import {
+  consumedSchema,
+  type Consumed as Dependency,
+  type WorkHandle,
+} from "@pe/host-contracts/agent";
 import type { NativeProcess } from "./native-receipts.ts";
 import { readMember, type PodContext } from "./settings.ts";
 import {

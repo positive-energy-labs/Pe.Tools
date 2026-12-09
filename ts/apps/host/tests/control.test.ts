@@ -1,4 +1,4 @@
-import { type Caller, type DocumentActTarget } from "@pe/agent-contracts";
+import { type Caller, type DocumentActTarget } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -16,7 +16,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import {
   admitCrossing,
   admitScript,

@@ -1,4 +1,4 @@
-import { addressSchema, documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import { addressSchema, documentKeySchema, sameOpenFence } from "@pe/host-contracts/agent";
 import {
   bridgeDocumentLineageEventSchema,
   DOCUMENT_IDENTITY_AUTHORITY,

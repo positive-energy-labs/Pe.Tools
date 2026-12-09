@@ -1,9 +1,9 @@
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { bindWork, READING_MAX_FRAME_BYTES } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { familyActions } from "../../../packages/agent-contracts/src/family-actions.ts";
+import { bindWork, READING_MAX_FRAME_BYTES } from "@pe/host-contracts/agent";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
+import { familyActions } from "../../../packages/host-contracts/src/agent/family-actions.ts";
 import { familiesReadResult } from "../src/family-actions.ts";
 
 /*

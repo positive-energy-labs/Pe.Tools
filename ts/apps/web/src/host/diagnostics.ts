@@ -15,7 +15,7 @@ import {
   type NavigationReceipt,
   type ReceiptBody,
   type ReceiptFaultCode,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 import { peClient } from "./pe-client";
 

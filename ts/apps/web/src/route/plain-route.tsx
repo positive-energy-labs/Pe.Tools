@@ -1,6 +1,6 @@
 import { Suspense, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { KeyScopeHost } from "@pe/kit/keys";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";

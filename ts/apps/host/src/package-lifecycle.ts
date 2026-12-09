@@ -1,7 +1,7 @@
 import { stateSegments } from "@pe/host-contracts/service-identity";
 import { createHash } from "node:crypto";
 import { acquireContentRoots, contentRootsReady, contentRootsRefreshMs } from "./content-roots.ts";
-import { createPluginRuntime } from "@pe/agent-contracts";
+import { createPluginRuntime } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import {
   listPackages,

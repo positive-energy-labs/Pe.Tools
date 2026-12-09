@@ -20,7 +20,7 @@ import {
   projectReceipt,
   type ActionStep,
   type PersistedReceipt,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { updateAdmissionKind } from "../src/update-reader.ts";
 import { ledgerKind } from "../src/installed-pods.ts";
 

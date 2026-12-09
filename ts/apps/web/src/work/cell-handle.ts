@@ -3,7 +3,7 @@ import {
   type JsonValue,
   type RouteStatePatch,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { WorkEdit, WorkOutcome } from "./use-work";
 
 /** Minimal Work surface needed by `StateCell` and plain route editors. */

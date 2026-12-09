@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { lstat, open, readdir } from "node:fs/promises";
-import { message } from "@pe/agent-contracts";
+import { message } from "@pe/host-contracts/agent";
 import { scriptPodMemberBounds as memberBounds } from "@pe/host-contracts/generated";
 import type { MemberIssue } from "@pe/host-contracts/operation-types";
 import type { AdmittedPackage, PackageListing, PackageMember, PodsRoots } from "./packages.ts";

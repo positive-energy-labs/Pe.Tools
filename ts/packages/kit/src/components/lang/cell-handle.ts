@@ -1,5 +1,5 @@
 import { useRef, useLayoutEffect, useSyncExternalStore } from "react";
-import type { CellLike } from "@pe/agent-contracts";
+import type { CellLike } from "@pe/host-contracts/agent";
 import {
   cellFromDraft,
   type CellOption,

@@ -1,4 +1,4 @@
-import { fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureFence } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { Context, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import { detachedBridge, sessionView, effectTest } from "./effect-test.ts";

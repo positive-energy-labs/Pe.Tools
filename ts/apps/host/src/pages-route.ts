@@ -9,10 +9,10 @@ import {
 } from "./content-roots.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from "./sdk-session.ts";
-import { httpRoutes } from "@pe/agent-contracts/pe-api";
+import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
-import { paneIntentQuery, paneSyncSchema } from "@pe/agent-contracts/browser";
+import { paneIntentQuery, paneSyncSchema } from "@pe/host-contracts/agent/browser";
 /** Scratch Pages and admitted Pod Pages share serving and event state. See pe.js for the author API. */
 import { readFileSync, watch } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
@@ -53,7 +53,7 @@ import {
   type Refusal,
   type TargetInventory,
   type TargetResolution,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { lucideSvg } from "./lucide-svg.ts";
 import { parse, type DefaultTreeAdapterMap } from "parse5";

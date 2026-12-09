@@ -17,7 +17,7 @@ import {
 } from "@pe/host-internal/reads/evaluator";
 import { flight, type DemandLease as ReadLease, type Flight } from "@pe/runtime";
 import { ReadBusy } from "@pe/host-internal/read-errors";
-import type { QueueHolder } from "@pe/agent-contracts/value";
+import type { QueueHolder } from "@pe/host-contracts/agent/value";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import { CompletedReads } from "./completed-reads.ts";
 

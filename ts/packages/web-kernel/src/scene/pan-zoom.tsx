@@ -1,6 +1,6 @@
 /** A local DOM picture under the shared plane viewport; its pose stays outside the Page address. */
 import { useState, type ReactNode } from "react";
-import type { PlaneViewport } from "@pe/agent-contracts";
+import type { PlaneViewport } from "@pe/host-contracts/agent";
 import type { Viewport2 } from "../lib/affine-frame.ts";
 import { clampZoom } from "./plane.ts";
 import { PLAN_CLICK_PX, usePlaneViewport } from "./use-plane-viewport.ts";

@@ -1,4 +1,4 @@
-import type { ReadingRequest } from "@pe/agent-contracts";
+import type { ReadingRequest } from "@pe/host-contracts/agent";
 
 // Sampling is evidence, not census content (ADR 0033). Keep errors and unread/observed presence.
 // The SDK queue's running request is whichever read the poll caught in flight, often a census

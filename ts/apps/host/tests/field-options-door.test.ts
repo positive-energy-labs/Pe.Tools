@@ -1,11 +1,11 @@
 import { expect, test, vi } from "vite-plus/test";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
-import { documentKeySchema, type ReadingFrame } from "@pe/agent-contracts";
+import { documentKeySchema, type ReadingFrame } from "@pe/host-contracts/agent";
 
 const key = documentKeySchema.parse("project:file:c:/two floors/model+a.rvt");
 const request = { kind: "field-options" as const, target: key, key: "parameters", context: {} };

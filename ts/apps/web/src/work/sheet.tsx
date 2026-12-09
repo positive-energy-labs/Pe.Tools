@@ -7,12 +7,12 @@ import {
   type ExecutionTarget,
   type Reading,
   type ReadingState,
-} from "@pe/agent-contracts";
-import { schemaOf, type SheetSlot } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { schemaOf, type SheetSlot } from "@pe/host-contracts/agent/slots";
 import {
   decode,
   type SubjectRefCode,
-} from "../../../../packages/agent-contracts/src/subject-ref.ts";
+} from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import { useMention } from "@pe/kit/lang/attention";
 import { Button } from "@pe/kit/lang/button";

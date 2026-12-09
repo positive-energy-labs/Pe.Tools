@@ -7,7 +7,7 @@ import {
   receiptJoinSchema,
   type ReceiptJoin,
   type ReceiptFact,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { InvocationContext } from "@pe/runtime/context";
 import type { ReceiptExporter } from "./receipt-export.ts";
 

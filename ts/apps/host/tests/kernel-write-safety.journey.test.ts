@@ -2,7 +2,7 @@ import { workStoreFixture } from "./storage.ts";
 import { BridgeWireCodes } from "@pe/host-contracts/pe-revit-contract";
 import { recordRead } from "../src/read-fences.ts";
 import { selectedAct } from "./effect-test.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { roomsWork } from "@pe/rooms-contract/product";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -21,7 +21,7 @@ import {
   type Caller,
   type Touched,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testRegistry } from "./effect-test.ts";

@@ -3,7 +3,7 @@ import { ChevronLeft, Plus } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Popover, PopoverContent } from "@pe/kit/lang/popover";
-import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/agent-contracts";
+import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/host-contracts/agent";
 import { previousOf, useReading } from "#/work/host-reading";
 import { useShellLine } from "../line-scope";
 import { toolRefusal, type DeskDoc } from "./model";

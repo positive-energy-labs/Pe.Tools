@@ -1,5 +1,5 @@
 import { useContext, useMemo, type ReactNode } from "react";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { AttentionDocument } from "@pe/kit/lang/attention";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";

@@ -8,7 +8,7 @@ import type {
   ShellBasis,
   ShellDispatchFence,
   ShellTransfer,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 export type ShellLineageOutcome =
   | { readonly kind: "commit" }

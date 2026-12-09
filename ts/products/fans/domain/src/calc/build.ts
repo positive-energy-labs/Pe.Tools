@@ -69,7 +69,7 @@ import {
 import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
 import type { FansDocument } from "@pe/fans-contract/fans";
 import { criteriaCellOf, type DuctsInputs, type Resolved } from "@pe/ducts-contract/duct-inputs";
-import { resolveValue } from "@pe/agent-contracts";
+import { resolveValue } from "@pe/host-contracts/agent";
 import { coverageOf } from "@pe/ducts-domain/calc/coverage";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "@pe/ducts-domain/calc/inputs";
 import type { CoverageGap, Encounter, FanIssue, LegEvidence } from "@pe/fans-contract/fans-inputs";

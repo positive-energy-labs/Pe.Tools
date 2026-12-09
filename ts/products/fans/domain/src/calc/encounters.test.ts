@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { resolveValue } from "@pe/agent-contracts/work-value";
+import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import {
   ENCOUNTERS,
   backflowId,

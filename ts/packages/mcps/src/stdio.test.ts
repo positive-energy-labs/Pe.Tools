@@ -1,5 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,

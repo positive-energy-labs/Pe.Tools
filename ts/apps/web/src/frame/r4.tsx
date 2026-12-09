@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
-import { routeAddress } from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeAddress } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";

@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CaptureStore, type CacheReadings } from "@pe/host-internal/sqlite";
@@ -13,7 +13,7 @@ import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import type { ReceiptStamp } from "@pe/agent-contracts";
+import type { ReceiptStamp } from "@pe/host-contracts/agent";
 import { makeCallRoute } from "../src/call-route.ts";
 import { NodeServices } from "@effect/platform-node";
 import { FetchHttpClient } from "effect/http";

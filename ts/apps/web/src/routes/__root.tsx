@@ -26,7 +26,7 @@ import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
-import { appRouteByPath } from "@pe/agent-contracts";
+import { appRouteByPath } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 
 import { TooltipProvider } from "@pe/kit/lang/tooltip";

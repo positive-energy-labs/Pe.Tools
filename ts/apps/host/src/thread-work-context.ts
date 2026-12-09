@@ -6,8 +6,8 @@ import {
   type StateRoot,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
-import type { AdmittedRoutes } from "@pe/agent-contracts";
-import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/agent-contracts";
+import type { AdmittedRoutes } from "@pe/host-contracts/agent";
+import { canonicalPlace, openerOf, routeAt, type Place } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { MAX_SAVED_BYTES } from "@pe/host-internal/sqlite";
@@ -19,7 +19,7 @@ import {
   workKey,
   workKeySchema,
   type Address,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 /** Remembered context never participates in resolution, native consent, or turn targeting. */
 const threadWorkContextSchema = z.object({

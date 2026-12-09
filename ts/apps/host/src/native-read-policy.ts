@@ -4,7 +4,7 @@
  */
 import { Effect } from "effect";
 import { nativeDispatchDeclaration } from "./command-registry.ts";
-import { nativePrincipals } from "@pe/agent-contracts";
+import { nativePrincipals } from "@pe/host-contracts/agent";
 import { admitAnonymousCall } from "./control.ts";
 import { requireEligibleCaller } from "./gateway-catalog.ts";
 import { isDoorFailure } from "./http-problems.ts";

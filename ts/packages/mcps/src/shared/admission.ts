@@ -18,7 +18,7 @@ import {
   type ExecutionTarget,
   type ActionNeed,
   type CapabilityNeeds,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   commands,
   commandTarget,
@@ -33,9 +33,9 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { readScheduleCapture } from "./schedule-client.ts";
 import { actionResult, submitAction, controlAction, recoverAction } from "./action-client.ts";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
-import { resolveDocumentKey } from "@pe/agent-contracts/target";
+import { resolveDocumentKey } from "@pe/host-contracts/agent/target";
 
 export interface AdmissionContext extends HostSessionScope {
   hostBaseUrl: string;

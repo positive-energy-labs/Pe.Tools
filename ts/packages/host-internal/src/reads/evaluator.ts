@@ -5,10 +5,10 @@ import {
   workKey,
   workKeySchema,
   type WorkKey,
-} from "@pe/agent-contracts";
-import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts/target";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
-import type { ReadHandle } from "@pe/agent-contracts/handle";
+} from "@pe/host-contracts/agent";
+import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent/target";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
+import type { ReadHandle } from "@pe/host-contracts/agent/handle";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,

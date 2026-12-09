@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PostHog } from "posthog-node";
 import { expect, test } from "vite-plus/test";
-import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
+import { receiptGoldenEnvelope } from "../../../packages/host-contracts/tests/agent/receipt-fixture.ts";
 import { receiptBuildStamp } from "../src/build-stamp.ts";
 import { mintContext as registeredMintContext } from "../src/control.ts";
 const mintContext = (...args: Parameters<typeof registeredMintContext>) =>

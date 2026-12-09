@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { contextFetch as fetch } from "@pe/runtime/context";
-import type { ReadEntry } from "@pe/agent-contracts";
+import type { ReadEntry } from "@pe/host-contracts/agent";
 
 const automaticUpdatesInput = z.object({ enabled: z.boolean() });
 export const automaticUpdatesRpc = {

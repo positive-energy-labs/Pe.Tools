@@ -2,7 +2,7 @@ import { useAddressVisit } from "#/route/url";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { GraduationCap } from "lucide-react";
-import { linkDocument, type MachineSession } from "@pe/agent-contracts";
+import { linkDocument, type MachineSession } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { OutcomeLine } from "@pe/kit/lang/outcome";

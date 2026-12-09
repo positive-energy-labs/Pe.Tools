@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { actionStepSchema, nativeReceiptResponseSchema } from "../src/action-receipts.ts";
+import { actionStepSchema, nativeReceiptResponseSchema } from "../../src/agent/action-receipts.ts";
 
 // The C# twin (Pe.Shared.Tests OpReceiptResponseTests) asserts the bridge writes exactly these bytes.
 const fixture: Record<string, Record<string, unknown>> = JSON.parse(

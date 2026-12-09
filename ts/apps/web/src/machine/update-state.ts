@@ -7,7 +7,7 @@
  * one receipt, so a download is the first leg of an admitted apply, not a edit step before it:
  * `ready` means one press from installing, with nothing left to resolve.
  */
-import type { Machine } from "@pe/agent-contracts";
+import type { Machine } from "@pe/host-contracts/agent";
 import type { MachineUpdatePlan } from "@pe/host-contracts/decoders";
 
 import {
@@ -15,7 +15,7 @@ import {
   updateFailure,
   updateInProgress,
   type FinalUpdateOutcome,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { updateProgressWords, type Said } from "./model";
 
 export type UpdateStatus =

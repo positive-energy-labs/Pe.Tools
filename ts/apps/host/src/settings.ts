@@ -25,7 +25,7 @@ import type {
   SettingsSchema,
   SettingsValidate,
 } from "@pe/host-contracts/generated";
-import type { PodDraftSource, PodMemberSource } from "@pe/agent-contracts";
+import type { PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
 import {
   capturePackage,
   isPackageMember,

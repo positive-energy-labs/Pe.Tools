@@ -1,5 +1,5 @@
-import { routeAddress } from "@pe/agent-contracts";
-import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/settings-sections.ts";
+import { routeAddress } from "@pe/host-contracts/agent";
+import { SETTINGS_SECTIONS } from "../../../../packages/host-contracts/src/agent/settings-sections.ts";
 /**
  * The Machine reading, said in words: the version chip, the status line, and each group's
  * critical state. Runtime ownership comes from the host's enforced connections; stale readings
@@ -13,7 +13,7 @@ import {
   type MachineSession,
   type Reading,
   type UpdateProgress,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 import { unsavedOf } from "./session";
 

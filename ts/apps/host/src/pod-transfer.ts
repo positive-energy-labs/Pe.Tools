@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, readFile, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
-import { message, packageIdSchema, packageMemberPathSchema } from "@pe/agent-contracts";
+import { message, packageIdSchema, packageMemberPathSchema } from "@pe/host-contracts/agent";
 import { scriptPodMemberBounds } from "@pe/host-contracts/generated";
 import {
   writeHome,

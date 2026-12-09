@@ -1,8 +1,8 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { settle, settleExit } from "./effect-test.ts";
 import { Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
-import type { ActionAdmission, Caller } from "@pe/agent-contracts";
+import type { ActionAdmission, Caller } from "@pe/host-contracts/agent";
 import { admittedCommandReadIdentity } from "@pe/host-internal/command-read-identity";
 
 const pea: Caller = {

@@ -344,7 +344,7 @@ const loopback = { host: `127.0.0.1:${T3_PORT}` };
 /** Admission behind a T3 server whose verdict and bearer table the test names. */
 const behindT3 = (
   auth: import("../src/request-identity.ts").T3PluginAuthResult,
-  bearers: Record<string, import("@pe/agent-contracts").Caller> = {},
+  bearers: Record<string, import("@pe/host-contracts/agent").Caller> = {},
 ) => ({
   port: () => T3_PORT,
   frontendOrigin: undefined,

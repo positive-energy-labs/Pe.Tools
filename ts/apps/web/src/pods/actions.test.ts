@@ -6,7 +6,7 @@ import {
   SCHEDULE_PROFILE_SCHEMA,
   documentKeySchema,
   routeAddress,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   familyFoundryHref,
   parseBatchScheduleFiles,

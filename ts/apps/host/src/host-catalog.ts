@@ -1,4 +1,4 @@
-import { documentActTargetSchema } from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { CatalogCommand } from "@pe/host-internal/catalog-command-context";

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { z } from "zod";
-import type { ExecutionTarget, writePreviewSchema } from "@pe/agent-contracts";
+import type { ExecutionTarget, writePreviewSchema } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PreviewAction, type PlanHandle, type WriteCell } from "@pe/kit/lang/write-action";

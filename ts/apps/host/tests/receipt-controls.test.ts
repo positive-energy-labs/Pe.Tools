@@ -6,7 +6,7 @@ import {
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   type RetainedOriginalTarget,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { fixtureNative } from "./fixture-native.ts";
 import { journalDigest, seedJournalEntries } from "./storage.ts";
 

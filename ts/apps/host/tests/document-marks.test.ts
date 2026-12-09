@@ -1,5 +1,5 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import type { DocumentKey } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 /**
  * Freshness is a per-document change mark, held by the host (design-system ledger, 2026-09-22).
@@ -18,7 +18,7 @@ import {
   bindWork,
   familiesMatrixEnvelopeSchema,
   type ReadingFrame,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { assertFresh, HostDocumentMarks, STALE_READ } from "../src/document-marks.ts";
 import { hostResourceObserver, markReadings } from "../src/resource-adapters.ts";

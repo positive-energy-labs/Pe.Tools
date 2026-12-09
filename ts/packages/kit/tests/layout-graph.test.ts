@@ -1,4 +1,4 @@
-import { gate, pane, split, type LayoutNode } from "@pe/agent-contracts";
+import { gate, pane, split, type LayoutNode } from "@pe/host-contracts/agent";
 import { expect, test, vi } from "vite-plus/test";
 import { reduceLayout } from "../src/components/lang/layout-graph";
 

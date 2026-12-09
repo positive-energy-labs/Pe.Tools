@@ -1,5 +1,10 @@
-import type { Caller, DocumentActTarget, ExecutionTarget, OpenFence } from "@pe/agent-contracts";
-import { documentActTargetSchema, sameOpenFence } from "@pe/agent-contracts";
+import type {
+  Caller,
+  DocumentActTarget,
+  ExecutionTarget,
+  OpenFence,
+} from "@pe/host-contracts/agent";
+import { documentActTargetSchema, sameOpenFence } from "@pe/host-contracts/agent";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { refused } from "@pe/host-internal/command-executor";
 

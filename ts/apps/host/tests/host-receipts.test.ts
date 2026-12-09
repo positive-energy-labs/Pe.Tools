@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, expect, test } from "vite-plus/test";
-import type { ReceiptStamp } from "@pe/agent-contracts";
+import type { ReceiptStamp } from "@pe/host-contracts/agent";
 import { ActionJournalService, HostFactsService } from "../src/receipt-services.ts";
 
 const dirs: string[] = [];

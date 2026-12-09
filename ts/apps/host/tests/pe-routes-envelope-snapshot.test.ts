@@ -19,7 +19,7 @@ import {
 import { createShellState } from "../src/shell-state.ts";
 import { httpProblems } from "../src/http-problems.ts";
 import { PackageDiscoveryExceeded } from "../src/pod-capture.ts";
-import { routeViewRoutes, type Caller } from "@pe/agent-contracts";
+import { routeViewRoutes, type Caller } from "@pe/host-contracts/agent";
 import { actAs, human as HUMAN, pea } from "./callers.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";

@@ -7,7 +7,7 @@ import {
   takeoffSnapshotInput,
 } from "./takeoffs.ts";
 import { localOperations } from "./local-operations.ts";
-import { contract } from "@pe/agent-contracts/handle";
+import { contract } from "@pe/host-contracts/agent/handle";
 import {
   cell,
   documentRecord,
@@ -16,16 +16,21 @@ import {
   machineFileHandle,
   ownerBlob,
   product as define,
-} from "@pe/agent-contracts/product";
-import { localField, subjectSchema, targetField, targetSubject } from "@pe/agent-contracts/route";
+} from "@pe/host-contracts/agent/product";
+import {
+  localField,
+  subjectSchema,
+  targetField,
+  targetSubject,
+} from "@pe/host-contracts/agent/route";
 import {
   subjectCode,
   subjectOf,
   subjectRefCodeSchema,
   uniqueIdSchema,
-} from "@pe/agent-contracts/subject-ref";
-import { documentKeySchema } from "@pe/agent-contracts/target";
-import { workWriteCommands } from "@pe/agent-contracts/write-intent";
+} from "@pe/host-contracts/agent/subject-ref";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
+import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
 
 const target = documentKeySchema;
 /** A plan view's `UniqueId`. The native boundary resolves it; a name is display only. */

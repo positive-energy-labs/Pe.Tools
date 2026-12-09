@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import type { Refusal } from "@pe/agent-contracts";
+import type { Refusal } from "@pe/host-contracts/agent";
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   message: Schema.String,

@@ -11,7 +11,7 @@ import {
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed-client";
 import { feedSnapshot } from "./feed-snapshot";

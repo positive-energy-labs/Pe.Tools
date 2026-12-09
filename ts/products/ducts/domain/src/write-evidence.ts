@@ -1,5 +1,5 @@
 import type { DuctsSnapshotWalk } from "@pe/host-contracts/generated";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 
 const pick = <T, K extends keyof T>(value: T, ...keys: K[]): Pick<T, K> =>
   Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;

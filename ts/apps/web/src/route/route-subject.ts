@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef } from "react";
-import { canonicalRouteInput, withoutWindowKeys } from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { canonicalRouteInput, withoutWindowKeys } from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { observeSubject, subjectScopeKey, type SubjectState } from "@pe/web-kernel/shell/subject";
 

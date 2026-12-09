@@ -4,12 +4,12 @@ import { HttpRouter } from "effect/http";
 import { Context } from "effect";
 import { instancesReadingsRoute } from "../src/session-route.ts";
 import { expect, test, vi } from "vite-plus/test";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../../packages/host-contracts/tests/agent/machine-fixture.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { holdingsReadingSchema, discoveryMachine } from "@pe/agent-contracts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
+import { holdingsReadingSchema, discoveryMachine } from "@pe/host-contracts/agent";
 import { readHoldings } from "../src/holdings-reading.ts";
 
 const held = fixtureDocumentKey("C:/Fixture.rvt");

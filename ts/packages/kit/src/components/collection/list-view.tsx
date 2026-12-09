@@ -7,7 +7,7 @@ import {
   listSearchRefusal,
   pickListPill,
   type ListSearch,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { useTable, type ColumnDef } from "@tanstack/react-table";
 import { ArrowDownWideNarrow, ChevronRight, Filter } from "lucide-react";
 import {

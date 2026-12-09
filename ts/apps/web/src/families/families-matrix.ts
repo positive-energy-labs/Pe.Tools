@@ -1,10 +1,10 @@
-import { familyCellValueSchema } from "@pe/agent-contracts";
+import { familyCellValueSchema } from "@pe/host-contracts/agent";
 import type {
   TypeRow,
   ParamColumn,
   PivotRow,
   PivotFamily,
-} from "../../../../packages/agent-contracts/src/families-read.ts";
+} from "../../../../packages/host-contracts/src/agent/families-read.ts";
 import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
 type FamilySnapshotRecord = RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord;
 const visibleParameters = (family: FamilySnapshotRecord) =>

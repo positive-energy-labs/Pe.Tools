@@ -1,5 +1,5 @@
 /** Unified headless core for ListView, PlainList, and Table on TanStack Table v9 + Virtual. */
-import type { ListSearch, Reading } from "@pe/agent-contracts";
+import type { ListSearch, Reading } from "@pe/host-contracts/agent";
 import {
   cellSelectionFeature,
   columnFilteringFeature,

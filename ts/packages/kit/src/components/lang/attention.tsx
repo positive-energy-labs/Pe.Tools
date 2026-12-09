@@ -2,7 +2,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { createContext, useContext, useEffect } from "react";
-import { decode, subjectCode, type UniqueId } from "@pe/agent-contracts";
+import { decode, subjectCode, type UniqueId } from "@pe/host-contracts/agent";
 
 /**
  * `<kind>:<short id>`. Kinds are open: each feature declares its own in its module; kit owns only

@@ -1,6 +1,6 @@
 import { memoryLanding } from "@pe/runtime";
 import { expect, it } from "vite-plus/test";
-import { bindWork, documentKeySchema } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema } from "@pe/host-contracts/agent";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { stagedDucts, encounterPatches } from "@pe/duct-systems-contract/ducts";

@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { nativeRequestInput, validateNativeInput } from "../src/native-input.ts";
-import { workAdmissionSchema } from "@pe/agent-contracts";
+import { workAdmissionSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/decoders";
 
 test("native projection removes exactly the admission envelope and retains strict DTO validation", () => {

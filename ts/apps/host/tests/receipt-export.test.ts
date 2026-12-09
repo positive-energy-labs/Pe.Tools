@@ -8,7 +8,7 @@ import { mintContext, retireContext } from "../src/control.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
 import { serveRoutes } from "./real-server.ts";
-import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
+import { receiptGoldenEnvelope } from "../../../packages/host-contracts/tests/agent/receipt-fixture.ts";
 import { rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
-import { receiptBodySchema, type Receipt } from "@pe/agent-contracts";
+import { receiptBodySchema, type Receipt } from "@pe/host-contracts/agent";
 import {
   projectReceipt,
   createReceiptExport,

@@ -12,7 +12,7 @@ import {
   type RouteStatePatch,
   type WorkKey,
   type WorkWriteAck,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { RouteWorkspaceEvent } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { hostTimeline } from "../src/reads/work-timeline.ts";

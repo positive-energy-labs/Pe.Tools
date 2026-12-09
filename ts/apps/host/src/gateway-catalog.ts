@@ -6,7 +6,7 @@ import {
   type ExecutionTarget,
   nativePrincipals,
   type Principal,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { HOST_CONTRACT_VERSION } from "@pe/host-contracts/contracts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";

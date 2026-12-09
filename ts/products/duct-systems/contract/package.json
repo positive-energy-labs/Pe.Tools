@@ -15,7 +15,6 @@
     "test": "vp test --passWithNoTests"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",

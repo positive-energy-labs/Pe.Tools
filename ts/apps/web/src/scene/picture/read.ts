@@ -1,4 +1,4 @@
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { useEffect, useMemo, useRef } from "react";
 import { useScene, type SceneRead } from "#/scene/use-scene";
 import { retainSceneMeshes } from "#/scene/scene-data";

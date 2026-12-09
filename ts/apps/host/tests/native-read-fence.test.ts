@@ -1,8 +1,8 @@
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { addressSchema, documentKeySchema, type DocumentActTarget } from "@pe/agent-contracts";
-import { contract } from "@pe/agent-contracts/handle";
-import { product } from "@pe/agent-contracts/product";
+import { addressSchema, documentKeySchema, type DocumentActTarget } from "@pe/host-contracts/agent";
+import { contract } from "@pe/host-contracts/agent/handle";
+import { product } from "@pe/host-contracts/agent/product";
 import { z } from "zod";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
@@ -12,7 +12,7 @@ import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/requ
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
 import { declareRetained, RetainedReadings } from "@pe/host-internal/sqlite";
 import { retainedNativeRead } from "../src/call-route.ts";

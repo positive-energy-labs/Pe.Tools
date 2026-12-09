@@ -59,7 +59,7 @@ export const pageSeenCodes = ["page.refused", "page.other-document", "page.use-p
  * A canonical Page key and nothing else: a scratch Page as publication mints it
  * (`page:@pages/<folder>`) or a Pod's (`page:@<pod>/pages/<page>`), in the characters such a key can
  * hold. A path, title or other free text never passes, so a report cannot carry one into the host
- * log. `@pe/agent-contracts`' `pageKeySchema` is the full rule (reserved names too); its tests hold
+ * log. `@pe/host-contracts/agent`' `pageKeySchema` is the full rule (reserved names too); its tests hold
  * that every key it accepts has this shape.
  */
 export const pageKeyShape =

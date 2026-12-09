@@ -1,7 +1,7 @@
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useState, type ReactNode } from "react";
-import type { DocumentKey, PicturePage } from "@pe/agent-contracts";
-import type { Finding, Mark, PlanPicture, XY } from "@pe/agent-contracts/slots";
+import type { DocumentKey, PicturePage } from "@pe/host-contracts/agent";
+import type { Finding, Mark, PlanPicture, XY } from "@pe/host-contracts/agent/slots";
 import type { SubjectKey } from "@pe/kit/lang/attention";
 import { useMention } from "@pe/kit/lang/attention";
 import { Pane } from "@pe/kit/lang/pane";
@@ -21,7 +21,7 @@ import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { PLAN_CLICK_PX, usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 import { Picture } from "#/scene/picture/picture";
 import { PlanImageLayer, planCorners } from "#/scene/plan-image";
-import { subjectName } from "../../../../packages/agent-contracts/src/subject-ref.ts";
+import { subjectName } from "../../../../packages/host-contracts/src/agent/subject-ref.ts";
 import { DigestChanges, digestOutlines } from "./digest-changes";
 import {
   elementRefOf,

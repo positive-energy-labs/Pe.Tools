@@ -1,5 +1,5 @@
 import { useAddressVisit, type Visit } from "#/route/url";
-import type { RegisterRow } from "@pe/agent-contracts";
+import type { RegisterRow } from "@pe/host-contracts/agent";
 import { Copy } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { RunMark } from "@pe/kit/lang/outcome";

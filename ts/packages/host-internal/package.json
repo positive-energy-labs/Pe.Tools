@@ -44,7 +44,6 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/runtime": "workspace:*",
     "drizzle-orm": "catalog:",

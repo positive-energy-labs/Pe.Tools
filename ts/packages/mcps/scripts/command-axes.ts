@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { tsOnlyOperationCatalog } from "../src/pea/product-operations.generated.ts";
 import { hostActions } from "../src/pea/product-actions.generated.ts";
-import type { Command } from "@pe/agent-contracts";
-import { nativeAxes, type CatalogAxes } from "@pe/agent-contracts/catalog";
-import { effects } from "@pe/agent-contracts/command-handle";
-import type { WriteBoundaryBinding } from "@pe/agent-contracts";
+import type { Command } from "@pe/host-contracts/agent";
+import { nativeAxes, type CatalogAxes } from "@pe/host-contracts/agent/catalog";
+import { effects } from "@pe/host-contracts/agent/command-handle";
+import type { WriteBoundaryBinding } from "@pe/host-contracts/agent";
 
 type Definition = Command & { writeBoundary?: WriteBoundaryBinding };
 type Native = (typeof hostOpCatalog)[number] | (typeof tsOnlyOperationCatalog)[number];
@@ -120,7 +120,7 @@ export function commandTableSource(table = generateCommandTable()): string {
   );
 }
 const destination = fileURLToPath(
-  new URL("../../agent-contracts/src/generated/command-axes.generated.ts", import.meta.url),
+  new URL("../../host-contracts/src/agent/generated/command-axes.generated.ts", import.meta.url),
 );
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const source = commandTableSource();

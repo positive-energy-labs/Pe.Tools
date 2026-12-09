@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { createLiveOrbit, flyTo } from "./live-orbit";
-import { viewportCodec } from "@pe/agent-contracts";
-import type { OrbitViewport } from "@pe/agent-contracts";
+import { viewportCodec } from "@pe/host-contracts/agent";
+import type { OrbitViewport } from "@pe/host-contracts/agent";
 
 const initial: OrbitViewport = { kind: "orbit", yaw: 0, elev: 30, zoom: 1, pivot: [0, 0, 0] };
 test("a mounted picture constrains every writer and publishes the bounded pose", () => {

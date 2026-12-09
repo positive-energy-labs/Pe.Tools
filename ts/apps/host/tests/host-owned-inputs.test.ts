@@ -10,8 +10,12 @@ import { Context, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import { HostNativeRead } from "@pe/host-internal/native-read";
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
-import { valueReadResponse, nativeOutputSchema, executionTargetSchema } from "@pe/agent-contracts";
+import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
+import {
+  valueReadResponse,
+  nativeOutputSchema,
+  executionTargetSchema,
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { read as hostRead } from "@pe/host-internal/reads/evaluator";
 import { nativeRead } from "@pe/host-internal/reads/evaluator";
@@ -35,7 +39,7 @@ import { settleSync, settle } from "./effect-test.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 
 test("recorded host-local inputs and immutable capture files replay without a live owner", async () => {
   const ref = fixtureDocumentKey("session/open");

@@ -13,8 +13,8 @@ import {
   type RecordingPoint,
   type RecordingPointReason,
   type Caller,
-} from "@pe/agent-contracts";
-import { canonicalRouteInput as canonicalJson } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import { canonicalRouteInput as canonicalJson } from "@pe/host-contracts/agent";
 import type { RecordingReader, RecordingWriter } from "@pe/host-internal/input-recording";
 import { recordingReadSetReferences } from "../recording-points.ts";
 import { readSetRecords } from "../input-occurrence.ts";

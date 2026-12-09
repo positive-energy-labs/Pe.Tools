@@ -1,4 +1,4 @@
-import { serializeRouteQuery } from "@pe/agent-contracts";
+import { serializeRouteQuery } from "@pe/host-contracts/agent";
 import {
   browserAddress,
   followExternalAddress as rawFollowExternal,

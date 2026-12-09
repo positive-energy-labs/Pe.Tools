@@ -1,4 +1,4 @@
-import { bindWork } from "@pe/agent-contracts";
+import { bindWork } from "@pe/host-contracts/agent";
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
 import { RouteWorkspace, memoryLanding } from "@pe/runtime";

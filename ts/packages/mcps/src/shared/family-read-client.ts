@@ -3,7 +3,7 @@ import {
   type FamilyReadKey,
   type WorkKey,
   type DocumentKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { contextFetch as fetch } from "@pe/runtime/context";
 
 export async function readFamilyCapture(

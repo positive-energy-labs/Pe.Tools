@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 /**
@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { effectTest } from "./effect-test.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { catalogReading } from "@pe/ducts-host/duct-catalogs";

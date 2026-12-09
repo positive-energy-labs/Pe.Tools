@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
-import { documentKeySchema, settingTiersSchema } from "@pe/agent-contracts";
+import { documentKeySchema, settingTiersSchema } from "@pe/host-contracts/agent";
 import { read } from "@pe/host-internal/read-graph";
 // The decoded firm layer: the firm file against this product's schema, or the refusal.
 const firmReading = z.union([

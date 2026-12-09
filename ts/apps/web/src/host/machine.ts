@@ -5,7 +5,7 @@ import { hostFetch } from "@pe/web-kernel/host/runtime";
  * host verbs. Each is a plain call; the Machine reading is the only state, so success dirties it.
  */
 import { dirty } from "#/work/host-reading";
-import type { ActionReceipt } from "@pe/agent-contracts";
+import type { ActionReceipt } from "@pe/host-contracts/agent";
 
 export async function alignRevitBootstrap(
   year: string,

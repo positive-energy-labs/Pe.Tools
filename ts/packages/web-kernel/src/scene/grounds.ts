@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { SCENE_PRESETS } from "@pe/agent-contracts";
+import { SCENE_PRESETS } from "@pe/host-contracts/agent";
 import { bool, choice, colour, defineKnobs, num, set } from "../knobs/knobs.ts";
 import { inkOf } from "./ink.ts";
 import type { IssueState, LayerFrame, Paint, PaintOf, SceneInstance } from "./types.ts";

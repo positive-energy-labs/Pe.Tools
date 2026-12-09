@@ -6,7 +6,7 @@ import { hostRevitState } from "../src/host-ownership.ts";
 import { instancesReadingsRoute, runPeRevitCli } from "../src/session-route.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 import { runHostChild } from "@pe/host-internal/host-child";
-import type { ReadingFrame } from "@pe/agent-contracts";
+import type { ReadingFrame } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { settle } from "./effect-test.ts";
 import { replay } from "./sdk-replay.ts";

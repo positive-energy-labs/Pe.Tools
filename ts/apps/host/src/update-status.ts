@@ -7,7 +7,7 @@ import {
   type UpdateProgress,
   type UpdateResult,
   type UpdateVerdict,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { type Envelope, type UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 import { basename } from "node:path";
 import { z } from "zod";

@@ -1,8 +1,8 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import { z } from "zod";
 import { ductLossData } from "@pe/ducts-contract/duct-loss-read";
-import { contract, native, type ReadHandle } from "@pe/agent-contracts/handle";
+import { contract, native, type ReadHandle } from "@pe/host-contracts/agent/handle";
 import { result as ductLoss } from "@pe/ducts-contract/duct-loss-read";
 import {
   body,
@@ -16,7 +16,7 @@ import {
 import { Publications } from "../src/reads/publications.ts";
 import { registeredReads, graphRoute } from "../src/reads/routes.ts";
 import { hostDoor, readRegistry } from "../src/command-registry.ts";
-import { hostRead } from "@pe/agent-contracts/route";
+import { hostRead } from "@pe/host-contracts/agent/route";
 import * as fanContracts from "@pe/fans-contract/contract";
 import { product as ducts } from "@pe/ducts-contract/product";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";

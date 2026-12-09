@@ -1,4 +1,4 @@
-import type { MachineNotice, RegisterRow } from "@pe/agent-contracts";
+import type { MachineNotice, RegisterRow } from "@pe/host-contracts/agent";
 import { shellReadings } from "#/work/host-reading";
 import { currentRegister, isUnseen, markSeen } from "#/navigation/notice-feed";
 

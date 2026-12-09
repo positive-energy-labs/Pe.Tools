@@ -7,12 +7,12 @@ import {
 } from "../src/control.ts";
 const mintPageLoad = (...args: Parameters<typeof registeredMintPageLoad>) =>
   reveal(registeredMintPageLoad(...args));
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { serviceHeaders, contextHeaders } from "./callers.ts";
 import { fixtureNative } from "./fixture-native.ts";
 import { RouteWorkspace } from "@pe/runtime";
-import { address, bindWork } from "@pe/agent-contracts";
+import { address, bindWork } from "@pe/host-contracts/agent";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { createPeClient } from "@pe/mcps/product-catalog";
 import {

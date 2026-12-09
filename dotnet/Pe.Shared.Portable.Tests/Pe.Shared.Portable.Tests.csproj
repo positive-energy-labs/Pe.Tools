@@ -28,6 +28,6 @@
         <Compile Include="../../eng/PrivateFixtures.cs" Link="PrivateFixtures.cs" />
         <None Include="../Pe.Shared.Tests/RevitData/Fixtures/Ashrae/*.tbl" Link="Fixtures/Ashrae/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../ts/packages/host-contracts/tests/fixtures/aps-credentials.fixture.json" Link="aps-credentials.fixture.json" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="../../ts/packages/agent-contracts/tests/fixtures/receipt-response.fixture.json" Link="receipt-response.fixture.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../ts/packages/host-contracts/tests/agent/fixtures/receipt-response.fixture.json" Link="receipt-response.fixture.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

@@ -5,7 +5,7 @@
  * browser-only), goes through the shell's Host door: reads on `/call`, the rest journaled on
  * `/actions`.
  */
-import { invocationOutcome, type OpenFence } from "@pe/agent-contracts";
+import { invocationOutcome, type OpenFence } from "@pe/host-contracts/agent";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import type {
   HostOperationKey,

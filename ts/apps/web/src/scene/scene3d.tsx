@@ -2,7 +2,7 @@
  * The one 3D renderer mount in the web app. Owns WebGL renderer lifecycle, async worker
  * preparation/staging, live orbit/pointer/wheel bindings, and prop synchronization.
  */
-import { viewportCodec } from "@pe/agent-contracts";
+import { viewportCodec } from "@pe/host-contracts/agent";
 import { useWork } from "@pe/kit/lang/pane";
 import { revitTarget, RevitTarget } from "@pe/kit/lang/revit-target";
 import { useElementAttention } from "@pe/web-kernel/attention";

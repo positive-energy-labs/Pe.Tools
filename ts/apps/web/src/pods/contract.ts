@@ -1,5 +1,5 @@
-import { podsArgs, podsRosterValue, podsValue } from "@pe/agent-contracts";
-import { contract } from "@pe/agent-contracts/handle";
+import { podsArgs, podsRosterValue, podsValue } from "@pe/host-contracts/agent";
+import { contract } from "@pe/host-contracts/agent/handle";
 import { z } from "zod";
 
 /** The one declaration of each read this route serves: the pane and the host body both take it from here. */

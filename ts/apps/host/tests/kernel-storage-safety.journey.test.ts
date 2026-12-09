@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { ADMISSION_RESEND_HEADER } from "@pe/agent-contracts";
+import { ADMISSION_RESEND_HEADER } from "@pe/host-contracts/agent";
 import { selectedAct } from "./effect-test.ts";
 import { fixtureNative } from "./fixture-native.ts";
 import { peDbFixture, snapshotPeDb, storedAction } from "./storage.ts";

@@ -1,7 +1,7 @@
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { ductSlotSourcesSchema } from "@pe/ducts-contract/system-work";
 import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
-import { native } from "@pe/agent-contracts/handle";
+import { native } from "@pe/host-contracts/agent/handle";
 import { read } from "@pe/host-internal/read-graph";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { z } from "zod";

@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import { bridgeCensusIdentity } from "./bridge-census-fixture.ts";
 import { hostOwnership, hostPeDb, hostState } from "../src/host-ownership.ts";
 import { discoverSdkBridge } from "../src/sdk-bridge-discovery.ts";
 import { SdkDriverLive } from "../src/sdk-session.ts";
-import { bindWork, workTimelineSchema } from "@pe/agent-contracts";
+import { bindWork, workTimelineSchema } from "@pe/host-contracts/agent";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),

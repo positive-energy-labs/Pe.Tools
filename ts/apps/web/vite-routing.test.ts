@@ -1,4 +1,4 @@
-import { actionControls } from "@pe/agent-contracts";
+import { actionControls } from "@pe/host-contracts/agent";
 import { expect, test, vi } from "vite-plus/test";
 import { checkoutServiceName, devHostProxy } from "./dev-proxy";
 import config from "./vite.config";

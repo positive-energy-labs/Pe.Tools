@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createBrowserHistory } from "@tanstack/react-router";
-import type { FeedFact } from "@pe/agent-contracts";
+import type { FeedFact } from "@pe/host-contracts/agent";
 import { FeedClient } from "./feed-client";
 import { fakeFeed } from "./feed.test-support";
 

@@ -7,12 +7,12 @@ import {
 } from "@pe/ducts-contract/system-work";
 import { fanSubjectCells } from "@pe/fans-contract/product";
 import { z } from "zod";
-import { uniqueIdSchema } from "@pe/agent-contracts";
-import { cellPatches } from "@pe/agent-contracts/draft";
+import { uniqueIdSchema } from "@pe/host-contracts/agent";
+import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "@pe/fans-contract/fans-inputs";
 import { criteriaLayer, criteriaMeta } from "@pe/ducts-contract/duct-inputs";
 
-import type { Author } from "@pe/agent-contracts/draft";
+import type { Author } from "@pe/host-contracts/agent/draft";
 import type { FansDocument } from "@pe/fans-contract/fans";
 
 /** A deadhead has no encounter closer, so neither button nor staging can accept it. */

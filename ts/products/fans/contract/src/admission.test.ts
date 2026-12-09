@@ -1,7 +1,7 @@
 import { fansRouteState } from "./fans.ts";
 import { DUCT_SYSTEMS_ROUTE } from "@pe/ducts-contract/system-work";
 import { expect, test } from "vite-plus/test";
-import { workHandle } from "@pe/agent-contracts";
+import { workHandle } from "@pe/host-contracts/agent";
 import { product } from "./product.ts";
 const [admissionPreflight] = product.preflights;
 

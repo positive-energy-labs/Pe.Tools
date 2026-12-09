@@ -1,7 +1,7 @@
 // Compiled by this package's `check`, never run: every `@ts-expect-error` is a declaration `tsc` must refuse.
 import { z } from "zod";
-import type { ReadHandle } from "@pe/agent-contracts/handle";
-import { cell, homeFile, product, productRead } from "@pe/agent-contracts/product";
+import type { ReadHandle } from "@pe/host-contracts/agent/handle";
+import { cell, homeFile, product, productRead } from "@pe/host-contracts/agent/product";
 import type { HomeReader } from "../home-files.ts";
 import { implement, type CommandBody } from "../product.ts";
 

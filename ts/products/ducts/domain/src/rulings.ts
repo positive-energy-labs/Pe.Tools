@@ -9,7 +9,7 @@ import { type DuctAssumption } from "@pe/ducts-contract/system-work";
 import { ductSystemWriteSegments } from "@pe/duct-systems-contract/product";
 import { neutralFansWork } from "@pe/fans-contract/fans";
 
-import { decode } from "@pe/agent-contracts";
+import { decode } from "@pe/host-contracts/agent";
 
 import { elementSubject, workElementId } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";
