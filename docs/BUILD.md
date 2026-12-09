@@ -188,6 +188,42 @@ mise trust && mise run setup
 
 `node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.
 
+### Always-on agent server
+
+A Linux box that runs T3 and its agents while every laptop and phone is closed. Proven on a Hetzner
+dedicated server (2026-12-09): `pnpm verify` green in 17 minutes, and after a reboot with nobody
+logged in, T3 came back and was reachable. A turn running during a reboot stops; it does not resume.
+
+Before the block above:
+- Hetzner rescue `installimage` is a shell alias; scripts call `/root/.oldroot/nfs/install/installimage -a -c <config>`.
+  UEFI machines need `PART /boot/efi esp 256M` in that config.
+- Work as a non-root user with sudo, key-only SSH, and `ufw` allowing only OpenSSH. SSH in as that
+  user (not `su`): `t3 service install` needs the login's user-service environment.
+- `sudo loginctl enable-linger <user>` keeps user services running with nobody logged in.
+
+After `mise run setup`, install the agents first so T3 finds them when it starts: Claude Code from
+`https://claude.ai/install.sh`, and Codex as the `codex` binary from its GitHub release, both in
+`~/.local/bin`. Then:
+
+```bash
+d=$(mktemp -d) && curl -fsSL https://t3.codes/install.sh -o $d/t3.sh && T3CODE_VERSION=<desktop's version> sh $d/t3.sh; rm -rf $d
+sudo -v && t3 service install && t3 service protect --yes < /dev/null   # closed stdin stops protect waiting on a prompt
+t3 up --connect --headless --yes     # prints a device code: approve it before going on
+```
+
+```bash
+t3 connect link                      # `up` can report success with the tunnel unlinked
+# With no desktop app, nothing turns on Linked environments:
+python3 -c 'import json,pathlib; f=pathlib.Path.home()/".t3/userdata/settings.json"; d=json.loads(f.read_text()) if f.exists() else {}; d["linkedEnvironmentsEnabled"]=True; f.write_text(json.dumps(d,indent=2))'
+t3 service restart
+t3 connect status --json             # want "linked": true and "status": "reachable"
+t3 project add ~/src/Pe.Tools
+```
+
+Then link the machine from the desktop app and sign in to Claude and Codex through T3.
+Antigravity does not run on a T3 server with no desktop app: its sign-in check needs T3's program to run
+as a script runner (`-e`), and the standalone `t3` rejects that flag.
+
 ## Session launch decision
 
 **No IDE is part of a session's lifecycle.** `pe-revit session` starts, converges, restarts, and stops every Revit this repo drives; there is no Rider plugin, no run/debug configuration in the launch contract, and no bridge to install. The durable model is:
