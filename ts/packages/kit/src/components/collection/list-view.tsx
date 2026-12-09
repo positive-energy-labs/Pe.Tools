@@ -1,6 +1,6 @@
 /**
- * Unified ListView, PlainList, useList, useSearchKey, and listColumns built directly on
- * TanStack Table v9 + Virtual (`engine.ts`) and the unified `Row` primitive.
+ * Unified ListView, PlainList, useList, useSearchKey, and listColumns built on
+ * TanStack Table v9 + Virtual (`engine.ts`) and shared surface primitives (`row.tsx`).
  */
 import {
   emptyListSearch,
@@ -8,13 +8,8 @@ import {
   pickListPill,
   type ListSearch,
 } from "@pe/agent-contracts";
-import {
-  useTable,
-  type ColumnDef,
-  type ExpandedState,
-  type SortingState,
-} from "@tanstack/react-table";
-import { ArrowDownWideNarrow, ChevronRight, Filter, Search, X } from "lucide-react";
+import { useTable, type ColumnDef } from "@tanstack/react-table";
+import { ArrowDownWideNarrow, ChevronRight, Filter } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -23,37 +18,47 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
   type HTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useScopeKeys, type Chord } from "../../keys";
 import type { Tone } from "../../lib/token";
 import { cn, focusQuiet } from "../../lib/utils";
-import { useScopeKeys } from "../../keys";
 import type { Ref } from "../lang/attention";
 import { Button, ButtonKind } from "../lang/button";
-import { NarrowChip } from "../lang/chip";
-import { EmptyState } from "../lang/empty";
-import { land } from "../lang/land";
 import { OutcomeLine } from "../lang/outcome";
 import { Popover, PopoverContent, PopoverTrigger } from "../lang/popover";
 import { Scroll, useScroller } from "../lang/scroll";
-import { valueRows, type ValueItems } from "../lang/value";
+import type { ValueItems } from "../lang/value";
 import {
   COLLECTION_FEATURES,
   VIRTUAL_THRESHOLD,
   compareValues,
   matchesSearchable,
+  resolveCollectionSource,
+  toggleItem,
   useCollectionVirtualizer,
+  useTransitionDraft,
   type ListFacet,
   type ListReading,
   type ListSearchable,
 } from "./engine";
-import { Row, type RowDivProps, type RowState } from "./row";
-import "./collection.css";
+import {
+  CollectionFeedback,
+  Row,
+  SearchBox,
+  SectionShelf,
+  isInteractiveDescendant,
+  makeScopeKey,
+  scrollDom,
+  useSearchKey,
+  type RowDivProps,
+  type RowState,
+  type SearchKeyOwner,
+} from "./row";
 
-/* ── Public List Types ───────────────────────────────────────────────────────────────── */
+export { useSearchKey, type SearchKeyOwner };
 
 export interface ListState<Sort extends string = string> {
   search: ListSearch;
@@ -62,18 +67,19 @@ export interface ListState<Sort extends string = string> {
   open: readonly string[];
   selected: readonly string[];
 }
-
-export function emptyListState<Sort extends string = string>(): ListState<Sort> {
-  return { search: emptyListSearch(), sort: "", closed: [], open: [], selected: [] };
-}
-
+export const emptyListState = <Sort extends string = string>(): ListState<Sort> => ({
+  search: emptyListSearch(),
+  sort: "",
+  closed: [],
+  open: [],
+  selected: [],
+});
 export interface ListPersist<Sort extends string = string> {
   scope?: string;
   search: ListSearch;
   sort: Sort | "";
   onChange: (search: ListSearch, sort: Sort | "") => void;
 }
-
 export interface ListItem<T> {
   key: string;
   item: T;
@@ -85,7 +91,6 @@ export interface ListItem<T> {
   stage: RowState["stage"];
   subject?: Ref;
 }
-
 export interface ListSection<T> {
   label: string;
   items: readonly ListItem<T>[];
@@ -94,7 +99,6 @@ export interface ListSection<T> {
   collapsible: boolean;
   closed: boolean;
 }
-
 export type ListOptions<T, Sort extends string = string, Data = readonly T[]> = ValueItems<
   T,
   Data
@@ -131,7 +135,6 @@ export type ListOptions<T, Sort extends string = string, Data = readonly T[]> = 
     open?: readonly string[];
   };
 };
-
 export type ListRowParts = Omit<
   RowDivProps,
   | "as"
@@ -179,121 +182,28 @@ export interface ListController<T, Sort extends string = string> {
   bindReveal: (fn: ((key: string) => void) | null) => void;
 }
 
-/* ── Global `/` Search Key Registry ──────────────────────────────────────────────────── */
-
-export interface SearchKeyOwner {
-  region: () => HTMLElement | null;
-  focus: () => void;
-}
-
-const searchOwners: SearchKeyOwner[] = [];
-let searchKeyInstalled = false;
-
-function isTextInput(el: Element | null): boolean {
-  if (!el) return false;
-  return el.matches('input, textarea, select, [contenteditable="true"], [role="textbox"]');
-}
-
-function onGlobalSlash(event: globalThis.KeyboardEvent) {
-  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (isTextInput(document.activeElement)) return;
-  const live = searchOwners
-    .map((owner) => ({ owner, el: owner.region() }))
-    .filter((entry): entry is { owner: SearchKeyOwner; el: HTMLElement } =>
-      Boolean(entry.el && entry.el.isConnected),
-    );
-  if (!live.length) return;
-  const active = document.activeElement;
-  const chosen =
-    live.find((e) => active && e.el.contains(active)) ??
-    live.find((e) => e.el.matches(":hover")) ??
-    live[0]!;
-  event.preventDefault();
-  chosen.owner.focus();
-}
-
-export function useSearchKey(owner: SearchKeyOwner): void {
-  const ref = useRef(owner);
-  ref.current = owner;
-  useEffect(() => {
-    const entry: SearchKeyOwner = {
-      region: () => ref.current.region(),
-      focus: () => ref.current.focus(),
-    };
-    searchOwners.push(entry);
-    if (!searchKeyInstalled && typeof Element !== "undefined") {
-      document.body.addEventListener("keydown", onGlobalSlash);
-      searchKeyInstalled = true;
-    }
-    return () => {
-      const idx = searchOwners.indexOf(entry);
-      if (idx >= 0) searchOwners.splice(idx, 1);
-      if (searchOwners.length === 0 && searchKeyInstalled && typeof Element !== "undefined") {
-        document.body.removeEventListener("keydown", onGlobalSlash);
-        searchKeyInstalled = false;
-      }
-    };
-  }, []);
-}
-
-/* ── Responsive trailing meta column priorities ──────────────────────────────────────── */
-
 export function listColumns<K extends string>(
   columns: Record<K, { kind: "number" | "bar" | "mark"; priority: 0 | 1 | 2 }>,
 ): Record<K, { "data-list-column": string; "data-priority": number }> {
   const out = {} as Record<K, { "data-list-column": string; "data-priority": number }>;
-  for (const key of Object.keys(columns) as K[]) {
-    out[key] = { "data-list-column": columns[key].kind, "data-priority": columns[key].priority };
+  for (const k of Object.keys(columns) as K[]) {
+    out[k] = { "data-list-column": columns[k].kind, "data-priority": columns[k].priority };
   }
   return out;
 }
 
-/* ── Headless useList Hook (TanStack Table v9) ───────────────────────────────────────── */
-
-function readFacetValues<T>(facet: ListFacet<T>, item: T): string[] {
+const readFacet = <T,>(facet: ListFacet<T>, item: T): string[] => {
   const raw = facet.values(item);
-  if (raw == null) return [];
-  return Array.isArray(raw) ? raw.filter(Boolean).map(String) : [String(raw)];
-}
-
-function flattenAll<T>(
-  items: readonly T[],
-  childrenOf?: (item: T) => readonly T[],
-  parentMap?: Map<string, string>,
-  keyOf?: (item: T) => string,
-): T[] {
-  if (!childrenOf) return [...items];
-  const out: T[] = [];
-  const visit = (nodes: readonly T[], parentKey?: string) => {
-    for (const node of nodes) {
-      out.push(node);
-      const k = keyOf?.(node);
-      if (k && parentKey && parentMap) parentMap.set(k, parentKey);
-      const kids = childrenOf(node);
-      if (kids?.length) visit(kids, k);
-    }
-  };
-  visit(items);
-  return out;
-}
+  return raw == null ? [] : Array.isArray(raw) ? raw.filter(Boolean).map(String) : [String(raw)];
+};
 
 export function useList<T, Sort extends string = string, Data = readonly T[]>(
   input: ListOptions<T, Sort, Data>,
 ): ListController<T, Sort> {
-  const derived =
-    input.value !== undefined && input.rowsOf !== undefined
-      ? valueRows(input.value, input.rowsOf)
-      : { items: input.items ?? [], status: "ready" as ListReading, failure: undefined };
-
-  const items = derived.items;
-  const reading: ListReading = input.status ?? derived.status;
-  const failure = input.failure ?? derived.failure;
+  const { items, reading, failure } = resolveCollectionSource(input);
   const select = input.select ?? "single";
   const facets = input.facets ?? [];
-  const sortKeys = useMemo(
-    () => (input.sorts ? (Object.keys(input.sorts) as Sort[]) : []),
-    [input.sorts],
-  );
+  const sortKeys = input.sorts ? (Object.keys(input.sorts) as Sort[]) : [];
 
   const [internal, setInternal] = useState<ListState<Sort>>(() => ({
     ...emptyListState<Sort>(),
@@ -301,201 +211,57 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     ...input.initialState,
     ...(input.persist ? { search: input.persist.search, sort: input.persist.sort } : {}),
   }));
+  const base = input.state ?? internal;
+  const state: ListState<Sort> = input.persist
+    ? { ...base, search: input.persist.search, sort: input.persist.sort }
+    : base;
 
-  const state: ListState<Sort> = useMemo(() => {
-    const base = input.state ?? internal;
-    return input.persist
-      ? { ...base, search: input.persist.search, sort: input.persist.sort }
-      : base;
-  }, [input.state, internal, input.persist]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAnchor = useRef<string | null>(null);
+  const revealImpl = useRef<((key: string) => void) | null>(null);
 
-  const [draftKeywords, setDraftKeywords] = useState(state.search.keywords);
-  const lastPublished = useRef(state.search.keywords);
-  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [, startTransition] = useTransition();
-
-  // Sync external search changes unless they are simply echoing our own published value
-  useEffect(() => {
-    if (state.search.keywords !== lastPublished.current) {
-      lastPublished.current = state.search.keywords;
-      setDraftKeywords(state.search.keywords);
-    }
-  }, [state.search.keywords]);
-
-  const stateRef = useRef(state);
-  stateRef.current = state;
-  const readingRef = useRef(reading);
-  readingRef.current = reading;
-
-  const commitState = useCallback(
-    (updater: (prev: ListState<Sort>) => ListState<Sort>, immediatePersist = false) => {
-      const next = updater(stateRef.current);
-      if (input.state === undefined) setInternal(next);
-      input.onState?.(next, { reading: readingRef.current });
-      if (
-        input.persist &&
-        (next.search !== stateRef.current.search || next.sort !== stateRef.current.sort)
-      ) {
-        lastPublished.current = next.search.keywords;
-        if (persistTimer.current) clearTimeout(persistTimer.current);
-        if (immediatePersist) {
-          input.persist.onChange(next.search, next.sort);
-        } else {
-          persistTimer.current = setTimeout(() => {
-            persistTimer.current = null;
-            input.persist?.onChange(next.search, next.sort);
-          }, 250);
-        }
-      }
-    },
-    [input.state, input.onState, input.persist],
-  );
-
-  useEffect(
-    () => () => {
-      if (persistTimer.current) clearTimeout(persistTimer.current);
-    },
-    [],
-  );
-
-  const setKeywords = useCallback(
-    (keywords: string) => {
-      setDraftKeywords(keywords);
-      startTransition(() => {
-        commitState((prev) => ({ ...prev, search: { ...prev.search, keywords } }), false);
-      });
-    },
-    [commitState],
-  );
-
-  const flushSearch = useCallback(() => {
-    if (persistTimer.current) {
-      clearTimeout(persistTimer.current);
-      persistTimer.current = null;
-      input.persist?.onChange(stateRef.current.search, stateRef.current.sort);
-    }
-  }, [input.persist]);
-
-  const pickPill = useCallback(
-    (field: string, value: string) => {
-      commitState((prev) => ({ ...prev, search: pickListPill(prev.search, field, value) }), true);
-    },
-    [commitState],
-  );
-
-  const removePill = useCallback(
-    (index: number) => {
-      commitState(
-        (prev) => ({
-          ...prev,
-          search: { ...prev.search, pills: prev.search.pills.filter((_, i) => i !== index) },
-        }),
-        true,
-      );
-    },
-    [commitState],
-  );
-
-  const clearSearch = useCallback(() => {
-    setDraftKeywords("");
-    lastPublished.current = "";
-    commitState((prev) => ({ ...prev, search: emptyListSearch() }), true);
-  }, [commitState]);
-
-  const setSort = useCallback(
-    (sort: Sort | "") => {
-      commitState((prev) => ({ ...prev, sort }), true);
-    },
-    [commitState],
-  );
-
-  const cycleSort = useCallback(() => {
-    if (!sortKeys.length) return;
-    commitState((prev) => {
-      const idx = prev.sort ? sortKeys.indexOf(prev.sort) : -1;
-      const next = idx + 1 < sortKeys.length ? sortKeys[idx + 1]! : "";
-      return { ...prev, sort: next };
-    }, true);
-  }, [sortKeys, commitState]);
-
-  const toggleSection = useCallback(
-    (label: string) => {
-      commitState((prev) => ({
-        ...prev,
-        closed: prev.closed.includes(label)
-          ? prev.closed.filter((x) => x !== label)
-          : [...prev.closed, label],
-      }));
-    },
-    [commitState],
-  );
-
-  const toggleOpen = useCallback(
-    (key: string) => {
-      commitState((prev) => ({
-        ...prev,
-        open: prev.open.includes(key) ? prev.open.filter((x) => x !== key) : [...prev.open, key],
-      }));
-    },
-    [commitState],
-  );
-
-  const searchRefusal = useMemo(
-    () =>
-      facets.length
-        ? listSearchRefusal(
-            state.search,
-            facets.map((f) => f.key),
-          )
-        : null,
-    [state.search, facets],
-  );
-
+  const searchRefusal = facets.length
+    ? listSearchRefusal(
+        state.search,
+        facets.map((f) => f.key),
+      )
+    : null;
   const filtering = state.search.keywords.trim() !== "" || state.search.pills.length > 0;
 
-  // Compute parent map & total count + facet autocomplete catalog
   const { parentMap, total, allFacetOptions } = useMemo(() => {
     const parents = new Map<string, string>();
-    const all = flattenAll(items, input.tree?.childrenOf, parents, input.keyOf);
+    const all: T[] = [];
+    const visit = (nodes: readonly T[], parentKey?: string) => {
+      for (const node of nodes) {
+        all.push(node);
+        const k = input.keyOf(node);
+        if (parentKey) parents.set(k, parentKey);
+        const kids = input.tree?.childrenOf(node);
+        if (kids?.length) visit(kids, k);
+      }
+    };
+    visit(items);
     const facetOpts = new Map<string, string[]>();
     for (const f of facets) {
       const seen = new Set<string>();
-      for (const item of all) {
-        for (const v of readFacetValues(f, item)) seen.add(v);
-      }
-      facetOpts.set(
-        f.key,
-        [...seen].sort((a, b) => compareValues(a, b)),
-      );
+      for (const item of all) for (const v of readFacet(f, item)) seen.add(v);
+      facetOpts.set(f.key, [...seen].sort(compareValues));
     }
     return { parentMap: parents, total: all.length, allFacetOptions: facetOpts };
   }, [items, input.tree?.childrenOf, input.keyOf, facets]);
 
-  // Unified TanStack Table v9 instance for filtering, sorting, and tree expansion
-  const sortAccessor = state.sort && input.sorts ? input.sorts[state.sort] : undefined;
+  const sortFn = state.sort && input.sorts ? input.sorts[state.sort] : undefined;
   const columns = useMemo<ColumnDef<typeof COLLECTION_FEATURES, T, unknown>[]>(
     () => [
       {
         id: "item",
-        accessorFn: (row) => (sortAccessor ? sortAccessor(row) : input.keyOf(row)),
-        sortFn: (rowA, rowB) => compareValues(rowA.getValue("item"), rowB.getValue("item")),
+        accessorFn: (row) => (sortFn ? sortFn(row) : input.keyOf(row)),
+        sortFn: (a, b) => compareValues(a.getValue("item"), b.getValue("item")),
       },
     ],
-    [sortAccessor, input.keyOf],
+    [sortFn, input.keyOf],
   );
-
-  const sortingState = useMemo<SortingState>(
-    () => (state.sort ? [{ id: "item", desc: false }] : []),
-    [state.sort],
-  );
-
-  const expandedState = useMemo<ExpandedState>(() => {
-    if (!input.tree) return {};
-    if (filtering) return true;
-    const map: Record<string, boolean> = {};
-    for (const k of state.open) map[k] = true;
-    return map;
-  }, [input.tree, filtering, state.open]);
 
   const table = useTable({
     features: COLLECTION_FEATURES,
@@ -504,227 +270,207 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     getRowId: (row) => input.keyOf(row),
     getSubRows: input.tree ? (row) => input.tree!.childrenOf(row) as T[] : undefined,
     filterFromLeafRows: Boolean(input.tree),
-    globalFilterFn: (row) => {
-      if (searchRefusal) return false;
-      const item = row.original;
-      return matchesSearchable(
-        input.search(item),
+    globalFilterFn: (row) =>
+      !searchRefusal &&
+      matchesSearchable(
+        input.search(row.original),
         state.search.keywords,
         state.search.pills,
-        (field) => {
-          const facet = facets.find((f) => f.key === field);
-          return facet ? readFacetValues(facet, item) : [];
+        (f) => {
+          const facet = facets.find((x) => x.key === f);
+          return facet ? readFacet(facet, row.original) : [];
         },
-      );
-    },
+      ),
     state: {
       globalFilter: filtering ? state.search : undefined,
-      sorting: sortingState,
-      expanded: expandedState,
+      sorting: state.sort ? [{ id: "item", desc: false }] : [],
+      expanded: !input.tree
+        ? {}
+        : filtering
+          ? true
+          : Object.fromEntries(state.open.map((k) => [k, true])),
     },
   });
 
-  const modelRows = table.getRowModel().rows;
+  const collapsibleSet = new Set(input.groups?.collapsible ?? []);
+  const closedSet = new Set(state.closed);
+  const byGroup = new Map<string, { items: ListItem<T>[]; edits: number }>();
+  for (const r of table.getRowModel().rows) {
+    const item = r.original;
+    const key = input.keyOf(item);
+    const g = input.groups ? input.groups.of(item) : "";
+    const stage = input.stageOf?.(item) ?? "clean";
+    const bucket = byGroup.get(g) ?? { items: [], edits: 0 };
+    if (stage && stage !== "clean") bucket.edits++;
+    bucket.items.push({
+      key,
+      item,
+      depth: r.depth,
+      hasChildren: Boolean(input.tree?.childrenOf(item).length),
+      expanded: filtering || state.open.includes(key),
+      section: g,
+      refusal: input.refusalOf?.(item) ?? null,
+      stage,
+      subject: input.subjectOf?.(item),
+    });
+    byGroup.set(g, bucket);
+  }
+  const order = input.groups?.order ?? [];
+  const labels = [
+    ...order.filter((l) => byGroup.has(l)),
+    ...[...byGroup.keys()].filter((l) => !order.includes(l)),
+  ];
+  const sections: ListSection<T>[] = [];
+  const flat: ListItem<T>[] = [];
+  for (const label of labels) {
+    const { items: groupItems, edits } = byGroup.get(label)!;
+    const collapsible = Boolean(input.groups) && collapsibleSet.has(label);
+    const closed = collapsible && !filtering && closedSet.has(label);
+    sections.push({
+      label,
+      items: closed ? [] : groupItems,
+      total: groupItems.length,
+      edits,
+      collapsible,
+      closed,
+    });
+    if (!closed) flat.push(...groupItems);
+  }
 
-  // Assemble sections and flattened ListItem[]
-  const { sections, flat } = useMemo(() => {
-    const collapsibleSet = new Set(input.groups?.collapsible ?? []);
-    const closedSet = new Set(state.closed);
-    const toListItem = (row: (typeof modelRows)[number], section: string): ListItem<T> => {
-      const item = row.original;
-      const key = input.keyOf(item);
-      const hasChildren = Boolean(input.tree && input.tree.childrenOf(item).length > 0);
-      return {
-        key,
-        item,
-        depth: row.depth,
-        hasChildren,
-        expanded: filtering || state.open.includes(key),
-        section,
-        refusal: input.refusalOf?.(item) ?? null,
-        stage: input.stageOf?.(item) ?? "clean",
-        subject: input.subjectOf?.(item),
-      };
-    };
+  const live = useRef({ input, state, reading, select, sortKeys, flat, parentMap, filtering });
+  live.current = { input, state, reading, select, sortKeys, flat, parentMap, filtering };
 
-    if (!input.groups) {
-      const list = modelRows.map((r) => toListItem(r, ""));
-      const edits = list.filter((x) => x.stage && x.stage !== "clean").length;
-      return {
-        sections: list.length
-          ? [
-              {
-                label: "",
-                items: list,
-                total: list.length,
-                edits,
-                collapsible: false,
-                closed: false,
-              },
-            ]
-          : [],
-        flat: list,
-      };
-    }
-
-    const byGroup = new Map<string, ListItem<T>[]>();
-    for (const r of modelRows) {
-      const g = input.groups.of(r.original);
-      const arr = byGroup.get(g) ?? [];
-      arr.push(toListItem(r, g));
-      byGroup.set(g, arr);
-    }
-
-    const orderedLabels: string[] = [];
-    for (const label of input.groups.order ?? []) {
-      if (byGroup.has(label)) orderedLabels.push(label);
-    }
-    for (const label of byGroup.keys()) {
-      if (!orderedLabels.includes(label)) orderedLabels.push(label);
-    }
-
-    const builtSections: ListSection<T>[] = [];
-    const builtFlat: ListItem<T>[] = [];
-    for (const label of orderedLabels) {
-      const groupItems = byGroup.get(label)!;
-      const collapsible = collapsibleSet.has(label);
-      const closed = collapsible && !filtering && closedSet.has(label);
-      const edits = groupItems.filter((x) => x.stage && x.stage !== "clean").length;
-      builtSections.push({
-        label,
-        items: closed ? [] : groupItems,
-        total: groupItems.length,
-        edits,
-        collapsible,
-        closed,
-      });
-      if (!closed) builtFlat.push(...groupItems);
-    }
-    return { sections: builtSections, flat: builtFlat };
-  }, [
-    modelRows,
-    input.groups,
-    input.keyOf,
-    input.tree,
-    input.refusalOf,
-    input.stageOf,
-    input.subjectOf,
-    state.closed,
-    state.open,
-    filtering,
-  ]);
-
-  const [cursor, setCursor] = useState<string | null>(null);
-  const lastSelectedAnchor = useRef<string | null>(null);
-  const revealImpl = useRef<((key: string) => void) | null>(null);
-
-  const bindReveal = useCallback((fn: ((key: string) => void) | null) => {
-    revealImpl.current = fn;
-  }, []);
-
-  const reveal = useCallback(
-    (key: string) => {
-      const ancestors: string[] = [];
-      let cur = parentMap.get(key);
-      while (cur) {
-        ancestors.push(cur);
-        cur = parentMap.get(cur);
-      }
-      const inCurrent = flat.some((x) => x.key === key);
-      commitState((prev) => {
-        const nextOpen = ancestors.length ? [...new Set([...prev.open, ...ancestors])] : prev.open;
-        const nextSearch = !inCurrent && filtering ? emptyListSearch() : prev.search;
-        if (!inCurrent && filtering) {
-          setDraftKeywords("");
-          lastPublished.current = "";
+  const commit = useCallback(
+    (updater: (prev: ListState<Sort>) => ListState<Sort>, immediate = false) => {
+      const { input: opts, state: cur, reading: curRead } = live.current;
+      const next = updater(cur);
+      if (opts.state === undefined) setInternal(next);
+      opts.onState?.(next, { reading: curRead });
+      if (opts.persist && (next.search !== cur.search || next.sort !== cur.sort)) {
+        if (timer.current) clearTimeout(timer.current);
+        if (immediate) opts.persist.onChange(next.search, next.sort);
+        else {
+          timer.current = setTimeout(() => {
+            timer.current = null;
+            live.current.input.persist?.onChange(next.search, next.sort);
+          }, 250);
         }
-        return {
-          ...prev,
-          search: nextSearch,
-          open: nextOpen,
-          closed: inCurrent ? prev.closed : [],
-        };
-      });
-      setCursor(key);
-      queueMicrotask(() => revealImpl.current?.(key));
+      }
     },
-    [parentMap, flat, filtering, commitState],
+    [],
   );
 
-  // Follow external selection changes
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  const draft = useTransitionDraft(state.search.keywords, (keywords) =>
+    commit((p) => ({ ...p, search: { ...p.search, keywords } }), false),
+  );
+
+  const actions = useMemo(() => {
+    const patchSearch = (fn: (s: ListSearch) => ListSearch) =>
+      commit((p) => ({ ...p, search: fn(p.search) }), true);
+    return {
+      flushSearch: () => {
+        if (!timer.current) return;
+        clearTimeout(timer.current);
+        timer.current = null;
+        live.current.input.persist?.onChange(live.current.state.search, live.current.state.sort);
+      },
+      pickPill: (field: string, value: string) => patchSearch((s) => pickListPill(s, field, value)),
+      removePill: (index: number) =>
+        patchSearch((s) => ({ ...s, pills: s.pills.filter((_, i) => i !== index) })),
+      clearSearch: () => {
+        draft.reset("");
+        patchSearch(() => emptyListSearch());
+      },
+      setSort: (sort: Sort | "") => commit((p) => ({ ...p, sort }), true),
+      cycleSort: () => {
+        const keys = live.current.sortKeys;
+        if (keys.length)
+          commit(
+            (p) => ({ ...p, sort: keys[(p.sort ? keys.indexOf(p.sort) : -1) + 1] ?? "" }),
+            true,
+          );
+      },
+      toggleSection: (label: string) =>
+        commit((p) => ({ ...p, closed: toggleItem(p.closed, label) })),
+      toggleOpen: (key: string) => commit((p) => ({ ...p, open: toggleItem(p.open, key) })),
+      pick: (item: ListItem<T>) => {
+        if (item.refusal != null) return;
+        const { select: sel, input: opts, reading: curRead } = live.current;
+        setCursor(item.key);
+        if (sel !== "none") {
+          if (sel === "multi") lastAnchor.current = item.key;
+          commit((p) => ({ ...p, selected: [item.key] }));
+        }
+        opts.onPick?.(item.item, { reading: curRead });
+      },
+      toggleSelect: (key: string, range = false) => {
+        const { select: sel, flat: rows } = live.current;
+        if (sel === "none") return;
+        if (sel === "single") return commit((p) => ({ ...p, selected: [key] }));
+        commit((p) => {
+          if (range && lastAnchor.current) {
+            const keys = rows.map((r) => r.key);
+            const [a, b] = [keys.indexOf(lastAnchor.current), keys.indexOf(key)];
+            if (a >= 0 && b >= 0) {
+              return {
+                ...p,
+                selected: [
+                  ...new Set([...p.selected, ...keys.slice(Math.min(a, b), Math.max(a, b) + 1)]),
+                ],
+              };
+            }
+          }
+          lastAnchor.current = key;
+          return { ...p, selected: toggleItem(p.selected, key) };
+        });
+      },
+      clearSelection: () => commit((p) => (p.selected.length ? { ...p, selected: [] } : p)),
+      reveal: (key: string) => {
+        const { parentMap: parents, flat: rows, filtering: isFiltering } = live.current;
+        const ancestors: string[] = [];
+        for (let cur = parents.get(key); cur; cur = parents.get(cur)) ancestors.push(cur);
+        const inCurrent = rows.some((x) => x.key === key);
+        if (!inCurrent && isFiltering) draft.reset("");
+        commit((p) => ({
+          ...p,
+          search: !inCurrent && isFiltering ? emptyListSearch() : p.search,
+          open: ancestors.length ? [...new Set([...p.open, ...ancestors])] : p.open,
+          closed: inCurrent ? p.closed : [],
+        }));
+        setCursor(key);
+        queueMicrotask(() => revealImpl.current?.(key));
+      },
+      bindReveal: (fn: ((key: string) => void) | null) => {
+        revealImpl.current = fn;
+      },
+    };
+  }, [commit, draft.reset]);
+
   const prevFollow = useRef<{ key: string | null; context?: string }>({ key: null });
   useEffect(() => {
     const fs = input.followSelection;
     if (!fs) return;
-    const resolvedKey = typeof fs.key === "function" ? fs.key(flat, state.selected) : fs.key;
-    const changed =
-      resolvedKey !== prevFollow.current.key || fs.context !== prevFollow.current.context;
-    if (!changed) return;
-    prevFollow.current = { key: resolvedKey, context: fs.context };
-    if (fs.open?.length) {
-      commitState((prev) => ({ ...prev, open: [...new Set([...prev.open, ...fs.open!])] }));
+    const key = typeof fs.key === "function" ? fs.key(flat, state.selected) : fs.key;
+    if (key === prevFollow.current.key && fs.context === prevFollow.current.context) return;
+    prevFollow.current = { key, context: fs.context };
+    if (fs.open?.length) commit((p) => ({ ...p, open: [...new Set([...p.open, ...fs.open!])] }));
+    if (key) {
+      if (select !== "none" && !state.selected.includes(key))
+        commit((p) => ({ ...p, selected: [key] }));
+      actions.reveal(key);
     }
-    if (resolvedKey) {
-      if (select !== "none" && !state.selected.includes(resolvedKey)) {
-        commitState((prev) => ({ ...prev, selected: [resolvedKey] }));
-      }
-      reveal(resolvedKey);
-    }
-  }, [input.followSelection, flat, state.selected, select, commitState, reveal]);
-
-  const pick = useCallback(
-    (item: ListItem<T>) => {
-      if (item.refusal != null) return;
-      setCursor(item.key);
-      if (select === "single") {
-        commitState((prev) => ({ ...prev, selected: [item.key] }));
-      } else if (select === "multi") {
-        lastSelectedAnchor.current = item.key;
-        commitState((prev) => ({ ...prev, selected: [item.key] }));
-      }
-      input.onPick?.(item.item, { reading: readingRef.current });
-    },
-    [select, commitState, input.onPick],
-  );
-
-  const toggleSelect = useCallback(
-    (key: string, range = false) => {
-      if (select === "none") return;
-      if (select === "single") {
-        commitState((prev) => ({ ...prev, selected: [key] }));
-        return;
-      }
-      commitState((prev) => {
-        if (range && lastSelectedAnchor.current) {
-          const keys = flat.map((r) => r.key);
-          const a = keys.indexOf(lastSelectedAnchor.current);
-          const b = keys.indexOf(key);
-          if (a >= 0 && b >= 0) {
-            const [lo, hi] = a < b ? [a, b] : [b, a];
-            return {
-              ...prev,
-              selected: [...new Set([...prev.selected, ...keys.slice(lo, hi + 1)])],
-            };
-          }
-        }
-        lastSelectedAnchor.current = key;
-        const has = prev.selected.includes(key);
-        return {
-          ...prev,
-          selected: has ? prev.selected.filter((k) => k !== key) : [...prev.selected, key],
-        };
-      });
-    },
-    [select, flat, commitState],
-  );
-
-  const clearSelection = useCallback(() => {
-    commitState((prev) => (prev.selected.length ? { ...prev, selected: [] } : prev));
-  }, [commitState]);
+  }, [input.followSelection, flat, state.selected, select, commit, actions]);
 
   return {
     state,
-    draftKeywords,
+    draftKeywords: draft.draft,
     reading,
     failure,
     total,
@@ -738,25 +484,11 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     facets,
     searchRefusal,
     allFacetOptions,
-    setKeywords,
-    flushSearch,
-    pickPill,
-    removePill,
-    clearSearch,
-    cycleSort,
-    setSort,
-    toggleSection,
-    toggleOpen,
+    setKeywords: draft.set,
     setCursor,
-    pick,
-    toggleSelect,
-    clearSelection,
-    reveal,
-    bindReveal,
+    ...actions,
   };
 }
-
-/* ── ListView & PlainList Components ─────────────────────────────────────────────────── */
 
 export interface ListViewProps<T, Sort extends string = string> {
   list: ListController<T, Sort>;
@@ -768,38 +500,19 @@ export interface ListViewProps<T, Sort extends string = string> {
   search?: "always";
   header?: ReactNode;
   detail?: (item: T) => ReactNode;
-  sectionProps?: (
-    section: ListSection<T>,
-  ) => Pick<
+  sectionProps?: (section: ListSection<T>) => Pick<
     HTMLAttributes<HTMLElement>,
     "onDragOver" | "onDrop" | "onDragEnter" | "onDragLeave" | "onContextMenu"
-  > & { "data-dim"?: boolean; "data-tone"?: Tone };
+  > & {
+    "data-dim"?: boolean;
+    "data-tone"?: Tone;
+  };
 }
 
-function isInteractiveDescendant(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return Boolean(
-    target.closest(
-      'input, textarea, select, button, a[href], [contenteditable="true"], [role="textbox"], [role="combobox"], [data-list-search]',
-    ),
-  );
-}
-
-function ListBody<T, Sort extends string>({
-  list,
-  row: renderParts,
-  "aria-label": label,
-  empty,
-  columns,
-  search: searchMode,
-  header,
-  detail,
-  sectionProps,
-  plain,
-}: ListViewProps<T, Sort> & { plain: boolean }) {
+function ListBody<T, Sort extends string>(p: ListViewProps<T, Sort> & { plain: boolean }) {
+  const { list, "aria-label": label } = p;
   const rootId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barHeight, setBarHeight] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -807,14 +520,11 @@ function ListBody<T, Sort extends string>({
 
   const filtering = list.draftKeywords.trim() !== "" || list.state.search.pills.length > 0;
   const showBar =
-    !plain && (searchMode === "always" || list.total > 7 || filtering || Boolean(list.state.sort));
+    !p.plain && (p.search === "always" || list.total > 7 || filtering || Boolean(list.state.sort));
 
   useLayoutEffect(() => {
     const el = barRef.current;
-    if (!el || !showBar) {
-      setBarHeight(0);
-      return;
-    }
+    if (!el || !showBar) return setBarHeight(0);
     const update = () => setBarHeight(Math.ceil(el.getBoundingClientRect().height));
     update();
     if (typeof ResizeObserver === "undefined") return;
@@ -823,197 +533,147 @@ function ListBody<T, Sort extends string>({
     return () => ro.disconnect();
   }, [showBar]);
 
-  useSearchKey({
-    region: () => (showBar ? rootRef.current : null),
-    focus: () => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    },
-  });
-
-  const pickable = useMemo(() => list.flat.filter((entry) => entry.refusal == null), [list.flat]);
-
-  // Virtualization activates for single/flat large lists >= 60 rows when not plain
-  const virtualize = !plain && list.shown >= VIRTUAL_THRESHOLD && list.sections.length <= 1;
-  const virtualizer = useCollectionVirtualizer({
+  const pickable = list.flat.filter((e) => e.refusal == null);
+  const virtualize = !p.plain && list.shown >= VIRTUAL_THRESHOLD && list.sections.length <= 1;
+  const { virtualizer, items: vItems } = useCollectionVirtualizer({
     count: list.flat.length,
     scrollElement: scroller,
     enabled: virtualize,
     scrollPaddingStart: barHeight,
   });
 
-  // Bind reveal(key) to DOM scroll + land()
   useEffect(() => {
-    list.bindReveal((key) => {
-      const idx = list.flat.findIndex((r) => r.key === key);
-      if (virtualize && idx >= 0) {
-        virtualizer.scrollToIndex(idx, { align: "auto" });
-      }
-      requestAnimationFrame(() => {
-        const el = rootRef.current?.querySelector<HTMLElement>(
-          `[data-slot="row"][data-key="${CSS.escape(key)}"]`,
-        );
-        if (el) land(el);
-      });
-    });
+    list.bindReveal((key) =>
+      scrollDom(rootRef.current, `[data-slot="row"][data-key="${CSS.escape(key)}"]`, {
+        virtual: virtualize
+          ? { virtualizer, index: list.flat.findIndex((r) => r.key === key) }
+          : undefined,
+        pulse: true,
+      }),
+    );
     return () => list.bindReveal(null);
   }, [list, virtualize, virtualizer]);
 
-  const moveCursor = useCallback(
-    (delta: number, extend = false) => {
-      if (!pickable.length) return;
-      const curIdx = list.cursor ? pickable.findIndex((r) => r.key === list.cursor) : -1;
-      const nextIdx =
-        curIdx < 0
-          ? delta > 0
-            ? 0
-            : pickable.length - 1
-          : Math.max(0, Math.min(pickable.length - 1, curIdx + delta));
-      const target = pickable[nextIdx];
-      if (!target) return;
-      list.setCursor(target.key);
-      if (extend && list.select === "multi") list.toggleSelect(target.key, true);
-      if (virtualize) {
-        const flatIdx = list.flat.findIndex((r) => r.key === target.key);
-        if (flatIdx >= 0) virtualizer.scrollToIndex(flatIdx, { align: "auto" });
-      } else {
-        rootRef.current
-          ?.querySelector<HTMLElement>(`[data-slot="row"][data-key="${CSS.escape(target.key)}"]`)
-          ?.scrollIntoView?.({ block: "nearest" });
-      }
-    },
-    [pickable, list, virtualize, virtualizer],
-  );
+  const moveCursor = (delta: number, extend = false) => {
+    if (!pickable.length) return;
+    const cur = list.cursor ? pickable.findIndex((r) => r.key === list.cursor) : -1;
+    const idx =
+      cur < 0
+        ? delta > 0
+          ? 0
+          : pickable.length - 1
+        : Math.max(0, Math.min(pickable.length - 1, cur + delta));
+    const target = pickable[idx];
+    if (!target) return;
+    list.setCursor(target.key);
+    if (extend && list.select === "multi") list.toggleSelect(target.key, true);
+    scrollDom(rootRef.current, `[data-slot="row"][data-key="${CSS.escape(target.key)}"]`, {
+      virtual: virtualize
+        ? { virtualizer, index: list.flat.findIndex((r) => r.key === target.key) }
+        : undefined,
+    });
+  };
 
-  const listKey = (
-    hotkey: Parameters<typeof useScopeKeys>[0][number]["hotkey"],
-    keyLabel: string,
-    run: () => boolean | void,
-    available?: () => boolean,
-  ) => ({
-    hotkey,
-    label: keyLabel,
-    available,
-    callback: (e: globalThis.KeyboardEvent) => {
-      if (isInteractiveDescendant(e.target)) return;
-      if (run() !== false) e.preventDefault();
-    },
-    options: { preventDefault: false },
-  });
+  const navigateTree = (expand: boolean) => {
+    const idx = list.flat.findIndex((r) => r.key === list.cursor);
+    const cur = idx >= 0 ? list.flat[idx] : null;
+    if (!cur) return false;
+    if (expand) {
+      if (!cur.hasChildren) return false;
+      if (!cur.expanded) list.toggleOpen(cur.key);
+      else if ((list.flat[idx + 1]?.depth ?? -1) > cur.depth)
+        list.setCursor(list.flat[idx + 1]!.key);
+      return;
+    }
+    if (cur.hasChildren && cur.expanded) list.toggleOpen(cur.key);
+    else if (cur.depth > 0) {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (list.flat[i]!.depth < cur.depth) {
+          list.setCursor(list.flat[i]!.key);
+          return;
+        }
+      }
+    } else if (cur.section) list.toggleSection(cur.section);
+  };
+
+  const multi = () => list.select === "multi";
+  const lk = (hotkey: Chord, keyLabel: string, run: () => boolean | void, avail?: () => boolean) =>
+    makeScopeKey(
+      hotkey,
+      keyLabel,
+      (e) => (isInteractiveDescendant(e.target) ? false : run()),
+      avail,
+    );
 
   useScopeKeys(
     [
-      listKey("ArrowDown", "Next row", () => moveCursor(1)),
-      listKey("ArrowUp", "Previous row", () => moveCursor(-1)),
-      listKey(
-        "Shift+ArrowDown",
-        "Extend selection down",
-        () => moveCursor(1, true),
-        () => list.select === "multi",
-      ),
-      listKey(
-        "Shift+ArrowUp",
-        "Extend selection up",
-        () => moveCursor(-1, true),
-        () => list.select === "multi",
-      ),
-      listKey("Home", "First row", () => {
-        if (pickable[0]) list.setCursor(pickable[0].key);
-      }),
-      listKey("End", "Last row", () => {
-        const last = pickable.at(-1);
-        if (last) list.setCursor(last.key);
-      }),
-      listKey("Enter", "Open row", () => {
+      lk("ArrowDown", "Next row", () => moveCursor(1)),
+      lk("ArrowUp", "Previous row", () => moveCursor(-1)),
+      lk("Shift+ArrowDown", "Extend selection down", () => moveCursor(1, true), multi),
+      lk("Shift+ArrowUp", "Extend selection up", () => moveCursor(-1, true), multi),
+      lk("Home", "First row", () => pickable[0] && list.setCursor(pickable[0].key)),
+      lk("End", "Last row", () => pickable.at(-1) && list.setCursor(pickable.at(-1)!.key)),
+      lk("Enter", "Open row", () => {
         const active = list.flat.find((r) => r.key === list.cursor);
-        if (!active) return false;
-        list.pick(active);
+        return active ? list.pick(active) : false;
       }),
-      listKey(
+      lk(
         "Space",
         "Toggle selection",
-        () => {
-          if (!list.cursor) return false;
-          list.toggleSelect(list.cursor);
-        },
-        () => list.select === "multi",
+        () => (list.cursor ? list.toggleSelect(list.cursor) : false),
+        multi,
       ),
-      listKey(
+      lk(
         "ArrowRight",
         "Expand branch",
-        () => {
-          const idx = list.flat.findIndex((r) => r.key === list.cursor);
-          const cur = idx >= 0 ? list.flat[idx] : null;
-          if (!cur || !cur.hasChildren) return false;
-          if (!cur.expanded) list.toggleOpen(cur.key);
-          else if (list.flat[idx + 1] && list.flat[idx + 1]!.depth > cur.depth) {
-            list.setCursor(list.flat[idx + 1]!.key);
-          }
-        },
+        () => navigateTree(true),
         () => list.tree,
       ),
-      listKey(
+      lk(
         "ArrowLeft",
         "Collapse branch",
-        () => {
-          const idx = list.flat.findIndex((r) => r.key === list.cursor);
-          const cur = idx >= 0 ? list.flat[idx] : null;
-          if (!cur) return false;
-          if (cur.hasChildren && cur.expanded) list.toggleOpen(cur.key);
-          else if (cur.depth > 0) {
-            for (let i = idx - 1; i >= 0; i--) {
-              if (list.flat[i]!.depth < cur.depth) {
-                list.setCursor(list.flat[i]!.key);
-                return;
-              }
-            }
-          } else if (cur.section) list.toggleSection(cur.section);
-        },
+        () => navigateTree(false),
         () => list.tree,
       ),
-      listKey("Escape", "Clear search or selection", () => {
-        if (filtering) list.clearSearch();
-        else if (list.state.selected.length) list.clearSelection();
-        else return false;
-      }),
+      lk("Escape", "Clear search or selection", () =>
+        filtering ? list.clearSearch() : list.state.selected.length ? list.clearSelection() : false,
+      ),
     ],
     rootRef,
   );
 
   const rowDomId = (key: string) => `${rootId}-row-${key}`;
-  const activeDescendant = list.cursor ? rowDomId(list.cursor) : undefined;
 
   const renderEntry = (entry: ListItem<T>, index: number) => {
-    const parts = renderParts(entry.item);
-    const isSelected = list.state.selected.includes(entry.key);
-    const isCursor = list.cursor === entry.key;
-    const isDetailOpen = Boolean(detail && list.state.open.includes(entry.key));
-    const detailNode = isDetailOpen && detail ? detail(entry.item) : null;
-
-    const detailToggle = detail ? (
+    const parts = p.row(entry.item);
+    const open = Boolean(p.detail && list.state.open.includes(entry.key));
+    const toggle = p.detail && (
       <Button
         icon={
           <ChevronRight
             aria-hidden="true"
-            className={cn("size-3 transition-transform", isDetailOpen && "rotate-90")}
+            className={cn("size-3 transition-transform", open && "rotate-90")}
           />
         }
-        label={isDetailOpen ? "Close details" : "Open details"}
+        label={open ? "Close details" : "Open details"}
         onClick={(e) => {
           e.stopPropagation();
           list.toggleOpen(entry.key);
         }}
       />
-    ) : null;
-
-    const mergedActions =
-      parts.actions || detailToggle ? (
-        <>
-          {parts.actions}
-          {detailToggle}
-        </>
-      ) : undefined;
-
+    );
+    const band =
+      open && p.detail ? (
+        <div data-list-detail="" className="min-w-0 hairline-b py-1">
+          {p.detail(entry.item)}
+        </div>
+      ) : (
+        parts.band
+      );
+    const onClick = (e: React.MouseEvent) =>
+      list.select === "multi" && (e.metaKey || e.ctrlKey || e.shiftKey)
+        ? list.toggleSelect(entry.key, e.shiftKey)
+        : list.pick(entry);
     return (
       <Row
         key={entry.key}
@@ -1027,47 +687,96 @@ function ListBody<T, Sort extends string>({
         depth={entry.depth}
         expanded={entry.hasChildren ? entry.expanded : undefined}
         onToggle={entry.hasChildren ? () => list.toggleOpen(entry.key) : undefined}
-        cursor={isCursor}
-        selected={isSelected}
+        cursor={list.cursor === entry.key}
+        selected={list.state.selected.includes(entry.key)}
         stage={parts.stage ?? entry.stage}
         refusal={parts.refusal ?? entry.refusal}
         subject={entry.subject}
-        actions={mergedActions}
-        onClick={(event) => {
-          if (list.select === "multi" && (event.metaKey || event.ctrlKey || event.shiftKey)) {
-            list.toggleSelect(entry.key, event.shiftKey);
-          } else {
-            list.pick(entry);
-          }
-        }}
-        band={
-          detailNode ? (
-            <div data-list-detail="" className="min-w-0 hairline-b py-1">
-              {detailNode}
-            </div>
-          ) : (
-            parts.band
-          )
+        actions={
+          parts.actions || toggle ? (
+            <>
+              {parts.actions}
+              {toggle}
+            </>
+          ) : undefined
         }
+        onClick={onClick}
+        band={band}
       />
     );
   };
 
-  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Backspace" && list.draftKeywords === "" && list.state.search.pills.length) {
-      event.preventDefault();
+  const handleSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace" && !list.draftKeywords && list.state.search.pills.length) {
+      e.preventDefault();
       list.removePill(list.state.search.pills.length - 1);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       if (filtering) list.clearSearch();
       else focusQuiet(rootRef.current);
-    } else if (event.key === "ArrowDown" && pickable.length) {
-      event.preventDefault();
+    } else if (e.key === "ArrowDown" && pickable.length) {
+      e.preventDefault();
       list.setCursor(pickable[0]!.key);
       focusQuiet(rootRef.current);
     }
   };
+
+  const pills = list.state.search.pills.map((pill, i) => ({
+    key: `${pill.field}:${pill.value}:${i}`,
+    label: `${pill.field}: ${pill.value}`,
+    title: `Filter ${pill.field} = ${pill.value}`,
+    onRemove: () => list.removePill(i),
+  }));
+
+  const facetMenu = list.facets.length > 0 && (
+    <Popover open={filterOpen} onOpenChange={setFilterOpen}>
+      <PopoverTrigger render={<Button icon={Filter} label="Filter" pressed={pills.length > 0} />} />
+      <PopoverContent className="flex w-64 flex-col gap-2 p-2">
+        {list.facets.map((facet) => (
+          <div key={facet.key} className="flex flex-col gap-1">
+            <span className="t-small t-upper">{facet.label}</span>
+            <div className="flex flex-wrap gap-1">
+              {(list.allFacetOptions.get(facet.key) ?? []).slice(0, 20).map((val) => (
+                <Button
+                  key={val}
+                  kind="framed"
+                  label={`${facet.label}: ${val}`}
+                  onClick={() => (list.pickPill(facet.key, val), setFilterOpen(false))}
+                >
+                  {val}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+
+  const renderSection = (section: ListSection<T>) => (
+    <section
+      key={section.label || "__default"}
+      data-list-section=""
+      aria-label={section.label || label}
+      {...p.sectionProps?.(section)}
+    >
+      {Boolean(section.label) && (
+        <SectionShelf
+          sticky
+          label={section.label}
+          count={section.total}
+          edits={section.edits}
+          expanded={!section.closed}
+          collapsible={section.collapsible}
+          onToggle={() => list.toggleSection(section.label)}
+        />
+      )}
+      <div data-list-body="" className="flex min-w-0 flex-col">
+        {section.items.map(renderEntry)}
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -1077,9 +786,10 @@ function ListBody<T, Sort extends string>({
       role={list.tree ? "tree" : "listbox"}
       aria-label={label}
       aria-busy={list.reading === "pending" || undefined}
-      aria-activedescendant={activeDescendant}
+      aria-activedescendant={list.cursor ? rowDomId(list.cursor) : undefined}
       aria-multiselectable={list.select === "multi" || undefined}
       tabIndex={0}
+      className="relative flex min-w-0 flex-col outline-none"
       style={{ ["--pe-list-bar-h" as string]: `${barHeight}px` }}
     >
       {showBar ? (
@@ -1090,239 +800,103 @@ function ListBody<T, Sort extends string>({
             className="flex flex-wrap items-center gap-1 px-(--item-pad-x) py-1"
           >
             <ButtonKind value="quiet">
-              <div
-                data-list-search=""
-                data-control-frame=""
-                className="flex min-h-(--control-h) min-w-0 flex-1 flex-wrap items-center gap-1 rounded-control border border-line bg-line/20 px-(--control-pad-x)"
-              >
-                <Search aria-hidden="true" className="size-3 shrink-0 text-ink-mute" />
-                {list.state.search.pills.map((pill, i) => (
-                  <NarrowChip
-                    key={`${pill.field}:${pill.value}:${i}`}
-                    label={`${pill.field}: ${pill.value}`}
-                    title={`Filter ${pill.field} = ${pill.value}`}
-                    onRemove={() => list.removePill(i)}
-                  />
-                ))}
-                <input
-                  ref={inputRef}
-                  type="search"
-                  value={list.draftKeywords}
-                  aria-label={`Search ${label}`}
-                  placeholder={`Search ${label.toLowerCase()}…`}
-                  onChange={(e) => list.setKeywords(e.target.value)}
-                  onBlur={() => list.flushSearch()}
-                  onKeyDown={handleSearchKeyDown}
-                  className="min-w-16 flex-1 bg-transparent t-small text-ink placeholder:text-ink-2 outline-none"
-                />
-                {filtering ? (
-                  <Button
-                    icon={X}
-                    label="Clear search"
-                    onClick={() => {
-                      list.clearSearch();
-                      inputRef.current?.focus();
-                    }}
-                  />
-                ) : null}
-              </div>
-
-              {list.facets.length > 0 ? (
-                <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        icon={Filter}
-                        label="Filter"
-                        pressed={list.state.search.pills.length > 0}
-                      />
-                    }
-                  />
-                  <PopoverContent className="w-64 p-2">
-                    <div className="flex flex-col gap-2">
-                      {list.facets.map((facet) => {
-                        const opts = list.allFacetOptions.get(facet.key) ?? [];
-                        return (
-                          <div key={facet.key} className="flex flex-col gap-1">
-                            <span className="t-small t-upper">{facet.label}</span>
-                            <div className="flex flex-wrap gap-1">
-                              {opts.slice(0, 20).map((val) => (
-                                <Button
-                                  key={val}
-                                  kind="framed"
-                                  label={`${facet.label}: ${val}`}
-                                  onClick={() => {
-                                    list.pickPill(facet.key, val);
-                                    setFilterOpen(false);
-                                  }}
-                                >
-                                  {val}
-                                </Button>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              ) : null}
-
-              {list.sortKeys.length > 0 ? (
+              <SearchBox
+                value={list.draftKeywords}
+                onChange={list.setKeywords}
+                onClear={list.clearSearch}
+                onBlur={list.flushSearch}
+                onKeyDown={handleSearchKeyDown}
+                ariaLabel={`Search ${label}`}
+                placeholder={`Search ${label.toLowerCase()}…`}
+                showClear={filtering}
+                region={() => rootRef.current}
+                pills={pills}
+              />
+              {facetMenu}
+              {list.sortKeys.length > 0 && (
                 <Button
                   icon={ArrowDownWideNarrow}
                   label={list.state.sort ? `Sorted by ${list.state.sort}` : "Sort"}
                   pressed={Boolean(list.state.sort)}
-                  onClick={() => list.cycleSort()}
+                  onClick={list.cycleSort}
                 />
-              ) : null}
-
-              {list.reading === "pending" && list.total > 0 ? (
+              )}
+              {list.reading === "pending" && list.total > 0 && (
                 <OutcomeLine kind="busy" label="reading…" />
-              ) : null}
+              )}
             </ButtonKind>
           </div>
-          {header}
+          {p.header}
         </div>
       ) : (
-        (header ?? null)
+        (p.header ?? null)
       )}
 
-      {columns ? (
+      {p.columns && (
         <div
           role="presentation"
           className="flex h-(--item-h) min-w-0 items-center justify-between gap-2 hairline-b px-(--item-pad-x) t-small text-ink-2"
         >
-          <span className="min-w-0 truncate">{columns.label}</span>
-          {columns.meta ? <span className="shrink-0">{columns.meta}</span> : null}
+          <span className="min-w-0 truncate">{p.columns.label}</span>
+          {p.columns.meta != null && <span className="shrink-0">{p.columns.meta}</span>}
         </div>
-      ) : null}
-
-      {list.searchRefusal ? (
-        <div role="status" className="px-(--item-pad-x) py-1" data-tone="caution">
-          <OutcomeLine kind="refused" label={list.searchRefusal} />
-        </div>
-      ) : null}
-
-      {list.reading === "failed" && list.total === 0 ? (
-        <div role="status" className="px-(--item-pad-x) py-2" data-tone="caution">
-          <OutcomeLine kind="error" label={list.failure ?? "read failed"} />
-        </div>
-      ) : list.reading === "pending" && list.total === 0 ? (
-        <div role="status" className="px-(--item-pad-x) py-2">
-          <OutcomeLine kind="busy" label="reading…" />
-        </div>
-      ) : list.total === 0 ? (
-        <div className="px-(--item-pad-x) py-3">
-          <EmptyState story="scope" exit={empty.exit}>
-            {empty.message}
-          </EmptyState>
-        </div>
-      ) : list.shown === 0 ? (
-        <div role="status" className="flex flex-col items-start gap-2 px-(--item-pad-x) py-3">
-          <EmptyState story="filter" exit="Clear the search to see all rows">
-            {`No matching ${label}`}
-          </EmptyState>
-          <Button kind="framed" label="Clear search" onClick={() => list.clearSearch()}>
-            Clear search
-          </Button>
-        </div>
-      ) : virtualize ? (
-        <div
-          data-list-body=""
-          className="relative w-full"
-          style={{ height: `${virtualizer.getTotalSize()}px` }}
-        >
-          {virtualizer.getVirtualItems().map((vRow) => {
-            const entry = list.flat[vRow.index]!;
-            return (
-              <div
-                key={entry.key}
-                data-index={vRow.index}
-                ref={virtualizer.measureElement}
-                className="absolute inset-x-0 top-0"
-                style={{ transform: `translateY(${vRow.start}px)` }}
-              >
-                {renderEntry(entry, vRow.index)}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        list.sections.map((section) => {
-          const extra = sectionProps?.(section);
-          return (
-            <section
-              key={section.label || "__default"}
-              data-list-section=""
-              aria-label={section.label || label}
-              {...extra}
-            >
-              {section.label ? (
-                <div data-list-section-wrap="">
-                  <button
-                    type="button"
-                    data-list-section-head=""
-                    data-disclosure=""
-                    data-surface="artifact"
-                    aria-expanded={!section.closed}
-                    aria-disabled={!section.collapsible || undefined}
-                    onClick={() => {
-                      if (section.collapsible) list.toggleSection(section.label);
-                    }}
-                    className="flex h-(--item-h) w-full min-w-0 cursor-pointer items-center gap-1.5 px-(--item-pad-x) t-small t-upper aria-disabled:cursor-default"
-                  >
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={cn(
-                        "size-3 shrink-0 text-ink-2 transition-transform",
-                        !section.closed && "rotate-90",
-                      )}
-                    />
-                    <span className="shrink-0 truncate">{section.label}</span>
-                    <span className="shrink-0 face-mono text-ink-mute">{section.total}</span>
-                    {section.edits > 0 ? (
-                      <span className="shrink-0 face-mono text-ink" data-tone="commit">
-                        {`${section.edits} edit`}
-                      </span>
-                    ) : null}
-                    <span
-                      data-slot="rule"
-                      aria-hidden="true"
-                      className="min-w-2 flex-1 hairline-t"
-                    />
-                  </button>
-                </div>
-              ) : null}
-              <div data-list-body="" className="flex min-w-0 flex-col">
-                {section.items.map((entry, idx) => renderEntry(entry, idx))}
-              </div>
-            </section>
-          );
-        })
       )}
+
+      {Boolean(list.searchRefusal) && (
+        <div role="status" className="px-(--item-pad-x) py-1" data-tone="caution">
+          <OutcomeLine kind="refused" label={list.searchRefusal!} />
+        </div>
+      )}
+
+      <CollectionFeedback
+        reading={list.reading}
+        failure={list.failure}
+        total={list.total}
+        shown={list.shown}
+        empty={p.empty}
+        filteredLabel={label}
+        onClearFilter={list.clearSearch}
+      />
+
+      {list.shown > 0 &&
+        (vItems ? (
+          <div
+            data-list-body=""
+            className="relative w-full"
+            style={{ height: `${virtualizer.getTotalSize()}px` }}
+          >
+            {vItems.map((v) => {
+              const entry = list.flat[v.index]!;
+              return (
+                <div
+                  key={entry.key}
+                  data-index={v.index}
+                  ref={virtualizer.measureElement}
+                  className="absolute inset-x-0 top-0"
+                  style={{ transform: `translateY(${v.start}px)` }}
+                >
+                  {renderEntry(entry, v.index)}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          list.sections.map(renderSection)
+        ))}
     </div>
   );
 }
 
-export function ListView<T, Sort extends string = string>(props: ListViewProps<T, Sort>) {
-  const body = <ListBody {...props} plain={false} />;
-  return props.maxHeight ? (
+const renderList = <T, Sort extends string>(props: ListViewProps<T, Sort>, plain: boolean) =>
+  props.maxHeight ? (
     <Scroll maxHeight={props.maxHeight} className="w-full">
-      {body}
+      <ListBody {...props} plain={plain} />
     </Scroll>
   ) : (
-    body
+    <ListBody {...props} plain={plain} />
   );
-}
 
-export function PlainList<T, Sort extends string = string>(props: ListViewProps<T, Sort>) {
-  const body = <ListBody {...props} plain />;
-  return props.maxHeight ? (
-    <Scroll maxHeight={props.maxHeight} className="w-full">
-      {body}
-    </Scroll>
-  ) : (
-    body
-  );
-}
+export const ListView = <T, Sort extends string = string>(props: ListViewProps<T, Sort>) =>
+  renderList(props, false);
+export const PlainList = <T, Sort extends string = string>(props: ListViewProps<T, Sort>) =>
+  renderList(props, true);
