@@ -10,7 +10,7 @@ import { stateScope } from "@pe/host-contracts/service-identity";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
-import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
+import type { ShellBasis } from "../../../packages/agent-contracts/src/shell-state.ts";
 import {
   acquireContentRoots,
   contentHomes,
@@ -21,10 +21,9 @@ import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
-import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
+import type { ThreadPresence } from "@pe/host-contracts/pe-api";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { createRouteRegistrations } from "@pe/mcps";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { Effect, FiberSet } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { PictureCaptureStore } from "./captures-route.ts";
@@ -160,7 +159,7 @@ function* hostPeRoutes(
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
-    inputs: Partial<ShellVector>;
+    inputs: { Inventory: ShellBasis };
     roster: object | undefined;
     value: NonNullable<NoticeSources["machine"]>;
   };
@@ -177,7 +176,7 @@ function* hostPeRoutes(
   const receipts = new Map<string, NoticeSources["receipts"][number]>();
   let works:
     | {
-        inputs: Partial<ShellVector>;
+        inputs: { Inventory: ShellBasis };
         value: Awaited<ReturnType<typeof readWorkCensus>> & { observedAt: string };
       }
     | undefined;
@@ -443,6 +442,7 @@ function* hostPeRoutes(
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
+    noticesPresence: (caller, presence) => register.beat(caller, presence),
   });
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,
@@ -469,17 +469,6 @@ function* hostPeRoutes(
       stopSettingsFeed();
     }),
   );
-  const fetchRoute = routes.fetch;
-  routes.fetch = async (request, invocation) => {
-    const declared = matchPeRoute(request.method, new URL(request.url).pathname);
-    if (declared?.id === "notices.presence" && declared.params.caller !== undefined) {
-      const presence = threadPresenceSchema.safeParse(await request.json().catch(() => null));
-      if (!presence.success) return Response.json({ error: "Invalid presence" }, { status: 400 });
-      register.beat(declared.params.caller, presence.data);
-      return Response.json({ ok: true });
-    }
-    return fetchRoute(request, invocation);
-  };
   const plugins = {
     close: async () => {
       await content.close();

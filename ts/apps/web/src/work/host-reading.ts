@@ -83,9 +83,10 @@ function decodeReadingValue(request: ReadingRequest, value: unknown): Reading<un
     if (!parsed.success) {
       return { state: "failed", message: "Shell reading does not decode." };
     }
-    const cut = Object.fromEntries(
-      parsed.data.frames.map((frame) => [frame.domain, frame]),
-    ) as ShellCut;
+    const cut = {
+      ...Object.fromEntries(parsed.data.frames.map((frame) => [frame.domain, frame])),
+      seq: parsed.data.sequence,
+    } as ShellCut;
     return { state: "ready", observation: cut };
   }
   return { state: "ready", observation: value };
