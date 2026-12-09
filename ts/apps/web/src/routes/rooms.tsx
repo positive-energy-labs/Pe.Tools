@@ -1,3 +1,4 @@
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
@@ -19,6 +20,7 @@ import {
   roomsWork,
   stagedRegions,
 } from "@pe/rooms-contract/product";
+import { AttentionScope, type SubjectKey } from "@pe/web-kernel/attention";
 import { List, useCollection } from "@pe/ui/list";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
@@ -175,6 +177,7 @@ function RoomsScreen({
   const list = useCollection({
     nodes: useMemo(() => regions.map((item) => ({ key: item.subject, item })), [regions]),
     text: (row) => `${roleWord[row.role]} ${row.name}`,
+    subject: (row) => row.subject,
     selection: "many",
     selected: pickedSet,
     onSelect: (keys) => roomSubject.door.select([...keys]),
@@ -218,6 +221,11 @@ function RoomsScreen({
   );
 
   const selectedPlanSet = useMemo(() => new Set(pose.selectedIds), [pose.selectedIds]);
+  // The plan, the region list and the sheet light one another through one attention scope.
+  const attentionSelected = useMemo(
+    () => Atom.make(pickedSet as ReadonlySet<SubjectKey>),
+    [pickedSet],
+  );
 
   const onRestoreRecorded = async (snap: import("#/work/history").HistorySnapshot) => {
     const saved = snap.work.find((entry) => entry.handle.key.route === "rooms");
@@ -280,190 +288,197 @@ function RoomsScreen({
       }
       subjectDoor={roomSubject.door}
     >
-      <Split
-        id="rooms-split"
-        axis="row"
-        sized={{ side: "start", px: 520 }}
-        startSide={{ floor: 320 }}
-        endSide={{ floor: 320 }}
-        start={
-          <Split
-            id="rooms-left-split"
-            axis="column"
-            sized={{ side: "end", px: 320 }}
-            startSide={{ floor: 160 }}
-            endSide={{ floor: 160 }}
-            start={
-              <Pane
-                id="roster"
-                title="Rooms"
-                help="Choose a plan and its rooms"
-                scroll="auto"
-                busy={core.loading}
-              >
-                <section aria-label="Rooms" className="flex flex-col gap-1 whitespace-normal">
-                  <label>
-                    Plan{" "}
-                    <select
-                      aria-label="Plan"
-                      value={view}
-                      onChange={(event) => setParams({ view: event.target.value || null })}
-                    >
-                      <option value="">Choose a plan</option>
-                      {levels.flatMap((level) =>
-                        level.views.map((plan) => (
-                          <option key={plan.view} value={plan.view}>
-                            {level.name} · {plan.name} · {plan.type}
-                          </option>
-                        )),
-                      )}
-                    </select>
-                  </label>
-                  {plans.error ? (
-                    <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
-                  ) : null}
-                  {(core.value?.unreadable ?? []).map((row, index) => (
-                    <OutcomeLine
-                      key={index}
-                      kind="refused"
-                      text={`Unreadable record · ${row.parameter}: ${row.reason}`}
-                    />
-                  ))}
-                  {missing.map(({ uniqueId, ...fields }) => (
-                    <div key={uniqueId}>
-                      <OutcomeLine kind="refused" text={`Missing region · ${uniqueId}`} />
-                      {ROOM_FIELDS.filter((field) => fields[field] !== undefined).map((field) => {
-                        const label = `Discard ${fieldLabels[field].label} for missing region ${uniqueId}`;
-                        return (
-                          <Button
-                            key={field}
-                            label={label}
-                            onPress={() =>
-                              void workCellAt(work, [field, regionCode(uniqueId)], {
-                                readOnly,
-                                onOutcome: (outcome) => !outcome.ok && setWorkNotice(outcome.error),
-                              }).clear({ label })
-                            }
-                          >
-                            Discard {fieldLabels[field].label}: {fields[field]}
-                          </Button>
-                        );
-                      })}
+      <AttentionScope doc={documentKey ?? "rooms:unbound"} selected={attentionSelected}>
+        <Split
+          id="rooms-split"
+          axis="row"
+          sized={{ side: "start", px: 520 }}
+          startSide={{ floor: 320 }}
+          endSide={{ floor: 320 }}
+          start={
+            <Split
+              id="rooms-left-split"
+              axis="column"
+              sized={{ side: "end", px: 320 }}
+              startSide={{ floor: 160 }}
+              endSide={{ floor: 160 }}
+              start={
+                <Pane
+                  id="roster"
+                  title="Rooms"
+                  help="Choose a plan and its rooms"
+                  scroll="auto"
+                  busy={core.loading}
+                >
+                  <section aria-label="Rooms" className="flex flex-col gap-1 whitespace-normal">
+                    <label>
+                      Plan{" "}
+                      <select
+                        aria-label="Plan"
+                        value={view}
+                        onChange={(event) => setParams({ view: event.target.value || null })}
+                      >
+                        <option value="">Choose a plan</option>
+                        {levels.flatMap((level) =>
+                          level.views.map((plan) => (
+                            <option key={plan.view} value={plan.view}>
+                              {level.name} · {plan.name} · {plan.type}
+                            </option>
+                          )),
+                        )}
+                      </select>
+                    </label>
+                    {plans.error ? (
+                      <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
+                    ) : null}
+                    {(core.value?.unreadable ?? []).map((row, index) => (
+                      <OutcomeLine
+                        key={index}
+                        kind="refused"
+                        text={`Unreadable record · ${row.parameter}: ${row.reason}`}
+                      />
+                    ))}
+                    {missing.map(({ uniqueId, ...fields }) => (
+                      <div key={uniqueId}>
+                        <OutcomeLine kind="refused" text={`Missing region · ${uniqueId}`} />
+                        {ROOM_FIELDS.filter((field) => fields[field] !== undefined).map((field) => {
+                          const label = `Discard ${fieldLabels[field].label} for missing region ${uniqueId}`;
+                          return (
+                            <Button
+                              key={field}
+                              label={label}
+                              onPress={() =>
+                                void workCellAt(work, [field, regionCode(uniqueId)], {
+                                  readOnly,
+                                  onOutcome: (outcome) =>
+                                    !outcome.ok && setWorkNotice(outcome.error),
+                                }).clear({ label })
+                              }
+                            >
+                              Discard {fieldLabels[field].label}: {fields[field]}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                    {/* Each named button and its outcome slot share a grid row, so a landing outcome moves nothing. */}
+                    <div className="grid grid-cols-[auto_1fr] items-center gap-1">
+                      <ReviewedCommandButton
+                        name="--pe.rooms.partition"
+                        command={handle("rooms.partition")}
+                        label="Partition"
+                        target={target}
+                        work={work}
+                        refusal={
+                          readOnly ?? (view && !core.value?.missing ? null : "Choose a plan")
+                        }
+                        prepare={async () => {
+                          if (!view || core.value?.missing) throw Error("Choose a plan");
+                          return stageCommandIntent("rooms.partition", "Prepare partition", {
+                            view,
+                          });
+                        }}
+                        present={(preview) =>
+                          presentIntent(
+                            preview,
+                            "Create rooms and held regions from the partition, removing prior regions that do not match. Keep locked and matched rooms.",
+                          )
+                        }
+                        onDone={() => {
+                          core.refresh();
+                          plans.refresh();
+                        }}
+                      />
+                      <ReviewedCommandButton
+                        name="--pe.rooms.merge"
+                        command={handle("rooms.merge")}
+                        label="Merge"
+                        target={target}
+                        work={work}
+                        refusal={
+                          readOnly ??
+                          (merging.length >= 2 ? null : "Pick two or more rooms on the plan")
+                        }
+                        prepare={async () => {
+                          const ids = merging.map((row) => row.subject);
+                          if (ids.length < 2) throw Error("Pick two or more rooms on the plan");
+                          return stageCommandIntent("rooms.merge", "Prepare merge", {
+                            view,
+                            regions: ids,
+                          });
+                        }}
+                        present={(preview) =>
+                          presentIntent(
+                            preview,
+                            "Delete the selected room regions and create one locked room.",
+                            (authored) => {
+                              const intent =
+                                product.commands["rooms.merge"].authoredInput.safeParse(authored);
+                              return intent.success
+                                ? intent.data.regions.map(
+                                    (region) => `Delete region ${regionId(region)}`,
+                                  )
+                                : [];
+                            },
+                          )
+                        }
+                        onDone={() => {
+                          core.refresh();
+                          plans.refresh();
+                        }}
+                      />
                     </div>
-                  ))}
-                  {/* Each named button and its outcome slot share a grid row, so a landing outcome moves nothing. */}
-                  <div className="grid grid-cols-[auto_1fr] items-center gap-1">
-                    <ReviewedCommandButton
-                      name="--pe.rooms.partition"
-                      command={handle("rooms.partition")}
-                      label="Partition"
-                      target={target}
-                      work={work}
-                      refusal={readOnly ?? (view && !core.value?.missing ? null : "Choose a plan")}
-                      prepare={async () => {
-                        if (!view || core.value?.missing) throw Error("Choose a plan");
-                        return stageCommandIntent("rooms.partition", "Prepare partition", { view });
-                      }}
-                      present={(preview) =>
-                        presentIntent(
-                          preview,
-                          "Create rooms and held regions from the partition, removing prior regions that do not match. Keep locked and matched rooms.",
-                        )
+                    {core.loading && core.value ? (
+                      <p role="status">Reading the plan; showing the last rooms</p>
+                    ) : null}
+                    <List
+                      of={list}
+                      label="Regions"
+                      search
+                      empty={
+                        <Empty story="scope" exit="Draw a zone in Revit, then partition this plan">
+                          No zones or rooms on this plan
+                        </Empty>
                       }
-                      onDone={() => {
-                        core.refresh();
-                        plans.refresh();
-                      }}
+                      row={(row) => ({
+                        title: `${roleWord[row.role]} ${row.name || "Unnamed"}`,
+                        meta: [`${Math.round(row.sqft)} sf`, ...factsOf(row)].join(" · "),
+                      })}
                     />
-                    <ReviewedCommandButton
-                      name="--pe.rooms.merge"
-                      command={handle("rooms.merge")}
-                      label="Merge"
-                      target={target}
-                      work={work}
-                      refusal={
-                        readOnly ??
-                        (merging.length >= 2 ? null : "Pick two or more rooms on the plan")
-                      }
-                      prepare={async () => {
-                        const ids = merging.map((row) => row.subject);
-                        if (ids.length < 2) throw Error("Pick two or more rooms on the plan");
-                        return stageCommandIntent("rooms.merge", "Prepare merge", {
-                          view,
-                          regions: ids,
-                        });
-                      }}
-                      present={(preview) =>
-                        presentIntent(
-                          preview,
-                          "Delete the selected room regions and create one locked room.",
-                          (authored) => {
-                            const intent =
-                              product.commands["rooms.merge"].authoredInput.safeParse(authored);
-                            return intent.success
-                              ? intent.data.regions.map(
-                                  (region) => `Delete region ${regionId(region)}`,
-                                )
-                              : [];
-                          },
-                        )
-                      }
-                      onDone={() => {
-                        core.refresh();
-                        plans.refresh();
-                      }}
-                    />
-                  </div>
-                  {core.loading && core.value ? (
-                    <p role="status">Reading the plan; showing the last rooms</p>
-                  ) : null}
-                  <List
-                    of={list}
-                    label="Regions"
-                    search
-                    empty={
-                      <Empty story="scope" exit="Draw a zone in Revit, then partition this plan">
-                        No zones or rooms on this plan
-                      </Empty>
-                    }
-                    row={(row) => ({
-                      title: `${roleWord[row.role]} ${row.name || "Unnamed"}`,
-                      meta: [`${Math.round(row.sqft)} sf`, ...factsOf(row)].join(" · "),
-                    })}
+                  </section>
+                </Pane>
+              }
+              end={
+                <Pane id="fields" title="Fields" help="State each room's fields" scroll="auto">
+                  <Sheet
+                    slot={roomsSheetSlot}
+                    work={work}
+                    read={core.value}
+                    rows={roomSubject.ids}
+                    target={target}
+                    search={search}
+                    readOnly={readOnly}
+                    onWorkOutcome={(outcome) => setWorkNotice(outcome.ok ? null : outcome.error)}
                   />
-                </section>
-              </Pane>
-            }
-            end={
-              <Pane id="fields" title="Fields" help="State each room's fields" scroll="auto">
-                <Sheet
-                  slot={roomsSheetSlot}
-                  work={work}
-                  read={core.value}
-                  rows={roomSubject.ids}
-                  target={target}
-                  search={search}
-                  readOnly={readOnly}
-                  onWorkOutcome={(outcome) => setWorkNotice(outcome.ok ? null : outcome.error)}
-                />
-              </Pane>
-            }
-          />
-        }
-        end={
-          <PlanPictureView
-            plan={planPicture}
-            name="Rooms"
-            viewport={pose.page.viewport}
-            onViewport={(viewport) => pose.setPage({ viewport })}
-            selected={selectedPlanSet}
-            onSelect={(subject) => {
-              pose.setSelected([subject]);
-              roomSubject.door.select([subject]);
-            }}
-          />
-        }
-      />
+                </Pane>
+              }
+            />
+          }
+          end={
+            <PlanPictureView
+              plan={planPicture}
+              name="Rooms"
+              viewport={pose.page.viewport}
+              onViewport={(viewport) => pose.setPage({ viewport })}
+              selected={selectedPlanSet}
+              onSelect={(subject) => {
+                pose.setSelected([subject]);
+                roomSubject.door.select([subject]);
+              }}
+            />
+          }
+        />
+      </AttentionScope>
     </WorkRoute>
   );
 }
