@@ -4,7 +4,7 @@ import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { KeyScopeHost } from "@pe/kit/keys";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
-import { Pane, PaneSplit, type PaneItem } from "@pe/kit/lang/pane";
+import { Pane, type PaneItem } from "@pe/kit/lang/pane";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { BandDestination } from "#/navigation/route-controls";
@@ -20,13 +20,6 @@ const plainRoutes = {
   "design-system": { panes: { main: { body: "scroll" } } },
   page: { panes: { main: { body: "fill" } } },
   ops: { panes: { main: { body: "scroll" } } },
-  "duct-loss": {
-    panes: {
-      wheel: { body: "scroll" },
-      inputs: { body: "scroll" },
-      charts: { body: "scroll" },
-    },
-  },
 } as const satisfies Readonly<Record<string, PlainRouteDecl>>;
 
 export type PlainRouteKey = keyof typeof plainRoutes;
@@ -81,7 +74,7 @@ interface PaneContent {
 
 /**
  * A plain file route's panes (ADR 0067, Contract 3): the Route Manifest's titles and purposes,
- * rendered directly with `Pane` / `PaneSplit`. Zero Route-Kernel mount.
+ * rendered directly with `Pane`. Zero Route-Kernel mount.
  */
 export function PlainRoute<K extends PlainRouteKey>({
   route,
@@ -140,28 +133,7 @@ export function PlainRoute<K extends PlainRouteKey>({
     );
   };
 
-  const layout =
-    route === "duct-loss" ? (
-      <PaneSplit
-        id="duct-loss-root"
-        axis="horizontal"
-        grow
-        resize={{ target: "end", defaultSize: 320, minSize: 260 }}
-        start={
-          <PaneSplit
-            id="duct-loss-main"
-            axis="vertical"
-            grow
-            resize={{ target: "end", defaultSize: 360, minSize: 220 }}
-            start={renderPane("wheel")}
-            end={renderPane("charts")}
-          />
-        }
-        end={renderPane("inputs")}
-      />
-    ) : (
-      renderPane(Object.keys(bodies)[0] ?? "main")
-    );
+  const layout = renderPane(Object.keys(bodies)[0] ?? "main");
 
   return (
     <section

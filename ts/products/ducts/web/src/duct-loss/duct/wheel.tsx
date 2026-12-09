@@ -5,7 +5,6 @@
  * straight across. Geometry in `ductulator.ts`; a `Face` is one printing of the wheel.
  */
 import { useMemo, useRef, type PointerEvent, type ReactNode } from "react";
-import { dash } from "@pe/kit/lib/token";
 
 import {
   WINDOW,
@@ -23,8 +22,8 @@ import {
 // cursor are one kind, so they share ink and differ by rung. The fixed base plate recedes; the
 // disk you turn and the cursor you drag read at full ink. Solid against dashed and ring position
 // already tell them apart, so a hue here would be a second channel carrying nothing (I3).
-export const INK = "var(--color-ink)";
-export const BASE = "var(--color-ink-2)";
+export const INK = "var(--ink)";
+export const BASE = "var(--ink-2)";
 
 const fmt = (n: number, d = 2) => n.toLocaleString(undefined, { maximumFractionDigits: d });
 
@@ -134,7 +133,7 @@ export function Ductulator({
       <text y={-52} fontSize={7} letterSpacing={1} opacity={0.7}>
         ROUND DUCT
       </text>
-      <text y={-28} fontSize={24} style={{ fontWeight: "var(--weight-strong)" }}>
+      <text y={-28} fontSize={24} style={{ fontWeight: "var(--font-weight-strong)" }}>
         {fmt(diameter, 1)}″
       </text>
       <text y={-10}>
@@ -159,13 +158,13 @@ export function Ductulator({
     <svg
       ref={svg}
       viewBox="-330 -330 660 660"
-      className="face-mono size-full touch-none select-none"
+      className="font-mono size-full touch-none select-none"
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
     >
       {/* base plate */}
-      <circle r={326} fill="var(--color-line)" fillOpacity={0.18} stroke="var(--color-line)" />
+      <circle r={326} fill="var(--line)" fillOpacity={0.18} stroke="var(--line)" />
       <Scale
         r={292}
         out
@@ -210,13 +209,7 @@ export function Ductulator({
           color={INK}
           title="ROUND DUCT · INCHES"
         />
-        <circle
-          r={110}
-          fill="var(--color-line)"
-          fillOpacity={0.35}
-          stroke={INK}
-          strokeWidth={0.75}
-        />
+        <circle r={110} fill="var(--line)" fillOpacity={0.35} stroke={INK} strokeWidth={0.75} />
       </g>
 
       {/* base, above the disk: window frame, hub, cursor */}
@@ -244,7 +237,13 @@ export function Ductulator({
         <circle cy={-318} r={5} fill={INK} />
       </g>
       <g transform={`rotate(${g.disk.cfmVelocity(cfm) + spin})`} pointerEvents="none">
-        <line y1={-262} y2={-200} stroke={INK} strokeWidth={1} strokeDasharray={dash("seam")} />
+        <line
+          y1={-262}
+          y2={-200}
+          stroke={INK}
+          strokeWidth={1}
+          strokeDasharray={"var(--dash-seam)"}
+        />
       </g>
     </svg>
   );

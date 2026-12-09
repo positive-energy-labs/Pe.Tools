@@ -12,7 +12,7 @@ import type { CalcInputs } from "@pe/ducts-web/calc/model";
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import { delivers } from "@pe/fans-domain/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
-import { SubjectText } from "@pe/kit/lang/revit-target";
+import { ElementText } from "@pe/ducts-web/subject-text";
 import { useContext, useState } from "react";
 import { pressure, type Detail } from "@pe/ducts-web/calc/model";
 import { useHint } from "@pe/ui/overlay";
@@ -130,34 +130,20 @@ export function sideCaption(runs: readonly Pick<Run, "end">[]): string {
 function EndName({ run }: { run: Run }) {
   const end = run.end;
   if (end.kind === "terminal")
-    return (
-      <SubjectText
-        text={[{ id: end.elementId, connector: end.connector }]}
-        revit={[end.elementId]}
-        owner={run.id}
-      />
-    );
+    return <ElementText text={[{ id: end.elementId, connector: end.connector }]} />;
   return (
     <span className="text-ink-2">
       {END_WORD[end.kind]}
       {!end.fan && (
         <>
           {" "}
-          <SubjectText
-            text={[{ id: end.elementId, connector: end.connector }]}
-            revit={[end.elementId]}
-            owner={`${run.id}:end`}
-          />
+          <ElementText text={[{ id: end.elementId, connector: end.connector }]} />
         </>
       )}
       {end.fan && (
         <>
           {" "}
-          <SubjectText
-            text={[{ id: end.fan.unitId }]}
-            revit={[end.fan.unitId]}
-            owner={`${run.id}:fan`}
-          />
+          <ElementText text={[{ id: end.fan.unitId }]} />
         </>
       )}
     </span>
@@ -189,7 +175,7 @@ function SectionRows({ ws, run, side, doc }: { ws: Ws; run: Run; side: Side; doc
               {s.runIds.length > 1 ? `×${s.runIds.length}` : ""}
             </span>
             <span className={`${NAME} pl-4`}>
-              <SubjectText text={[{ id: first.elementId }]} revit={[first.elementId]} owner={id} />
+              <ElementText text={[{ id: first.elementId }]} />
               <span className="text-ink-2">
                 {" "}
                 · {s.legIds.length} legs{s.unpricedLegs ? ` · ${s.unpricedLegs} unpriced` : ""}

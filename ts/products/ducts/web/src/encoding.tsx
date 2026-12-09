@@ -10,9 +10,6 @@
 import { legendWord, type LegendWord } from "./legend";
 import type { Blocks } from "@pe/ducts-domain/issues";
 import type { DuctInferenceGrade } from "@pe/duct-systems-contract/ducts-pricing-read";
-import type { DashRole } from "@pe/kit/lib/token";
-import { token } from "@pe/kit/lib/token";
-import { verdictInk } from "@pe/kit/table";
 import { ISSUE_KINDS } from "./issues.tsx";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { Leg } from "./legs.ts";
@@ -87,16 +84,17 @@ export interface Encoding {
   arrow?: (facts: EncodingFacts) => 1 | -1 | null;
 }
 
-/** The registered dash classes (base.css), by role. */
-export const DASH_CLASS: Record<DashRole, string> = {
-  seam: "dash-seam",
-  reference: "dash-reference",
-  void: "dash-void",
-};
+/** Ground's three broken-line roles: seam (declared, nothing real behind), reference, void. */
+export type DashRole = "seam" | "reference" | "void";
+/** A ground token by reference: the page resolves it, so a drawing follows the theme unrendered. */
+export const ink = (role: string) => `var(--${role})`;
+/** A dash role as a `strokeDasharray` (ground declares the arrays; no class carries them). */
+export const dashOf = (role: DashRole | null | undefined) =>
+  role ? ink(`dash-${role}`) : undefined;
 
 /** Missing data is drawn, never blank: a thin dashed mute line says "no value here". */
-const MISSING: Stroke = { ink: token("ink-mute"), width: 1.25, dash: "void" };
-const CLEAN_INK = token("ink-2");
+const MISSING: Stroke = { ink: ink("ink-mute"), width: 1.25, dash: "void" };
+const CLEAN_INK = ink("ink-2");
 const PLAIN: Stroke = { ink: CLEAN_INK, width: 2, dash: null };
 
 /**
@@ -107,8 +105,8 @@ const PLAIN: Stroke = { ink: CLEAN_INK, width: 2, dash: null };
 const RAMP = [45, 62, 80, 100, 155] as const;
 const rampInk = (role: string, step: number) =>
   step <= 100
-    ? `color-mix(in oklab, ${token(role)} ${step}%, ${token("page")})`
-    : `color-mix(in oklab, ${token("ink")} ${step - 100}%, ${token(role)})`;
+    ? `color-mix(in oklab, ${ink(role)} ${step}%, ${ink("page")})`
+    : `color-mix(in oklab, ${ink("ink")} ${step - 100}%, ${ink(role)})`;
 /** `n` ramp steps spanning both ends: fewer bins never lose the darkest step. */
 const rampOf = (role: string, n: number) =>
   Array.from({ length: n }, (_, i) =>
@@ -350,9 +348,11 @@ const WORST: readonly Blocks[] = ["walkable", "budgetable", "none"];
 const worstBlocks = (issues: readonly Issue[]): Blocks | null =>
   WORST.find((blocks) => issues.some((issue) => ISSUE_KINDS[issue.kind].blocks === blocks)) ?? null;
 
+/** A verdict tone's ink; no tone is the quiet ink. */
+const toneInk = (tone?: string) => ink(tone ?? "ink-2");
 /** One ink per `blocks` class, taken from the class's `ISSUE_KINDS` tone. */
 const blocksInk = (blocks: Blocks) =>
-  verdictInk(Object.values(ISSUE_KINDS).find((info) => info.blocks === blocks)!.color.tone);
+  toneInk(Object.values(ISSUE_KINDS).find((info) => info.blocks === blocks)!.color.tone);
 
 /**
  * The encodings that need no numbers from the group. Health's two blocking tones sit close under
@@ -416,7 +416,7 @@ const fixed = (): Record<"none" | "health" | "legs" | "provenance", Encoding> =>
       off: {
         word: legendWord("off every leg"),
         says: "a subject element the cut placed on no leg: a place, or the edge of a gap",
-        stroke: { ink: token("ink-mute"), width: 2, dash: "seam" },
+        stroke: { ink: ink("ink-mute"), width: 2, dash: "seam" },
       },
     },
     bin: ({ leg }) => (leg ? "leg" : "off"),
@@ -432,12 +432,12 @@ const fixed = (): Record<"none" | "health" | "legs" | "provenance", Encoding> =>
       "revit-reported": {
         word: legendWord("Revit-reported"),
         says: "Revit reports flow on this segment",
-        stroke: { ink: token("viz-1"), width: 2.5, dash: null },
+        stroke: { ink: ink("viz-1"), width: 2.5, dash: null },
       },
       derived: {
         word: legendWord("derived only"),
         says: "no Revit flow; the pass-1 walk derived one",
-        stroke: { ink: token("viz-5"), width: 2.5, dash: null },
+        stroke: { ink: ink("viz-5"), width: 2.5, dash: null },
       },
       geometry: {
         word: legendWord("geometry only"),
@@ -516,8 +516,8 @@ export const inferredInk = ({
   confirmed: boolean;
 }) =>
   confirmed || grade === "near-miss"
-    ? token("ink-2")
-    : verdictInk(grade === "anomalous" ? "alarm" : "caution");
+    ? ink("ink-2")
+    : toneInk(grade === "anomalous" ? "alarm" : "caution");
 
 /** An issue marker's ink: its kind's tone, from `ISSUE_KINDS` only. */
-export const issueInk = (issue: Issue) => verdictInk(ISSUE_KINDS[issue.kind].color.tone);
+export const issueInk = (issue: Issue) => toneInk(ISSUE_KINDS[issue.kind].color.tone);

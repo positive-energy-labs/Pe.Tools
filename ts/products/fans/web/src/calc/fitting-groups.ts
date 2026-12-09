@@ -10,7 +10,7 @@ import type { CalcFitting, CalcInputs } from "@pe/ducts-web/calc/model";
  */
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
-import type { SubjectPart } from "@pe/kit/lang/revit-target";
+import type { ElementPart as SubjectPart } from "@pe/ducts-web/subject-text";
 
 /** "CD3-1  Elbow, Die Stamped, 90 Degree, r/D = 1.5 (UMC 1985, Report SRF785)" → the fitting words. */
 export const tableMeaning = (

@@ -1,5 +1,4 @@
 import { legendWord, type LegendWord } from "./legend";
-import type { Tone } from "@pe/kit/lib/token";
 /**
  * The one duct-issue taxonomy: every view, the tables, the legend and Chat read it from here.
  * C# emits only the kind (`DuctIssueKind`); what it means, what it blocks and how it is coloured
@@ -10,7 +9,9 @@ import type { Tone } from "@pe/kit/lib/token";
 import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
 import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts-domain/issues";
 import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
-import { SubjectText } from "@pe/kit/lang/revit-target";
+import { ElementText } from "./subject-text.tsx";
+/** A verdict tone; ground paints each through `data-tone` and names its ink `--<tone>`. */
+export type Tone = "alarm" | "caution";
 export interface IssueKindInfo {
   /** One to four words; explanation stays in `what`. */
   label: LegendWord;
@@ -119,11 +120,11 @@ const GRADE_TONE = { anomalous: "alarm", stretched: "caution", "near-miss": unde
 export function FindingsList({ findings }: { findings: readonly DuctFinding[] }) {
   if (!findings.length) return null;
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 t-small" data-findings="">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-small" data-findings="">
       {TIERS.filter((t) => findings.some((f) => tierOf(f) === t.key)).map((tier) => (
         <div key={tier.key} className="contents" data-tier={tier.key}>
           <dt
-            className={tier.key === "inferred" ? "t-upper" : "t-upper text-ink-2"}
+            className={tier.key === "inferred" ? "caps" : "caps text-ink-2"}
             data-tone={tier.key === "inferred" ? "caution" : undefined}
           >
             {tier.label}
@@ -143,7 +144,7 @@ export function FindingsList({ findings }: { findings: readonly DuctFinding[] })
                         {f.grade}
                       </span>
                     ) : null}{" "}
-                    <SubjectText text={f.note} revit={f.elementIds} />
+                    <ElementText text={f.note} ids={f.elementIds} />
                     {f.assumed ? <span className="text-ink-2"> · assumed: {f.assumed}</span> : null}
                   </div>
                 );
