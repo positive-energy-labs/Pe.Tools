@@ -55,7 +55,7 @@ export function LineShell({ children }: { children: ReactNode }) {
       <div
         ref={attach}
         data-line-shell=""
-        data-surface="page"
+        data-ground="page"
         // The fixed point of every move, and the find's home: it never flies.
         {...piece("line", { travel: "fade" })}
       >

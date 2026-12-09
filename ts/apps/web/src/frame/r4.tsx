@@ -142,7 +142,7 @@ function Page(props: FrameProps) {
   return (
     <div
       data-r4-desk=""
-      data-surface="desk"
+      data-ground="desk"
       inert={!!line.state.find}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >

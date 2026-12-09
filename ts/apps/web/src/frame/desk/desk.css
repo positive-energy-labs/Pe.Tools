@@ -32,6 +32,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* A page plane lifted off the desk (COHESION I: whether it becomes an artifact plane is open). */
+  box-shadow: var(--shadow-float);
 }
 
 /* -- the ground slides; the layers lie on it at their own widths ------------------------------ */

@@ -132,7 +132,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
         <section
           data-desk-sheet=""
           data-teach="tool"
-          data-surface="sheet"
+          data-ground="page"
           aria-label={active ? `${active.tool}, ${active.tell}` : "The tool"}
           {...piece("sheet", {
             travel: "reveal",
@@ -141,7 +141,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
         >
           {sheet}
         </section>
-        <div data-desk-ground="" data-surface="desk" {...piece("desk", { travel: "slide" })} />
+        <div data-desk-ground="" data-ground="desk" {...piece("desk", { travel: "slide" })} />
         <aside
           data-desk-floor=""
           data-teach="desk"
