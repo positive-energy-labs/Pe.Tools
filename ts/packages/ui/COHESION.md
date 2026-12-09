@@ -103,3 +103,5 @@ The list family's first build measured 855 lines for rows 1–37 against a 550 c
 ## Owner question J
 
 J. The list ceiling was 550 from a pre-build estimate; the first honest build of two faces is 855 and the cold read believes 700 after cuts. Recommended: set the ceiling at the measured floor after the cuts above and say the number plainly, rather than trim behaviours to a guessed figure.
+
+- **Overlay fix round landed (`829a2c765`, 250/250):** F is built as a pre-open move (focus leaves the popovers the dialog is about to close, onto the nearest surviving `commandfor` trigger, so the platform's own restore lands there). Not proven: restore when the opener's popover was opened with `showPopover({source})` and has no trigger; a popover that fits neither side shifts into the viewport and covers its trigger (B11).
