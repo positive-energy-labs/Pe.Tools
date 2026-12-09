@@ -29,7 +29,7 @@ function ScoreBar({ score, max, muted }: { score: number; max: number; muted: bo
           }}
         />
       </span>
-      <span className={muted ? "font-mono text-ink-mute" : "font-mono"}>{score}</span>
+      <span className={muted ? "font-mono text-ink-2" : "font-mono"}>{score}</span>
     </span>
   );
 }

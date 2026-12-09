@@ -71,9 +71,7 @@ function extractBreakerCells(body: Rec): BreakerCell[] | undefined {
 
 function BreakerHalf({ slot, side }: { slot: BreakerCell | undefined; side: "left" | "right" }) {
   const gutter = (
-    <span
-      className={`w-[34px] shrink-0 px-1.5 py-1 ${side === "left" ? "text-right" : "text-left"}`}
-    >
+    <span className={`w-8.5 shrink-0 px-1.5 py-1 ${side === "left" ? "text-right" : "text-left"}`}>
       {slot?.num ?? ""}
     </span>
   );

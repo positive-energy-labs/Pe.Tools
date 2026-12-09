@@ -13,11 +13,6 @@ const plugin = resolve(tsRoot, "scripts/oxlint-boundaries.js").replaceAll("\\", 
 
 // Each entry maps a synthetic repo-relative path under `ts/` to [source, expectedRuleSuffix].
 const flagged: Record<string, [relPath: string, source: string, rule: string]> = {
-  "radix-import": [
-    "apps/web/src/shell/bad-radix.ts",
-    `import * as Dialog from "@radix-ui/react-dialog";\nexport { Dialog };\n`,
-    "import-boundaries",
-  ],
   "react-query-import": [
     "apps/web/src/shell/bad-rq.ts",
     `import { useQuery } from "@tanstack/react-query";\nexport { useQuery };\n`,
@@ -85,7 +80,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
   ],
   "route-chrome-pane-import": [
     "apps/web/src/families/bad-pane.tsx",
-    `import { Pane } from "@pe/kit";\nexport const C = () => <Pane />;\n`,
+    `import { Pane } from "@pe/ui/pane";\nexport const C = () => <Pane />;\n`,
     "route-boundaries",
   ],
   "route-closure-cross-route": [
@@ -152,7 +147,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
 
 const allowed: Record<string, [relPath: string, source: string]> = {
   "hotkeys-inside-keys": [
-    "packages/kit/src/keys.tsx",
+    "packages/ui/src/write/keys.ts",
     `import { useHotkey } from "@tanstack/react-hotkeys";\nexport { useHotkey };\n`,
   ],
   "neutral-type-only-react": [
@@ -161,7 +156,7 @@ const allowed: Record<string, [relPath: string, source: string]> = {
   ],
   "design-system-pane-exempt": [
     "apps/web/src/design-system/ok-pane.tsx",
-    `import { Pane } from "@pe/kit";\nexport const C = () => <Pane />;\n`,
+    `import { Pane } from "@pe/ui/pane";\nexport const C = () => <Pane />;\n`,
   ],
   "host-door-inert-action-client": [
     "apps/web/src/open/ok-action.ts",

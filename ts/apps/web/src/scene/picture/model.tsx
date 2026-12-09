@@ -510,7 +510,7 @@ export function ModelPicture({
         <div
           inert={read.pending || undefined}
           ref={fade}
-          className="pointer-events-none absolute inset-0 transition-opacity duration-150 data-flying:opacity-0"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-(--motion-release) data-flying:opacity-0"
         >
           {meshes && (
             <svg className="pointer-events-none absolute inset-0 size-full">

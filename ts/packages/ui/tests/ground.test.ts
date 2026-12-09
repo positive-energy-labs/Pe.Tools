@@ -143,7 +143,9 @@ const authoringFaults = (text: string) =>
     /\bdark:/.test(text) && "dark: variant",
     /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
     /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility", // row 15: the 0/100 fade pair is legal on chrome
-    /\stitle=/.test(text) && "native title",
+    // A lowercase (native) element's title; a component's `title` prop and an iframe's accessible
+    // name are not hover hints.
+    /<(?!iframe\b)[a-z][\w-]*(?:\s[^<>]*?)?\stitle=/.test(text) && "native title",
     /\b(z-\d+|rounded-[a-z0-9]+|duration-\d+|ring-[a-z0-9]+|outline-[a-z0-9]+|leading-\d+)\b/.test(
       text,
     ) && "styling utility outside the ladder", // row 19: z, radius, motion, strokes need a primitive
@@ -151,6 +153,28 @@ const authoringFaults = (text: string) =>
       ([s]) => s.includes("font-mono") && s.includes("text-ink-mute"),
     ) && "mono below ink-2",
   ].filter(Boolean);
+
+/**
+ * Residue of the "arbitrary value" rule outside @pe/ui, listed 2026-12-09 at ub-delete-kit for a
+ * follow-up to judge (a family layout primitive or a product CSS rule); every other rule still bites.
+ */
+const arbitraryResidue: Record<string, string> = {
+  "apps/web/src/frame/find.tsx": "max-h-[60dvh]: a viewport-share cap with no ladder step",
+  "apps/web/src/scene/picture/floaters.tsx": "max-w-[50cqi]: a container-query share",
+  "apps/web/src/work/sheet.tsx": "a four-track grid template for the sheet's columns",
+  "apps/web/src/routes/rooms.tsx": "grid-cols-[auto_1fr]: a label/value grid",
+  "apps/web/src/ops/mount.tsx": "min-[1100px]: a breakpoint; ground clears Tailwind's",
+  "apps/web/src/design-system/mount.tsx": "an auto-fill specimen grid template",
+  "products/ducts/web/src/facts.tsx": "grid-cols-[auto_1fr_auto]: a label/value/unit grid",
+  "products/ducts/web/src/issues.tsx": "grid-cols-[auto_1fr]: a label/value grid",
+  "products/ducts/web/src/legend.tsx": "grid-cols-[auto_1fr_auto]: a swatch/name/value grid",
+  "products/ducts/web/src/duct-loss/panes.tsx": "a two-track label/value grid template",
+  "products/ducts/web/src/duct-loss/duct/charts.tsx": "min-[64rem] breakpoint and a chart grid",
+  "products/fans/web/src/calc/blocker-row.tsx": "a three-track row grid template",
+  "products/fans/web/src/calc/calc-breakdown-table.tsx": "fixed-track table grid templates",
+  "products/fans/web/src/calc/fitting-readouts.tsx": "a three-track readout grid template",
+  "products/fans/web/src/calc/view.tsx": "readout and auto-fit card grid templates",
+};
 
 describe("F6 authoring guard", () => {
   it("bites on a bad sample", () => {
@@ -163,6 +187,30 @@ describe("F6 authoring guard", () => {
   it("src/**/*.tsx is clean", () => {
     for (const file of walk(src, /\.tsx$/))
       expect(authoringFaults(readFileSync(file, "utf8")), file).toEqual([]);
+  });
+  it("the app, the product web packages and the kernel are clean", () => {
+    const ts = join(pkg, "..", "..");
+    const roots = ["apps/web/src", "packages/web-kernel/src"].concat(
+      readdirSync(join(ts, "products"))
+        .map((p) => `products/${p}/web/src`)
+        .filter((dir) => statSync(join(ts, dir), { throwIfNoEntry: false })?.isDirectory()),
+    );
+    for (const root of roots)
+      for (const file of walk(join(ts, root), /\.tsx$/)) {
+        const name = file.slice(ts.length + 1);
+        const faults = authoringFaults(readFileSync(file, "utf8"));
+        expect(
+          faults.filter((rule) => rule !== "arbitrary value" || !arbitraryResidue[name]),
+          name,
+        ).toEqual([]);
+      }
+  });
+  it("the residue list names only files that still break it", () => {
+    const ts = join(pkg, "..", "..");
+    for (const name of Object.keys(arbitraryResidue))
+      expect(authoringFaults(readFileSync(join(ts, name), "utf8")), name).toContain(
+        "arbitrary value",
+      );
   });
 });
 

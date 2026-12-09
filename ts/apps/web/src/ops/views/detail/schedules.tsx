@@ -126,7 +126,7 @@ export function SheetCanvas({ entry }: { entry: RevitDetailSheets.Res.SheetDetai
   return (
     <svg
       viewBox={`0 0 ${viewport.width} ${viewport.height}`}
-      className="block w-full max-w-[720px]"
+      className="block w-full max-w-180"
       role="img"
       aria-label={`sheet ${entry.summary.sheetNumber} anchor map`}
     >

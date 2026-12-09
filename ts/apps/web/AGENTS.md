@@ -50,10 +50,9 @@ New vocabulary lands as: the CSS role in `components/lang/lang.css` or `design-l
 registration in the guard's `AUTHORING`/loader lists, a guard that fails when it is misused,
 and a ledger line — one commit.
 
-`role-titlebar` identifies an artifact's scope title. `role-colhead` identifies its column controls.
-Their type values live in kit `base.css`. Product call sites must not override those variables.
+The UI base is `@pe/ui` (ADR 0069); type, ink and spacing values live in its ground (`packages/ui/src/ground/ground.css`), and product call sites must not override them.
 
 Keys, menus, Tutorial, pickers, and search follow the shared contracts in
 [`docs/features/design-system/NORMALIZATION.md`](../../../docs/features/design-system/NORMALIZATION.md).
-An action with multiple input paths has one kit `ActionDefinition`; its visible shortcuts are projections.
+An action with multiple input paths is one named command (`@pe/ui/write` `commands`/`useKeys`); its visible shortcuts are projections.
 Use `PopupFrame` and collection levels for pickers, and `SearchControl` for search presentation.

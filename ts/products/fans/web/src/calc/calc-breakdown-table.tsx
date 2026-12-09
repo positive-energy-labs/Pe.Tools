@@ -91,7 +91,7 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
 }
 const fpm = (v: number | null) => (v == null ? "—" : v.toFixed(0));
 /** A read-only cfm sits where the editable cell's box does, so the column reads as one. */
-const CFM = "font-mono block w-[4.5rem] text-right";
+const CFM = "font-mono block w-18 text-right";
 /**
  * Numbers never give way; names do (UI5, 2026-10-29: at 1600 px with chat and the fans column
  * open the ledger is ~24rem and lost loss, residual and fpm). The table is a size container: wide,
@@ -241,11 +241,11 @@ function SideTable({
       </header>
       {/* The table is the size container its rows answer to; below its numbers' width it scrolls. */}
       <div role="table" className="@container min-w-0 overflow-x-auto">
-        <div className="min-w-[23rem]">
+        <div className="min-w-92">
           <div role="row" className={`${ROW} text-small text-ink-2`}>
             <span />
             <span className={NAME}>run to</span>
-            <span className="block w-[4.5rem] text-right">cfm</span>
+            <span className="block w-18 text-right">cfm</span>
             <span className="text-right">TEL</span>
             <span className="text-right">loss</span>
             <span className="text-right">resid.</span>

@@ -43,7 +43,7 @@ it("lets a product contract import all route helpers without browser dependencie
       .getSourceFiles()
       .map(({ fileName }) => fileName.replaceAll("\\", "/"))
       .filter((file) =>
-        /\/(?:@pe\/(?:web[^/]*|kit)|(?:apps|packages)\/web[^/]*|products\/[^/]+\/web|(?:react|react-dom|@types\/(?:react|react-dom)))(?:\/|$)|\/lib\.dom[.]/.test(
+        /\/(?:@pe\/(?:web[^/]*|ui)|(?:apps|packages)\/web[^/]*|products\/[^/]+\/web|(?:react|react-dom|@types\/(?:react|react-dom)))(?:\/|$)|\/lib\.dom[.]/.test(
           file,
         ),
       ),

@@ -1,6 +1,6 @@
 # @pe/ui
 
-The UI base, built clean-room from behavior specs. It replaces `@pe/kit`, which is deleted when its last importer moves. Nothing in this package reads or imports `@pe/kit`.
+The UI base, built clean-room from behavior specs. It replaced `@pe/kit`, deleted at `ub-delete-kit` (2026-12-09).
 
 ## Rules
 
