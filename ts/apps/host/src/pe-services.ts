@@ -1,5 +1,5 @@
 import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
-import { discoveryMachine, readingKey, routeAddress } from "@pe/agent-contracts";
+import { discoveryMachine, documentKeySchema, readingKey } from "@pe/agent-contracts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
@@ -13,7 +13,6 @@ import {
   observeContentRoots,
 } from "./content-roots.ts";
 import { openHostCatalog } from "./host-catalog.ts";
-import { threadServices } from "./host-thread-services.ts";
 import { openShellState } from "./places.ts";
 
 import { outwardSendsKind, readOutwardSends } from "@pe/host-contracts/outward-sends";
@@ -24,44 +23,28 @@ import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { Effect, FiberSet } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { PictureCaptureStore } from "./captures-route.ts";
+import { createContributionContent } from "./content-catalog.ts";
+import { admitCrossing } from "./control.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
 import { hostOwnership, hostState, hostWorkStore } from "./host-ownership.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
-import type { MachineShareAdapter } from "./machine.ts";
 import { hostMachineFace, machineSources, type MachineOptions } from "./machine.ts";
-import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
-import { publishFeedSources } from "./feed.ts";
-
-import {
-  isActiveRun,
-  sessionLaneEngine,
-  SessionRef,
-  type SessionRow,
-  type SessionView,
-} from "@pe/agent-contracts/pea-session";
-import { InvalidRead } from "@pe/host-internal/read-errors";
-import { DateTime, Schedule } from "effect";
-import { createContributionContent } from "./content-catalog.ts";
-import { admitCrossing } from "./control.ts";
-import { AgentSettingsDoor } from "./engine/agent-settings.ts";
-import type { SessionEnginePort } from "./engine/background.ts";
-import { observeEngine } from "./engine/host.ts";
-import { readWorkCensus } from "./navigation.ts";
+import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { resolvePodActScript } from "./operation-script.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
-import { observePageCards } from "./page-cards.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { createPeRoutes, type HostWork } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
+import { publishFeedSources } from "./feed.ts";
+import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostResourceObserver, markReadings, resourceSnapshot } from "./resource-adapters.ts";
-import { buildRuns, chatReplies, type NoticeSources } from "./runs.ts";
+import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
-import { openThreadWork } from "./thread-work-context.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
@@ -71,19 +54,16 @@ const missingTelemetry = (): ReceiptExporter => {
   throw Error("Receipt export is unavailable: provide ReceiptExport.");
 };
 function* hostPeRoutes(
-  hostBaseUrl: string,
+  hostBaseUrl: string | (() => string),
   bridge: RevitBridge["Service"] | undefined,
   registrationsFactory: typeof createRouteRegistrations = createRouteRegistrations,
   update: UpdateReader["Service"] = makeInstalledUpdateReader(),
-  share?: MachineShareAdapter,
   hostWork?: HostWork,
   captures?: CacheReadings,
   telemetry: ReceiptExporter = missingTelemetry(),
-  engine?: Pick<
-    SessionEnginePort,
-    "readSession" | "observeRoster" | "observeSession" | "observeLanes" | "observeCommands"
-  >,
 ) {
+  const resolveHostBaseUrl = () =>
+    typeof hostBaseUrl === "function" ? hostBaseUrl() : hostBaseUrl;
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
   const callbacks = yield* FiberSet.make();
@@ -99,11 +79,9 @@ function* hostPeRoutes(
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
   const journal = yield* ActionJournalService;
   const facts = yield* HostFactsService;
-  const pageCards = observePageCards(journal);
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
-  const agentSettings = yield* Effect.serviceOption(AgentSettingsDoor);
   // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
@@ -128,45 +106,51 @@ function* hostPeRoutes(
   bindPackageLifecycle(content.lifecycle);
   // The workspace's admissions are built before the HTTP mount. Static routes use their contracts.
   const admittedRoutes: AdmittedRoutes = () => hostWork?.workspace.admittedRoutes() ?? [];
-  let rows: readonly SessionRow[] = [];
-  const pointers = openThreadPointers(hostState(), (id) => rows.some(({ ref }) => ref === id));
-  const threadWork = openThreadWork(hostState(), admittedRoutes);
-  hostWork?.pointers?.bind(pointers);
-  let rosterReady = false;
-  /** Chats whose view has been read once, or failed to; `viewsTried` latches once all have. */
-  const tried = new Set<SessionRef>();
-  let viewsTried = false;
-  const roster = () => rows;
-  const sessionViews = new Map<SessionRef, SessionView>();
-  const version = new Map<SessionRef, number>();
-  const pendingViews = new Map<SessionRef, { updatedAt: number }>();
-  const viewBackoff = Schedule.exponential("100 millis");
-  const peaSessions = hostWork?.peaSessions;
-  peaSessions?.bind(() =>
-    [...sessionViews.values()].map((view) => ({ view, stale: !version.has(view.ref) })),
+  // Thread lifecycle and canonical thread IDs are owned externally by T3 (`t3.db`), so Pe does not
+  // maintain a shadow thread registry here; validate only a bounded, safe non-empty thread ID.
+  const pointers = openThreadPointers(
+    hostState(),
+    (id) =>
+      id.length > 0 &&
+      id.length <= 256 &&
+      !/[\0\r\n/\\]/.test(id) &&
+      id !== "__proto__" &&
+      id !== "constructor" &&
+      id !== "prototype",
   );
-  const sessionUnavailable = () =>
-    new InvalidRead({
-      problem: "session.unavailable",
-      status: 503,
-      message: "Session engine is unavailable",
-    });
-  const readSession = (ref: SessionRef) =>
-    runRouteEffect(
-      (engine?.readSession(ref) ?? Effect.fail(sessionUnavailable())).pipe(
-        Effect.mapError((error) => (error instanceof InvalidRead ? error : sessionUnavailable())),
-      ),
-    );
-  const { readHistory, decodeSession, threadRoutes, navigationSources, send } = threadServices({
-    bridge,
-    roster,
-    readSession,
-    journal,
-    telemetry,
-    engine,
-    threadWork,
-    runRouteEffect,
-  });
+  hostWork?.pointers?.bind(pointers);
+  const navigationSources: NavigationSources = {
+    contexts: () => [],
+    subscribe: (notify) => {
+      const releaseBridge = bridge?.subscribe(notify);
+      return () => {
+        releaseBridge?.();
+      };
+    },
+    documents: async () => {
+      if (!bridge) throw new Error("No Revit bridge metadata is available");
+      const sessions = await runRouteEffect(bridge.list);
+      return sessions.flatMap(({ connected, sessionId, state }) =>
+        connected && sessionId
+          ? (state?.openDocuments ?? []).flatMap((document) => {
+              // A roster row without its key names no document a Work or a read can go by.
+              const key = documentKeySchema.safeParse(document.key).data;
+              return key
+                ? [
+                    {
+                      key,
+                      session: sessionId,
+                      fence: document.fence ?? null,
+                      address: document.address ?? null,
+                      projectHome: document.projectHome ?? null,
+                    },
+                  ]
+                : [];
+            })
+          : [],
+      );
+    },
+  };
   const shell = openShellState(hostState(), admittedRoutes, true);
   const inventoryInput: { current?: object; committed?: object } = {};
   type Census = {
@@ -198,14 +182,12 @@ function* hostPeRoutes(
   function commitRegister() {
     const now = Date.now();
     for (const [caller, beat] of beats) if (now - beat.at >= 10_000) beats.delete(caller);
-    const snapshot = roster();
     const census = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
     pendingMachine = undefined;
     const work = works && shell.matches(works.inputs) ? works.value : undefined;
     const rows = buildRuns(
       {
-        threads: snapshot,
-        views: sessionViews,
+        threads: [],
         receipts: [...receipts.values()],
         works: work?.works ?? [],
         machine:
@@ -221,16 +203,7 @@ function* hostPeRoutes(
     );
     shell.project({
       rows,
-      directory: snapshot.slice(0, 200).map((row) => ({
-        id: row.ref,
-        route: "chat",
-        label: row.title.slice(0, 300),
-        context: "",
-        state: row.phase,
-        revision: 0,
-        url: routeAddress("chat").link({}, { thread: row.ref }),
-        reason: null,
-      })),
+      directory: [],
       delivery: {
         tray: [...beats.values()].some((beat) => beat.thread === null),
         looking: [...new Set([...beats.values()].flatMap((beat) => beat.thread ?? []))].sort(),
@@ -239,11 +212,6 @@ function* hostPeRoutes(
         ? { kind: "success", value: work }
         : { kind: "failure", error: "Work census is awaiting current sources" },
       Machine: census && { kind: "success", value: discoveryMachine(census.value) },
-      // Only a roster the engine actually gave, once every chat in it had its view read once (or
-      // failed), so the first reply reading a surface takes as its baseline is complete.
-      ...((viewsTried ||= rosterReady && snapshot.every(({ ref }) => tried.has(ref)))
-        ? { chats: chatReplies(snapshot, sessionViews) }
-        : {}),
     });
     if (census) committedMachine = census;
   }
@@ -309,65 +277,6 @@ function* hostPeRoutes(
       const releases = [
         observeContentRoots(changed),
         journal.subscribe({ kinds: ["action"] }, receipt),
-        engine?.observeRoster((result) => {
-          rosterReady = !("error" in result);
-          if ("error" in result) {
-            pendingViews.clear();
-            if (version.size) {
-              version.clear();
-              peaSessions?.changed();
-            }
-            changed();
-            return;
-          }
-          rows = result;
-          for (const row of rows) {
-            const updatedAt = DateTime.toEpochMillis(row.updatedAt);
-            if (
-              version.get(row.ref) === updatedAt ||
-              pendingViews.get(row.ref)?.updatedAt === updatedAt
-            )
-              continue;
-            const pending = { updatedAt };
-            pendingViews.set(row.ref, pending);
-            const current = () => pendingViews.get(row.ref) === pending;
-            forkCallback(
-              engine.readSession(row.ref).pipe(
-                Effect.tapError(() =>
-                  Effect.sync(() => {
-                    if (current() && version.delete(row.ref)) peaSessions?.changed();
-                  }),
-                ),
-                Effect.retry({ schedule: viewBackoff, times: 3, while: current }),
-                Effect.tap((view) =>
-                  Effect.sync(() => {
-                    if (!current()) return;
-                    const previous = sessionViews.get(row.ref);
-                    const wasStale = !version.has(row.ref);
-                    version.set(row.ref, updatedAt);
-                    sessionViews.set(row.ref, view);
-                    if (
-                      wasStale ||
-                      previous?.title !== view.title ||
-                      JSON.stringify(previous?.runs) !== JSON.stringify(view.runs)
-                    )
-                      peaSessions?.changed();
-                    changed();
-                  }),
-                ),
-                Effect.catch((error) => Effect.logWarning("Session view unavailable", error)),
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    if (current()) pendingViews.delete(row.ref);
-                    tried.add(row.ref);
-                    changed();
-                  }),
-                ),
-              ),
-            );
-          }
-          changed();
-        }) ?? (() => {}),
         routes.workspace.subscribeUncaptured(readWorks),
         // Keep the Machine owner observing its inputs even when no surface is mounted.
         hostMachineFace.observe(() => {}),
@@ -389,7 +298,6 @@ function* hostPeRoutes(
         work?.retire();
         work = undefined;
         releases.forEach((release) => release());
-        pendingViews.clear();
         receipts.clear();
         beats.clear();
       };
@@ -415,7 +323,7 @@ function* hostPeRoutes(
   };
   // The owner itself is built by the caller's scope (`MachineOwner.layer`); routes reach it late-bound.
   const machineSpec = {
-    sources: machineSources(journal, bridge, update, share),
+    sources: machineSources(journal, bridge, update),
     options: {
       yearsState: hostState().directory("host", hostOwnership.serviceName),
       shellPublication: () => {
@@ -438,14 +346,13 @@ function* hostPeRoutes(
             elapsedMs: fault.elapsedMs,
           }),
         ),
-      automaticUpdates:
-        hostOwnership.lane === "installed"
-          ? { peaActive: () => !rosterReady || roster().some(({ phase }) => isActiveRun(phase)) }
-          : undefined,
+      automaticUpdates: hostOwnership.lane === "installed" ? { peaActive: () => false } : undefined,
     } satisfies MachineOptions,
   };
   const { catalog, registrations, scopedPointer, scopedPages } = yield* openHostCatalog({
-    hostBaseUrl,
+    get hostBaseUrl() {
+      return resolveHostBaseUrl();
+    },
     bridge,
     content,
     hostWork,
@@ -459,7 +366,7 @@ function* hostPeRoutes(
     bridge,
     () => journal,
     captures ? () => captures : undefined,
-    hostBaseUrl,
+    resolveHostBaseUrl,
     undefined,
     hostMachineFace,
     undefined,
@@ -467,7 +374,6 @@ function* hostPeRoutes(
   );
   const routes = createPeRoutes({
     shell,
-    agentSettings: agentSettings._tag === "Some" ? agentSettings.value : undefined,
     inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
     workspace: hostWork?.workspace,
     registrations,
@@ -492,7 +398,9 @@ function* hostPeRoutes(
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
     capabilityAct: {
-      hostBaseUrl,
+      get hostBaseUrl() {
+        return resolveHostBaseUrl();
+      },
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
         return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
@@ -518,13 +426,11 @@ function* hostPeRoutes(
       return content.member(key, hash);
     },
     observeHostResource: (request, publish, after) =>
-      observeEngine(engine, request, publish, pageCards) ??
       (request.kind === "thread-pointers"
         ? pointers.observe(request.thread, (value) =>
             publish(resourceSnapshot(readingKey(request), value)),
           )
-        : undefined) ??
-      hostObserve(request, publish, after),
+        : undefined) ?? hostObserve(request, publish, after),
     markReadings: markReadings(marks, (ref, key, at) =>
       ref
         ? runPods({}, Effect.provide(marks.readFrame(ref, key, at), runtime))
@@ -533,19 +439,6 @@ function* hostPeRoutes(
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
-    reportContext: (thread) => {
-      const view = sessionViews.get(decodeSession(thread));
-      const provider = view ? sessionLaneEngine(view.model.lane) : undefined;
-      return view && provider
-        ? {
-            turnId:
-              view.runs.findLast(({ phase }) => ["starting", "running", "waiting"].includes(phase))
-                ?.ref.turn ?? null,
-            provider,
-            model: view.model.model,
-          }
-        : null;
-    },
   });
   const stopFeedSources = publishFeedSources(facts, {
     workspace: routes.workspace,
@@ -561,15 +454,10 @@ function* hostPeRoutes(
       facts.append({ kind: "reading", key: "shell" });
     }
   });
-  const stopEngineFeed = [
-    engine?.observeRoster(() => facts.append({ kind: "reading", key: "agent-sessions" })),
-    engine?.observeLanes(() => facts.append({ kind: "reading", key: "agent-lanes" })),
-  ];
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
-      for (const stop of stopEngineFeed) stop?.();
     }),
   );
   const fetchRoute = routes.fetch;
@@ -592,9 +480,6 @@ function* hostPeRoutes(
     fetch: createPluginsHandler(content, () => contributionPublication),
   };
   return {
-    send,
-    threadRoutes,
-    threadHistory: readHistory,
     routes,
     catalog,
     machineSpec,
@@ -606,6 +491,6 @@ function* hostPeRoutes(
 }
 
 /**
- * The host-owned `/pe/*` surface, built in the launch scope over T3 and Pe-owned metadata.
+ * The host-owned `/pe/*` surface, built in the launch scope over Pe-owned metadata.
  */
 export const makeHostPeRoutes = Effect.fn("peRoutes.make")(hostPeRoutes);

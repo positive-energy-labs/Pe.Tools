@@ -58,7 +58,7 @@ type WindowSdk = {
   ) => Effect.Effect<WindowAnswer & { result: SessionSeeResult | null }, unknown>;
 };
 
-export const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function* (id: string) {
+const listControlledSessions = Effect.fn("RevitWindowSdk.list")(function* (id: string) {
   const argv = sessionListArgv({ id });
   const raw = yield* runPeRevitCli(argv).pipe(Effect.timeout("30 seconds"));
   return yield* Effect.try(() => {

@@ -3,16 +3,12 @@ import type { z } from "zod";
 import type { peRoutes } from "@pe/mcps/product-catalog";
 import {
   canonicalRouteInput,
-  documentActTargetSchema,
   sameOpenFence,
   type Caller,
   type DocumentActTarget,
   type Origin,
 } from "@pe/agent-contracts";
-import type { PaneIntent, PaneSync, RevitPaneSelector } from "@pe/agent-contracts/browser";
-import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
-import type { BridgeSessionView } from "@pe/host-internal/bridge";
-import { hostOwnership } from "./host-ownership.ts";
+import type { PaneIntent, PaneSync } from "@pe/agent-contracts/browser";
 
 const nativeViewHeader = "x-pe-native-view";
 type Registration = z.infer<(typeof peRoutes)["page.native-view.register"]["body"]>;
@@ -47,25 +43,6 @@ const shows = (controls: PaneSync["controls"], control: PaneIntent["control"]) =
       candidate.id === control.id &&
       canonicalRouteInput(candidate) === canonicalRouteInput(control),
   );
-
-export function paneOpening(sessions: readonly BridgeSessionView[], selector: RevitPaneSelector) {
-  const { session, processIncarnation } = selector.sdkSession;
-  const matches = sessions.filter((row) => row.connected && row.sdkSessionId === session);
-  const [owner] = matches;
-  if (
-    matches.length !== 1 ||
-    !owner?.sessionId ||
-    runtimeOwnerRejection(hostOwnership, owner) ||
-    owner.processId !== processIncarnation.pid ||
-    owner.processStartUtcUnixMs !== processIncarnation.startedAt
-  )
-    return null;
-  const documents = owner.state?.openDocuments.filter((row) => row.key === selector.documentKey);
-  const [row] = documents ?? [];
-  if (documents?.length !== 1 || !row?.isActive || row.window === "headless") return null;
-  const document = documentActTargetSchema.safeParse({ key: row.key, fence: row.fence }).data;
-  return document && { session: owner.sessionId, document };
-}
 
 export function nativeViews() {
   const views = new Map<string, View>();

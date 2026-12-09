@@ -26,12 +26,6 @@ effectTest(
       const identity = requestIdentityLayer({
         port,
         frontendOrigin: Effect.succeed(undefined),
-        share: {
-          read: async () => {
-            throw Error("local requests never read sharing");
-          },
-          observe: () => {},
-        },
       });
       const routes = Layer.mergeAll(
         // The page says when its script ran, so a frame that booted the app would show.

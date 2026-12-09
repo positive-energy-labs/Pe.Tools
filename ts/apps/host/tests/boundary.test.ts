@@ -208,12 +208,13 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(opsPage.headers.get("cache-control")).toBe("no-cache");
     expect(await opsPage.text()).toContain("pe-spa");
 
-    // (4) the settings door has an HTTP response even during engine startup.
-    const access = await fetch(`${base}/pe/agent-settings`, {
+    // (4) the /pe JSON contract responds cleanly through the host boundary.
+    const features = await fetch(`${base}/pe/features`, {
       headers: { "x-pe-context": terminal },
     });
-    expect([200, 503]).toContain(access.status);
-    expect(access.headers.get("content-type")).toContain("application/json");
+    expect(features.status).toBe(200);
+    expect(features.headers.get("content-type")).toContain("application/json");
+    expect(await features.json()).toHaveProperty("features");
 
     // (5) the release readout is lane-truthful: a source-lane host reports no installed release.
     const installStatus = await fetch(`${base}/host/install`);

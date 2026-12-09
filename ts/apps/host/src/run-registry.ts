@@ -22,9 +22,6 @@ const refused = (code: RunRefused["code"], message: string) =>
   new RunRefused({ code, message: `${code}: ${message}` });
 
 type BrowserGrant = { readonly handoff?: string };
-export const LocalBrowserSend = Context.Reference<BrowserGrant | undefined>("pe/LocalBrowserSend", {
-  defaultValue: () => undefined,
-});
 
 type Run = {
   ref: RunRef;

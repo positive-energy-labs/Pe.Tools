@@ -75,17 +75,15 @@ it("Pages executes the same serialized client with encoded path parameters", asy
 
 it("host registrations cannot add a Pe route outside the table", () => {
   const host = join(import.meta.dirname, "../../../apps/host/src");
-  for (const file of ["app.ts", "pe-routes.ts", "share.ts", "pages-route.ts"]) {
+  for (const file of ["app.ts", "pe-routes.ts", "pages-route.ts"]) {
     const source = readFileSync(join(host, file), "utf8");
     expect(source).not.toMatch(/(?:router\.add|HttpRouter\.add)\([^\n]*["']\/pe\//);
   }
-  for (const file of ["pe-services.ts", "engine/host.ts"]) {
-    const source = readFileSync(join(host, file), "utf8");
-    for (const match of source.matchAll(
-      /(?:case |route\?\.id === )"((?:agent-session|thread|threads|scope)\.[^"]+)"/g,
-    )) {
-      expect(Object.hasOwn(peRoutes, match[1]!)).toBe(true);
-    }
+  const source = readFileSync(join(host, "pe-services.ts"), "utf8");
+  for (const match of source.matchAll(
+    /(?:case |route\?\.id === )"((?:agent-session|thread|threads|scope)\.[^"]+)"/g,
+  )) {
+    expect(Object.hasOwn(peRoutes, match[1]!)).toBe(true);
   }
 });
 
@@ -162,7 +160,6 @@ it("route consumers cannot recreate Pe paths beside the contract", () => {
   const root = join(import.meta.dirname, "../../../apps/host");
   for (const file of [
     "src/plugins-handler.ts",
-    "src/thread-export.ts",
     "src/resource-adapters.ts",
     "src/demo-owner.ts",
     "src/pages-route.ts",
@@ -171,7 +168,7 @@ it("route consumers cannot recreate Pe paths beside the contract", () => {
   }
 });
 
-it("admission metadata: one explicit permission per route, and share stays local", () => {
+it("admission metadata: one explicit permission per route", () => {
   for (const route of Object.values(peRoutes)) {
     expect(typeof route.permission).toBe("string");
     expect(typeof route.localOnly).toBe("boolean");
@@ -180,11 +177,6 @@ it("admission metadata: one explicit permission per route, and share stays local
     principal: "human",
     permission: "admin",
     localOnly: false,
-  });
-  expect(peRoutes["share.set"]).toMatchObject({
-    principal: "human",
-    permission: "admin",
-    localOnly: true,
   });
   expect(peRoutes["page.act"]).toMatchObject({
     principal: "caller",

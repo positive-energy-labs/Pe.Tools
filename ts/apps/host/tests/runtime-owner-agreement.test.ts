@@ -115,3 +115,59 @@ test("runtimeRoot, hostOwnership, and writeFatalEvidence agree across source-dev
   expect(() => runtimeRoot()).toThrow(/installed product state/i);
   await expect(import("../src/host-ownership.ts")).rejects.toThrow(/installed product state/i);
 });
+
+test("S2: plugin-hosted T3 runtimes resolve lane, runtime root, and tray path cleanly without throwing as pea", async () => {
+  // 1. Installed plugin under node with explicit PE_HOST_LANE + PE_HOST_RUNTIME_ROOT + T3CODE_PLUGIN_ENTRY.
+  const installedRoot = createSdkInstall();
+  sea.bundled = false;
+  process.execPath = originalExecPath; // dev node, not Pe.Host.exe
+  vi.stubEnv("PE_LANE", "");
+  vi.stubEnv("PE_HOST_LANE", "installed");
+  vi.stubEnv("PE_HOST_RUNTIME_ROOT", installedRoot);
+  vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installedRoot, "bin", "host", "pe-plugin.mjs"));
+  vi.stubEnv("PE_TOOLS_PRODUCT_HOME", "");
+
+  const pluginInstalledHost = (await import("../src/host-ownership.ts")).hostOwnership;
+  const { trayExecutable: installedTrayExecutable } = await import("../src/installed-tray.ts");
+  expect(pluginInstalledHost.lane).toBe("installed");
+  expect(pluginInstalledHost.installedRoot).toBe(installedRoot);
+  expect(pluginInstalledHost.rootPath).toBe(installedRoot);
+  expect(pluginInstalledHost.serviceName).toBe("host");
+  expect(runtimeRoot()).toBe(installedRoot);
+  // Tray path resolves from installedRoot, NOT node's executable directory!
+  expect(installedTrayExecutable()).toBe(
+    join(installedRoot, "bin", "host", "tray", "Pe.Host.Tray.exe"),
+  );
+
+  // 2. Installed plugin inside non-SEA Pe.Host.exe with T3CODE_PLUGIN_ENTRY and no PE_LANE/PE_HOST_LANE.
+  vi.resetModules();
+  process.execPath = join(installedRoot, productInstallLayout["VersionedApp:host"]);
+  vi.stubEnv("PE_LANE", "");
+  vi.stubEnv("PE_HOST_LANE", "");
+  vi.stubEnv("PE_HOST_RUNTIME_ROOT", "");
+  vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installedRoot, "bin", "host", "pe-plugin.mjs"));
+
+  const peHostExe = (await import("../src/host-ownership.ts")).hostOwnership;
+  expect(peHostExe.lane).toBe("installed");
+  expect(peHostExe.installedRoot).toBe(installedRoot);
+  expect(peHostExe.rootPath).toBe(installedRoot);
+  expect(runtimeRoot()).toBe(installedRoot);
+
+  // 3. Dev plugin under node with T3CODE_PLUGIN_ENTRY + PE_TOOLS_PRODUCT_HOME and no PE_LANE.
+  vi.resetModules();
+  process.execPath = originalExecPath;
+  const devHome = join(tempRoot, "plugin-dev-home");
+  vi.stubEnv("PE_LANE", "");
+  vi.stubEnv("PE_HOST_LANE", "");
+  vi.stubEnv("PE_HOST_RUNTIME_ROOT", "");
+  vi.stubEnv("PE_TOOLS_PRODUCT_HOME", devHome);
+  vi.stubEnv(
+    "T3CODE_PLUGIN_ENTRY",
+    join(checkoutRoot, "ts", "apps", "host", "dist", "pe-plugin.mjs"),
+  );
+
+  const pluginDevHost = (await import("../src/host-ownership.ts")).hostOwnership;
+  expect(pluginDevHost.lane).toBe("dev");
+  expect(pluginDevHost.sourceRoot).toBe(checkoutRoot);
+  expect(pluginDevHost.rootPath).toBe(join(devHome, ".local-state"));
+});

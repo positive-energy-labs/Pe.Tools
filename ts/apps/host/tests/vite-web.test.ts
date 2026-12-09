@@ -115,11 +115,11 @@ test("Vite owns HMR, proxies the claimed backend, and restarts without replacing
       await fetch(`${backend}/host/status`).then((r) => r.json()),
     );
     const terminal = readFileSync(hostContextTokenPath(appBase, hostOwnership.serviceName), "utf8");
-    const settings = await fetch(`${browser}/pe/agent-settings`, {
+    const features = await fetch(`${browser}/pe/features`, {
       headers: { [HOST_CONTEXT_HEADER]: terminal },
     });
-    expect([200, 503]).toContain(settings.status);
-    expect(await settings.json()).toHaveProperty(settings.ok ? "spec" : "error");
+    expect(features.status).toBe(200);
+    expect(await features.json()).toHaveProperty("features");
     const events = await fetch(`${browser}/feed`);
     const reader = events.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: ping");

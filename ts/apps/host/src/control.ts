@@ -27,9 +27,7 @@ import {
 } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { Refused } from "@pe/host-internal/refused";
-import type { T3ContextRequest } from "@pe/mcps/server";
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
-import { Effect, Schema } from "effect";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -178,34 +176,6 @@ export function mintT3RunContext(spec: Extract<MintSpec, { kind: "pea" }>, runs:
   t3Runs.set(token, runs);
   return token;
 }
-
-export class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3ContextRefused", {
-  code: Schema.Literals(["context.unknown", "run.none", "run.closed", "t3.disabled"]),
-  detail: Schema.String,
-}) {}
-
-type T3ContextExchange = (
-  secret: string,
-  evidence: T3ContextRequest,
-) => Effect.Effect<{ context: Secret }, T3ContextRefused>;
-let t3Exchange: T3ContextExchange | undefined;
-export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
-  t3Exchange = exchange;
-  return () => {
-    if (t3Exchange === exchange) t3Exchange = undefined;
-  };
-};
-export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
-  Effect.suspend(
-    () =>
-      t3Exchange?.(secret, evidence) ??
-      Effect.fail(
-        new T3ContextRefused({
-          code: "t3.disabled",
-          detail: "No T3 context exchange is attached.",
-        }),
-      ),
-  );
 
 /** Origin comes only from authenticated transport, never a caller-supplied body. */
 export const originOf = (caller: Caller): Origin => {
@@ -400,24 +370,7 @@ export type RoutePermission =
   | "mcp";
 
 /** Transport admission consumes the declared permission, independently of document rw admission. */
-export function admitRequest(
-  caller: Caller,
-  permission: RoutePermission,
-  door: string,
-  remote?: { paired: boolean; allowAdministration: boolean },
-): void {
-  if (remote && !remote.paired)
-    throw refuse(
-      "device.unpaired",
-      door,
-      "Pair this device from Sharing settings on the host before using host control.",
-    );
-  if (remote && !remote.allowAdministration && (permission === "admin" || permission === "grant"))
-    throw refuse(
-      "identity.remote-administration",
-      door,
-      "Remote administration and remote rw consent are disabled on this host.",
-    );
+export function admitRequest(caller: Caller, permission: RoutePermission, door: string): void {
   if (
     ![
       "read",

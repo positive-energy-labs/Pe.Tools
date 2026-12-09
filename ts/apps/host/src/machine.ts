@@ -34,7 +34,6 @@ import type {
   MachineReadingLeg,
   MachinePeer,
   MachineSession,
-  MachineShare,
 } from "@pe/agent-contracts";
 import { sameOpenFence } from "@pe/agent-contracts";
 import {
@@ -101,23 +100,6 @@ const machineActionKey = ({ revit, legs }: Machine) =>
 export const machineClock = () => inputClock(machineActionKey);
 export type MachineListener = (value: Machine, clock: ClockStamp) => void;
 
-export interface MachineShareAdapter {
-  read(): Promise<MachineShare>;
-  subscribe?(notify: () => void): () => void;
-}
-// TODO: docs/features/routes/LEDGER.md#s7-a1c2bf4a8e wave 4 replaces this with the owner of the verified Serve mapping.
-export const unavailableShare: MachineShareAdapter = {
-  read: async () => ({
-    desired: "off",
-    allowRemoteAdministration: true,
-    state: "unknown",
-    url: null,
-    refusal: { code: "share.not-configured", detail: "Serve adapter is not configured." },
-    callers: [],
-    refused: [],
-  }),
-};
-
 /** What the bridge socket says; Machine adds `access`. */
 export type AttachmentRead = Omit<MachineAttachment, "documents"> & {
   readonly documents: readonly Omit<MachineAttachmentDocument, "access">[] | null;
@@ -159,7 +141,6 @@ export interface MachineSources {
     UpdateReader["Service"],
     "resumeHandoff" | "respond" | "refuseApply" | "resumeAutomatic" | "handoffPending"
   >;
-  readonly share: MachineShareAdapter;
   subscribe?(this: void, notify: () => void): () => void;
 }
 
@@ -323,7 +304,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let liveYears = false;
   const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
-  let share: MachineShare | null = null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
   /** The last fold of the journal this Machine read; an unread actions leg folds nothing. */
@@ -475,13 +455,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           peers = value;
         }),
         refreshYears,
-        read(
-          "share",
-          attempt(() => sources.share.read()),
-          (value) => {
-            share = value;
-          },
-        ),
         read(
           "update",
           Effect.gen(function* () {
@@ -718,7 +691,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           .map((attachment) => withAccess(attachment, new Map())),
       },
       update: sources.update.current(),
-      share,
+      share: null,
       legs: { ...legs },
     });
     lastPublishShell = publishShell;
@@ -866,7 +839,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     if (published || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
-      const unshare = sources.share.subscribe?.(notify);
       // Admission and handoff have to reach observers even while a census is busy or the host is exiting.
       const unupdate = sources.update.observe((update) => {
         const value = publish({ ...latest, update });
@@ -875,7 +847,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       });
       release = () => {
         unwatch?.();
-        unshare?.();
         unupdate();
       };
       notify();
@@ -1136,7 +1107,6 @@ export function machineSources(
   journal: ActionJournal,
   bridge: RevitBridge["Service"] | undefined,
   update: MachineSources["update"],
-  share: MachineShareAdapter = unavailableShare,
 ): MachineSources {
   return {
     actions: () => journal.list(),
@@ -1269,7 +1239,6 @@ export function machineSources(
       });
     }),
     update,
-    share,
     subscribe: (notify) => {
       const unbridge = bridge?.subscribe(() => notify());
       return () => {
