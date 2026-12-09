@@ -59,7 +59,8 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
     <div className="flex flex-col gap-2" aria-label="Aperture gateway">
       <span className="font-semibold">Aperture gateway</span>
       <p className="text-ink-2">
-        Claude and Codex through your firm’s gateway. For your own subscriptions, use{" "}
+        Claude and Codex through your firm’s gateway. Aperture lanes are managed by Pe, so edits
+        made directly in T3 revert on start. For your own subscriptions, use{" "}
         <a href={T3_PROVIDER_SETTINGS}>T3 provider settings</a>.
       </p>
       {status && !status.t3 && (
