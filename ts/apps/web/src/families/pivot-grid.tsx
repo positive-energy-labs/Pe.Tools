@@ -1,5 +1,5 @@
 import { RevitTarget } from "@pe/kit/lang/revit-target";
-import { useMention } from "@pe/kit/lang/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import {
   memo,

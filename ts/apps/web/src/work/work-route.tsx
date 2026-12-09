@@ -1,7 +1,7 @@
 import { useContext, useMemo, type ReactNode } from "react";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import { AttentionDocument } from "@pe/kit/lang/attention";
+import { AttentionDocument } from "@pe/web-kernel/attention";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { declaredTeaching, type TeachingLayout } from "@pe/kit/lang/teach";
 import { TeachReference } from "@pe/kit/lang/use-teach";

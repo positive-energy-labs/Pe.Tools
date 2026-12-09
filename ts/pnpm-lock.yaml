@@ -929,6 +929,9 @@ importers:
       '@types/three':
         specifier: 'catalog:'
         version: 0.186.0
+      jsdom:
+        specifier: ^28.1.0
+        version: 28.1.0
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

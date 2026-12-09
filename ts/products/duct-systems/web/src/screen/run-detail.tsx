@@ -1,4 +1,4 @@
-import { useMention } from "@pe/kit/lang/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { RevitTarget, revitTarget } from "@pe/kit/lang/revit-target";

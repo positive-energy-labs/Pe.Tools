@@ -5,7 +5,8 @@
  * The focused blocker is the page's `issue`, so a mark picked here focuses its row and a row's hover
  * lights its mark.
  */
-import { useElementAttention } from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
+import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import {
   layersOn,
   type PictureLayer,
@@ -17,7 +18,6 @@ import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import type { PicturePage } from "@pe/agent-contracts";
 import { snapshotById } from "@pe/ducts-domain/readiness";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import type { Members, SubjectKey } from "@pe/kit/lang/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useMemo, type ReactNode, type RefObject } from "react";

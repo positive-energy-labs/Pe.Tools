@@ -7,7 +7,9 @@
  * Listing all eleven thousand elements of a large model cost a 200 ms open (Chadds, 2026-10-23).
  */
 import { useCallback, useContext, useMemo, useRef, useState } from "react";
-import { elementKey, SubjectTextContext, useSetHovered } from "@pe/kit/lang/attention";
+import { elementKey } from "@pe/web-kernel/element-index";
+import { SubjectTextContext } from "@pe/kit";
+import { useSetHovered } from "@pe/web-kernel/attention";
 import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
 import { useSearchKey } from "@pe/kit/lang/list";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";

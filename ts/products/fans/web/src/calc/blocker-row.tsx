@@ -13,7 +13,7 @@ import { Button } from "@pe/kit/lang/button";
 import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { SubjectText } from "@pe/kit/lang/revit-target";
-import { useMention } from "@pe/kit/lang/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import type { Closer, PriceChoice } from "./closer.ts";
 import { CalcCell } from "./calc-cell.tsx";
 import type { CalcBlocker } from "./tiers.ts";

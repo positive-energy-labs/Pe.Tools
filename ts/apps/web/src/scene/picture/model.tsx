@@ -5,7 +5,7 @@ import type {
 } from "@pe/web-kernel/scene/picture/content";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { RegistryContext } from "@effect/atom-react";
-import { holdCitation } from "@pe/kit/lang/attention";
+import { holdCitation } from "@pe/web-kernel/attention";
 import { useWork } from "@pe/kit/lang/pane";
 /** The subject's real meshes, section and completeness; a surface's marks arrive as layers and the
  * overlay. Camera policy belongs to useStage. */

@@ -27,7 +27,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useElementAttention } from "@pe/web-kernel/attention";
+import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useNativeObservation } from "@pe/web-kernel/revit/observation";
 import type { LiveOrbit } from "#/scene/live-orbit";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";

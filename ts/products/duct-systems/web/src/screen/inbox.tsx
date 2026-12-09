@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { cite, citation, citationOwner, leaveCitation } from "@pe/kit/lang/attention";
+import { cite, citation, citationOwner, leaveCitation } from "@pe/web-kernel/attention";
+import { SubjectTextContext } from "@pe/kit";
 import { useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ban, Eye, EyeOff, Fan, Link, Pencil, type LucideIcon } from "lucide-react";
 import type { DuctsDesign } from "@pe/duct-systems-contract/ducts";
@@ -35,7 +36,6 @@ import {
 import { inboxWriteRows, type WriteVerbs, type RulingRow } from "./inbox-write.tsx";
 
 import { SubjectText, citedReferences, subjectDocument } from "@pe/kit/lang/revit-target";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { encounterPatches } from "@pe/duct-systems-contract/ducts";
 

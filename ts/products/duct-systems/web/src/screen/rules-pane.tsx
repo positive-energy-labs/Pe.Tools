@@ -1,5 +1,5 @@
 import { unpriced, type Priced } from "@pe/ducts-web/priced";
-import { AttentionDocument, useMembers, type SubjectKey } from "@pe/kit/lang/attention";
+import { AttentionDocument, useMembers, type SubjectKey } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { useList } from "@pe/kit/lang/list";
 import { PlainList } from "@pe/kit/lang/list";

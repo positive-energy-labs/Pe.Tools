@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Members, SubjectKey } from "@pe/kit/lang/attention";
+import type { Members, SubjectKey } from "../../attention.tsx";
 import type { Chord } from "@pe/kit/keys";
 import type { PicturePage } from "@pe/agent-contracts";
 import type { ColourMode, IssueTarget, Kinds, Layer3D, PaintOf, SceneMeshes } from "../types";

@@ -7,7 +7,9 @@ import {
 } from "@pe/kit/lang/popover";
 import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fansLink } from "@pe/fans-contract/link";
-import { useHoveredIssue } from "@pe/web-kernel/attention";
+import { useHoveredIssue } from "@pe/web-kernel/scene/attention";
+import type { SubjectKey } from "@pe/web-kernel/attention";
+import { SubjectTextContext } from "@pe/kit";
 import { ductElements } from "@pe/ducts-web/identity";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
@@ -29,11 +31,9 @@ import { scopeOf, sectionsOf, systemScope } from "@pe/ducts-domain/system-scope"
 import { systemSearch } from "@pe/duct-systems-domain/system-search";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
-import type { SubjectKey } from "@pe/kit/lang/attention";
 import { Button } from "@pe/kit/lang/button";
 import { emptyListState, useList, useValue, type ValueHandle } from "@pe/kit/lang/list";
 import { ListView } from "@pe/kit/lang/list";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { Scroll } from "@pe/kit/lang/scroll";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";

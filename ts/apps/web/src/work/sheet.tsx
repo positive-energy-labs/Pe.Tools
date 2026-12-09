@@ -14,7 +14,7 @@ import {
   type SubjectRefCode,
 } from "../../../../packages/agent-contracts/src/subject-ref.ts";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
-import { useMention } from "@pe/kit/lang/attention";
+import { useMention } from "@pe/web-kernel/attention";
 import { Button } from "@pe/kit/lang/button";
 import { StateCell } from "@pe/kit/lang/cell";
 import { FieldOptionSelect, pickerOptions } from "#/host/field-options";

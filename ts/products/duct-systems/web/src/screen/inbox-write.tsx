@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ListRowParts } from "@pe/kit/lang/list";
 import type { ListSearchable } from "@pe/kit/lang/list";
-import type { Ref } from "@pe/kit/lang/attention";
+import type { Ref } from "@pe/web-kernel/attention";
 import { compactStatus, type InboxGroup } from "../inbox-rows.ts";
 
 export type RulingRow = Omit<ListRowParts, "actions" | "subject"> & {

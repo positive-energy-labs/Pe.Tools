@@ -1,4 +1,9 @@
-import { AttentionDocument, useMembers, useMention, type SubjectKey } from "@pe/kit/lang/attention";
+import {
+  AttentionDocument,
+  useMembers,
+  useMention,
+  type SubjectKey,
+} from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import type { SystemNote } from "../system-list-search.ts";
 import { useList } from "@pe/kit/lang/list";

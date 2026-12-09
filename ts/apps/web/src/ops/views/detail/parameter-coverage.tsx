@@ -8,7 +8,7 @@ import { EmptyState } from "@pe/kit/lang/empty";
 import { Provenance, Section } from "@pe/kit/lang/section";
 import { FactChip } from "@pe/kit/lang/chip";
 import { SubjectText } from "@pe/kit/lang/revit-target";
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/kit";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 import { issueLine, pageNote } from "./schedules";
