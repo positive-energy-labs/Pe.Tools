@@ -14,7 +14,14 @@ const GUTTER = 8; // ground's --spacing-gutter
 export const clampSize = (px: number, box: number, a: number, b: number, max = Infinity) =>
   Math.round(Math.max(a, Math.min(px, max, box - b - GUTTER)));
 
-export function Split(p: {
+/** Reads the saved pose, or saves one; prerender and a refusing store both land in the catch. */
+function saved(key: string, pose?: Pose): Pose | undefined {
+  try {
+    return pose ? void (localStorage[key] = JSON.stringify(pose)) : JSON.parse(localStorage[key]);
+  } catch {}
+}
+
+type SplitProps = {
   id?: string; // persistence key when uncontrolled
   axis: "row" | "column";
   sized: { side: End; px: number; max?: number };
@@ -22,34 +29,25 @@ export function Split(p: {
   onSize?(px: number): void;
   folded?: End | null;
   onFold?(side: End | null): void;
-  start: ReactNode;
-  end: ReactNode;
-  startSide?: Side;
-  endSide?: Side;
   ground?: Ground;
-}) {
-  const key = `pe.split.${p.id}`;
-  const [own, setOwn] = useState<Pose>(() => {
-    try {
-      return JSON.parse(p.id && localStorage[key]); // prerender and a refusing store both throw here
-    } catch {
-      return { size: p.sized.px, folded: null };
-    }
-  });
+} & Record<End, ReactNode> &
+  Partial<Record<`${End}Side`, Side>>;
+
+export function Split(p: SplitProps) {
+  const key = p.id && `pe.split.${p.id}`;
+  const [own, setOwn] = useState(() => (key && saved(key)) || { size: p.sized.px, folded: null });
   const pose = { size: p.size ?? own.size, folded: p.folded !== undefined ? p.folded : own.folded };
-  const save = (next: Partial<Pose>) => {
+  const save = (next: { size: number } | { folded: End | null }) => {
     setOwn({ ...pose, ...next });
-    try {
-      if (p.id) localStorage[key] = JSON.stringify({ ...pose, ...next });
-    } catch {}
-    if (next.size !== undefined) p.onSize?.(next.size);
-    if (next.folded !== undefined) p.onFold?.(next.folded);
+    if (key) saved(key, { ...pose, ...next });
+    if ("size" in next) p.onSize?.(next.size);
+    else p.onFold?.(next.folded);
   };
   const row = p.axis === "row";
   const ends = ["start", "end"] as const;
-  const sides = [p.startSide ?? {}, p.endSide ?? {}];
+  const sides = ends.map((e) => p[`${e}Side`] ?? {});
   const floors = sides.map((s) => s.floor ?? (row ? 220 : 80));
-  const s = p.sized.side === "start" ? 0 : 1;
+  const s = ends.indexOf(p.sized.side);
   const [a, b, max, dir] = [floors[s]!, floors[1 - s]!, p.sized.max, s ? -1 : 1];
   /** Box, sized side and its drawn px, read once per gesture. */
   const measure = (seam: HTMLElement) => {
@@ -57,8 +55,8 @@ export function Split(p: {
     const px = (el: HTMLElement) => (row ? el.offsetWidth : el.offsetHeight);
     return { side, box: px(seam.parentElement!), at: px(side) };
   };
-  const cursor = row ? "cursor-col-resize" : "cursor-row-resize";
   const foldable = ends.find((_, i) => sides[i]!.fold);
+  const collapse = sides.map((x, i) => (x.fold ? (x.collapseBelow ?? floors[i]!) : -Infinity));
 
   // Preview writes a non-inheriting --drag on the sized side (no React render); release commits.
   const drag = (e: PointerEvent<HTMLElement>) => {
@@ -74,12 +72,8 @@ export function Split(p: {
     seam.onlostpointercapture = () => {
       seam.onpointermove = seam.onlostpointercapture = null;
       side.style.removeProperty("--drag");
-      const drawn = s ? [box - px - GUTTER, px] : [px, box - px - GUTTER];
-      const under = ends.find(
-        (_, i) => sides[i]!.fold && drawn[i]! < (sides[i]!.collapseBelow ?? floors[i]!),
-      );
-      if (under) save({ folded: under });
-      else save({ size: clampSize(px, box, a, b, max) });
+      const under = ends.find((_, i) => (i === s ? px : box - px - GUTTER) < collapse[i]!);
+      save(under ? { folded: under } : { size: clampSize(px, box, a, b, max) });
     };
   };
   const keys = (e: KeyboardEvent<HTMLElement>) => {
@@ -90,29 +84,26 @@ export function Split(p: {
     if (e.key === "Enter" && foldable) save({ folded: foldable });
     if (to !== undefined) e.preventDefault();
   };
-  const basis = `clamp(${a}px, var(--drag, ${Math.min(pose.size, max ?? Infinity)}px), 100% - ${b + GUTTER}px)`;
+  const size = Math.min(pose.size, max ?? Infinity);
   const seam = {
     role: "separator",
     tabIndex: 0,
     "aria-orientation": row ? "vertical" : "horizontal",
-    "aria-valuenow": Math.min(pose.size, max ?? Infinity),
+    "aria-valuenow": size,
     "aria-valuemin": a,
     "aria-valuemax": max,
     onPointerDown: drag,
     onKeyDown: keys,
+    className: `flex-none basis-gutter ${row ? "cursor-col-resize" : "cursor-row-resize"}`,
   } as const;
 
   // One wrapper per side at a fixed position, so fold and reopen never remount the content (B11).
   // Size containment: content never sizes a side, so an inner floor never widens it (COHESION 18).
+  // A lip beside an open side: "1e9 1 0" and "1 1 0" draw alike when the other side cannot grow.
   const side = (i: 0 | 1) => {
     const folded = pose.folded === ends[i];
-    const flex = folded
-      ? "0 0 var(--rail-h)"
-      : pose.folded
-        ? "1 1 0"
-        : i === s
-          ? `1 0 ${basis}`
-          : "1e9 1 0";
+    const basis = `clamp(${a}px, var(--drag, ${size}px), 100% - ${b + GUTTER}px)`;
+    const flex = folded ? "0 0 var(--rail-h)" : pose.folded || i !== s ? "1e9 1 0" : `1 0 ${basis}`;
     return (
       <div
         data-folded={folded ? sides[i]!.fold : undefined}
@@ -123,7 +114,7 @@ export function Split(p: {
           <Rail
             {...{ as: "button", head: `${i ? "‹" : "›"} ${sides[i]!.fold}` }}
             onClick={() => save({ folded: null })}
-            className={`flex-1 px-2 ${row ? "pe-lip" : ""}`}
+            className={`flex-1 px-2 ${row ? "[writing-mode:vertical-rl]" : ""}`}
           />
         )}
         <Activity mode={folded ? "hidden" : "visible"}>{p[ends[i]]}</Activity>
@@ -137,10 +128,7 @@ export function Split(p: {
       className={`flex min-h-0 min-w-0 flex-1 ${row ? "flex-wrap" : "flex-col"}`}
     >
       {side(0)}
-      <div
-        {...(pose.folded ? {} : seam)}
-        className={`flex-none basis-gutter ${pose.folded ? "" : cursor}`}
-      />
+      <div className="flex-none basis-gutter" {...(pose.folded ? {} : seam)} />
       {side(1)}
     </div>
   );

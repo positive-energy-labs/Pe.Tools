@@ -7,9 +7,6 @@
   syntax: "*";
   inherits: false;
 }
-.pe-lip {
-  writing-mode: vertical-rl;
-}
 /* The active pane marks its scope in the gutter, stronger with help open (B20). */
 .pe-pane:focus-within {
   outline: 1px solid var(--line-2);
