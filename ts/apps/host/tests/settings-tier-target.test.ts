@@ -359,3 +359,153 @@ test.each(["project pointer", "document fence"] as const)(
     }
   },
 );
+
+test("atomic multi-binding save refuses a stale base SHA without writing the file or adding a home_write row", async () => {
+  const f = homeHistory();
+  try {
+    const initialSha = sha256Hex(readFileSync(f.path));
+    const fresh = tiers.writeSettingTier(
+      {
+        owner: "ducts",
+        tier: "firm",
+        changes: [
+          { path: ["criteria", "allowanceInWg", "return"], value: 0.25 },
+          { path: ["designFriction"], value: 0.085 },
+        ],
+        expectedSha256: initialSha,
+      },
+      { caller: human },
+    );
+    expect(fresh).toMatchObject({ ok: true, priorSha256: initialSha });
+    const afterFresh = readFileSync(f.path);
+    const countForPath = () =>
+      (
+        hostPeDb()
+          .raw.prepare("SELECT COUNT(*) AS count FROM home_write WHERE path = ?")
+          .get(f.path) as { count: number }
+      ).count;
+    const countAll = () =>
+      (
+        hostPeDb().raw.prepare("SELECT COUNT(*) AS count FROM home_write").get() as {
+          count: number;
+        }
+      ).count;
+    expect(countForPath()).toBe(1);
+    const totalAfterFresh = countAll();
+
+    const stale = tiers.writeSettingTier(
+      {
+        owner: "ducts",
+        tier: "firm",
+        changes: [
+          { path: ["criteria", "allowanceInWg", "return"], value: 0.55 },
+          { path: ["designFriction"], value: 0.11 },
+        ],
+        expectedSha256: initialSha,
+      },
+      { caller: human },
+    );
+    expect(stale).toMatchObject({
+      ok: false,
+      status: 409,
+      message: expect.stringContaining("changed since it was read"),
+    });
+    expect(readFileSync(f.path)).toEqual(afterFresh);
+    expect(countForPath()).toBe(1);
+    expect(countAll()).toBe(totalAfterFresh);
+  } finally {
+    await f.close();
+  }
+});
+
+test("atomic multi-binding save resolves on the /settings Timeline and Undo restores exact bytes with one updated row", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-settings-timeline-"));
+  vi.stubEnv("PE_TOOLS_PRODUCT_HOME", root);
+  const firm = join(root, "firm");
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+  mkdirSync(join(firm, "Settings"), { recursive: true });
+  const path = join(firm, "Settings", "ducts.json");
+  const initialBytes = Buffer.from(
+    '{\n  "criteria": {\n    "allowanceInWg": {\n      "return": 0.2\n    }\n  },\n  "designFriction": 0.08\n}\n',
+    "utf8",
+  );
+  writeFileSync(path, initialBytes);
+  const owner = journalAt(join(root, "actions.json"), Date.now);
+  // /settings has no RouteWorkspace registration (Settings stays off useWork()).
+  const registrations = [{ spec: ductSystems.work }];
+  const workspace = new RouteWorkspace({
+    registrations,
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
+  });
+  const timeline = hostTimeline(workspace, owner);
+  const routes = createPeRoutes({ workspace, registrations, journal: owner });
+  const settingsWorks = [bindWork("settings", null)];
+  try {
+    const wrote = tiers.writeSettingTier(
+      {
+        owner: "ducts",
+        tier: "firm",
+        changes: [
+          { path: ["criteria", "allowanceInWg", "return"], value: 0.35 },
+          { path: ["designFriction"], value: 0.095 },
+        ],
+        expectedSha256: sha256Hex(initialBytes),
+      },
+      { caller: human },
+    );
+    expect(wrote).toMatchObject({ ok: true });
+    if (!wrote.ok) throw Error(wrote.message);
+
+    const shown = await timeline.read(settingsWorks, "human");
+    expect(shown.undo).toMatchObject({ home: path, sha256: wrote.sha256 });
+    expect(shown.refusal.undo).toBeNull();
+    expect(shown.rows).toContainEqual(
+      expect.objectContaining({
+        kind: "home-write",
+        owner: "ducts",
+        path,
+        sha256: wrote.sha256,
+        undoable: true,
+      }),
+    );
+
+    const undoResponse = await withInvocationContext({ caller: human }, () =>
+      routes.fetch(
+        new Request("http://host/pe/route-state/settings/history", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ direction: "undo", works: settingsWorks, expected: shown.undo }),
+        }),
+      ),
+    );
+    expect(await undoResponse.json()).toMatchObject({ ok: true });
+    expect(readFileSync(path)).toEqual(initialBytes);
+
+    const ledgerRows = hostPeDb()
+      .raw.prepare(
+        "SELECT seq, sha256, undone_at, undone_by_json FROM home_write WHERE path = ? ORDER BY seq ASC",
+      )
+      .all(path) as {
+      seq: number;
+      sha256: string;
+      undone_at: string | null;
+      undone_by_json: string | null;
+    }[];
+    expect(ledgerRows).toHaveLength(1);
+    expect(ledgerRows[0]).toMatchObject({
+      sha256: wrote.sha256,
+      undone_at: expect.any(String),
+    });
+    expect(JSON.parse(ledgerRows[0]!.undone_by_json!)).toEqual(human);
+    expect((await timeline.read(settingsWorks, "human")).undo).toBeNull();
+  } finally {
+    await owner.close();
+    vi.unstubAllEnvs();
+    await removeTestRoot(root);
+  }
+});

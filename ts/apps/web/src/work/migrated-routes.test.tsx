@@ -20,6 +20,7 @@ import {
 } from "@pe/rooms-contract/product";
 import { fakeFeed } from "./feed.test-support";
 import { Sheet } from "./sheet";
+import { homeHandle } from "./sheet-model";
 import { workCellAt } from "./cell-handle";
 import { useWork, type WorkOutcome } from "./use-work";
 import { useWorkTimeline } from "./use-timeline";
@@ -380,6 +381,39 @@ test("settings: useWorkTimeline reads home_write undo steps and steps via work.h
       body: expect.objectContaining({ direction: "undo", expected: homeStep }),
     }),
   );
+});
+
+test("settings: homeHandle sends the draft's base SHA rather than a refreshed read SHA", async () => {
+  const sent: unknown[] = [];
+  const refreshedRead = {
+    settings: {
+      ducts: [
+        {
+          tier: "firm",
+          home: "/firm",
+          path: "/firm/Settings/ducts.json",
+          sha256: "b".repeat(64),
+          json: { designFriction: 0.085 },
+        },
+      ],
+    },
+  };
+  const door = homeHandle(
+    ["setting", "ducts", "firm", "designFriction"],
+    refreshedRead,
+    async (request) => void sent.push(request),
+    "a".repeat(64),
+  );
+  expect(await door.stage(0.11)).toBeNull();
+  expect(sent).toEqual([
+    {
+      owner: "ducts",
+      tier: "firm",
+      path: ["designFriction"],
+      value: 0.11,
+      expectedSha256: "a".repeat(64),
+    },
+  ]);
 });
 
 test("routeManifest lists all 7 migrated editing routes for One Find without Route-Kernel declarations", () => {

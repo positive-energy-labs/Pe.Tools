@@ -178,6 +178,7 @@ export function homeHandle(
   path: readonly string[],
   read: unknown,
   send: (request: SettingWriteRequest) => Promise<void>,
+  expectedSha256?: string | null,
 ) {
   const [, owner = "", tierName, ...settingPath] = path;
   const tier = SETTING_TIERS.find((t) => t === tierName);
@@ -192,7 +193,13 @@ export function homeHandle(
     if (!at?.home)
       return { code: "unavailable", message: at?.notFound ?? `No ${tier} home was read` };
     try {
-      await send({ owner, tier, path: settingPath, value, expectedSha256: at.sha256 });
+      await send({
+        owner,
+        tier,
+        path: settingPath,
+        value,
+        expectedSha256: expectedSha256 === undefined ? at.sha256 : expectedSha256,
+      });
       return null;
     } catch (error) {
       return { code: "refused", message: error instanceof Error ? error.message : String(error) };

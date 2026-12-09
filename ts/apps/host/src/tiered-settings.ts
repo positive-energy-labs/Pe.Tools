@@ -133,6 +133,17 @@ export const homeWriteSource: HomeWriteSource = {
     return wrote;
   },
 };
+const timelineSettingsOwners = (
+  works: readonly { readonly route: string }[],
+  settingsOwners: readonly string[],
+) => {
+  const owners = new Set(settingsOwners);
+  // /settings edits every declared setting owner without owning a RouteWorkspace Work.
+  if (works.some((work) => work.route === "settings"))
+    for (const owner of Object.keys(settingOwners)) owners.add(owner);
+  return owners;
+};
+
 registerTimelineSource({
   read(works, by, documents, settingsOwners) {
     const roots = new Set(homes().map((home) => home.root));
@@ -143,7 +154,7 @@ registerTimelineSource({
       const project = projectHome(document?.projectHome);
       if (project) roots.add(project);
     }
-    const owners = new Set(settingsOwners);
+    const owners = timelineSettingsOwners(works, settingsOwners);
     const all = events();
     const active = new Set(activeWrites(all));
     const log = all.filter(({ row }) => owners.has(row.owner) && roots.has(row.home));

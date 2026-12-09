@@ -115,7 +115,10 @@ function SheetRow({
 }) {
   const mention = useMention();
   const subject = subjectRow(cell.row);
-  const [draft, setDraft] = useState<{ value: unknown } | null>(null);
+  const [draft, setDraft] = useState<{
+    value: unknown;
+    baseSha256: Partial<Record<string, string | null>>;
+  } | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const schema = schemaOf(cell.domain);
@@ -134,6 +137,13 @@ function SheetRow({
   );
   const options = pickerOptions(optionsReading);
   const setting = cell.setting;
+  const setSettingDraft = (value: unknown) =>
+    setDraft((prev) => ({
+      value,
+      baseSha256:
+        prev?.baseSha256 ??
+        Object.fromEntries((setting?.tiers ?? []).map((tier) => [tier.tier, tier.sha256])),
+    }));
 
   const handle = (() => {
     if (!setting) {
@@ -178,33 +188,33 @@ function SheetRow({
         {
           kind: "clear" as const,
           run: async () => {
-            setDraft({ value: null });
+            setSettingDraft(null);
             return null;
           },
         },
       ],
       clear: async () => {
-        setDraft({ value: null });
+        setSettingDraft(null);
         return null;
       },
       accept: async () => null,
       deny: async () => {
-        setDraft({ value: null });
+        setSettingDraft(null);
         return null;
       },
       undo: async () => null,
       delete: async () => {
-        setDraft({ value: null });
+        setSettingDraft(null);
         return null;
       },
       stage: async (value: unknown) => {
         if (value === null) {
-          setDraft({ value: null });
+          setSettingDraft(null);
           return null;
         }
         const parsed = schema.safeParse(value);
         if (!parsed.success) return { message: parsed.error.issues[0]?.message ?? "Invalid value" };
-        setDraft({ value: parsed.data });
+        setSettingDraft(parsed.data);
         return null;
       },
     };
@@ -219,6 +229,7 @@ function SheetRow({
       ["setting", setting.owner, tier.tier, ...setting.path],
       read,
       onSaveSetting,
+      draft?.baseSha256[tier.tier],
     );
     const failure = await door.stage(value);
     setSaid(

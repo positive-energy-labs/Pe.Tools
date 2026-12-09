@@ -1,5 +1,10 @@
 import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
-import { discoveryMachine, documentKeySchema, readingKey } from "@pe/agent-contracts";
+import {
+  WORK_TIMELINE_READ,
+  discoveryMachine,
+  documentKeySchema,
+  readingKey,
+} from "@pe/agent-contracts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
@@ -45,6 +50,7 @@ import { ActionJournalService, HostFactsService } from "./receipt-services.ts";
 import { hostResourceObserver, markReadings, resourceSnapshot } from "./resource-adapters.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { openThreadPointers } from "./thread-pointers.ts";
+import { onSettingWritten } from "./tiered-settings.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
@@ -452,10 +458,15 @@ function* hostPeRoutes(
       facts.append({ kind: "reading", key: "shell" });
     }
   });
+  const stopSettingsFeed = onSettingWritten(() => {
+    facts.append({ kind: "reading", key: "settings.machine" });
+    facts.append({ kind: "reading", key: WORK_TIMELINE_READ });
+  });
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       stopFeedSources();
       stopShellFeed();
+      stopSettingsFeed();
     }),
   );
   const fetchRoute = routes.fetch;
