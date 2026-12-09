@@ -8,7 +8,7 @@ The UI base, built clean-room from behavior specs. It replaces `@pe/kit`, which 
 - **Chromium/WebView2 only** (root `AGENTS.md`, Browser policy). Native Popover, CSS anchor positioning, `interestfor`, `commandfor`, `focusgroup`, `<dialog closedby>`, scroll-driven animations. No polyfills, no `@supports not` branches, no portals for overlays (the top layer handles stacking; nested popover rules are native only when rendered inline).
 - **No `@base-ui/react`.** Its overlays are Floating UI + portals, which conflict with the rule above.
 - **One primitive per job** (`docs/design/SURFACE-PHILOSOPHY.md` P1). One keyboard-navigable collection in `list/`; menu, table body, palette and context menu are that collection inside a native popover or dialog.
-- **Behaviors and ledger rulings carry over, files do not.** Each family's `SPEC.md` is the contract; it cites the philosophy rule and ledger line behind every behavior and names its falsifiers.
+- **Behaviors and ledger rulings carry over, files do not.** Each family's `SPEC.md`, as amended by `COHESION.md`, is the contract; it cites the philosophy rule and ledger line behind every behavior and names its falsifiers.
 
 ## Families
 
@@ -22,4 +22,4 @@ The UI base, built clean-room from behavior specs. It replaces `@pe/kit`, which 
 | `teach/`   | attention ring, key hints, tutorial (`Alt+/`)                                                                 |
 | `editor/`  | CodeMirror 6 JSON editor with C#-owned schema, read-only `Code`                                               |
 
-Effort map: `docs/features/design-system/MAP.md`. Decision: ADR 0069. Precedent and budgets: `.artifacts/handoffs/ui-cleanroom-20261209/PRECEDENT.md` (disposable; the MAP carries what survives).
+Cross-family rulings: `COHESION.md`. Effort map: `docs/features/design-system/MAP.md`. Decision: ADR 0069. Precedent and budgets: `.artifacts/handoffs/ui-cleanroom-20261209/PRECEDENT.md` (disposable; the MAP carries what survives).

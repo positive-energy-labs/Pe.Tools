@@ -14,14 +14,19 @@ Effort: replace `@pe/kit` with `@pe/ui` per [ADR 0069](../../adr/0069-ui-base-cl
 
 | Slice | Status | Disjoint file set | Falsifier | Observed paths |
 |---|---|---|---|---|
-| `ub-specs` | open | `ts/packages/ui/src/*/SPEC.md` | every family has a SPEC with behaviors → rule citations, API sketch, mechanism, falsifiers, budget, drops, open questions; a cohesion pass by the orchestrator finds no behavior specified twice | `ts/packages/ui/src/` |
-| `ub-ground-overlay` | open | `ts/packages/ui/src/{ground,overlay}/` | ceilings green; a real page in the checkout browser shows nested popovers, `interestfor` tooltips at 350/200 ms, a dialog, a corner floater, a tour step; loss audit clean | `ts/apps/web/src/design-system/` |
-| `ub-list` | open | `ts/packages/ui/src/list/` | 10k-row list at 60 fps scroll, keyboard law, 4-stage Escape, table sort/filter, scrollbar marks, palette, menu with submenu all from one collection | |
-| `ub-pane-write-teach` | open | `ts/packages/ui/src/{pane,write,teach}/` | split floors 220/80 and lips; armed button → busy → outcome with one pending owner; `commandfor` dispatcher drives the same button from a test; attention ring; `Alt+/` | |
-| `ub-editor` | open | `ts/packages/ui/src/editor/` | schema-driven lint and completion against a real C#-owned schema | |
-| `ub-frame` | open | `ts/apps/web/src/frame/`, `ts/apps/web/src/design-system/` | desk (Spine + Whole only), line, One Find on `@pe/ui`; `/design-system` swatch rebuilt from `@pe/ui` | |
-| `ub-routes` | open | `ts/apps/web/src/routes/*`, `ts/products/*/web/` | each route ported with a browser drive and screenshot pair; zero `@pe/kit` imports | |
-| `ub-delete-kit` | open | `ts/packages/kit/`, guards | kit directory gone; Base UI and cmdk out of the lockfile; guards rewritten against `@pe/ui` | |
+| `ub-specs` | done 2026-12-09 | `ts/packages/ui/src/*/SPEC.md`, `ts/packages/ui/COHESION.md` | seven specs with behaviors → rule citations, API, falsifiers, budget, drops, owner questions; cohesion pass struck two superseded features (canvas strip, tour step) and gave every shared rule one owner | `ts/packages/ui/` |
+| `ub-platform-spike` | running | `.artifacts/handoffs/ui-cleanroom-20261209/spike-platform/` | Chrome 159 facts on `interestfor` targets, `showPopover({source})` anchors for spans/SVG, inline nesting under `transform`/`overflow`, dialog-in-popover inertness, `command` capture, `focusgroup`, top-layer motion | |
+| `ub-ground` | open | `ts/packages/ui/src/ground/` | ceiling green; Tailwind compile emits only the ladder classes; theme boot with no wrong-scheme frame; loss audit clean | |
+| `ub-overlay` | open (after spike) | `ts/packages/ui/src/overlay/` | ceiling green; B1–B10 of the overlay spec on a real page in Chrome 159; loss audit clean | `ts/apps/web/src/design-system/` |
+| `ub-list` | open | `ts/packages/ui/src/list/` | ceiling green; 10k-row drive p95 ≤ 16.7 ms scroll frame; keyboard law, 4-stage Escape, table sort/filter, palette, menu with submenu from one collection; loss audit clean | |
+| `ub-tracer` | open (after ground, overlay, list) | `ts/apps/web/src/frame/one-find.tsx`, `ts/apps/web/src/routes/find.tsx`, one product route (`/fans`) | the first real routes on `@pe/ui` end to end, measuring consumer glue lines against the net-delta ratchet before pane/write/teach implement | |
+| `ub-pane-write-teach` | open | `ts/packages/ui/src/{pane,write,teach}/`, `ts/packages/web-kernel/src/attention/` | split floors 220/80 and lips, inner floor never widens outer; armed button → busy → outcome with one pending owner; `commandfor` dispatcher drives the same button from a test; reach paint; `Alt+/` Foldout manual with live map; kernel attention ≤ 160 lines | |
+| `ub-editor` | open (port and trim, two roles) | `ts/packages/ui/src/editor/` | lint and completion against the real `revit.catalog.loaded-families` schema; ceiling 700 | |
+| `ub-frame` | open | `ts/apps/web/src/frame/`, `ts/apps/web/src/design-system/` | desk (Spine + Whole only), line, One Find, `move` re-derived on `@pe/ui`; `/design-system` swatch rebuilt; net-delta green | |
+| `ub-routes` | open | `ts/apps/web/src/routes/*`, `ts/products/*/web/` | each route ported with a browser drive and screenshot pair; zero `@pe/kit` imports; net-delta green | |
+| `ub-delete-kit` | open | `ts/packages/kit/`, guards | kit directory gone; Base UI and cmdk out of the lockfile; `design-guard` and `kit-census` guards rewritten against `@pe/ui` | |
+
+Roles: three (spec writer, implementer, loss auditor) for `overlay`, `list`, `write`; two (implementer from spec + filtered rulings, then loss auditor) for `ground`, `pane`, `teach`; `editor` is ported in place against its spec with one auditor. Loss audits are a ruling matrix (active `LEDGER` line → preserved with proof | owner-approved drop | missing), seeded from `.artifacts/handoffs/ui-cleanroom-20261209/rulings-<family>.md`, and port the kit behavioral tests they cite.
 
 ## Deletion criteria
 
@@ -35,4 +40,5 @@ Effort: replace `@pe/kit` with `@pe/ui` per [ADR 0069](../../adr/0069-ui-base-cl
 ## Decision log
 
 - 2026-12-09, owner: Chromium/WebView2 only; minimal LOC non-negotiable; build the clean-room shape; model stance mostly Opus, Neon for outside perspective.
+- 2026-12-09, orchestrator after the cold review (`objections-neon.md`): accepted a net-delta ratchet across kit + ui + web-kernel + frame + product web (`tests/net-delta.test.ts`, baseline 40,214); struck the canvas scrollbar strip (superseded by native scrollbars, L15) and the spotlight tour (the tutorial is the Foldout manual, L53) that the precedent briefs had carried; `commandfor` names are the UI-level action seam (human, tutorial, Pea press the same control), not Pea's command protocol; a tracer route port runs after ground+overlay+list; two roles for ground/pane/teach, editor ported in place; ceilings lowered to the spec estimates (total 3,000).
 - 2026-12-09, orchestrator after three precedent readers: zero Base UI in `@pe/ui`; TanStack Virtual stays; `content-visibility` rejected as a virtualizer above ~1k rows; `react-resizable-panels` v4 allowed for splits if the pane spec wants it; palette is the one list in a native dialog; `commandfor` is the single action-name seam; WebMCP deferred (Origin Trial).

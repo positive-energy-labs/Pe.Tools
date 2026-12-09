@@ -9,14 +9,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 const CEILINGS: Record<string, number> = {
   ground: 250,
-  overlay: 300,
-  list: 600,
+  overlay: 250,
+  list: 550,
   pane: 250,
-  write: 900,
-  teach: 300,
-  editor: 900,
+  write: 700,
+  teach: 280,
+  editor: 700,
 };
-const TOTAL = 3500;
+const TOTAL = 3000;
 
 const src = join(import.meta.dirname, "..", "src");
 

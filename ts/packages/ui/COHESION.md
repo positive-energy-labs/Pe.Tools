@@ -1,0 +1,57 @@
+# Cohesion rulings across the seven specs (2026-12-09)
+
+Read with each family's `SPEC.md`. Where a spec and this file disagree, this file wins; the implementer leaves a one-line comment at the exception naming the spec row it amends. Items marked **owner** are open until the owner rules; build the recommended default meanwhile.
+
+## Struck from the specs (superseded rulings the briefs carried)
+
+1. **No canvas scrollbar strip.** Native scrollbars are the ruling (LEDGER L15, 2026-12-08) and supersede the 2026-10-24 strip (L80–L82). `list/` drops rows 44–48, `strip.tsx`, the "hide native bar" clause of row 19, and strip CSS. `Scroll` stays as the scroll owner: a context carrying the scroller element and `--item-h` for the virtualizer, nothing more. `ground/` sets the native bar once: `scrollbar-width: thin; scrollbar-color: var(--line-2) transparent` on `[data-scroll]` (2 lines). The N8 minimap for lists is owed, not built.
+2. **No tour step.** `overlay/` drops rows 24–25 and `TourStep`. The tutorial is the "Foldout manual" (L53, L69, L674): a measured live map plus index, shared controls and the selected region's reference, drawn as one sheet. `teach/` owns the sheet (a held `popover="manual"` from `overlay/`) and the 8-line ring on the current region (an anchored manual popover, `pointer-events: none`). **Owner** question A below covers the one presentation change teach proposed.
+
+## One owner per rule
+
+3. **Top-layer motion CSS** lives in `ground/` (row 15). `overlay/` drops row 19's 22 lines and uses it.
+4. **Damage paint** `[data-damage]` lives in `ground/` (row 14) for DOM and SVG. `list/` row 27 keeps only the "trail word yields before the title" layout rule; `teach/` drops row 4's paint and keeps F1's property allow-list as the guard; `write/` row 25 already defers.
+5. **Attention fills.** `ground/` paints _control_ state: `[aria-selected=true]`, `[aria-pressed=true]`, `[aria-current=page]`, `:focus-visible`. `teach/` paints _subject_ reach: `[data-reach=selected|hover|cited|lit|landed]` and `[data-subject]:hover`, with the ladder tokens from ground. `ground/` row 12 drops its `[data-reach]` selectors and wording; `teach/`'s rung vocabulary is canonical (`lit` is the indirect rung). `list/` row 26 drops its own ladder: a row is a subject mark (`data-subject`, `data-reach` from the kernel) and an option (`aria-selected`), so it inherits both.
+6. **Planes** `data-ground="page|artifact|recess|desk"` live in `ground/` (ground Q3, pane B26 consumes).
+7. **Rail height.** `pane/` declares `--rail-h: 40px` once in its own CSS (L50's control-plus-gutter supersedes the 24 px of L646/647). `ground/`'s tier-4 list already hands it to pane.
+8. **Hints.** `overlay/` owns `Hint`, `useHint`, `HintHost`. `write/`'s `Button` takes `hint?: string` and composes `Hint` (overlay Q6), so no call site wires `interestfor`. Refusal reasons and icon-only labels go through the same prop.
+9. **Dialogs** are declared at pane or route level and opened by `commandfor` id (overlay Q1); a dev assertion throws when a `Dialog` renders inside `[popover]`. The palette's dialog is frame-level.
+10. **Scroll seam.** A `Pane` body with `scroll="auto"` renders `list/`'s `Scroll`. Dependency direction is `pane → list`, never the reverse.
+11. **Empty state.** `list/` row 29 renders `write/`'s `Empty` for its two stories (`list → write`; `write` never imports `list`; the choice cell's `pick` is a render prop).
+12. **Copy feedback** in `editor/`'s head band is a `write/` `Button` whose act returns ok, so the outcome mark is free (editor Q4).
+13. **Fold marker.** `pane/` sets `data-folded="<lip name>"` on a folded side's wrapper (outside the `<Activity hidden>`); `teach/` reads it to list folded regions at the lip's rect.
+14. **Revit target declarations** move to `@pe/web-kernel/revit/element-target.ts` beside their reader (teach Q1). Subject-attention state moves to `@pe/web-kernel/attention/` under a **160-line ceiling** added to `tests/ceiling.test.ts` when the teach implementer lands (teach Q6).
+15. **Context menu anchor.** **Owner** question B. Default: a context menu anchors to the thing right-clicked (`closest('[data-subject], [role=gridcell], [role=option]')`, or a picture's `SubjectFrame`), never to the pointer. `list/` rows 35 and 39 drop the zero-size pointer placeholder; `Menu`'s `at` becomes `{ anchor: Element }`.
+16. **Switcher** is `write/`'s (list drops it). **Key glyphs** are `teach/`'s; `write/` owns chord strings and `useKeys`. `list/` binds navigation keys through `@tanstack/react-hotkeys` directly (navigation is not a command).
+17. **`piece` / `move`** view-transition choreography is the app frame's, re-derived in `ub-frame` under the net-delta ratchet (ADR 0068 keep).
+18. **Inner floors never widen an outer side** (L696, the Pea dock case). `pane/` adds this to its browser drive: a nested split declaring a 643 px floor inside a 400 px side must not push the outer side past 400 px; sides use `min-inline-size: 0` plus their own clamp.
+
+## Defaults taken (re-openable by the owner)
+
+- ground: drop Newsreader italic and Plex Mono 500; body rung stays `small` (12/20); `colorOf` returns the CSS colour string; wash 12% judged on the swatch.
+- overlay: drop floater edge-drag; folded floater bounded by the viewport; tour focus only on a named move.
+- list: single sort key; drop the completion ghost and caret anchoring; `/` does nothing when no pane holds focus; menus move by the collection cursor, not `focusgroup`; column-head hover workbench kept.
+- pane: fold-versus-stack reconciled as B4+B5 (**owner** question D); column splits under floor fold or scroll; sections are native `<details name>`; bands replace the obstacle selector (the picture avoids only overlay floaters); no rail overflow menu; floors clamp up to rail thickness.
+- write: `held` shows as a refusal carrying the host's sentence, `detached` leaves no outcome; Pea's presses wear the pea word; "written" is the transient ok receipt; choice cells use list's menu face; row verbs get command names; outcome stays until the next press.
+- editor: Ajv options `{ strict: false, allErrors: true, allowUnionTypes: true }` exported once from `@pe/host-contracts` and imported by host and editor; draft-04 schemas compiled as the host does, named in a comment; mermaid kept, lazy; `closed` is a caller prop defaulting to true.
+
+## Ceilings after the specs
+
+| Family  | Spec estimate after strikes | Ceiling |
+| ------- | --------------------------: | ------: |
+| ground  |                        ~250 |     250 |
+| overlay |                        ~215 |     250 |
+| list    |                        ~500 |     550 |
+| pane    |                        ~211 |     250 |
+| write   |                        ~635 |     700 |
+| teach   |                        ~235 |     280 |
+| editor  |                        ~607 |     700 |
+| total   |                      ~2,650 |   3,000 |
+
+## Owner questions (recommendation first)
+
+- **A. Tutorial presentation.** Keep the Foldout manual as one fixed sheet with the live map (your 2026-10-26 pick), plus a ring on the selected region. Teach proposed an anchored card per region instead. Inspect: the teach drive's step 2 once built.
+- **B. Context menu anchor.** To the thing you right-clicked, not the pointer (SURFACE-PHILOSOPHY I4 read strictly). The alternative is the platform convention at the pointer.
+- **C. One search model for tables too.** Words plus pills with `not`/`empty`, dropping the table's separate parsed grammar (L155) and comparisons until a consumer asks. You asked for one unified search on 2026-11-19.
+- **D. Narrow width.** A split with a foldable side folds (last-focused stays open); only a split with no foldable side stacks. This reconciles "collapsed rail always" (L73) with "a side that cannot hold its floor stacks" (L644).
+- **E. Blur commits a cell.** Yes, since typing is the decision (L175) and Escape is the way out. The alternative is Enter-only.
