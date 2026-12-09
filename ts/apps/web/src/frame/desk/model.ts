@@ -16,7 +16,7 @@ import { modelRows, type Recents } from "#/machine/open-model";
 import { selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
 import { publicRoutes } from "#/route/route-discovery";
-import { useShellLine, type ShellLine } from "#/shell/line-scope";
+import { useShellLine, type ShellLine } from "../line-scope";
 import { stagesOf } from "#/shell/places";
 
 export function useDeskReadings() {

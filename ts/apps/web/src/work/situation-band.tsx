@@ -1,11 +1,10 @@
-import type { TypedMount } from "./typed-mount";
 /**
  * ADR 0027 rule 3: the Situation is one line. The route's name and context lead, one primary verb
- * stands framed, the rest wait in an overflow, and the Timeline closes the line. Layout only:
- * typed-shell.tsx renders each verb and each context control; this file owns where they sit.
+ * stands framed, the rest wait in an overflow, and the Timeline closes the line.
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { MoreHorizontal, Redo2, Undo2 } from "lucide-react";
+import type { ActionStatus, WorkTimeline } from "@pe/agent-contracts";
 import { Button, ButtonOutcome } from "@pe/kit/lang/button";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
 import "./situation-band.css";
@@ -50,23 +49,33 @@ export function SituationBand({
   );
 }
 
-export type TimelineOwner = Pick<
-  TypedMount,
-  | "subscribe"
-  | "revision"
-  | "stepTimeline"
-  | "timelineRefusal"
-  | "pendingEdits"
-  | "discardIntent"
-  | "commandStatuses"
-  | "reviewProblem"
-> & {
+interface PendingEditRow {
+  readonly id: string;
+  readonly label: string;
+  readonly reason?: string | null;
+  readonly status: string;
+  readonly input: unknown;
+}
+
+type CommandStatusFrame =
+  | { readonly kind: "ready"; readonly receipts: { readonly rows: readonly ActionStatus[] } }
+  | { readonly kind: "receipt"; readonly receipt: ActionStatus }
+  | { readonly kind: string };
+
+export interface TimelineOwner {
+  subscribe(listener: () => void): () => void;
+  revision(): number;
+  stepTimeline(direction: "undo" | "redo"): Promise<{ message: string } | null>;
+  timelineRefusal(): string | null;
+  pendingEdits(): readonly PendingEditRow[];
+  discardIntent(id: string): void;
+  commandStatuses(): {
+    subscribe(deliver: (frame: CommandStatusFrame) => void, end: () => void): () => void;
+  } | null;
+  reviewProblem(id: string): string | null;
   stopCommand(id: string): Promise<unknown>;
-  timeline(): Pick<
-    NonNullable<ReturnType<TypedMount["timeline"]>>,
-    "undo" | "redo" | "refusal"
-  > | null;
-};
+  timeline(): Pick<WorkTimeline, "undo" | "redo" | "refusal"> | null;
+}
 
 export function TimelineButtons({ owner }: { owner: TimelineOwner }) {
   useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);

@@ -13,8 +13,8 @@ import { sessionPorts } from "#/workbench/session-ports";
 import { useSession } from "#/workbench/session-reading";
 import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
-import { useDeskDoor } from "#/shell/desk";
-import { groupedRuns, runTitle } from "#/shell/register";
+import { useDeskDoor } from "./desk";
+import { groupedRuns, runTitle } from "./register";
 
 export function useOpenRegisterRow(afterOpen?: () => void) {
   const go = useDestination();

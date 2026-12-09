@@ -28,7 +28,7 @@ export type PlaceInput = Readonly<{
   work: Readonly<{ address: Address | null }>;
   custody: Readonly<{ current(): boolean }>;
   recordedPage?: Readonly<Record<string, unknown>>;
-  history?: import("./history.ts").HistorySnapshot;
+  history?: import("#/work/history").HistorySnapshot;
   readOnly?: boolean;
   publicationInstance?: string;
 }> &

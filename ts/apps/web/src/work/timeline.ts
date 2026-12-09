@@ -1,30 +1,63 @@
+import { z } from "zod";
 import {
   routeAddress,
   routeOf,
   SHELL_TIMELINE_READ,
   shellTimelineSchema,
   type DocumentKey,
+  type FeedEvent,
   type ShellTimeline,
   type ShellTimelineEvent,
   type ShellTimelineTarget,
 } from "@pe/agent-contracts";
-import { publicRoutes } from "../route/route-discovery";
-import { peClient } from "../host/pe-client";
-import { openHostValue } from "../host/open-host-value";
+import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { peClient } from "#/host/pe-client";
+import { useReading } from "./use-reading";
+import { feed, type FeedClient } from "./feed-client";
 
-export function openShellTimeline(
-  document: DocumentKey,
-  deliver: (value: ShellTimeline | null, reason: string | null) => void,
-  client: Pick<typeof peClient, "response"> = peClient,
+const shellTimelineEnvelope = z.object({ value: z.object({ data: shellTimelineSchema }) });
+
+/**
+ * Read a document's shell timeline via `reads.value` and keep it fresh over `/feed` (ADR 0067,
+ * Contract 3), replacing the legacy `openHostValue` / `resource-stream.ts` subscription.
+ */
+export function useShellTimeline(
+  document: DocumentKey | null,
+  ports: {
+    readonly feed?: FeedClient;
+    readonly client?: Pick<typeof peClient, "response">;
+  } = {},
 ) {
-  return openHostValue(
-    SHELL_TIMELINE_READ,
-    { document },
-    shellTimelineSchema,
-    deliver,
-    client,
-    "Refreshing Timeline",
+  const client = ports.client ?? peClient;
+  const { value, error, loading } = useReading<ShellTimeline>(
+    document ? `${SHELL_TIMELINE_READ}:${document}` : null,
+    async (signal) => {
+      if (!document) throw Error("No document");
+      const subscription = crypto.randomUUID();
+      const body = {
+        subscription,
+        generation: 0,
+        read: SHELL_TIMELINE_READ,
+        args: { document },
+      };
+      const response = await client.response("reads.value", { body }, { signal });
+      void client.response("reads.value", { body: { ...body, release: true } }).catch(() => {});
+      if (!response.ok) throw Error(`Timeline read refused (${response.status})`);
+      return shellTimelineEnvelope.parse(await response.json()).value.data;
+    },
+    {
+      feed: ports.feed ?? feed,
+      matches: (event: FeedEvent) =>
+        event.kind === "work" ||
+        (event.kind === "command" && event.state !== "running") ||
+        (event.kind === "document" && (event.document === document || event.next === document)) ||
+        (event.kind === "reading" && event.key === SHELL_TIMELINE_READ),
+    },
   );
+  return {
+    value: value ?? null,
+    reason: error ?? (loading && !value ? "Reading Timeline" : null),
+  };
 }
 
 export const timelineHitWidth = 24;
@@ -62,7 +95,7 @@ export function timelineDestination(target: ShellTimelineTarget, document: Docum
         work: target.work.work,
       };
       if (route) return routeAddress(route).link(undefined, carry);
-      const path = publicRoutes.declaration(target.work.route)?.address;
+      const path = routeManifest.find((entry) => entry.key === target.work.route)?.path;
       if (!path) return null;
       const search = new URLSearchParams();
       if (carry.target) search.set("target", carry.target);

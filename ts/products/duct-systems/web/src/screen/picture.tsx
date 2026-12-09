@@ -8,7 +8,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 
-import { VisibleRouteResource } from "@pe/web-kernel/route/activity";
+import { VisibleRouteResource } from "@pe/web-kernel/shell/activity";
 import { damageLayers } from "@pe/web-kernel/scene/damage";
 import {
   layersOn,

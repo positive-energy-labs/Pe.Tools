@@ -25,6 +25,7 @@ export const readOp = (
     documentKey: documentKey ?? undefined,
     bridgeSessionId: session ?? undefined,
   });
+
 export const admitOp = (
   key: string,
   input: object,

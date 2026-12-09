@@ -34,7 +34,7 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 import { useTitlebarArea } from "#/frame/measure";
-import { useKernelFrame } from "#/shell/kernel-scope";
+import { useKernelFrame } from "#/frame/kernel-scope";
 
 export interface SurfaceHost {
   surface: AppSurface;

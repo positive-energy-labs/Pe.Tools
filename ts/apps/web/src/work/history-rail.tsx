@@ -3,8 +3,8 @@ import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { Button } from "@pe/kit/lang/button";
-import { ListView } from "@pe/kit/lang/list";
-import { listOf, useList } from "@pe/kit/lang/list";
+import { ListView, listOf, useList } from "@pe/kit/lang/list";
+import { useAddressVisit, type Visit } from "#/route/address-transport";
 import {
   HistoryUnavailableError,
   historyRequest,
@@ -13,7 +13,13 @@ import {
   pointHref,
   type HistorySnapshot,
 } from "./history.ts";
-import type { AdmittedAddressPort } from "./typed-address.ts";
+
+/** Minimal address port needed by HistoryBoundary / RecordedPoints (no shell dependency). */
+export interface HistoryAddressPort {
+  read(): URLSearchParams;
+  view(search: URLSearchParams, visit: Visit): void;
+  subscribe(listener: () => void): () => void;
+}
 
 type HistoryList = z.infer<typeof historyListSchema>;
 type HistoryReading = { document: DocumentKey } & Extract<
@@ -29,7 +35,7 @@ export function HistoryBoundary({
   address,
   children,
 }: {
-  address: AdmittedAddressPort;
+  address: HistoryAddressPort;
   children(snapshot?: HistorySnapshot): ReactNode;
 }) {
   const search = useSyncExternalStore(
@@ -66,21 +72,22 @@ export function HistoryBoundary({
   return children(at ? loaded!.snapshot : undefined);
 }
 
-/** The recorded points of this route's document, drawn inside the Timeline popover: pick one, capture
- * one, or compare and return to live. Write receipts name the afterWrite rows; all point bindings
- * remain host-owned. */
+/** The recorded points of this route's document, drawn inside the Timeline popover. */
 export function RecordedPoints({
   document,
   route,
   address,
   snapshot,
   compare,
+  onRestore,
 }: {
   document: DocumentKey | null;
   route: string;
-  address: AdmittedAddressPort;
+  address: HistoryAddressPort;
   snapshot?: HistorySnapshot;
   compare: boolean;
+  /** Optional raw restore handler over `work.apply` `kind: "restore"` for migrated routes. */
+  onRestore?: (snapshot: HistorySnapshot) => Promise<void>;
 }) {
   const visitAtPress = useAddressVisit();
   const [loaded, setLoaded] = useState<HistoryReading | null>(null);
@@ -227,6 +234,11 @@ export function RecordedPoints({
           >
             Compare to now
           </Button>
+          {onRestore && (
+            <Button kind="quiet" label="Restore recorded Work" onPress={() => onRestore(snapshot)}>
+              Restore
+            </Button>
+          )}
           <Button kind="quiet" label="Return to live" onClick={live}>
             Live
           </Button>
@@ -249,4 +261,3 @@ export function RecordedPoints({
     </div>
   );
 }
-import { useAddressVisit } from "#/route/address-transport";

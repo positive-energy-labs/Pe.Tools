@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
-vi.mock("#/shell/host-call", () => host);
+vi.mock("#/frame/host-call", () => host);
 
 // jsdom has no layout; cmdk watches its list size.
 globalThis.ResizeObserver ??= class {

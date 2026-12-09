@@ -12,7 +12,14 @@ import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
+import { Route as DuctSystemsRouteImport } from "./routes/duct-systems";
+import { Route as FamiliesRouteImport } from "./routes/families";
+import { Route as FansRouteImport } from "./routes/fans";
 import { Route as FindRouteImport } from "./routes/find";
+import { Route as PodsRouteImport } from "./routes/pods";
+import { Route as RoomsRouteImport } from "./routes/rooms";
+import { Route as SettingsRouteImport } from "./routes/settings";
+import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
 
 const IndexRoute = IndexRouteImport.update({
@@ -30,9 +37,44 @@ const ChangePictureRoute = ChangePictureRouteImport.update({
   path: "/change-picture",
   getParentRoute: () => rootRouteImport,
 } as any);
+const DuctSystemsRoute = DuctSystemsRouteImport.update({
+  id: "/duct-systems",
+  path: "/duct-systems",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const FamiliesRoute = FamiliesRouteImport.update({
+  id: "/families",
+  path: "/families",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const FansRoute = FansRouteImport.update({
+  id: "/fans",
+  path: "/fans",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const FindRoute = FindRouteImport.update({
   id: "/find",
   path: "/find",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const PodsRoute = PodsRouteImport.update({
+  id: "/pods",
+  path: "/pods",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const RoomsRoute = RoomsRouteImport.update({
+  id: "/rooms",
+  path: "/rooms",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const SettingsRoute = SettingsRouteImport.update({
+  id: "/settings",
+  path: "/settings",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const TakeoffsRoute = TakeoffsRouteImport.update({
+  id: "/takeoffs",
+  path: "/takeoffs",
   getParentRoute: () => rootRouteImport,
 } as any);
 const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
@@ -45,14 +87,28 @@ export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRoutesById {
@@ -60,7 +116,14 @@ export interface FileRoutesById {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRouteTypes {
@@ -69,16 +132,42 @@ export interface FileRouteTypes {
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
     | "/find"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
     | "/design-system/revit";
   fileRoutesByTo: FileRoutesByTo;
-  to: "/" | "/$route" | "/change-picture" | "/find" | "/design-system/revit";
+  to:
+    | "/"
+    | "/$route"
+    | "/change-picture"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
+    | "/find"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
+    | "/design-system/revit";
   id:
     | "__root__"
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
     | "/find"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
     | "/design-system_/revit";
   fileRoutesById: FileRoutesById;
 }
@@ -86,7 +175,14 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   RouteRoute: typeof RouteRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
+  DuctSystemsRoute: typeof DuctSystemsRoute;
+  FamiliesRoute: typeof FamiliesRoute;
+  FansRoute: typeof FansRoute;
   FindRoute: typeof FindRoute;
+  PodsRoute: typeof PodsRoute;
+  RoomsRoute: typeof RoomsRoute;
+  SettingsRoute: typeof SettingsRoute;
+  TakeoffsRoute: typeof TakeoffsRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
 }
 
@@ -113,11 +209,60 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ChangePictureRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/duct-systems": {
+      id: "/duct-systems";
+      path: "/duct-systems";
+      fullPath: "/duct-systems";
+      preLoaderRoute: typeof DuctSystemsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/families": {
+      id: "/families";
+      path: "/families";
+      fullPath: "/families";
+      preLoaderRoute: typeof FamiliesRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/fans": {
+      id: "/fans";
+      path: "/fans";
+      fullPath: "/fans";
+      preLoaderRoute: typeof FansRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/find": {
       id: "/find";
       path: "/find";
       fullPath: "/find";
       preLoaderRoute: typeof FindRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/pods": {
+      id: "/pods";
+      path: "/pods";
+      fullPath: "/pods";
+      preLoaderRoute: typeof PodsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/rooms": {
+      id: "/rooms";
+      path: "/rooms";
+      fullPath: "/rooms";
+      preLoaderRoute: typeof RoomsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/settings": {
+      id: "/settings";
+      path: "/settings";
+      fullPath: "/settings";
+      preLoaderRoute: typeof SettingsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/takeoffs": {
+      id: "/takeoffs";
+      path: "/takeoffs";
+      fullPath: "/takeoffs";
+      preLoaderRoute: typeof TakeoffsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/design-system_/revit": {
@@ -134,7 +279,14 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RouteRoute: RouteRoute,
   ChangePictureRoute: ChangePictureRoute,
+  DuctSystemsRoute: DuctSystemsRoute,
+  FamiliesRoute: FamiliesRoute,
+  FansRoute: FansRoute,
   FindRoute: FindRoute,
+  PodsRoute: PodsRoute,
+  RoomsRoute: RoomsRoute,
+  SettingsRoute: SettingsRoute,
+  TakeoffsRoute: TakeoffsRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
 };
 export const routeTree = rootRouteImport

@@ -8,7 +8,7 @@ import { Layer } from "effect";
 import { inspectAtomRegistry, type OwnerReferences } from "#/state/atom-inspect";
 import { causeRefusal, refuse, type Refusal } from "../route/refusal";
 import { cancelRunningAdmissions } from "../../../../packages/mcps/src/shared/action-client";
-import { useRouteActivity } from "@pe/web-kernel/route/activity";
+import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 
 /**
  * The one place a registry is constructed (fable law 5). `?fixture=` owners get their own isolated

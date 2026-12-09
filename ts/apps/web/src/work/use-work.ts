@@ -27,11 +27,13 @@ type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
   /** `stale`: the Work moved past the revision this edit was made on; the snapshot is read again. */
   | { readonly ok: false; readonly stale: boolean; readonly error: string };
-interface WorkEdit {
+export interface WorkEdit {
   /** What History calls this edit. */
   readonly label?: string;
   /** Route presentation kept beside the edit in History. */
   readonly meta?: JsonValue;
+  /** Explicit raw restore (`work.apply` `kind: "restore"`). Default: `"apply"`. */
+  readonly kind?: "apply" | "restore";
 }
 interface Held<T> {
   readonly doc: T;
@@ -142,6 +144,22 @@ function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
+    /** Raw restore over `work.apply` with `kind: "restore"`. */
+    restore: (patches: readonly RouteStatePatch[], edit: Omit<WorkEdit, "kind"> = {}) =>
+      snapshot.write<WorkOutcome>(async (held) => {
+        if (!held) return unloaded;
+        const response = await client.response("work.apply", {
+          ...input,
+          body: {
+            ...edit,
+            kind: "restore",
+            patches: [...patches],
+            expectedRevision: held.revision,
+            press: crypto.randomUUID(),
+          },
+        });
+        return adopt(held, await writeResult(response));
+      }),
     undo: () => step("undo"),
     redo: () => step("redo"),
   };
@@ -173,7 +191,10 @@ export function useWork<TSchema extends z.ZodType>(
     loading,
     error,
     apply: work.apply,
+    restore: work.restore,
     undo: work.undo,
     redo: work.redo,
   };
 }
+
+export type { WorkOutcome };

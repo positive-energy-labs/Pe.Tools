@@ -67,7 +67,7 @@ import { parseTarget } from "#/route/target-codec";
 import { useRouteViewBridge } from "#/route/view-bridge";
 import type { ClosedWork, Resumed } from "#/workbench/thread-work";
 import type { createShellKernel, PlacePublication, ShellFrame } from "./kernel";
-import { useKernel, useKernelRouteTarget } from "./kernel-scope";
+import { useKernel, useKernelRouteTarget } from "#/frame/kernel-scope";
 import { appAtomRegistry } from "./owner";
 import { withView, type AdmittedAddressPort, type FieldPatch } from "./typed-address";
 import { registeredPlace } from "./places";

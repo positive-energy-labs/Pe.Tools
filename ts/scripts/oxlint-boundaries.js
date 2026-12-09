@@ -216,6 +216,8 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/navigation/navigation-client.ts",
   "apps/web/src/scene/artifact.ts",
   "apps/web/src/scene/scene-data.ts",
+  "apps/web/src/frame/host-call.ts",
+  "apps/web/src/work/history.ts",
   "packages/web-kernel/src/revit/observation.tsx",
 ]);
 
@@ -535,8 +537,11 @@ const routeBoundariesRule = {
         const to = resolveWebTarget(file, spec);
         if (to !== null) {
           const targetFolder = folderOfWebFile(to);
+          const isOwnRouteFile =
+            fromFolder === "routes" && file === `apps/web/src/routes/${targetFolder}.tsx`;
           if (
             targetFolder !== fromFolder &&
+            !isOwnRouteFile &&
             targetFolder !== "design-system" &&
             ROUTE_FOLDERS.has(targetFolder)
           ) {
