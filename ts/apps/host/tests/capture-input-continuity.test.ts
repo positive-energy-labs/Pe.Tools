@@ -72,8 +72,8 @@ async function setup(mode = "normal") {
     );
   }
   if (mode === "io") {
-    await rm(join(dir, "bundle", "cache.db"), { force: true });
-    await mkdir(join(dir, "bundle", "cache.db"));
+    await rm(join(dir, "bundle", "blobs"), { recursive: true, force: true });
+    await writeFile(join(dir, "bundle", "blobs"), "blocker");
   }
   const inputs = await settle(
     HostInputContext.pipe(
@@ -190,6 +190,7 @@ async function setup(mode = "normal") {
       server.closeAllConnections();
       // effect-edge: island, phase 5
       await Effect.runPromise(Scope.close(scope, Exit.void));
+      await settle(writer.close);
       vi.restoreAllMocks();
       await rm(dir, { recursive: true, force: true });
     },
@@ -204,6 +205,7 @@ test.each(["metadata", "full", "io"])(
       const response = await owner.send("/call", { key: "ducts.snapshot.roster", request: {} });
       expect(response.status, await response.clone().text()).toBe(200);
       expect(JSON.stringify(await response.json())).toBe(JSON.stringify(snapshot));
+      await settle(owner.writer.flush);
       expect(owner.writer.capture.truncated()).not.toBeNull();
       const refused = await owner.send(
         "/call",

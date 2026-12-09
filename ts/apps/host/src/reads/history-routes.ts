@@ -61,7 +61,7 @@ export const historyRoutes = (history?: History) =>
           return yield* run(async () => {
             const input = historyRecordSchema.parse(body);
             if (input.kind === historyPoseKind) {
-              owner().pose(input.document, input.pose);
+              await owner().pose(input.document, input.pose);
               return { ok: true };
             }
             return owner().capture(input.document);

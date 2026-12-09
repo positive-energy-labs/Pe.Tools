@@ -776,7 +776,11 @@ export function createRetainedBasis(
               : Effect.fail(error),
           link: (answer: NativeReadAnswer) =>
             Effect.gen(function* () {
-              if (lane.kind === "live" && lane.captureStore!.capture.truncated()) return undefined;
+              if (lane.kind === "live") {
+                if (lane.captureStore!.capture.truncated()) return undefined;
+                yield* lane.captureStore!.flush;
+                if (lane.captureStore!.capture.truncated()) return undefined;
+              }
               const own = consumption._tag === "Some" ? consumption.value.id : undefined;
               const candidates = recorded
                 ? [recorded.nativeTakingId]

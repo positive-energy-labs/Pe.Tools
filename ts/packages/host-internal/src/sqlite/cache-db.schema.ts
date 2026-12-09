@@ -19,6 +19,7 @@ export const reading = sqliteTable(
     index("idx_reading_kind_scope").on(table.kind, table.scopeKey, table.completedAt),
     index("idx_reading_kind_doc_filter").on(table.kind, table.documentKey, table.filterKey),
     index("idx_reading_pointer").on(table.kind, table.scopeKey, table.pointerSlot),
+    index("idx_reading_kind_slot").on(table.kind, table.pointerSlot),
   ],
 );
 

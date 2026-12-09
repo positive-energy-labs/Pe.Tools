@@ -21,4 +21,8 @@ export const CACHE_DB_MIGRATIONS: readonly SqliteMigration[] = [
       .map((table) => `DROP TABLE IF EXISTS ${table};`)
       .join("\n"),
   },
+  {
+    id: "0003_reading_kind_slot",
+    sql: "CREATE INDEX IF NOT EXISTS idx_reading_kind_slot ON reading (kind, pointer_slot);",
+  },
 ];

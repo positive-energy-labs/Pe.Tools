@@ -174,7 +174,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
 
   const boot = Effect.gen(function* () {
     const stamps = admittedReceiptStamps();
-    const inputs = yield* hostInputs(stamps.host, { kind: "live", capture: "off" });
+    const inputs = yield* hostInputs(stamps.host, { kind: "live", capture: "automatic" });
     const journalCtx = yield* openJournal(stamps.host);
     Context.get(journalCtx, ActionJournalService).bindInputContext(inputs);
     // Open pe.db WAL eagerly at plugin boot so the DB handle is verified alive before serving.

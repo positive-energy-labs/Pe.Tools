@@ -157,7 +157,7 @@ const BUILD_VERSION = "build";
 export const refuse = (problem: string, message: string, status = 409) =>
   new InvalidRead({ message, status, problem: `recording.${problem}` });
 
-/** A host-owned provenance port, told the exact durable taking a capture appended before the read answers. */
+/** A host-owned provenance port, told the exact durable taking a capture appended. */
 export type TakingObserver = (taking: Taking) => Effect.Effect<void, DoorFailure>;
 export const unobserved: TakingObserver = () => Effect.void;
 
@@ -238,6 +238,18 @@ export interface CaptureLatch {
     source: Pick<Truncation, "site" | "op">,
   ) => Effect.Effect<void>;
 }
+/** One off-path automatic-capture persistence unit queued from `captured(...)`. */
+export interface CaptureJob {
+  readonly at: number;
+  readonly site: Truncation["site"];
+  readonly op: string;
+  readonly prepare: () => Effect.Effect<
+    { readonly input: TakingInput; readonly outcome: Outcome } | null,
+    InvalidRead
+  >;
+  readonly observe: (taking: Taking) => Effect.Effect<void, InvalidRead>;
+}
+
 /** The one capture writer of a bundle in this process (no cross-process lock is claimed). */
 export interface RecordingWriter extends RecordingReader {
   readonly points: RecordingReader["points"] & {
@@ -246,6 +258,15 @@ export interface RecordingWriter extends RecordingReader {
 
   /** Visible to `candidates` only after its observation and line are durable. */
   readonly append: (input: TakingInput, outcome: Outcome) => Effect.Effect<Taking, InvalidRead>;
+  /**
+   * Queue an automatic-capture persistence job off the live read path on the writer's bounded
+   * FIFO background fiber. Returns immediately without delaying or failing the live read.
+   */
+  readonly enqueue: (job: CaptureJob) => Effect.Effect<void>;
+  /** Wait until every queued off-path capture job currently admitted has finished persisting. */
+  readonly flush: Effect.Effect<void>;
+  /** Drain queued capture jobs and close the underlying `cache.db` connection. */
+  readonly close: Effect.Effect<void>;
   readonly capture: CaptureLatch;
   readonly readSets: RecordingReader["readSets"] & {
     /** Durable before it resolves (temp file, then rename); counted against the bundle's bytes. */
@@ -358,7 +379,7 @@ export const replayFailure = Effect.fn("Recording.failure")(function* (
 });
 
 /** The bounded reason a capture could not be kept; never a path or a message. */
-const reasonOf = (cause: Cause.Cause<InvalidRead>): Truncation["reason"] => {
+export const captureFailureReason = (cause: Cause.Cause<InvalidRead>): Truncation["reason"] => {
   const problem = Option.getOrUndefined(Cause.findErrorOption(cause))?.problem;
   return problem === "recording.full"
     ? "full"
@@ -403,26 +424,21 @@ export const captured = <A, E, R>(
     const bind: TakingObserver = attempt
       ? (stored) => Effect.andThen(attempt.success.observed(stored), observed(stored))
       : observed;
-    const kept = yield* Effect.exit(
-      Effect.flatMap(record(exit), (taking) =>
-        taking === null || writer.capture.truncated()
-          ? Effect.void
-          : writer
-              .append(taking.input, taking.outcome)
-              .pipe(
-                Effect.flatMap((stored) =>
-                  bind(stored).pipe(
-                    Effect.mapError(() => refuse("observer", "Taking observer failed")),
-                  ),
-                ),
-              ),
-      ),
-    );
-    if (Exit.isFailure(kept))
-      yield* writer.capture.stop(at, reasonOf(kept.cause), {
-        site: Exit.isFailure(exit) ? "failure" : "json",
-        op,
-      });
+    const callerContext = yield* Effect.context<never>();
+    const site = Exit.isFailure(exit) ? "failure" : "json";
+    // Off the live read path: enqueue canonicalize, hash, CAS write, SQLite commit and observer
+    // binding onto the writer's bounded FIFO fiber, then return the live exit immediately.
+    yield* writer.enqueue({
+      at,
+      site,
+      op,
+      prepare: () => record(exit),
+      observe: (stored) =>
+        bind(stored).pipe(
+          Effect.provideContext(callerContext),
+          Effect.mapError(() => refuse("observer", "Taking observer failed")),
+        ),
+    });
     return yield* exit;
   });
 /** A live failure as its recorded outcome, or null for an interrupted read, which is no taking. */

@@ -1185,6 +1185,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         };
       };
       const source = consumption ? sources(consumption) : undefined;
+      let deferredClose = false;
       return {
         ...(graph && source && consumption
           ? {
@@ -1241,17 +1242,18 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                       port,
                       history && writer && document
                         ? async (publication) => {
-                            // Live inventory and seal stay awaited outside History.record (fail closed); only keep/append may fail open (K4).
+                            // Live inventory and header validation stay awaited (fail closed);
+                            // sealing and History.record run off the live read path after publication commits (K4).
                             const row = await scoped(consumption)(
                               inventory
                                 .document(document)
                                 .pipe(Effect.provideService(RequestIdentity, identity)),
                             );
                             const key = row.key;
-                            if (publication.value?.inputs === consumption.id)
-                              await complete(consumption);
-                            // A hit keeps its original sealed inputs. History verifies those references.
-                            else if (row.address !== reuseAddress)
+                            if (
+                              publication.value?.inputs !== consumption.id &&
+                              row.address !== reuseAddress
+                            )
                               throw new RefreshNeeded(
                                 "The document address changed",
                                 "document-mark",
@@ -1265,13 +1267,28 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                                   page: {},
                                   href: `/${graph.name.split(".")[0]}`,
                                 };
-                            return history.record(
-                              canonicalJson([identity.caller, graph.publication!.subscription]),
-                              graph.name,
-                              pose,
-                              key,
-                              publication,
-                            );
+                            const subscriptionKey = canonicalJson([
+                              identity.caller,
+                              graph.publication!.subscription,
+                            ]);
+                            return () => {
+                              deferredClose = true;
+                              history.enqueueRecord(
+                                subscriptionKey,
+                                graph.name,
+                                pose,
+                                key,
+                                publication,
+                                async () => {
+                                  try {
+                                    if (publication.value?.inputs === consumption.id)
+                                      await complete(consumption);
+                                  } finally {
+                                    await invoke(consumption.close);
+                                  }
+                                },
+                              );
+                            };
                           }
                         : undefined,
                       admission,
@@ -1327,7 +1344,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
           } finally {
             if (admission) web.signal.removeEventListener("abort", admission.close);
             admission?.close();
-            if (consumption) await invoke(consumption.close);
+            if (consumption && !deferredClose) await invoke(consumption.close);
           }
         },
       };

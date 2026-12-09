@@ -11,6 +11,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { mkdir, open, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
 import { canonicalJsonBytes, isSha256Hex, sha256Hex, type PortableCasObject } from "./canonical.ts";
@@ -35,6 +36,11 @@ export interface CasReadOptions {
   readonly verify?: boolean;
 }
 
+export interface CasPutOptions {
+  /** Fsync the temp file before rename. Default `true` (authority blobs); `false` matches `cache.db` `synchronous=NORMAL`. */
+  readonly sync?: boolean;
+}
+
 export interface CasBlobStat {
   readonly sha256: string;
   readonly sizeBytes: number;
@@ -51,6 +57,7 @@ export interface CasStore {
   readonly has: (sha256: string) => boolean;
   readonly stat: (sha256: string) => CasBlobStat | null;
   readonly putBytes: (bytes: Uint8Array) => CasPutResult;
+  readonly putBytesAsync: (bytes: Uint8Array, options?: CasPutOptions) => Promise<CasPutResult>;
   readonly putJson: (value: unknown) => CasPutResult;
   readonly putPortable: <T extends PortableCasObject>(object: T) => CasPutResult;
   readonly getBytes: (sha256: string, options?: CasReadOptions) => Buffer | null;
@@ -84,6 +91,7 @@ const assertSha256 = (operation: string, sha256: string): void => {
 /** Create a local SHA-256 content-addressed store rooted at `<rootDir>/blobs/sha256/<aa>/<sha>`. */
 export function createCasStore(rootDir: string): CasStore {
   const blobsRoot = join(rootDir, "blobs", "sha256");
+  const createdDirs = new Set<string>();
 
   const pathOf = (sha256: string): string => {
     assertSha256("pathOf", sha256);
@@ -162,6 +170,70 @@ export function createCasStore(rootDir: string): CasStore {
     }
   };
 
+  const putBytesAsync = async (
+    bytes: Uint8Array,
+    options?: CasPutOptions,
+  ): Promise<CasPutResult> => {
+    const sha256 = sha256Hex(bytes);
+    const target = pathOf(sha256);
+    try {
+      const info = await stat(target);
+      if (info.isFile()) {
+        return { sha256, sizeBytes: info.size, path: target, existed: true };
+      }
+    } catch (error) {
+      if (!isMissing(error)) {
+        throw new CasError({
+          operation: "stat",
+          sha256,
+          code: "CAS_IO_ERROR",
+          message: `Failed to stat CAS blob ${sha256}.`,
+          cause: error,
+        });
+      }
+    }
+
+    const dir = dirname(target);
+    const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    try {
+      if (!createdDirs.has(dir)) {
+        await mkdir(dir, { recursive: true });
+        createdDirs.add(dir);
+      }
+      if (options?.sync === false) {
+        await writeFile(tempPath, bytes, { flag: "wx", mode: 0o644 });
+      } else {
+        const handle = await open(tempPath, "wx", 0o644);
+        try {
+          await handle.writeFile(bytes);
+          await handle.datasync();
+        } finally {
+          await handle.close();
+        }
+      }
+      try {
+        await rename(tempPath, target);
+      } catch (error) {
+        if (isExists(error) || existsSync(target)) {
+          return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
+        }
+        throw error;
+      }
+      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: false };
+    } catch (error) {
+      if (error instanceof CasError) throw error;
+      throw new CasError({
+        operation: "putBytesAsync",
+        sha256,
+        code: "CAS_IO_ERROR",
+        message: `Failed to write CAS blob ${sha256}.`,
+        cause: error,
+      });
+    } finally {
+      await unlink(tempPath).catch(() => {});
+    }
+  };
+
   const putJson = (value: unknown): CasPutResult => putBytes(canonicalJsonBytes(value));
 
   const putPortable = <T extends PortableCasObject>(object: T): CasPutResult => putJson(object);
@@ -218,6 +290,7 @@ export function createCasStore(rootDir: string): CasStore {
     has,
     stat: statBlob,
     putBytes,
+    putBytesAsync,
     putJson,
     putPortable,
     getBytes,

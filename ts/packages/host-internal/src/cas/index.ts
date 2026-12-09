@@ -18,6 +18,7 @@ export {
   casEffect,
   createCasStore,
   type CasBlobStat,
+  type CasPutOptions,
   type CasPutResult,
   type CasReadOptions,
   type CasStore,

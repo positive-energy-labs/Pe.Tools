@@ -54,14 +54,16 @@ interface Budget {
   /** A child past its cap was detached: this tree can never publish a complete read set. */
   lost?: boolean;
 }
-type Life = "open" | "sealed" | "closed";
+type Life = "open" | "sealing" | "sealed" | "closed";
 /** A node accepts starts and mutations only while it and every ancestor are open. */
 const lifetime = (parentOpen: () => boolean) => {
   let life: Life = "open";
   return {
     open: () => life === "open" && parentOpen(),
+    observing: () => (life === "open" || life === "sealing") && parentOpen(),
     end: (to: Exclude<Life, "open">) => {
       if (life === "closed" || life === to) return false;
+      if (to === "sealing" && life === "sealed") return false;
       life = to;
       return true;
     },
@@ -174,7 +176,7 @@ function liveContext(
         occurrence: { readSet: id, input, scope, start: entry.start },
         selected: Effect.fail(refuse("context", "A live attempt selects no recorded taking")),
         observed: (taking: Taking) =>
-          whileOpen(life.open, () =>
+          whileOpen(life.observing, () =>
             inputIdentity(taking.input) !== inputIdentity(input) || taking.scope !== scope
               ? Effect.fail(refuse("mismatch", "The appended taking is not this attempt's input"))
               : entry.takingId !== null
@@ -216,43 +218,53 @@ function liveContext(
       ),
     seal: Effect.suspend(() => {
       if (!life.open()) return Effect.fail(closed());
-      life.end("sealed");
-      // A truncated capture never publishes a complete read set.
-      if (!writer || writer.capture.truncated()) return Effect.void;
-      if (budget.lost) {
-        const at = writer.capture.begin();
-        return at === null
-          ? Effect.void
-          : writer.capture.stop(at, "full", { site: "occurrence", op: recipe.key });
+      if (!writer || writer.capture.truncated()) {
+        life.end("sealed");
+        return Effect.void;
       }
-      const records: InputReadSetRecord[] = [];
-      const walk = (node: LiveNode) => {
-        const value = node.record();
-        if (value) records.push(value);
-        node.childNodes().forEach(walk);
-      };
-      walk(self);
-      const bytes = records.reduce(
-        (sum, value) => sum + Buffer.byteLength(JSON.stringify(value)),
-        0,
-      );
-      if (bytes > limits.metadataBytesPerRoot) {
-        const at = writer.capture.begin();
-        return at === null
-          ? Effect.void
-          : writer.capture.stop(at, "full", { site: "occurrence", op: recipe.key });
-      }
-      // Children before parents, so every durable link resolves.
-      return Effect.forEach(records.reverse(), (value) => writer.readSets.keep(value), {
-        discard: true,
-      }).pipe(
-        Effect.catch(() => {
+      life.end("sealing");
+      return Effect.gen(function* () {
+        yield* writer.flush;
+        life.end("sealed");
+        // A truncated capture never publishes a complete read set.
+        if (writer.capture.truncated()) return;
+        if (budget.lost) {
           const at = writer.capture.begin();
-          return at === null
-            ? Effect.void
-            : writer.capture.stop(at, "io", { site: "occurrence", op: recipe.key });
-        }),
-      );
+          if (at !== null) {
+            yield* writer.capture.stop(at, "full", { site: "occurrence", op: recipe.key });
+          }
+          return;
+        }
+        const records: InputReadSetRecord[] = [];
+        const walk = (node: LiveNode) => {
+          const value = node.record();
+          if (value) records.push(value);
+          node.childNodes().forEach(walk);
+        };
+        walk(self);
+        const bytes = records.reduce(
+          (sum, value) => sum + Buffer.byteLength(JSON.stringify(value)),
+          0,
+        );
+        if (bytes > limits.metadataBytesPerRoot) {
+          const at = writer.capture.begin();
+          if (at !== null) {
+            yield* writer.capture.stop(at, "full", { site: "occurrence", op: recipe.key });
+          }
+          return;
+        }
+        // Children before parents, so every durable link resolves.
+        yield* Effect.forEach(records.reverse(), (value) => writer.readSets.keep(value), {
+          discard: true,
+        }).pipe(
+          Effect.catch(() => {
+            const at = writer.capture.begin();
+            return at === null
+              ? Effect.void
+              : writer.capture.stop(at, "io", { site: "occurrence", op: recipe.key });
+          }),
+        );
+      });
     }),
     close: Effect.sync(() => {
       if (life.end("closed")) release();

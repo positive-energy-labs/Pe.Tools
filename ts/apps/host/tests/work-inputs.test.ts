@@ -53,16 +53,17 @@ const decodes = async (codec: Schema.Codec<unknown, Schema.Json>, value: unknown
 const bundle = async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-work-inputs-"));
   dirs.push(dir);
-  return {
-    dir,
-    writer: await settle(openRecordingWriter(stateFixture(dir), identity, bounds)),
-  };
+  const writer = await settle(openRecordingWriter(stateFixture(dir), identity, bounds));
+  writers.push(writer);
+  return { dir, writer };
 };
 const reader = (dir: string) => settle(openRecordingReader(dir, identity, bounds));
 
 const dirs: string[] = [];
+const writers: import("@pe/host-internal/input-recording").RecordingWriter[] = [];
 const scopes: Scope.Closeable[] = [];
 afterEach(async () => {
+  for (const writer of writers.splice(0)) await settle(writer.close);
   for (const scope of scopes.splice(0)) await settle(Scope.close(scope, Exit.void));
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
@@ -488,6 +489,7 @@ test("a failing taking observer truncates capture without failing the live read"
   await admit(live);
   const request = await consumer({ kind: "live", captureStore: writer });
   expect(await live.view(key, "fans", request.context)).toMatchObject({ revision: 0 });
+  await settle(writer.flush);
   expect(writer.truncation).toMatchObject({ reason: "observer" });
 });
 
@@ -547,6 +549,7 @@ test("a live Work body read failure is recorded as its exact DoorFailure, or tru
   poison = plain;
   const later = await consumer({ kind: "live", captureStore: writer });
   await expect(live.view(other, "fans", later.context)).rejects.toBe(plain);
+  await settle(writer.flush);
   expect(writer.truncation).toMatchObject({ reason: "unsupported" });
   // The `work` frame reaches the owner as its message only; live delivers it as it always did.
   poison = busy;
