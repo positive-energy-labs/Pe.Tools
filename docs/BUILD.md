@@ -188,6 +188,36 @@ mise trust && mise run setup
 
 `node` and `pnpm` resolve only inside the checkout: mise pins them in its `mise.toml`.
 
+### Always-on agent server
+
+A Linux box that runs T3 and its agents while every laptop and phone is closed. Proven on a Hetzner
+dedicated server (2026-12-09): `pnpm verify` green in 17 minutes, and after a reboot with nobody
+logged in, T3 came back and was reachable. A turn running during a reboot stops; it does not resume.
+
+Before the block above:
+- Hetzner rescue `installimage` is a shell alias; scripts call `/root/.oldroot/nfs/install/installimage -a -c <config>`.
+  UEFI machines need `PART /boot/efi esp 256M` in that config.
+- Run as a non-root user with key-only SSH and `ufw` allowing only OpenSSH.
+- `sudo loginctl enable-linger <user>` keeps user services running with nobody logged in.
+
+After `mise run setup`, as that user:
+
+```bash
+curl -fsSL https://t3.codes/install.sh -o /tmp/t3.sh && T3CODE_VERSION=<desktop's version> sh /tmp/t3.sh
+t3 service install && t3 service protect --yes < /dev/null    # protect uses sudo; closed stdin stops it waiting on a prompt
+t3 up --connect --headless --yes      # prints a device code to approve
+t3 connect link && t3 service restart # `up` can report success with the tunnel unlinked
+t3 connect status --json              # want "linked": true and "status": "reachable"
+# With no desktop app, nothing turns on Linked environments; set it, then restart:
+#   "linkedEnvironmentsEnabled": true in ~/.t3/userdata/settings.json
+t3 project add ~/src/Pe.Tools
+```
+
+Then link the machine from the desktop app. Agents: Claude Code from `https://claude.ai/install.sh`;
+Codex as the `codex` binary from its GitHub release, in `~/.local/bin`. Sign in to both through T3.
+Antigravity does not run on a T3 server with no desktop app: its sign-in check needs T3's program to run
+as a script runner (`-e`), and the standalone `t3` rejects that flag.
+
 ## Session launch decision
 
 **No IDE is part of a session's lifecycle.** `pe-revit session` starts, converges, restarts, and stops every Revit this repo drives; there is no Rider plugin, no run/debug configuration in the launch contract, and no bridge to install. The durable model is:
