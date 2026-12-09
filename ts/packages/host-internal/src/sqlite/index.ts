@@ -6,6 +6,7 @@ export {
   type SqliteMigration,
 } from "./migrate.ts";
 export {
+  decodeSafeInteger,
   openSqliteDatabase,
   type DrizzleDb,
   type OpenedSqliteDatabase,

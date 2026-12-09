@@ -10,6 +10,7 @@ import {
   PE_DB_MIGRATIONS,
   PE_DB_TRIGGERS,
   applyEmbeddedMigrations,
+  decodeSafeInteger,
   moveSubjects,
   openPeDb,
   peDbRouteDocumentStore,
@@ -394,5 +395,46 @@ describe("pe.db Work and Save As", () => {
     });
     const files = readdirSync(join(path, ".."));
     expect(files.filter((name) => !/^pe\.db(-wal|-shm)?$/.test(name))).toEqual([]);
+  });
+
+  test("listState returns persisted Work rows with history", async () => {
+    const db = open(tempDb());
+    const store = peDbRouteDocumentStore(() => db);
+    const first = envelope(1, { a: 1 });
+    const second = envelope(2, { b: 2 });
+    await store.setState({ targetKey: "k1", route: "fans", value: first });
+    await store.setState({ targetKey: "k2", route: "ducts", value: second });
+
+    const listed = await store.listState!();
+    expect(listed.truncated).toBe(false);
+    expect(listed.records).toEqual([
+      { targetKey: "k1", route: "fans", value: first },
+      { targetKey: "k2", route: "ducts", value: second },
+    ]);
+  });
+
+  test("listState truncates when cumulative persisted bytes exceed LIST_BYTES", async () => {
+    const db = open(tempDb());
+    const store = peDbRouteDocumentStore(() => db);
+    const payload = "x".repeat(12 * 1024 * 1024);
+    await store.setState({ targetKey: "k1", route: "fans", value: { payload } });
+    await store.setState({ targetKey: "k2", route: "fans", value: { payload } });
+    await store.setState({ targetKey: "k3", route: "fans", value: { payload } });
+
+    const listed = await store.listState!();
+    expect(listed.truncated).toBe(true);
+    expect(listed.records.map((record) => record.targetKey)).toEqual(["k1", "k2"]);
+  });
+
+  test("decodeSafeInteger converts safe bigint/number and rejects unsafe values loudly", () => {
+    expect(decodeSafeInteger(0n)).toBe(0);
+    expect(decodeSafeInteger(42n)).toBe(42);
+    expect(decodeSafeInteger(BigInt(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
+    expect(decodeSafeInteger(BigInt(Number.MIN_SAFE_INTEGER))).toBe(Number.MIN_SAFE_INTEGER);
+    expect(decodeSafeInteger(123)).toBe(123);
+    expect(() => decodeSafeInteger(BigInt(Number.MAX_SAFE_INTEGER) + 1n)).toThrow(RangeError);
+    expect(() => decodeSafeInteger(BigInt(Number.MIN_SAFE_INTEGER) - 1n)).toThrow(RangeError);
+    expect(() => decodeSafeInteger(1.5)).toThrow(RangeError);
+    expect(() => decodeSafeInteger("42")).toThrow(TypeError);
   });
 });
