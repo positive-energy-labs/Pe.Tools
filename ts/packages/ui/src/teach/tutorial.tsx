@@ -40,8 +40,7 @@ export function useRegions(root: Element | null, on: boolean, gestures: Gestures
     const seen = new Set<Element>();
     let frame = 0;
     const measure = () => {
-      frame = 0;
-      const [b, live] = [root.getBoundingClientRect(), commands()];
+      const [b, live] = [root.getBoundingClientRect(), commands(), (frame = 0)];
       const rel = ({ x, y, width, height }: DOMRect) => ({ x: x - b.x, y: y - b.y, width, height });
       let unnamed = 0;
       const all = [...root.querySelectorAll<HTMLElement>("[data-teach]")];
@@ -142,7 +141,7 @@ export function Tutorial(p: {
       <svg
         aria-hidden
         viewBox={`0 0 ${found.size.width} ${found.size.height}`}
-        className="m-gutter flex-none border border-line fill-current text-ink-2 [dominant-baseline:hanging] [&_rect]:stroke-(--line-2) [&_rect]:[vector-effect:non-scaling-stroke]"
+        className="m-gutter aspect-16/9 flex-none border border-line fill-current text-ink-2 [dominant-baseline:hanging] [&_rect]:stroke-(--line-2) [&_rect]:[vector-effect:non-scaling-stroke]"
         style={{ fontSize: found.size.width / 24 }}
       >
         {found.regions.map((r, i) => (

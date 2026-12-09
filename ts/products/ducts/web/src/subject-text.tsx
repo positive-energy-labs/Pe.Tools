@@ -69,11 +69,8 @@ export function ElementText(p: {
     const [n, u] = [Number(id), s?.uniqueIdOf(Number(id))];
     const name = s?.nameOf(n) ?? null;
     return {
-      // The kernel's mark, plus the Revit target the element menu reads on right-click.
-      mark: {
-        ...(s && u ? mention({ doc: s.doc, key: elementKey(u) }) : {}),
-        ...s?.refProps?.(n),
-      } as Mark,
+      mark: (s && u ? mention({ doc: s.doc, key: elementKey(u) }) : {}) as Mark,
+      revit: s?.refProps?.(n), // the Revit target the element menu reads on right-click
       name: connector ? `${name ?? "element"} port ${connector}` : name,
       kind: "element",
       onGo: s?.go && (() => s.go!(n)),

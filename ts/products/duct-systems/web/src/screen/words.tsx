@@ -1,6 +1,6 @@
 /** The few adapters from duct-systems' rows and prose to `@pe/ui` (ADR 0069). */
 import { useContext, useMemo } from "react";
-import { SubjectText, type Mark, type Part } from "@pe/ui/teach";
+import { SubjectText, type Part } from "@pe/ui/teach";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text
 // scope yet, and the ducts picture furniture this route mounts still reads kit's.
 import { SubjectTextContext } from "@pe/web-kernel/attention";
@@ -63,7 +63,8 @@ export function Subjects(p: { parts: readonly Part[]; notes?: ReadonlyMap<string
         const [id, uid] = [+ref.id, s?.uniqueIdOf(+ref.id)];
         const key = uid ? elementKey(uid) : `element:${id}`;
         return {
-          mark: { ...s?.refProps?.(id), "data-subject": key } as Mark,
+          mark: { "data-subject": key },
+          revit: s?.refProps?.(id),
           name: s?.nameOf(id) ?? null,
           kind: "element",
           onGo: s?.go && (() => s.go!(id)),
