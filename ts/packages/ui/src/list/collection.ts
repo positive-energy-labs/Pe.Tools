@@ -161,9 +161,7 @@ export function useCollection<T>(input: CollectionInput<T>) {
     move(delta: number) {
       const from = index.get(at.cursor ?? "") ?? (delta > 0 ? -1 : view.length);
       const e = view[Math.max(0, Math.min(view.length - 1, from + delta))];
-      if (!e) return;
-      setCursor(e.node.key);
-      goal.current = e.node.key;
+      if (e) setCursor((goal.current = e.node.key));
     },
     pick(key: Key, range?: boolean) {
       const e = view[index.get(key) ?? -1];

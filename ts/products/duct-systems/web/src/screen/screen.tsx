@@ -908,7 +908,7 @@ function KindMenu({
     refused: (o) => o.refusal,
   });
   return (
-    // Its own scroller: inside a popover the List would otherwise virtualize against the pane's.
+    // A bounded scroller: the picker keeps a fixed width and a short height in its popover.
     <Scroll className="max-h-64 w-72">
       <List of={of} label="Unit kinds" row={(o) => ({ title: o.kind, sub: o.meaning })} />
     </Scroll>

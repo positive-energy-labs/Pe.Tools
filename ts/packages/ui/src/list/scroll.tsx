@@ -1,29 +1,32 @@
 /** The scroll owner and the virtual body (SPEC rows 19–24; COHESION 1: no strip, native bars are ground's). */
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { createContext, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { OverlayContext } from "../overlay/popover.tsx";
 import type { Collection } from "./collection.ts";
 
-/** `undefined` means no ancestor owns scrolling, so a face mounts its own `Scroll`. */
-const Owner = createContext<HTMLElement | null | undefined>(undefined);
+/** The scroller and the popover it sits in: a popover body owns its own scroller (row 19, DS1). */
+const Owner = createContext<{ el: HTMLElement | null; at?: string } | undefined>(undefined);
 
 export function Scroll({ children, className = "" }: { children: ReactNode; className?: string }) {
-  const [el, setEl] = useState<HTMLElement | null>(null);
+  const [[el, setEl], at] = [useState<HTMLElement | null>(null), use(OverlayContext)?.name];
   return (
     <div
       ref={setEl}
       data-scroll
-      className={`relative overflow-auto @container/scroll ${className}`}
+      className={`relative overflow-auto @container/scroll ${at ? "[scrollbar-gutter:stable]" : ""} ${className}`}
     >
-      <Owner value={el}>{children}</Owner>
+      <Owner value={{ el, at }}>{children}</Owner>
     </div>
   );
 }
 
-export const useOwner = () => use(Owner);
+/** `undefined`: no `Scroll` above in this popover (a subject is not a boundary), so a face mounts one. */
+export const useOwner = (o = use(Owner), c = use(OverlayContext)) =>
+  !c || c.subject || o?.at === c.name ? o : undefined;
 
 /** Virtualize `of.view` against the nearest `Scroll`; `chrome` counts sticky rows above the body. */
 export function useBody<T>(of: Collection<T>, chrome: number) {
-  const el = use(Owner);
+  const el = use(Owner)?.el;
   const { view, index } = of;
   const body = useRef<HTMLDivElement | null>(null);
   const [{ margin, h }, setFrame] = useState({ margin: 0, h: 24 });
@@ -68,7 +71,7 @@ export function useBody<T>(of: Collection<T>, chrome: number) {
     let end = i + 1;
     while (view[end] && view[end]!.depth > e.depth) end++;
     return {
-      top: start - margin,
+      transform: `translateY(${start - margin}px)`,
       height: (v.measurementsCache[end]?.start ?? v.getTotalSize() + margin) - start,
     };
   };

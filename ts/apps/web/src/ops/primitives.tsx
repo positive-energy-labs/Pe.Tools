@@ -116,8 +116,9 @@ export function OpTable<T>(p: {
           search={{ label: `Search ${p.label}` }}
           columns={p.columns.map((c) => ({
             field: c.field,
+            align: c.numeric ? "end" : undefined,
             cell: (row: T) => (
-              <span className={c.numeric ? "block text-right font-mono" : undefined}>
+              <span className={c.numeric ? "font-mono" : undefined}>
                 {(c.cell ?? c.value)(row)}
               </span>
             ),
