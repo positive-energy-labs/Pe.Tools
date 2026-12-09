@@ -259,6 +259,7 @@ export function writeSettingTier(
     writer?: string;
     now?: () => Date;
     expectedPath?: string;
+    managedBy?: string;
   } = {},
 ): SettingWrite {
   const changes = "changes" in request ? request.changes : [request];
@@ -266,6 +267,12 @@ export function writeSettingTier(
   const owner = Object.hasOwn(settingOwners, request.owner)
     ? settingOwners[request.owner]
     : undefined;
+  if (owner?.managedBy && context.managedBy !== owner.managedBy)
+    return {
+      ok: false,
+      status: 422,
+      message: `${request.owner} settings are managed through ${owner.managedBy} so derived state stays in sync.`,
+    };
   const seen = new Set<string>();
   for (const { path, value } of changes) {
     if (

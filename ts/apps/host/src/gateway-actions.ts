@@ -244,10 +244,6 @@ export function gatewayExecutor(
         const authored = admission.input;
         switch (key) {
           case "settings.tiers.write": {
-            if (authored.owner === "aperture")
-              throw refused(
-                "Aperture gateway is managed through PUT /pe/aperture so T3 lanes stay in sync.",
-              );
             // Host-owned settings use the document pointer, without dispatching a native operation.
             const act = authored.tier === "project" ? ctx.act() : undefined;
             const { pointer } = await runSdkBoundary(

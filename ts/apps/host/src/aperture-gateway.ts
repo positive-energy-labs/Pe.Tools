@@ -444,13 +444,16 @@ export async function saveApertureGateway(
           ? user.json.gateway
           : undefined;
       if (userGateway !== false) {
-        const wrote = writeSettingTier({
-          owner: "aperture",
-          tier: "user",
-          path: ["gateway"],
-          value: false,
-          expectedSha256: user.sha256,
-        });
+        const wrote = writeSettingTier(
+          {
+            owner: "aperture",
+            tier: "user",
+            path: ["gateway"],
+            value: false,
+            expectedSha256: user.sha256,
+          },
+          { managedBy: "PUT /pe/aperture" },
+        );
         if (!wrote.ok)
           return {
             refused: true,
@@ -480,13 +483,16 @@ export async function saveApertureGateway(
     }
     if (saved.gateway !== gateway) {
       const user = readTier("user", "aperture", null);
-      const wrote = writeSettingTier({
-        owner: "aperture",
-        tier: "user",
-        path: ["gateway"],
-        value: gateway,
-        expectedSha256: user.sha256,
-      });
+      const wrote = writeSettingTier(
+        {
+          owner: "aperture",
+          tier: "user",
+          path: ["gateway"],
+          value: gateway,
+          expectedSha256: user.sha256,
+        },
+        { managedBy: "PUT /pe/aperture" },
+      );
       if (!wrote.ok)
         return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
     }
