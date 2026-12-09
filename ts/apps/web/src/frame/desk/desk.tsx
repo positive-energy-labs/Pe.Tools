@@ -287,7 +287,7 @@ function PlaceObject({
   const where = doc?.title ?? "no document";
   return (
     <div
-      data-place={place.id}
+      data-desk-place={place.id}
       data-shape={shape}
       data-active={up || undefined}
       {...piece(`place:${place.id}`, { shape })}

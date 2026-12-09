@@ -139,7 +139,7 @@
 }
 
 /* -- a Place: one object at three sizes, its X inside it ------------------------------------- */
-[data-place] {
+[data-desk-place] {
   position: relative;
   display: flex;
   min-width: 0;
@@ -147,7 +147,7 @@
   border: 1px solid var(--pe-edge);
   box-shadow: var(--elevation-1);
 }
-[data-place][data-active] {
+[data-desk-place][data-active] {
   background: var(--pe-select);
   border-color: var(--pe-ink);
 }
@@ -178,13 +178,13 @@
   align-self: flex-start;
 }
 /* A spine is one house control thick; its words run down it, its X at its foot. */
-[data-place][data-shape="spine"] {
+[data-desk-place][data-shape="spine"] {
   box-sizing: content-box;
   flex-direction: column;
   align-items: center;
   width: var(--control-h);
 }
-[data-place][data-shape="spine"] [data-place-open] {
+[data-desk-place][data-shape="spine"] [data-place-open] {
   flex: none;
   flex-direction: row;
   align-items: center;
@@ -196,28 +196,28 @@
   writing-mode: vertical-rl;
   white-space: nowrap;
 }
-[data-place][data-shape="spine"] [data-place-x] {
+[data-desk-place][data-shape="spine"] [data-place-x] {
   align-self: center;
 }
-[data-place][data-shape="card"] [data-place-open] {
+[data-desk-place][data-shape="card"] [data-place-open] {
   gap: 4px;
   padding: 8px 0 6px 10px;
 }
-[data-place][data-shape="card"] [data-place-open] > b {
+[data-desk-place][data-shape="card"] [data-place-open] > b {
   font-size: var(--type-title-size);
 }
-[data-place] dl {
+[data-desk-place] dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0 8px;
   margin: 0;
   font-size: var(--type-small-size);
 }
-[data-place] dt {
+[data-desk-place] dt {
   font-family: var(--font-mono);
   color: var(--pe-ink-mute);
 }
-[data-place] dd {
+[data-desk-place] dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
