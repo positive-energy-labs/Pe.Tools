@@ -97,6 +97,12 @@ async function recoverViaWire(asked: ActionStep, next: ActionStep) {
     return undefined;
   const proc = asked.process ?? recoveryProcess;
   const verdict = next.state === "succeeded" ? "ok" : next.state;
+  const touched =
+    next.transport === "bridge"
+      ? (next.touched ?? wrote)
+      : "touched" in next
+        ? next.touched
+        : wrote;
   const envelope = JSON.parse(replay("op-result")) as { result: Record<string, unknown> };
   envelope.result = {
     requestId: asked.id,
@@ -110,11 +116,11 @@ async function recoverViaWire(asked: ActionStep, next: ActionStep) {
     },
     response:
       next.state === "succeeded"
-        ? { payload: next.result ?? null, touched: next.touched ?? wrote }
+        ? { payload: next.result ?? null, touched }
         : {
             error: next.error,
             statusCode: next.status,
-            touched: next.touched ?? wrote,
+            touched,
           },
   };
   const decoded = await readNativeReceipt(asked, proc, async () => JSON.stringify(envelope));
