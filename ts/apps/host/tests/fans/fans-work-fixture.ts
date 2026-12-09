@@ -33,7 +33,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
 import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
-import { recordDecodedTerminal } from "../../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "../bridge-wire-fixture.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
 import { RunRegistry } from "../../src/run-registry.ts";
@@ -308,7 +308,7 @@ export async function nativeFixture(
                   }
                 : { kind: "none" as const };
             yield* Effect.promise(() =>
-              recordDecodedTerminal(req.requestId, { bridgeReply: "touched", touched }),
+              recordBridgeWireReply(req.requestId, req.key, { result: value, touched }),
             );
             yield* connection.complete(req.requestId, {
               kind: "ok",

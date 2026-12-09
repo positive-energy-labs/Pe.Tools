@@ -22,6 +22,7 @@ import type {
 } from "@pe/agent-contracts";
 import type { ActionExecution, Step } from "./action-execution.ts";
 import type { RevitBridge } from "./bridge.ts";
+import type { VerifiedNativeEvidence } from "./native-evidence.ts";
 import { Effect } from "effect";
 import { catalogCommandContext } from "./catalog-command-context.ts";
 
@@ -198,6 +199,7 @@ export type StepRecovery = (
 ) => Promise<{
   step: ActionStep;
   evidence: unknown;
+  wireEvidence?: VerifiedNativeEvidence;
   observation?: Extract<import("@pe/agent-contracts").ReceiptFact, { kind: "native" }>;
 }>;
 

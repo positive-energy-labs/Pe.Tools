@@ -18,8 +18,13 @@ import {
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { ActionStep } from "@pe/agent-contracts";
+import {
+  combineVerifiedEvidence,
+  mintVerifiedNativeEvidence,
+  type VerifiedNativeEvidence,
+} from "@pe/host-internal/native-evidence";
 import { readSdk, runSdkBoundary } from "./sdk-session.ts";
-import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
+import { sdkWireEnvelope } from "./sdk-dispatch.ts";
 import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
 import {
   decodeSdkTerminal,
@@ -34,9 +39,6 @@ import {
 
 export type { NativeProcess } from "@pe/agent-contracts";
 export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
-async function sdkResult<A>(args: readonly string[], read: SdkReceiptReader) {
-  return parsePeRevitEnvelope<A>(await read(args), args, peRevitLauncher());
-}
 
 const sdkVerdictSchema = z.enum(OP_RESULT_STATES);
 const terminalVerdictSchema = z.enum(BridgeWireVerdictsTerminal);
@@ -57,7 +59,12 @@ const nativeObservation = z.object({
 });
 
 /** An original attempt from the SDK's durable authority can answer a lost Host process. */
-async function recoverBridgeObservation(step: ActionStep, original: NativeProcess, raw: unknown) {
+async function recoverBridgeObservation(
+  step: ActionStep,
+  original: NativeProcess,
+  raw: unknown,
+  opResultWire: string,
+) {
   const decoded = nativeObservation.safeParse(raw);
   if (!decoded.success) return null;
   const { requestId, observation: saved } = decoded.data;
@@ -84,6 +91,7 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
   if (saved.terminal !== "recorded") return unresolved("The SDK still owes a terminal receipt");
   const response = sdkOpFrame.safeParse(saved.response.value).data;
   let frame = response && matchingSdkFrame(response, step.id, step.key);
+  let liveWire: string | undefined;
   // beta.239 op result reads the immutable original attempt. Its live GET attaches the eventual
   // receipt. Re-resolve only the exact original process, with the SDK's full-precision start time.
   if (
@@ -104,8 +112,13 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
         return yield* sdkBridgeOp(endpoint, sdkOpPath(step.id));
       }).pipe(Effect.orElseSucceed(() => undefined)),
     );
-    if (live?.verdict === frame.verdict && live.code === frame.code)
-      frame = matchingSdkFrame(live, step.id, step.key) ?? frame;
+    if (live && live.frame.verdict === frame.verdict && live.frame.code === frame.code) {
+      const matched = matchingSdkFrame(live.frame, step.id, step.key);
+      if (matched) {
+        frame = matched;
+        liveWire = live.raw;
+      }
+    }
   }
   if (!frame) return unresolved("The SDK has no matching terminal response");
   const terminal = decodeSdkTerminal(frame);
@@ -134,17 +147,19 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
   };
   if (isUnresolvedSdkFrame(frame))
     return {
-      step:
-        terminal.bridgeReply === "touched"
-          ? { ...step, ...terminal, bridgeReply: "unsettled" as const }
-          : step,
+      step: terminal.bridgeReply === "touched" ? { ...step, ...terminal } : step,
       evidence,
       observation: fact,
     };
+  const wireEvidence =
+    liveWire !== undefined
+      ? combineVerifiedEvidence(step.id, "bridge", opResultWire, liveWire)
+      : mintVerifiedNativeEvidence(step.id, "bridge", opResultWire);
   if (frame.verdict === "ok")
     return {
       step: { ...intent, state: "succeeded" as const, result: frame.result ?? null },
       evidence,
+      wireEvidence,
       observation: fact,
     };
   const error = frame.detail ?? `Revit answered ${frame.verdict}`;
@@ -158,6 +173,7 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
         ...(sdkNotDispatched(frame) ? { notDispatched: true as const } : {}),
       },
       evidence,
+      wireEvidence,
       observation: fact,
     };
   return {
@@ -170,6 +186,7 @@ async function recoverBridgeObservation(step: ActionStep, original: NativeProces
       ...(sdkNotDispatched(frame) ? { notDispatched: true as const } : {}),
     },
     evidence,
+    wireEvidence,
     observation: fact,
   };
 }
@@ -190,7 +207,7 @@ export async function readOriginalProcess(
   start: number | string,
   read: SdkReceiptReader = readSdk,
 ): Promise<NativeProcess> {
-  const envelope = await sdkResult<unknown>(sessionListArgv({ pid }), read);
+  const { envelope } = await sdkWireEnvelope<unknown>(sessionListArgv({ pid }), read);
   if (envelope.diagnostics.length) throw Error("SDK process identity read reported diagnostics");
   const result = originalProcessResult.safeParse(envelope.result);
   const process = result.data?.sessions[0].process;
@@ -232,15 +249,15 @@ export async function readNativeReceipt(
 ): Promise<{
   step: ActionStep;
   evidence: unknown;
+  wireEvidence?: VerifiedNativeEvidence;
   observation: Extract<ReceiptFact, { kind: "native" }>;
 }> {
   const args = nativeReceiptArgs(step.id, original, step.key);
-  const evidence = await sdkResult<OpReceiptResponseResult | OpReceiptResult | OpStateResult>(
-    args,
-    read,
-  );
+  const { envelope: evidence, wire: opResultWire } = await sdkWireEnvelope<
+    OpReceiptResponseResult | OpReceiptResult | OpStateResult
+  >(args, read);
   const result = evidence.result;
-  const originalAttempt = await recoverBridgeObservation(step, original, result);
+  const originalAttempt = await recoverBridgeObservation(step, original, result, opResultWire);
   if (originalAttempt) return originalAttempt;
   const receipt = receiptSchema.safeParse("receipt" in result ? result.receipt : undefined);
   const matches =
@@ -260,6 +277,8 @@ export async function readNativeReceipt(
     localRef: { requestId: step.id, key: step.key, process: original },
   };
   const unchanged = () => ({ step, evidence, observation });
+  const wireTransport = step.transport === "sdk" ? "sdk" : "bridge";
+  const singleWireEvidence = () => mintVerifiedNativeEvidence(step.id, wireTransport, opResultWire);
   const intent = {
     id: step.id,
     key: step.key,
@@ -315,6 +334,7 @@ export async function readNativeReceipt(
         },
       },
       evidence: { sdk: evidence, ...(replaced ? { successor } : {}) },
+      wireEvidence: singleWireEvidence(),
       observation,
     };
   // Settled only when the answer is the receipt's own terminal verdict with its response: not
@@ -337,6 +357,7 @@ export async function readNativeReceipt(
         ...(response.evidence ? { nativeEvidence: response.evidence } : {}),
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
       observation,
     };
   if (!("error" in response)) return unchanged();
@@ -353,6 +374,7 @@ export async function readNativeReceipt(
           : {}),
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
       observation,
     };
   // The typed outcome establishes whether the operation was dispatched.
@@ -368,6 +390,7 @@ export async function readNativeReceipt(
     return {
       step: { ...terminal, state: "failed", error, status, nativeOutcome, notDispatched: true },
       evidence,
+      wireEvidence: singleWireEvidence(),
       observation,
     };
   if (receipt.data.verdict === "failed")
@@ -380,6 +403,7 @@ export async function readNativeReceipt(
         ...(nativeOutcome ? { nativeOutcome } : {}),
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
       observation,
     };
   return unchanged();

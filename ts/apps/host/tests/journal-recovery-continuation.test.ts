@@ -1,4 +1,4 @@
-import { recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import {
   journalDigest,
   peDbFixture,
@@ -125,8 +125,8 @@ test.each([
                       yield* execution.step("native", key, {}, (id) =>
                         Effect.promise(async () => {
                           await owner.markDispatched(id, "bridge");
-                          await recordDecodedTerminal(id, {
-                            bridgeReply: "touched",
+                          await recordBridgeWireReply(id, key, {
+                            result: { ok: true },
                             touched: {
                               kind: "wrote",
                               transactions: [],

@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { nativeEvidenceSha, peDbSchema } from "@pe/host-internal/sqlite";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { sha256WireBytes } from "@pe/host-internal/native-evidence";
 import { peDbFixture, storedAction } from "./storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -13,7 +14,8 @@ import { command, StepFailure } from "@pe/host-internal/command-executor";
 import { commandRegistry } from "../src/command-registry.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle, testOffer } from "./effect-test.ts";
-import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { markDispatched } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import { runSdk, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { replay } from "./sdk-replay.ts";
 
@@ -72,6 +74,7 @@ async function fixture(shape: Shape) {
   const before = Deferred.makeUnsafe<void>();
   const waiting: string[] = [];
   const replied: string[] = [];
+  const rawWires = new Map<string, string>();
   const ran: string[] = [];
   journal.bindCommands({
     probe: async () => null,
@@ -128,8 +131,8 @@ async function fixture(shape: Shape) {
                     await releaseSdk.promise;
                     const reportedId =
                       shape.sdkRequestId === "mismatch" ? "wrong-request-id" : reqId;
-                    if (shape.native === "cancelled")
-                      return replay("doc-save", {
+                    if (shape.native === "cancelled") {
+                      const raw = replay("doc-save", {
                         result: { state: "cancelled", requestId: reportedId },
                         exitCode: 3,
                         diagnostics: [
@@ -141,9 +144,14 @@ async function fixture(shape: Shape) {
                           },
                         ],
                       });
-                    return replay("doc-save", {
+                      rawWires.set(reqId, raw);
+                      return raw;
+                    }
+                    const raw = replay("doc-save", {
                       result: { state: "ok", requestId: reportedId },
                     });
+                    rawWires.set(reqId, raw);
+                    return raw;
                   },
                 );
                 return null;
@@ -151,10 +159,16 @@ async function fixture(shape: Shape) {
               yield* execution.step("native", "test.write", {}, (id) =>
                 Effect.gen(function* () {
                   yield* Effect.promise(() => markDispatched(id, shape.sdk ? "sdk" : "bridge"));
-                  if (!shape.sdk)
-                    yield* Effect.promise(() =>
-                      recordDecodedTerminal(id, { bridgeReply: "touched", touched: wrote }),
+                  if (!shape.sdk) {
+                    const raw = yield* Effect.promise(() =>
+                      recordBridgeWireReply(id, "test.write", {
+                        verdict: shape.native === "cancelled" ? "cancelled" : "ok",
+                        result: shape.native === "cancelled" ? undefined : { ok: true },
+                        touched: wrote,
+                      }),
                     );
+                    rawWires.set(id, raw);
+                  }
                   replied.push(id);
                   yield* Deferred.await(release);
                   // Revit's own cancel after the script committed: 499 with `touched: wrote` already recorded.
@@ -189,6 +203,7 @@ async function fixture(shape: Shape) {
     /** The newest stored revision of one action, read from `pe.db`, not from memory. */
     stored: async (id: string) => storedAction(dir, id)?.body.value as Record<string, any>,
     replied,
+    rawWire: (stepId: string) => rawWires.get(stepId),
     attempt: (commandId: string) => {
       const { opAttempt } = peDbSchema;
       return peDbFixture(dir)
@@ -299,11 +314,12 @@ test("a Stop after the write never settles the action as 'cancelled before dispa
     // A Stop does not undo a landed write: Work retires and the row succeeds, the Stop still recorded.
     expect(settled).toMatchObject({ state: "succeeded", cancellationRequested: true });
     const answer = settled.steps[0]!;
+    const expectedSha = sha256WireBytes(f.rawWire(answer.id)!);
     expect(f.attempt("stop-after-write")).toMatchObject({
       state: "succeeded",
-      evidenceSha: nativeEvidenceSha(answer),
+      evidenceSha: expectedSha,
     });
-    expect(nativeEvidenceSha(answer)).toMatch(/^[a-f0-9]{64}$/);
+    expect(expectedSha).toMatch(/^[a-f0-9]{64}$/);
     expect(f.ran).toEqual(["work.retire"]);
   } finally {
     await f.dispose();
@@ -416,11 +432,12 @@ test("an SDK-lane cancel with no touched report keeps its answer: cancelled, not
     expect(settled.steps[0]).not.toHaveProperty("touched");
     expect(settled, JSON.stringify(settled)).toMatchObject({ state: "cancelled" });
     const answer = settled.steps[0]!;
+    const expectedSha = sha256WireBytes(f.rawWire(answer.id)!);
     expect(f.attempt("sdk-cancel")).toMatchObject({
       state: "cancelled",
-      evidenceSha: nativeEvidenceSha(answer),
+      evidenceSha: expectedSha,
     });
-    expect(nativeEvidenceSha(answer)).toMatch(/^[a-f0-9]{64}$/);
+    expect(expectedSha).toMatch(/^[a-f0-9]{64}$/);
   } finally {
     await f.dispose();
   }
@@ -443,14 +460,11 @@ test("P29(a): an SDK success with a verified envelope commits succeeded with a 6
       key: "test.write",
       transport: "sdk",
       state: "succeeded",
-      sdkEnvelope: { requestId: answer.id, state: "ok", exitCode: 0, diagnostics: [] },
     });
-    const sha = nativeEvidenceSha(answer);
+    expect(answer).not.toHaveProperty("sdkEnvelope");
+    const sha = sha256WireBytes(f.rawWire(answer.id)!);
     expect(sha).toMatch(/^[a-f0-9]{64}$/);
     expect(f.attempt(id)).toMatchObject({ state: "succeeded", evidenceSha: sha });
-    // evidenceSha hashes only the native SDK envelope, never host-authored result fields.
-    if (answer.state !== "succeeded") throw Error("Expected succeeded step");
-    expect(nativeEvidenceSha({ ...answer, result: { different: "host-result" } })).toBe(sha);
     expect(f.ran).toEqual(["work.retire"]);
   } finally {
     await f.dispose();

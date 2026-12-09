@@ -14,7 +14,8 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { settle } from "./effect-test.ts";
 import type { ReadOwnership } from "../src/reads/read-ownership.ts";
-import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { markDispatched } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 const human = { kind: "human", via: "local" } as const;
 
 test.each([false, true])("domain refusal after step entry, dispatched=%s", async (dispatched) => {
@@ -111,8 +112,7 @@ async function fixture(
                       .find((step) => step.id === requestId);
                     if (row?.transport === "bridge" && row.bridgeReply !== "touched")
                       yield* Effect.promise(() =>
-                        recordDecodedTerminal(requestId, {
-                          bridgeReply: "touched",
+                        recordBridgeWireReply(requestId, stepRequest.key, {
                           touched: { kind: "none" },
                         }),
                       );
@@ -249,10 +249,9 @@ test("live native terminal facts survive the step write and journal reopen", asy
   const f = await fixture();
   try {
     const id = await f.submit("facts");
-    await recordDecodedTerminal(id, {
-      bridgeReply: "touched",
+    await recordBridgeWireReply(id, "test.write", {
       touched: { kind: "restored", views: [] },
-      nativeEvidence: { documentKey: "model", revision: 5, extra: "preserved" },
+      evidence: { documentKey: "model", revision: 5, extra: "preserved" },
     });
     f.answer(Effect.succeed({ ok: true }));
     const row = await f.journal.wait("facts");
@@ -287,7 +286,7 @@ test.each([
   const f = await fixture(undefined, true);
   try {
     const id = await f.submit("native-facts");
-    await recordDecodedTerminal(id, { bridgeReply: "touched", touched });
+    await recordBridgeWireReply(id, "test.write", { touched });
     f.answer(Effect.succeed({ ok: true }));
     expect((await f.journal.wait("native-facts")).state).toBe(state);
   } finally {

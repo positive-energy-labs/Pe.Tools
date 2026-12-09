@@ -6,6 +6,7 @@
   "exports": {
     "./dispatch": "./src/dispatch.ts",
     "./native-declaration": "./src/native-declaration.ts",
+    "./native-evidence": "./src/native-evidence.ts",
     "./native-read": "./src/native-read.ts",
     "./request-contracts": {
       "types": "./src/request-contracts.d.ts"

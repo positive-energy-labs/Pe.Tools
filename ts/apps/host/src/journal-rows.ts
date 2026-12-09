@@ -9,7 +9,10 @@ import {
 } from "@pe/agent-contracts";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import {
-  nativeEvidenceSha,
+  verifiedEvidenceSha,
+  type VerifiedNativeEvidence,
+} from "@pe/host-internal/native-evidence";
+import {
   peDbSchema,
   type OpAttemptState,
   type PeDb,
@@ -63,6 +66,7 @@ function writeCommand(
   seq: number,
   incarnation: string,
   now: number,
+  stepEvidence?: ReadonlyMap<string, VerifiedNativeEvidence>,
 ) {
   const dispatched = receipt.steps
     .map((step) => ms(step.dispatchedAt))
@@ -101,11 +105,39 @@ function writeCommand(
     })
     .run();
 
+  const existingAttempts = new Map(
+    db
+      .select({
+        id: opAttempt.id,
+        state: opAttempt.state,
+        evidenceSha: opAttempt.evidenceSha,
+      })
+      .from(opAttempt)
+      .where(eq(opAttempt.commandId, receipt.id))
+      .all()
+      .map((row) => [row.id, row]),
+  );
+
   const fence = "fence" in intent.target ? JSON.stringify(intent.target.fence) : null;
   for (const [ord, step] of receipt.steps.entries()) {
-    const dispatchedMs = ms(step.dispatchedAt);
-    const state = attemptState(step);
-    const evidenceSha = nativeEvidenceSha(step);
+    const stepDispatchedMs = ms(step.dispatchedAt);
+    const stepState = attemptState(step);
+    const freshEvidenceSha =
+      step.kind === "native" &&
+      (stepState === "succeeded" || stepState === "failed" || stepState === "cancelled")
+        ? verifiedEvidenceSha(step.id, stepEvidence?.get(step.id))
+        : null;
+    const existing = existingAttempts.get(step.id);
+    // SQLite evaluates table CHECK constraints on INSERT VALUES before resolving ON CONFLICT DO
+    // UPDATE. Preserve an existing row's evidence_sha when a sibling step updates and this step's
+    // settled state is unchanged; any new transition to a native terminal without a wire token
+    // passes NULL so the CHECK / trigger aborts the transaction.
+    const insertEvidenceSha =
+      freshEvidenceSha !== null
+        ? freshEvidenceSha
+        : existing && existing.state === stepState
+          ? existing.evidenceSha
+          : null;
     db.insert(opAttempt)
       .values({
         commandId: receipt.id,
@@ -115,18 +147,18 @@ function writeCommand(
         opKey: step.key,
         incarnation,
         openFence: step.kind === "native" ? fence : null,
-        state,
-        dispatchedMs,
-        evidenceSha,
+        state: stepState,
+        dispatchedMs: stepDispatchedMs,
+        evidenceSha: insertEvidenceSha,
       })
       .onConflictDoUpdate({
         target: [opAttempt.commandId, opAttempt.id],
         set: {
           ord,
-          state,
-          evidenceSha,
+          state: stepState,
+          evidenceSha: sql`case when ${opAttempt.evidenceSha} is not null and excluded.evidence_sha is null and ${opAttempt.state} = excluded.state then ${opAttempt.evidenceSha} else excluded.evidence_sha end`,
           incarnation: sql`case when ${opAttempt.dispatchedMs} is null then ${incarnation} else ${opAttempt.incarnation} end`,
-          dispatchedMs: sql`coalesce(${opAttempt.dispatchedMs}, ${dispatchedMs})`,
+          dispatchedMs: sql`coalesce(${opAttempt.dispatchedMs}, ${stepDispatchedMs})`,
         },
       })
       .run();
@@ -139,6 +171,7 @@ export function writeJournal(
   commit: {
     readonly mappings: readonly (readonly [string, string])[];
     readonly receipts: readonly { readonly receipt: Receipt; readonly stored: unknown }[];
+    readonly stepEvidence?: ReadonlyMap<string, VerifiedNativeEvidence>;
     readonly incarnation: string;
     readonly now: number;
   },
@@ -167,6 +200,7 @@ export function writeJournal(
           seq,
           commit.incarnation,
           commit.now,
+          commit.stepEvidence,
         );
     }
   });

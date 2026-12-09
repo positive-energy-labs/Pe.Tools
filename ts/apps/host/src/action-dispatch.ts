@@ -1,16 +1,25 @@
 /** Transient routing to the journal that owns a wire request. No execution or writable state lives here. */
-import type { Observed, SdkEnvelopeEvidence, Touched } from "@pe/agent-contracts";
+import type { Observed, Touched } from "@pe/agent-contracts";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
 
 export type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
-export type BridgeNativeTerminal = { readonly nativeEvidence?: Observed } & (
+export type BridgeNativeTerminalFields = { readonly nativeEvidence?: Observed } & (
   | {
       readonly bridgeReply: "touched";
       readonly touched: Touched;
     }
   | { readonly bridgeReply: "missing-touched" | "invalid-touched" }
-  | { readonly bridgeReply: "unsettled"; readonly touched?: Touched }
 );
-export type NativeTerminal = BridgeNativeTerminal | { readonly sdkEnvelope: SdkEnvelopeEvidence };
+type BridgeNativeTerminal = BridgeNativeTerminalFields & {
+  readonly transport: "bridge";
+  readonly wireEvidence?: VerifiedNativeEvidence;
+};
+type SdkNativeTerminal = {
+  readonly transport: "sdk";
+  readonly wireEvidence: VerifiedNativeEvidence;
+};
+export type NativeTerminal = BridgeNativeTerminal | SdkNativeTerminal;
+
 type Owner = {
   refusal(): DispatchRefusal | null | Promise<DispatchRefusal | null>;
   validate(): Promise<DispatchRefusal | null>;
