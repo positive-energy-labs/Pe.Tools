@@ -1070,6 +1070,9 @@ importers:
       '@pe/kit':
         specifier: workspace:*
         version: link:../../../packages/kit
+      '@pe/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
       '@pe/web-kernel':
         specifier: workspace:*
         version: link:../../../packages/web-kernel

@@ -11,9 +11,12 @@
 @source "./routes/fans.tsx";
 @source "./routes/settings.tsx";
 @source "./routes/rooms.tsx";
+@source "./routes/duct-systems.tsx";
 @source "./work/sheet.tsx";
 @source "./work/command-button.tsx";
 @source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
+@source "../../../products/duct-systems/web/src/screen/{bar,screen,inbox,inbox-write,picture,rules,rules-pane,rulings,run-detail,settings,tree-sidebar,fan-sections,words,rule-assignment,pressure-equivalent}.tsx";
+@source "../../../products/duct-systems/web/src/leader-diagram.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
