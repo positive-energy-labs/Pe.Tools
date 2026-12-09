@@ -21,3 +21,21 @@ export {
   type SqliteIntegrityResult,
 } from "./service.ts";
 export { yieldEventLoop, yieldEventLoopEffect } from "./yield.ts";
+export {
+  closeSharedPeDb,
+  openPeDb,
+  sharedPeDb,
+  type PeDb,
+  type PeDbAdmission,
+} from "./pe-db.ts";
+export { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
+export * as peDbSchema from "./pe-db.schema.ts";
+export {
+  MAX_SAVED_BYTES,
+  moveSubjects,
+  peDbRouteDocumentStore,
+  readSubject,
+  recordPlace,
+  writeSubject,
+  type WorkMove,
+} from "./pe-db-work.ts";
