@@ -1,34 +1,25 @@
 /* list/: what Tailwind utilities cannot say. Fills, focus of controls and damage paint are ground's (COHESION 4, 5). */
-[data-scroll] {
-  --item-h: var(--spacing-row, 24px);
-  --item-pad-x: 8px;
-  --row-meta-min: 6ch;
-  position: relative;
-  overflow: auto;
-  container: scroll / inline-size;
-}
 [role="listbox"] .pe-row,
 .pe-head {
   padding-inline: calc(
-      var(--item-pad-x) + min(max(attr(data-depth type(<number>), 0) - 1, 0), 4) * 12px
+      var(--spacing-gutter) + min(max(attr(data-depth type(<number>), 0) - 1, 0), 4) * 12px
     )
-    var(--item-pad-x);
+    var(--spacing-gutter);
 }
 .pe-head {
-  inset-block-start: calc((var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--item-h));
+  inset-block-start: calc(
+    (var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--spacing-row)
+  );
 }
 [data-stick] > .pe-head {
   inset-block: auto 0;
 }
-:is([role="listbox"], [role="grid"]):focus-visible [data-cursor] {
-  outline: 2px solid var(--ink);
-  outline-offset: -2px;
-}
+/* Meta keeps up to 6ch; the title's 12ch floor gives way first (row 25). */
 .pe-title {
-  min-inline-size: min(12ch, 100% - var(--row-meta-min) - 2em);
+  min-inline-size: min(12ch, 100% - 6ch - 2em);
 }
 .pe-meta {
-  min-inline-size: calc-size(max-content, min(size, var(--row-meta-min)));
+  min-inline-size: calc-size(max-content, min(size, 6ch));
 }
 [role="gridcell"][data-lock]::after {
   content: "";
@@ -46,7 +37,7 @@
   }
 }
 @container scroll (width < 36rem) {
-  [role="grid"] .pe-row {
+  [role="row"] {
     grid-template-columns: 1fr;
     block-size: auto;
   }

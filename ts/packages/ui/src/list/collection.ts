@@ -43,11 +43,12 @@ export const EMPTY: Query = { words: "", pills: [] };
 const low = (s: string) => s.toLocaleLowerCase();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const vals = <T>(f: Field<T> | undefined, item: T) => (f ? [f.of(item)].flat() : []);
+const xor = (s: ReadonlySet<Key>, k: Key) =>
+  new Set(s.has(k) ? [...s].filter((x) => x !== k) : [...s, k]);
 
 /** Subsequence score with a word-start bonus; `at` holds the matched indices `Matched` inks (row 5). */
 export function fuzzy(q: string, text: string) {
-  const t = low(text);
-  const at: number[] = [];
+  const [t, at] = [low(text), [] as number[]];
   let score = 0;
   for (const c of low(q).replace(/\s+/g, "")) {
     const j = t.indexOf(c, (at.at(-1) ?? -1) + 1);
@@ -58,41 +59,35 @@ export function fuzzy(q: string, text: string) {
   return { score, at };
 }
 
-const pillOk = (p: Pill) =>
-  Object.entries(p).every(([k, v]) => (k === "not" ? v === true : typeof v === "string"));
+const parse = (s: string) => {
+  try {
+    return JSON.parse(s) as { v?: unknown; words?: string; pills?: Pill[] };
+  } catch {}
+};
 export const queryCodec = {
   encode: (q: Query) => JSON.stringify({ v: 1, words: q.words, pills: q.pills }),
   decode(s: string): Query | { refused: string } {
-    let o: { v?: unknown; words?: string; pills?: Pill[] };
-    try {
-      o = JSON.parse(s);
-    } catch {
-      return { refused: "the search address is not JSON" };
-    }
+    const o = parse(s);
+    if (!o) return { refused: "the search address is not JSON" };
     if (o.v !== 1) return { refused: `search version ${String(o.v)} is not supported` };
-    if (!(o.pills ?? []).every(pillOk)) return { refused: "a search operator is not supported" };
+    const ok = ([k, v]: [string, unknown]) => (k === "not" ? v === true : typeof v === "string");
+    if (!(o.pills ?? []).every((p) => Object.entries(p).every(ok)))
+      return { refused: "a search operator is not supported" };
     return { words: o.words ?? "", pills: o.pills ?? [] };
   },
 };
 
 export function useCollection<T>(input: CollectionInput<T>) {
   const { nodes, text, fields = [], mode, note } = input;
-  const [query, setLocal] = useState(input.query ?? EMPTY);
-  const [seen, setSeen] = useState(input.query);
-  if (input.query !== seen) {
-    setSeen(input.query);
-    setLocal(input.query ?? EMPTY);
-  }
+  // Local echo of the query, valid while `input.query` is the one it was typed over.
+  const [[base, local], setLocal] = useState([input.query, input.query ?? EMPTY]);
+  const query = base === input.query ? local : (input.query ?? EMPTY);
   const [sort, setSortLocal] = useState(input.sort ?? null);
   const [closed, setClosed] = useState<ReadonlySet<Key>>(() => new Set(input.closed));
-  const [[cursor, col], setAt] = useState<[Key | null, number]>([null, 0]);
-  const [landed, setLanded] = useState<Key | null>(null);
+  const [at, setAt] = useState({ cursor: null as Key | null, col: 0, landed: null as Key | null });
   const [own, setOwn] = useState<ReadonlySet<Key>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const bridge = useRef({
-    scroll: null as ((i: number) => void) | null,
-    pending: null as Key | null,
-  }).current;
+  const goal = useRef<Key | null>(null); // a named move's target; the body scrolls to it once (N4)
   const q = useDeferredValue(query); // input echo stays local; filtering runs in a transition (L159)
 
   const built = useMemo(() => {
@@ -107,30 +102,26 @@ export function useCollection<T>(input: CollectionInput<T>) {
       if (mode === "fuzzy")
         return words.length ? (fuzzy(words.join(""), text(item))?.score ?? null) : 0;
       const hay = low([text(item), ...fields.flatMap((f) => vals(f, item))].join(" "));
-      return words.every((w) => (/^\d+$/.test(w) ? hay.split(/\W+/).includes(w) : hay.includes(w)))
-        ? 0
-        : null;
+      const has = (w: string) => (/^\d+$/.test(w) ? hay.split(/\W+/).includes(w) : hay.includes(w));
+      return words.every(has) ? 0 : null;
     };
     const by = sort ? field(sort.field) : undefined;
     const value = (n: Node<T>) => vals(by, n.item)[0] ?? "";
-    const cmp = (a: Node<T>, b: Node<T>) =>
-      (sort?.dir === "desc" ? -1 : 1) *
-      (by?.kind === "number" ? +value(a) - +value(b) : collator.compare(value(a), value(b)));
-    const order = (s: [Node<T>, number | null][]) =>
+    type Scored = readonly [Node<T>, number | null];
+    const order = ([a, x]: Scored, [b, y]: Scored) =>
       mode === "fuzzy" && words.length
-        ? s.toSorted((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
-        : by
-          ? s.toSorted((a, b) => cmp(a[0], b[0]))
-          : s;
+        ? (y ?? 0) - (x ?? 0)
+        : !by
+          ? 0 // toSorted is stable, so no sort keeps node order
+          : (sort?.dir === "desc" ? -1 : 1) *
+            (by.kind === "number" ? +value(a) - +value(b) : collator.compare(value(a), value(b)));
     const leaves: T[] = [];
     const up = new Map<Key, Key>();
     const active = words.length + q.pills.length > 0;
     const walk = (list: readonly Node<T>[], depth: number, parent?: Key): [Entry<T>[], number] => {
-      let out: Entry<T>[] = [];
-      let count = 0;
-      for (const [node, s] of order(
-        list.map((n): [Node<T>, number | null] => [n, n.children ? 0 : score(n.item)]),
-      )) {
+      let [out, count] = [[] as Entry<T>[], 0];
+      const scored = list.map((n): Scored => [n, n.children ? 0 : score(n.item)]);
+      for (const [node, s] of scored.toSorted(order)) {
         if (parent) up.set(node.key, parent);
         if (node.children) {
           const [inner, n] = walk(node.children, depth + 1, node.key);
@@ -156,30 +147,31 @@ export function useCollection<T>(input: CollectionInput<T>) {
     };
     const index = new Map(view.map((e, i) => [e.node.key, i]));
     const open = new Set(view.flatMap((e) => (e.kind === "head" && e.open ? [e.node.key] : [])));
-    return { view, shown, total: leaves.length, counts, index, open, up };
+    const bottoms = view.flatMap((e, i) => (e.kind === "head" && e.node.stick ? [i] : []));
+    const deep = Math.max(0, ...view.map((e) => e.depth)); // how many heads can stack stuck
+    return { view, shown, total: leaves.length, counts, index, open, up, bottoms, deep };
   }, [nodes, text, fields, mode, q, sort, closed]);
 
   const { view, index, up } = built;
   const selected = input.selected ?? own;
   const select = (s: ReadonlySet<Key>) => (setOwn(s), input.onSelect?.(s));
   const ok = (e?: Entry<T>) => !!e && (e.kind === "head" || !note?.(e.node.item)); // notes are never cursored (L698)
-  const setCursor = (key: Key | null, c = col) => (setAt([key, c]), setLanded(null));
-  const toggle = (head: Key) =>
-    setClosed((c) => new Set(c.has(head) ? [...c].filter((k) => k !== head) : [...c, head]));
+  /** Any gesture clears the landing; the column stays unless named. */
+  const setCursor = (key: Key | null, c?: number) =>
+    setAt((a) => ({ cursor: key, col: c ?? a.col, landed: null }));
+  const many = input.selection === "many";
   return {
     ...built,
-    cursor,
-    col,
-    landed,
+    ...at,
     query,
     sort,
     selected,
     input,
-    bridge,
+    goal,
     setCursor,
-    toggle,
+    toggle: (head: Key) => setClosed((c) => xor(c, head)),
     setQuery(next: Query, publish: "now" | "idle") {
-      setLocal(next);
+      setLocal([input.query, next]);
       clearTimeout(timer.current);
       if (publish === "now") input.onQuery?.(next, "now");
       else timer.current = setTimeout(() => input.onQuery?.(next, "idle"), 250);
@@ -189,21 +181,17 @@ export function useCollection<T>(input: CollectionInput<T>) {
       const chain = new Set<Key>();
       for (let k = up.get(key); k; k = up.get(k)) chain.add(k);
       setClosed((c) => new Set([...c].filter((k) => !chain.has(k))));
-      setLanded(key);
-      bridge.pending = key;
+      setAt((a) => ({ ...a, landed: key }));
+      goal.current = key;
     },
     move(delta: number) {
-      const [dir, far] = [Math.sign(delta), Math.abs(delta) === Infinity];
-      const from = index.get(cursor ?? "") ?? (dir > 0 ? -1 : view.length);
-      let j = far
-        ? dir > 0
-          ? view.length - 1
-          : 0
-        : Math.max(0, Math.min(view.length - 1, from + delta));
-      while (view[j] && !ok(view[j])) j += far ? -dir : dir;
+      const step = Math.abs(delta) === Infinity ? -Math.sign(delta) : Math.sign(delta); // Home/End walk back inward
+      const from = index.get(at.cursor ?? "") ?? (delta > 0 ? -1 : view.length);
+      let j = Math.max(0, Math.min(view.length - 1, from + delta));
+      while (view[j] && !ok(view[j])) j += step;
       if (!view[j]) return;
       setCursor(view[j]!.node.key);
-      bridge.scroll?.(j);
+      goal.current = view[j]!.node.key;
     },
     enter(from: number) {
       const j = view.findIndex((e, k) => k >= from && ok(e)); // first keyboard focus: no scroll (L77, L972)
@@ -212,17 +200,12 @@ export function useCollection<T>(input: CollectionInput<T>) {
     pick(key: Key, range?: boolean) {
       const e = view[index.get(key) ?? -1];
       if (!ok(e) || input.refused?.(e!.node.item)) return;
-      const [a, b] = [index.get(cursor ?? key)!, index.get(key)!].toSorted((x, y) => x - y);
+      const [a, b] = [index.get(at.cursor ?? key)!, index.get(key)!].toSorted((x, y) => x - y);
       const span = view.slice(a, b! + 1).map((x) => x.node.key);
-      select(new Set(range && input.selection === "many" ? [...selected, ...span] : [key]));
+      select(new Set(range && many ? [...selected, ...span] : [key]));
       setCursor(key);
       input.onPick(key);
     },
-    flip(key: Key) {
-      if (input.selection === "many")
-        select(
-          new Set(selected.has(key) ? [...selected].filter((k) => k !== key) : [...selected, key]),
-        );
-    },
+    flip: (key: Key) => many && select(xor(selected, key)),
   };
 }
