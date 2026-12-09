@@ -144,8 +144,7 @@
     --on: var(--artifact);
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  [data-ground="recess"],
-  [data-ground="desk"] {
+  :is([data-ground="recess"], [data-ground="desk"]) {
     --line: var(--line-dim);
     --line-2: var(--line-2-dim);
   }
@@ -176,9 +175,7 @@
   }
 
   /* Control state only; subject reach (`data-reach`) is teach's (COHESION 5 amends spec row 12). */
-  [aria-selected="true"],
-  [aria-pressed="true"],
-  [aria-current="page"] {
+  :is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
     background-image: linear-gradient(var(--select), var(--select));
   }
   :focus-visible {
@@ -186,12 +183,14 @@
     outline-offset: -2px;
   }
 
-  /* Static at rest; box-shadow so the focus ring still wins. SVG marks take the stroke. */
+  /* Static at rest; box-shadow so the focus ring still wins. The fill is the bottom inset layer, which
+     paints above any background, so a family's own background (layered or not) cannot hide it.
+     Over the plane it equals the old opaque 9% mix with --on. SVG marks take the stroke. */
   [data-damage] {
-    background-color: color-mix(in srgb, var(--alarm) 9%, var(--on));
     box-shadow:
       inset 0 0 0 1px var(--alarm),
-      inset 0 0 6px color-mix(in srgb, var(--alarm) 35%, transparent);
+      inset 0 0 6px color-mix(in srgb, var(--alarm) 35%, transparent),
+      inset 0 0 0 100vmax color-mix(in srgb, var(--alarm) 9%, transparent);
   }
   svg [data-damage] {
     stroke: var(--alarm);
@@ -200,10 +199,9 @@
   /* Top-layer motion: opacity 0 <-> 1 only, nothing moves, so reduced motion needs no branch. */
   :where([popover], dialog) {
     opacity: 0;
-    transition:
-      opacity var(--motion-control),
-      display var(--motion-control) allow-discrete,
-      overlay var(--motion-control) allow-discrete;
+    transition-property: opacity, display, overlay;
+    transition-duration: var(--motion-control);
+    transition-behavior: allow-discrete;
   }
   :where(:popover-open, dialog[open]) {
     opacity: 1;

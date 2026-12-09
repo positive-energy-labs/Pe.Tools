@@ -19,24 +19,18 @@ function apply(theme?: string | null): Theme {
 }
 export const themeBoot = `(${apply.toString()})()`;
 
-const listeners = new Set<() => void>();
+// This tab hears its own choice the way other tabs do: as a `storage` event.
 export function setTheme(theme: Theme): void {
   localStorage.setItem("pe.theme", theme);
   apply(theme);
-  listeners.forEach((notify) => notify());
+  dispatchEvent(new StorageEvent("storage", { key: "pe.theme", newValue: theme }));
 }
 
 function subscribe(notify: () => void) {
-  const media = matchMedia("(prefers-color-scheme: dark)");
-  const storage = (e: StorageEvent) => e.key === "pe.theme" && (apply(e.newValue), notify());
-  listeners.add(notify);
-  media.addEventListener("change", notify);
-  addEventListener("storage", storage);
-  return () => {
-    listeners.delete(notify);
-    media.removeEventListener("change", notify);
-    removeEventListener("storage", storage);
-  };
+  const stop = new AbortController();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", notify, stop);
+  addEventListener("storage", (e) => e.key === "pe.theme" && (apply(e.newValue), notify()), stop);
+  return () => stop.abort();
 }
 const scheme = (): Scheme =>
   (document.documentElement.style.colorScheme as Scheme) ||
