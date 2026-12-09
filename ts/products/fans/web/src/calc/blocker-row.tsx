@@ -8,10 +8,9 @@
  * A `consequence` row (R-B: a blocker that exists only because of its cause row's assumed heal)
  * sits indented and muted under its cause with no input and no verb; its detail stands in.
  */
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@pe/kit/lang/button";
-import { Command, type CommandItem } from "@pe/kit/lang/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Button } from "@pe/ui/write";
 import { SubjectText } from "@pe/kit/lang/revit-target";
 import { useMention } from "@pe/kit/lang/attention";
 import type { Closer, PriceChoice } from "./closer.ts";
@@ -71,7 +70,7 @@ export function BlockerRow({
   const fixLink = (link: { says: string; href: string }) => (
     <a
       href={link.href}
-      className="t-small"
+      className="text-small"
       data-ducts-fix=""
       onClick={(event) => event.stopPropagation()}
     >
@@ -87,7 +86,7 @@ export function BlockerRow({
         <Button
           label={`${closer.crossing.verb} for ${blocker.kind}`}
           refusal={closer.crossing.refusal}
-          onClick={() =>
+          onPress={() =>
             onClose({
               ...closer,
               verb: closer.crossing!.verb,
@@ -100,7 +99,7 @@ export function BlockerRow({
         >
           {closer.crossing.verb}
         </Button>
-        <span className="t-small text-ink-2" data-crossing-distance="">
+        <span className="text-small text-ink-2" data-crossing-distance="">
           {closer.crossing.distanceIn.toFixed(3)} in
         </span>
       </>
@@ -118,7 +117,7 @@ export function BlockerRow({
       {...mention(`issue:${blocker.id}`)}
       onClick={() => onFocus(focused ? null : blocker.id)}
     >
-      <span className="face-mono t-small text-ink-2" aria-label={blocker.kind}>
+      <span className="font-mono text-small text-ink-2" aria-label={blocker.kind}>
         {GLYPH[blocker.kind]}
       </span>
       <span className="min-w-0 truncate">
@@ -143,11 +142,11 @@ export function BlockerRow({
           </>
         )}
       </span>
-      <span className="face-mono t-small text-right text-ink-2" data-effect="">
+      <span className="font-mono text-small text-right text-ink-2" data-effect="">
         {effectWord(blocker.effectInWg)}
       </span>
       {consequence ? (
-        <span className="t-small col-span-2 col-start-2 truncate">{blocker.detail}</span>
+        <span className="text-small col-span-2 col-start-2 truncate">{blocker.detail}</span>
       ) : (
         <>
           {/* The input and verb act on the blocker, not the row's focus toggle. */}
@@ -156,15 +155,12 @@ export function BlockerRow({
             onClick={(event) => event.stopPropagation()}
           >
             {closer.input && (
-              // The kit cell commits on Enter or leaving the box (Escape cancels): a committed
+              // The cell commits on Enter or leaving the box (Escape cancels): a committed
               // number runs the closer, so an ask commits exactly as an Inputs cell does.
               <CalcCell
                 label={`${blocker.kind} ${closer.input.unit}`}
                 value={typed}
-                unit={{
-                  label: closer.input.unit,
-                  short: closer.input.unit === "in-wg" ? "wg" : undefined,
-                }}
+                unit={closer.input.unit}
                 digits={closer.input.unit === "cfm" ? 0 : 4}
                 source={null}
                 refusal={null}
@@ -193,7 +189,7 @@ export function BlockerRow({
                 key={`${blocker.id}:${closer.refusal}`}
                 verb={closer.verb}
                 kind={blocker.kind}
-                disabled={closer.refusal != null}
+                refusal={closer.refusal}
                 choices={closer.choices}
                 onPick={(choice) =>
                   onClose({ ...closer, verb: choice.verb, action: choice.action, choices: null })
@@ -203,7 +199,7 @@ export function BlockerRow({
               <Button
                 label={`${closer.verb} for ${blocker.kind}`}
                 refusal={closer.refusal}
-                onClick={() => run(closer)}
+                onPress={() => run(closer)}
               >
                 {closer.verb}
               </Button>
@@ -216,7 +212,7 @@ export function BlockerRow({
                     kind="quiet"
                     label={`${closer.secondary.verb} for ${blocker.kind}`}
                     refusal={closer.secondary.refusal}
-                    onClick={() =>
+                    onPress={() =>
                       onClose({
                         ...closer,
                         verb: closer.secondary!.verb,
@@ -231,7 +227,7 @@ export function BlockerRow({
                 )}
           </span>
           {closer.refusal && (
-            <span className="t-small col-span-2 col-start-2 truncate text-ink-2" data-refusal="">
+            <span className="text-small col-span-2 col-start-2 truncate text-ink-2" data-refusal="">
               {closer.refusal}
             </span>
           )}
@@ -244,52 +240,37 @@ export function BlockerRow({
 function PriceChoiceMenu({
   verb,
   kind,
-  disabled,
+  refusal,
   choices,
   onPick,
 }: {
   verb: string;
   kind: string;
-  disabled: boolean;
+  refusal: string | null;
   choices: readonly PriceChoice[];
   onPick: (choice: PriceChoice) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const label = `${verb} for ${kind}`;
-  type ChoiceItem = CommandItem & { choice: PriceChoice };
-  const items: ChoiceItem[] = choices.map((choice) => ({
-    value: `${choice.verb}|${choice.detail}`,
-    label: choice.verb,
-    sub: choice.detail,
-    lines: 2,
-    keywords: [choice.detail],
-    choice,
-  }));
+  const nodes = useMemo(
+    () => choices.map((choice) => ({ key: `${choice.verb}|${choice.detail}`, item: choice })),
+    [choices],
+  );
+  const of = useCollection({
+    nodes,
+    text: (choice) => `${choice.verb} ${choice.detail}`,
+    onPick: (key) => onPick(nodes.find((n) => n.key === key)!.item),
+  });
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger kind="framed" disabled={disabled} aria-haspopup="listbox" aria-label={label}>
-        <span>{verb}</span>
-        <span aria-hidden className="text-ink-2">
-          ▾
-        </span>
-      </PopoverTrigger>
-      <PopoverContent
-        aria-label={label}
-        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
-      >
-        <Command<ChoiceItem>
-          label={label}
-          searchable={choices.length > 7}
-          autoFocus
-          groups={[{ key: "tables", label: "", items }]}
-          empty="No tables"
-          onEscape={() => setOpen(false)}
-          onPick={(item) => {
-            onPick(item.choice);
-            setOpen(false);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
+    <Menu
+      of={of}
+      label={label}
+      search={choices.length > 7 || undefined}
+      row={(choice) => ({ title: choice.verb, sub: choice.detail })}
+      trigger={(t) => (
+        <Button {...t} kind="framed" label={label} refusal={refusal} aria-haspopup="listbox">
+          {verb} <span className="text-ink-2">▾</span>
+        </Button>
+      )}
+    />
   );
 }

@@ -40,7 +40,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   // The frame's find state owns open; the dialog opens on mount and its close (Escape, a press
   // outside) reports back. Chrome's first focus is the dialog's first control, so the box takes it.
   useEffect(() => {
-    const dialog = globalThis.document.getElementById(FIND) as HTMLDialogElement | null;
+    const dialog = document.getElementById(FIND) as HTMLDialogElement | null;
     if (!dialog?.open) dialog?.showModal();
     dialog?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
   }, []);
@@ -71,7 +71,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const documents = line.allDocuments.filter(
     ({ key }) => line.allDocuments.filter((doc) => doc.key === key).length === 1,
   );
-  const document = documents.find((doc) => doc.key === line.document?.key);
+  const current = documents.find((doc) => doc.key === line.document?.key);
   const options: FindRow[] = [
     ...(line.subject?.options.map(
       (option): FindRow => ({
@@ -241,7 +241,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       <div className="flex max-h-[60dvh] min-h-0 flex-col">
         <OneFind
           label="Find across the app"
-          target={document ?? null}
+          target={current ?? null}
           rows={link ? [linkRow] : options}
           show={select}
           query={query}

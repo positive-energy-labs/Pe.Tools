@@ -6,6 +6,8 @@
 @import "@pe/ui/ground.css";
 @source "./frame/one-find.tsx";
 @source "./frame/find.tsx";
+@source "./routes/fans.tsx";
+@source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
@@ -23,4 +25,26 @@
   [data-scroll=""] {
     scrollbar-color: transparent transparent;
   }
+}
+
+/* Kit's unlayered paints yield on ui's DOM: `revert-layer` hands each property back to ui's layers. */
+.pe-rows :is([aria-selected], [aria-expanded]),
+[data-control][aria-pressed] {
+  background-color: revert-layer;
+}
+.pe-rows [data-damage],
+[data-control][data-damage] {
+  background-color: revert-layer;
+  box-shadow: revert-layer;
+}
+div[data-scroll="true"] {
+  overflow: revert-layer;
+  scrollbar-gutter: revert-layer;
+}
+.pe-rows [data-landed] {
+  animation: revert-layer;
+}
+/* Kit's work owners draw their own sweep (`::after`); pane's sweep (`::before`) stays off them. */
+[data-work-owner][data-working]::before {
+  content: none;
 }

@@ -34,7 +34,7 @@ it.each([
   const { container } = render(
     <FittingReadouts groups={[group]} ductsHref="/ducts" waiting={null} />,
   );
-  const cell = container.querySelector('[data-fitting-group="rule:elbow"] > .face-mono')!;
+  const cell = container.querySelector('[data-fitting-group="rule:elbow"] > .font-mono')!;
   expect(cell.textContent).toBe(text);
   expect(cell.querySelector('[data-tone="caution"]')?.getAttribute("data-tone") ?? null).toBe(tone);
 });
