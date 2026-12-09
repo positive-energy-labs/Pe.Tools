@@ -21,7 +21,11 @@ const T3_FULL = "/_t3/";
  */
 const fromEmbed = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pe:ready") }),
-  z.strictObject({ type: z.literal("pe:navigate"), href: z.string() }),
+  z.strictObject({
+    type: z.literal("pe:navigate"),
+    href: z.string(),
+    at: z.number().optional(),
+  }),
   z.strictObject({
     type: z.literal("pe:chord"),
     chord: z.enum(["find", "teach"]),
@@ -32,7 +36,17 @@ const fromEmbed = z.discriminatedUnion("type", [
 /** Everything Pe tells the embed: its resolved theme, and the thread a Pe link named. */
 type ToEmbed =
   | { type: "pe:theme"; mode: "dark" | "light" }
-  | { type: "pe:select-thread"; threadId: string };
+  | { type: "pe:select-thread"; environmentId: string; threadId: string };
+
+const T3_ENVIRONMENT_DESCRIPTOR = "/.well-known/t3/environment";
+
+function parseThreadAddress(raw: string): { environmentId: string | null; threadId: string } {
+  const slash = raw.indexOf("/");
+  if (slash > 0 && slash < raw.length - 1) {
+    return { environmentId: raw.slice(0, slash), threadId: raw.slice(slash + 1) };
+  }
+  return { environmentId: null, threadId: raw };
+}
 
 const themeNow = (): ToEmbed => ({
   type: "pe:theme",
@@ -45,6 +59,8 @@ export function T3Embed() {
   const frame = useRef<HTMLIFrameElement>(null);
   /** T3 announces itself once its listener is up; nothing is posted before that. */
   const ready = useRef(false);
+  const environmentIdRef = useRef<string | null>(null);
+  const environmentIdRequest = useRef<Promise<string | null> | null>(null);
   const go = useDestination();
   const visit = useAddressVisit();
   const line = useShellLine();
@@ -54,6 +70,34 @@ export function T3Embed() {
   const post = (message: ToEmbed) => {
     if (ready.current) frame.current?.contentWindow?.postMessage(message, browserAddress().origin);
   };
+  const resolveEnvironmentId = async (): Promise<string | null> => {
+    if (environmentIdRef.current) return environmentIdRef.current;
+    if (!environmentIdRequest.current) {
+      environmentIdRequest.current = fetch(T3_ENVIRONMENT_DESCRIPTOR)
+        .then((res) => (res.ok ? (res.json() as Promise<{ environmentId?: unknown }>) : null))
+        .then((data) =>
+          typeof data?.environmentId === "string" && data.environmentId.length > 0
+            ? (environmentIdRef.current = data.environmentId)
+            : null,
+        )
+        .catch(() => null)
+        .finally(() => {
+          environmentIdRequest.current = null;
+        });
+    }
+    return environmentIdRequest.current;
+  };
+  const sendThread = useEffectEvent((rawThread: string) => {
+    const { environmentId, threadId } = parseThreadAddress(rawThread);
+    const knownEnvironmentId = environmentId ?? environmentIdRef.current;
+    if (knownEnvironmentId) {
+      post({ type: "pe:select-thread", environmentId: knownEnvironmentId, threadId });
+      return;
+    }
+    void resolveEnvironmentId().then((resolved) => {
+      if (resolved) post({ type: "pe:select-thread", environmentId: resolved, threadId });
+    });
+  });
   const receive = useEffectEvent((event: MessageEvent) => {
     if (event.origin !== browserAddress().origin) return;
     if (event.source !== frame.current?.contentWindow) return;
@@ -62,18 +106,17 @@ export function T3Embed() {
     if (message.type === "pe:ready") {
       ready.current = true;
       post(themeNow());
-      if (thread) post({ type: "pe:select-thread", threadId: thread });
+      if (thread) sendThread(thread);
     } else if (message.type === "pe:navigate") {
-      // The router's own door: an address Pe does not admit goes nowhere, and nothing reloads.
-      go(message.href, visit());
+      // T3's embed bridge intercepts `/pe/*` links inside chat (t3code-pe AppRoot.tsx); Pe's own
+      // routes live at the root, and the router's admission still refuses anything unknown.
+      const target = message.href.startsWith("/pe/") ? message.href.slice(3) || "/" : message.href;
+      go(target, visit());
     } else if (message.chord === "teach") void face.toggle("tutorial");
     // Ctrl+K is the line's subject chord, Ctrl+Shift+K its find (frame/line.ts).
     else line.chord(message.shift ? "find" : "subject");
   });
   const sendTheme = useEffectEvent(() => post(themeNow()));
-  const sendThread = useEffectEvent((threadId: string) =>
-    post({ type: "pe:select-thread", threadId }),
-  );
   useEffect(() => {
     if (!remote) return;
     window.addEventListener("message", receive);

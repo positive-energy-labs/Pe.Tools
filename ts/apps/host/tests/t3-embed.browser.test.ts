@@ -20,7 +20,7 @@ const T3_STAND_IN = `<!doctype html><meta charset="utf-8"><title>T3 stand-in</ti
   say({ type: "pe:ready" });
 </script>`;
 
-type Said = Record<string, string | boolean>;
+type Said = Record<string, string | number | boolean>;
 type Embed = Window & { heard: Said[]; say: (message: Said) => void };
 
 /**
@@ -134,6 +134,20 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         Object.assign(frame!.contentWindow!, { stayed: true });
         return true;
       });
+      await say({ type: "pe:navigate", href: "/pe/rooms", at: Date.now() });
+      await expect
+        .poll(() =>
+          page.evaluate(() => ({
+            path: location.pathname,
+            page: (window as Window & { stayed?: boolean }).stayed === true,
+            frame:
+              (
+                document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe")
+                  ?.contentWindow as (Window & { stayed?: boolean }) | null
+              )?.stayed === true,
+          })),
+        )
+        .toEqual({ path: "/rooms", page: true, frame: true });
       await say({ type: "pe:navigate", href: "/fans" });
       await expect
         .poll(() =>
