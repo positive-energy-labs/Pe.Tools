@@ -39,6 +39,8 @@
 }
 
 :root {
+  interpolate-size: allow-keywords;
+  color-scheme: light dark;
   /* Ground */
   --pe-page: light-dark(#fbf8f1, #191713);
   --pe-artifact: light-dark(#f2ede1, #1e1b16);
@@ -296,6 +298,14 @@
 
   /* Scrollbar law: thin, no track, thumb visible only while the pointer is inside its scroller. */
   [data-pe] {
+    color-scheme: light dark;
+  }
+  :root:has(> head > meta[name="color-scheme"][content="dark"]),
+  [data-pe].dark {
+    color-scheme: dark;
+  }
+  :root:has(> head > meta[name="color-scheme"][content="light"]),
+  [data-pe][data-theme="light"] {
     color-scheme: light;
   }
 
@@ -304,10 +314,6 @@
   :where([data-pe], [data-pe] *) {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
-  }
-
-  [data-pe].dark {
-    color-scheme: dark;
   }
 
   [data-pe] body {
@@ -345,10 +351,15 @@
   [data-pe] :focus-visible,
   [data-pe] [data-reach="focus"]:not(:focus-within, .subject-ref),
   [data-pe]
-    :is(.dl-control, .dl-composer-box, .dl-cell, .dl-search):has(
-      :is(input, textarea):focus-visible
-    ),
-  [data-pe] [data-list-view]:focus-visible .dl-row[data-cursor] {
+    :is(
+      [data-control-frame],
+      [data-slot="cell"],
+      .dl-control,
+      .dl-composer-box,
+      .dl-cell,
+      .dl-search
+    ):has(:is(input, textarea):focus-visible),
+  [data-pe] [data-list-view]:focus-visible :is([data-slot="row"], .dl-row)[data-cursor] {
     outline: 2px solid var(--pe-ink);
     outline-offset: var(--focus-offset, -2px);
   }
@@ -357,9 +368,61 @@
   }
   [data-pe] [data-list-view]:focus-visible,
   [data-pe]
-    :is(.dl-control, .dl-composer-box, .dl-cell, .dl-search)
+    :is(
+      [data-control-frame],
+      [data-slot="cell"],
+      .dl-control,
+      .dl-composer-box,
+      .dl-cell,
+      .dl-search
+    )
     :is(input, textarea):focus-visible {
     outline: none;
+  }
+
+  /* Shared top-layer entry/exit motion (Modern Web Guidance: @starting-style + allow-discrete + overlay). */
+  [data-pe] :is(dialog, [popover]) {
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--motion-control);
+    transition-timing-function: var(--ease-settle);
+    transition-behavior: allow-discrete;
+  }
+  [data-pe] :is(dialog[open], [popover]:popover-open):where(:not([data-closing])) {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  [data-pe] dialog::backdrop {
+    background: var(--pe-scrim);
+    opacity: 0;
+    transition-property: opacity, display, overlay;
+    transition-duration: var(--motion-control);
+    transition-timing-function: var(--ease-settle);
+    transition-behavior: allow-discrete;
+  }
+  [data-pe] dialog[open]:where(:not([data-closing]))::backdrop {
+    opacity: 1;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-pe] :is(dialog, [popover]) {
+      transform: scale(0.97);
+    }
+    [data-pe] :is(dialog[open], [popover]:popover-open):where(:not([data-closing])) {
+      transform: scale(1);
+      @starting-style {
+        transform: scale(0.97);
+      }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-pe] :is(dialog, [popover], dialog::backdrop) {
+      transition-duration: 0.01ms;
+    }
   }
 
   /* Tailwind's preflight gives a bare button the arrow; anything pressable shows the hand unless
