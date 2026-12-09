@@ -118,7 +118,7 @@ async function writer(root: string, id: string, phase: Phase) {
     Effect.provide(NodePath.layer),
     Effect.ensuring(Effect.sync(db.close)),
   );
-  await Effect.runPromise(program); // effect-edge: crash-writer-process
+  await Effect.runPromise(program); // effect-edge: process-main
 }
 
 async function check(root: string, id: string, phase: Phase, floor: number) {
