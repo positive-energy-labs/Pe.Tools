@@ -151,6 +151,13 @@ export function SettingsRoute() {
   );
 }
 
+type JsonDraft = {
+  readonly owner: string;
+  readonly tier: "user" | "firm" | "project";
+  readonly text: string;
+  readonly baseSha256: string | null;
+};
+
 /** CodeMirror 6 JSON editor over declared tiered setting homes, saving via `writeSettingTier` (`home_write`). */
 function SettingsJsonEditor({
   read,
@@ -171,7 +178,7 @@ function SettingsJsonEditor({
   const [owner, setOwner] = useState<string>(() => owners[0] ?? "");
   const [tier, setTier] = useState<"user" | "firm" | "project">("user");
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState<string | null>(null);
+  const [draft, setDraft] = useState<JsonDraft | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const cmd = useCommand();
 
@@ -179,7 +186,8 @@ function SettingsJsonEditor({
   const tiers = read?.settings?.[owner] ?? [];
   const currentTier = tiers.find((entry) => entry.tier === tier);
   const canonical = JSON.stringify(currentTier?.json ?? {}, null, 2);
-  const value = text ?? canonical;
+  const activeDraft = draft && draft.owner === owner && draft.tier === tier ? draft : null;
+  const value = activeDraft ? activeDraft.text : canonical;
   const problems = jsonTextProblems(value);
 
   const saveJson = async () => {
@@ -233,14 +241,14 @@ function SettingsJsonEditor({
       owner,
       tier,
       changes: [first, ...rest],
-      expectedSha256: currentTier.sha256,
+      expectedSha256: activeDraft ? activeDraft.baseSha256 : currentTier.sha256,
     });
     if (outcome.kind === "failed" || outcome.kind === "held") {
       setSaid(outcome.kind === "failed" ? outcome.error : outcome.notice);
       return;
     }
     if (outcome.kind !== "done") return;
-    setText(null);
+    setDraft(null);
     setSaid(`Saved ${changes.length} setting${changes.length === 1 ? "" : "s"} at ${tier}`);
     onSaved();
   };
@@ -266,7 +274,7 @@ function SettingsJsonEditor({
               value={owner}
               onChange={(event) => {
                 setOwner(event.target.value);
-                setText(null);
+                setDraft(null);
                 setSaid(null);
               }}
             >
@@ -281,7 +289,7 @@ function SettingsJsonEditor({
               value={tier}
               onChange={(event) => {
                 setTier(event.target.value as "user" | "firm" | "project");
-                setText(null);
+                setDraft(null);
                 setSaid(null);
               }}
             >
@@ -311,7 +319,16 @@ function SettingsJsonEditor({
         <>
           <CodeEditor
             value={value}
-            onChange={(next) => setText(next)}
+            onChange={
+              currentTier
+                ? (next) =>
+                    setDraft((prev) =>
+                      prev && prev.owner === owner && prev.tier === tier
+                        ? { ...prev, text: next }
+                        : { owner, tier, text: next, baseSha256: currentTier.sha256 },
+                    )
+                : undefined
+            }
             aria-label={`${owner} ${tier} settings JSON`}
           />
           {said ? <OutcomeLine kind="advisory" label={said} /> : null}

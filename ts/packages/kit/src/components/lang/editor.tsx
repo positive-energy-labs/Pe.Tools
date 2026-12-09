@@ -464,6 +464,7 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const syncing = useRef(false);
   const live = useRef({ onChange, onProblems, options });
   live.current = { onChange, onProblems, options };
   const schemaRef = useRef(schema);
@@ -507,7 +508,8 @@ export function CodeEditor({
           slots.lint.of(schemaExtensions(schema)),
           slots.write.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) live.current.onChange?.(update.state.doc.toString());
+            if (update.docChanged && !syncing.current)
+              live.current.onChange?.(update.state.doc.toString());
             if (update.docChanged)
               live.current.onProblems?.(jsonProblems(update.state, schemaRef.current));
           }),
@@ -527,7 +529,12 @@ export function CodeEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
+    syncing.current = true;
+    try {
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
+    } finally {
+      syncing.current = false;
+    }
   }, [value]);
 
   useEffect(() => {
