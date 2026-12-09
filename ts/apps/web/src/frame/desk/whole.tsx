@@ -86,7 +86,6 @@ function Body({
               <div key={revit.id} data-row={revit.id} data-desk-revit="">
                 <b>{revit.title}</b>
                 <span data-mono="">{revit.label}</span>
-                <span className="flex-1" />
                 {sessions.map((session) =>
                   keyOf(session) === revit.id ? (
                     <RevitVerbs key={revit.id} session={session} />
@@ -176,12 +175,13 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
   );
 }
 
+/** The outcome takes the row's free middle, so its landing never moves the verbs sideways. */
 function RevitVerbs({ session }: { session: MachineSession }) {
   const { verbs, strip } = useLifecycle({ session });
   return (
     <>
+      <span className="flex min-w-0 flex-1 justify-end">{strip}</span>
       <span data-desk-verbs="">{verbs}</span>
-      {strip}
     </>
   );
 }
