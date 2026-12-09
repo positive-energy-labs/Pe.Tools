@@ -254,7 +254,7 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   try {
     const opened = (handle = openSqliteDatabase({ path }));
     const { db, raw } = opened;
-    assertNoRetiredDevMigrations(raw, path);
+    assertNoRetiredDevMigrations(raw, path, fencePath);
     applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");

@@ -24,7 +24,11 @@ const RETIRED_DEV_PE_DB_MIGRATIONS = [
 ] as const;
 
 /** Fail fast if `pe.db` recorded any unreleased dev migration ID. */
-export function assertNoRetiredDevMigrations(raw: DatabaseSync, dbPath: string): void {
+export function assertNoRetiredDevMigrations(
+  raw: DatabaseSync,
+  dbPath: string,
+  fencePath: string,
+): void {
   const hasTable = raw
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_pe_migrations'")
     .get();
@@ -40,7 +44,7 @@ export function assertNoRetiredDevMigrations(raw: DatabaseSync, dbPath: string):
       operation: "migrate:retired-dev-check",
       code: "SQLITE_MIGRATION_DEV_RESET_REQUIRED",
       constraint: null,
-      message: `pe.db at ${dbPath} was created by an unreleased development build (${found.join(", ")}). Reset this dev database by deleting ${dbPath} (and its -wal, -shm, and .epoch siblings) while the host is stopped.`,
+      message: `pe.db at ${dbPath} was created by an unreleased development build (${found.join(", ")}). Reset this dev database while the host is stopped by deleting ${dbPath} (and its -wal and -shm siblings) and the discard fence file ${fencePath}.`,
     });
   }
 }

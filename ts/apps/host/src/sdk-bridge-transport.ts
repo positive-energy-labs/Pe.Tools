@@ -4,7 +4,7 @@ import { Sse } from "effect/encoding";
 import { sdkInventoryFrame, type SdkInventory } from "./bridge-inventory.ts";
 import type { BridgeNativeTerminalFields } from "./action-dispatch.ts";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
-import { fetchBridgeBytes, fetchBridgeOp, type BridgeOpWireReply } from "./native-wire.ts";
+import { fetchBridgeBytes, fetchBridgeOp } from "./native-wire.ts";
 import {
   awaitsSdkSettlement,
   decodeSdkTerminal,

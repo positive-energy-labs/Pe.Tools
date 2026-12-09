@@ -116,7 +116,7 @@ export const fetchBridgeBytes = Effect.fn("RevitBridge.exchangeBytes")(function*
   }).pipe(Effect.timeout("7 seconds"));
 });
 
-export interface BridgeOpWireReply {
+interface BridgeOpWireReply {
   readonly frame: SdkOpFrame;
   readonly terminal: BridgeNativeTerminalFields | undefined;
   readonly wireEvidence: VerifiedNativeEvidence | undefined;
