@@ -23,6 +23,8 @@ import {
   useHoveredIssue,
   useIssueHover,
 } from "@pe/web-kernel/scene/attention";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Key as Chord } from "@pe/ui/teach";
 import { Button, OutcomeLine, Switcher, useKeys, type Key } from "@pe/ui/write";
 import { useLiveOrbit } from "#/scene/live-orbit";
 import { PictureReadout } from "#/scene/readout";
@@ -152,6 +154,31 @@ const DOCK: Record<Corner, string> = {
   bl: "bottom-0 left-0 flex-col-reverse items-start",
   br: "bottom-0 right-0 flex-col-reverse items-end",
 };
+type Toggle = { key: string; label: string; chord?: string; on?: boolean; open?: boolean };
+/** Layers or floaters as one checkable menu in the head: each row toggles one, its chord beside it. */
+function Toggles(p: { label: string; items: readonly (Toggle & { toggle: () => void })[] }) {
+  const on = p.items.filter((i) => i.on ?? i.open).map((i) => i.key);
+  const of = useCollection({
+    nodes: p.items.map((item) => ({ key: item.key, item })),
+    text: (i) => i.label,
+    selection: "many",
+    selected: new Set(on),
+    onPick: (key) => p.items.find((i) => i.key === key)?.toggle(),
+  });
+  if (!p.items.length) return null;
+  return (
+    <Menu
+      {...{ of, label: p.label }}
+      row={(i) => ({ title: i.label, trail: i.chord && <Chord chord={i.chord} /> })}
+      trigger={(t) => (
+        <Button {...t} kind="quiet" label={p.label}>
+          {`${p.label} ${on.length}/${p.items.length}`}
+        </Button>
+      )}
+    />
+  );
+}
+
 const NO_MEMBERS: Members = new Map();
 const NO_STRANDS: readonly PictureStrand[] = [];
 
@@ -618,8 +645,8 @@ export function Picture<L extends string, F extends string>({
               <Docks value={docks}>
                 {picture === "model" || !flat ? model : flat.render("main", readout)}
                 {absent ? (
-                  <Docked corner="tl" label="Subject not in picture">
-                    <div data-picture-absent="" className="p-1">
+                  <Docked corner="tl">
+                    <div data-picture-absent="" className="flex min-w-0 p-1">
                       <OutcomeLine kind="advisory" text={absent} />
                     </div>
                   </Docked>
@@ -660,7 +687,7 @@ export function Picture<L extends string, F extends string>({
             title: content.furniture?.title,
             help: [stage.help, ...chords.map((c) => `${c.chord}: ${c.says}`)].join(" · "),
             actions: (
-              <>
+              <span className="flex shrink-0 items-center gap-1 whitespace-nowrap *:shrink-0">
                 {pickedId != null ? (
                   <SelectionBoxButton target={observedElements(observation, [pickedId])} />
                 ) : null}
@@ -678,29 +705,16 @@ export function Picture<L extends string, F extends string>({
                     onChange={(key) => setPage({ picture: key as typeof picture })}
                   />
                 ) : null}
-                {content.layerOptions.map((o) => (
-                  <Button
-                    key={o.key}
-                    kind="quiet"
-                    label={o.label}
-                    hint={o.says}
-                    aria-keyshortcuts={o.chord}
-                    pressed={visibleLayers.includes(o.key)}
-                    onPress={() => toggleKey(o.key)}
-                  />
-                ))}
-                {floaters.map((f) => (
-                  <Button
-                    key={f.key}
-                    kind="quiet"
-                    label={f.label}
-                    hint={f.says}
-                    aria-keyshortcuts={f.chord}
-                    pressed={f.open}
-                    onPress={f.toggle}
-                  />
-                ))}
-              </>
+                <Toggles
+                  label="layers"
+                  items={content.layerOptions.map((o) => ({
+                    ...o,
+                    on: visibleLayers.includes(o.key),
+                    toggle: () => toggleKey(o.key),
+                  }))}
+                />
+                <Toggles label="floaters" items={floaters} />
+              </span>
             ),
           },
         );

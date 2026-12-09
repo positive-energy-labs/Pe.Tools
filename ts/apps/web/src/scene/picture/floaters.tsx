@@ -25,14 +25,20 @@ export const Docks = createContext<Partial<Record<Corner, HTMLElement | null>>>(
  * Picture furniture in a corner of the field. Floaters sharing a corner stack in its dock in mount
  * order (kit's one yield order), each keeping its own size and fold. The furniture is drawn where it
  * is computed (the model's section controls, the readout), so it reaches the dock by a portal: a
- * placement in the field, not an overlay, which overlay's no-portal rule is about.
+ * placement in the field, not an overlay, which overlay's no-portal rule is about. A notice (no
+ * label) is never folded behind a button: it says why the picture is empty or wrong.
  */
-export function Docked(p: Omit<ComponentProps<typeof Floater>, "corner"> & { corner: Corner }) {
+type Furniture = Omit<ComponentProps<typeof Floater>, "corner" | "label"> & { corner: Corner };
+export function Docked(p: Furniture & { label?: string }) {
   const dock = use(Docks)[p.corner];
   return dock
     ? createPortal(
         <div data-docked className="contents">
-          <Floater {...p} />
+          {p.label ? (
+            <Floater {...p} label={p.label} />
+          ) : (
+            <div className="flex max-w-[50cqi]">{p.children}</div>
+          )}
         </div>,
         dock,
       )

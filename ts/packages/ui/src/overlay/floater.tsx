@@ -56,7 +56,7 @@ export function Floater(p: {
   return (
     <div ref={ref} className="absolute" style={style}>
       <button
-        {...{ commandfor: id, command: "toggle-popover" }}
+        {...{ commandfor: id, command: "toggle-popover", "data-control": "framed" }}
         className="hidden [@container_field_(inline-size<30rem)_or_(block-size<20rem)]:block"
       >
         {p.label}

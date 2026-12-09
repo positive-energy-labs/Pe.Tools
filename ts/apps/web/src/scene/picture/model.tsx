@@ -367,7 +367,11 @@ export function ModelPicture({
       onPointerMove={() => holdCitation(registry)}
     >
       {!read.pending && status && (
-        <OutcomeLine kind={read.error ? "error" : "advisory"} text={status} />
+        <Docked corner="tl">
+          <div className="flex min-w-0 p-1">
+            <OutcomeLine kind={read.error ? "error" : "advisory"} text={status} />
+          </div>
+        </Docked>
       )}
       <Scene3D
         readout={readout}
