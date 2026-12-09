@@ -8,6 +8,7 @@ import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } fr
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
+import { ApertureCard } from "../frame/aperture-card";
 import { AppearanceSettings } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
@@ -110,6 +111,7 @@ export function SettingsBody({
             <div className="flex flex-col gap-3">
               <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
               <HomesSettings refusal={refusal} />
+              <ApertureCard refusal={refusal} />
               <StartupSettings machine={machine} fixture={fixture} />
             </div>
           ),

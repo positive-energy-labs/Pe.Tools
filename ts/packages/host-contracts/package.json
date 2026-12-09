@@ -23,6 +23,11 @@
       "import": "./src/failure-summary.ts",
       "default": "./src/failure-summary.ts"
     },
+    "./aperture": {
+      "types": "./src/aperture.ts",
+      "import": "./src/aperture.ts",
+      "default": "./src/aperture.ts"
+    },
     "./shared-keys": {
       "types": "./src/shared-keys.ts",
       "import": "./src/shared-keys.ts",

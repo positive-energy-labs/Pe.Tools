@@ -1,0 +1,179 @@
+import { readTier } from "@pe/host-internal/settings-files";
+import { afterEach, expect, test } from "vite-plus/test";
+import {
+  apertureInstanceId,
+  apertureStatus,
+  bindT3ProviderInstances,
+  laneModels,
+  planAperture,
+  readGatewayModels,
+  saveApertureGateway,
+} from "../src/aperture-gateway.ts";
+import { fakeProviderInstances } from "./plugin-harness.ts";
+
+const gateway = "https://aperture.example.ts.net";
+// Rows shaped like the live gateway's `GET /v1/models` (2026-12-09), one per case.
+const listing = {
+  object: "list",
+  data: [
+    row("claude-sonnet-5-5", ["/v1/messages"], { requires_client_auth: false }),
+    row("claude-opus-5-5", ["/v1/messages"], { requires_client_auth: false }),
+    row("gpt-6.1-terra", ["/v1/responses", "/v1/chat/completions"], {
+      requires_client_auth: false,
+    }),
+    // Listed twice upstream; provisioned once.
+    row("gpt-6.1-terra", ["/v1/responses"], { requires_client_auth: false }),
+    // Needs the client's own credential: the instance carries none.
+    row("gpt-6.2-sol", ["/v1/responses"], { requires_client_auth: true }),
+    // Locked, and a malformed lock: neither is provisioned.
+    row("claude-locked", ["/v1/messages"], { requires_client_auth: false }, true),
+    row("claude-odd-lock", ["/v1/messages"], { requires_client_auth: false }, "yes"),
+    // Namespaced ids have no native driver family.
+    row("anthropic/claude-sonnet-5.5", ["/v1/messages", "/v1/responses"], {
+      requires_client_auth: false,
+    }),
+    { id: "" },
+    "not a row",
+  ],
+};
+function row(id: string, endpoints: string[], provider: object, locked?: unknown) {
+  return {
+    id,
+    supported_endpoints: endpoints,
+    metadata: { provider, ...(locked === undefined ? {} : { locked }) },
+  };
+}
+const answering = (body: unknown, status = 200): typeof fetch => {
+  const calls: string[] = [];
+  const impl = (async (url: string | URL | Request) => {
+    calls.push(String(url));
+    return new Response(JSON.stringify(body), { status });
+  }) as typeof fetch;
+  return Object.assign(impl, { calls });
+};
+const refusing: typeof fetch = async () => {
+  throw new TypeError("fetch failed");
+};
+
+let unbind: (() => void) | undefined;
+afterEach(() => unbind?.());
+
+test("decodes the wire at the boundary and honors requires_client_auth and locked", async () => {
+  const reading = await readGatewayModels(gateway, answering(listing));
+  if (!reading.ok) throw new Error(reading.problem);
+  expect(laneModels(reading.models, "messages")).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
+  expect(laneModels(reading.models, "responses")).toEqual(["gpt-6.1-terra"]);
+  expect(await readGatewayModels(gateway, answering({ nope: 1 }))).toMatchObject({ ok: false });
+  expect(await readGatewayModels(gateway, answering(listing, 502))).toMatchObject({ ok: false });
+  expect(await readGatewayModels(gateway, refusing)).toMatchObject({ ok: false });
+});
+
+test("provisioning upserts by (origin, family), twice and across a restart, touching no other instance", async () => {
+  const reading = await readGatewayModels(gateway, answering(listing));
+  if (!reading.ok) throw new Error(reading.problem);
+  const userInstances = {
+    codex: { driver: "codex" },
+    "claude-work": { driver: "claudeAgent", displayName: "Work", config: { homePath: "~/w" } },
+  };
+  const t3 = fakeProviderInstances(userInstances);
+  const first = planAperture(gateway, reading.models, await t3.read());
+  expect(first.map((m) => m.operation)).toEqual(["upsert", "upsert"]);
+  const once = await t3.apply(first);
+  expect(planAperture(gateway, reading.models, once)).toEqual([]);
+  // A restart re-derives from T3's stored state alone: nothing to do, nothing duplicated.
+  const restarted = fakeProviderInstances(structuredClone(once));
+  expect(planAperture(gateway, reading.models, await restarted.read())).toEqual([]);
+  expect(Object.keys(once).toSorted()).toEqual(
+    [
+      ...Object.keys(userInstances),
+      apertureInstanceId(gateway, "messages"),
+      apertureInstanceId(gateway, "responses"),
+    ].toSorted(),
+  );
+  for (const [id, instance] of Object.entries(userInstances)) expect(once[id]).toEqual(instance);
+
+  const claude = once[apertureInstanceId(gateway, "messages")] as Record<string, any>;
+  expect(claude.environment).toEqual([
+    { name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false },
+  ]);
+  // P9: no custom home, so the person's own Claude settings and MCP servers still load.
+  expect(claude.config.homePath).toBeUndefined();
+  expect(claude.config.launchArgs).toContain(
+    `"aperture":{"type":"http","url":"${gateway}/v1/mcp"}`,
+  );
+  const codex = once[apertureInstanceId(gateway, "responses")] as Record<string, any>;
+  expect(codex.config).toMatchObject({ customModels: ["gpt-6.1-terra"] });
+  expect(codex.config.homePath).toBeUndefined();
+  expect(codex.config.launchArgs).toContain(`-c 'mcp_servers.aperture.url="${gateway}/v1/mcp"'`);
+
+  // A person who turned a lane off keeps it off.
+  once[apertureInstanceId(gateway, "messages")] = { ...claude, enabled: false };
+  expect(planAperture(gateway, reading.models, once)).toEqual([]);
+  // A new gateway replaces Pe's lanes and still names no instance Pe does not own.
+  const moved = planAperture("https://other.example", reading.models, once);
+  expect(moved.filter((m) => m.operation === "remove").map((m) => m.instanceId)).toEqual(
+    [apertureInstanceId(gateway, "messages"), apertureInstanceId(gateway, "responses")].toSorted(),
+  );
+  expect(moved.some((m) => m.instanceId in userInstances)).toBe(false);
+});
+
+test("a failed probe changes nothing: no T3 write, no saved gateway", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const before = { instances: await t3.read(), file: readTier("user", "aperture", null).sha256 };
+  expect(await saveApertureGateway({ gateway }, refusing)).toMatchObject({
+    refused: true,
+    status: 502,
+  });
+  expect(await saveApertureGateway({ gateway: `${gateway}/v1` }, answering(listing))).toMatchObject(
+    { refused: true, status: 400 },
+  );
+  expect(await t3.read()).toEqual(before.instances);
+  expect(readTier("user", "aperture", null).sha256).toBe(before.file);
+});
+
+test("saving keeps the URL at the user tier, provisions T3 and reads back current lanes", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const saved = await saveApertureGateway({ gateway: `${gateway}/` }, answering(listing));
+  expect(saved).toMatchObject({
+    gateway,
+    from: "user",
+    t3: true,
+    reading: { state: "reachable", withheld: 4 },
+  });
+  if ("refused" in saved) throw new Error(saved.message);
+  expect(saved.lanes.map((lane) => [lane.family, lane.state])).toEqual([
+    ["messages", "current"],
+    ["responses", "current"],
+  ]);
+  expect(readTier("user", "aperture", null).json).toMatchObject({ gateway });
+  const again = await saveApertureGateway({ gateway }, answering(listing));
+  expect(again).toEqual(saved);
+  expect(await apertureStatus(refusing)).toMatchObject({
+    reading: { state: "unreachable" },
+    lanes: [{ state: "unchecked" }, { state: "unchecked" }],
+  });
+});
+
+test("outside T3 the lane refuses instead of writing", async () => {
+  expect(await saveApertureGateway({ gateway }, answering(listing))).toMatchObject({
+    refused: true,
+    status: 503,
+  });
+  expect(await apertureStatus(answering(listing))).toMatchObject({ t3: false });
+});
+
+test("T3 settings not loaded yet answer 503 and write nothing", async () => {
+  const t3 = fakeProviderInstances();
+  unbind = bindT3ProviderInstances({
+    read: () => Promise.reject(new Error("T3 settings are not ready yet.")),
+    apply: t3.apply,
+  });
+  expect(await apertureStatus(answering(listing))).toMatchObject({ refused: true, status: 503 });
+  expect(await saveApertureGateway({ gateway }, answering(listing))).toMatchObject({
+    refused: true,
+    status: 503,
+  });
+  expect(await t3.read()).toEqual({});
+});

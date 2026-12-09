@@ -30,6 +30,7 @@ import { StateUnavailable } from "@pe/host-contracts/kinds";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
+import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
 import { workCallerRefusal } from "./control.ts";
 import type { ShellState } from "./shell-state.ts";
 
@@ -458,6 +459,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
           400,
         );
       }
+    }
+    if (declared.id === "aperture.get" || declared.id === "aperture.put") {
+      const saved =
+        declared.id === "aperture.get"
+          ? await apertureStatus()
+          : await saveApertureGateway(await request.json());
+      return "refused" in saved
+        ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
+        : json(saved);
     }
     if (declared.id === "features.get")
       return Response.json(hostDescriptor(resolveHostVersion()), {

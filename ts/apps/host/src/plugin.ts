@@ -15,6 +15,11 @@ import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
 import { hostInputs, openJournal } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
+import {
+  bindT3ProviderInstances,
+  refreshApertureOnStart,
+  type T3ProviderInstances,
+} from "./aperture-gateway.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import type { T3PluginAuthResult } from "./request-identity.ts";
@@ -38,6 +43,8 @@ export interface T3PluginHost {
   onListening: (cb: (info: { host: string; port: number }) => void) => void;
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
+  // t3-pe: provider-instance settings seam (Aperture gateway lane); see aperture-gateway.ts.
+  providerInstances: T3ProviderInstances;
 }
 
 const PE_HTTP_EXACT_PATHS = new Set([
@@ -321,7 +328,10 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     });
   });
 
+  const unbindAperture = bindT3ProviderInstances(host.providerInstances);
+  void refreshApertureOnStart((line) => console.info(`pe-plugin: ${line}`));
   host.onShutdown(async () => {
+    unbindAperture();
     await shutdownPlugin({ awaitClaim: true });
   });
 }

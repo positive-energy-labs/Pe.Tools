@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { hostDescriptorSchema } from "./host-descriptor.ts";
 import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
+import { apertureSaveSchema, apertureStatusSchema } from "./aperture.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
 import type { SessionObservation } from "./sdk-contract.ts";
 
@@ -280,6 +281,17 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "/pe/homes",
       homesPatchSchema,
       homesStatusSchema,
+      "human",
+      "pe",
+      "human",
+    ),
+    // The Aperture gateway lane: the URL Pe keeps, and the T3 provider instances it provisions.
+    "aperture.get": route("GET", "/pe/aperture", none, apertureStatusSchema, "read", "pe", "read"),
+    "aperture.put": route(
+      "PUT",
+      "/pe/aperture",
+      apertureSaveSchema,
+      apertureStatusSchema,
       "human",
       "pe",
       "human",
