@@ -170,17 +170,18 @@ def grants_package_read(scopes):
 
 
 def gh_credential():
-    status = probe("gh", "auth", "status", "--active", "--hostname", "github.com")
-    if status.returncode:
-        return None, None, "GitHub CLI is not authenticated. Run `gh auth login`."
+    # The active account's token and the scopes GitHub reports for it. `gh auth status --active`
+    # would also do, but distro packages ship gh older than that flag (Ubuntu 24.04: 2.45).
     token = probe("gh", "auth", "token", "--hostname", "github.com").stdout.strip()
-    scopes = re.search(r"Token scopes:\s*([^\r\n]+)", status.stdout + status.stderr)
-    if not scopes and token:
-        headers = probe("gh", "api", "--include", "--method", "HEAD", "user")
-        scopes = re.search(r"^x-oauth-scopes:\s*([^\r\n]+)", headers.stdout, re.I | re.M)
-    if not token or not scopes or not grants_package_read(scopes[1]):
+    if not token:
+        return None, None, "GitHub CLI is not authenticated. Run `gh auth login`."
+    headers = probe("gh", "api", "--hostname", "github.com", "--include", "--method", "HEAD", "user")
+    if headers.returncode:
+        return None, None, "GitHub rejected the stored sign-in or is unreachable. Run `gh auth login`, or check the network."
+    scopes = re.search(r"^x-oauth-scopes:[ \t]*([^\r\n]+)", headers.stdout, re.I | re.M)
+    if not scopes or not grants_package_read(scopes[1]):
         return None, None, AUTH_HINT
-    login = probe("gh", "api", "user", "--jq", ".login").stdout.strip()
+    login = probe("gh", "api", "--hostname", "github.com", "user", "--jq", ".login").stdout.strip()
     return login or None, token, "" if login else "Could not read the authenticated GitHub login."
 
 

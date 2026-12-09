@@ -182,7 +182,7 @@ tar -xJf $d/$a -C $d && install -D -m755 "$(find $d -type f -name mise)" ~/.loca
 export PATH="$HOME/.local/bin:$PATH"
 echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc && eval "$(~/.local/bin/mise activate bash)"
 
-mise run setup
+mise trust && mise run setup
 # If doctor's Chromium row warns, run the root command it prints (Playwright's install-deps).
 ```
 
