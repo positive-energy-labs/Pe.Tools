@@ -9,9 +9,6 @@ import { Cell } from "@pe/ui/write";
 import type { Outcome } from "@pe/ui/write";
 
 /** A refused write (`{message}`) is the cell's refused outcome: the cell keeps the draft and says why. */
-/** overlay's hint, or nothing when there is no text (useHint takes none; see tracer-gaps). */
-export const hintOf = (text?: string | null) => (text ? useHint(text) : {});
-
 export const settled = async (out: void | Promise<unknown>): Promise<Outcome | null> => {
   const result = await out;
   return result && typeof result === "object" && "message" in result
@@ -96,7 +93,7 @@ export function CalcCell({
       />
       {source != null && (
         <span
-          {...hintOf(sourceTitle)}
+          {...useHint(sourceTitle)}
           className={`text-small min-w-0 text-ink-2 ${sourceWrap ? "whitespace-normal" : "truncate"}`}
           data-input-source={source}
           data-tone={source === "none" ? "alarm" : undefined}

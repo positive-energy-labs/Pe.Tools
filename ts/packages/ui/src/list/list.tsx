@@ -27,13 +27,14 @@ export type Column<T> = {
   width?: string;
   damage?: (item: T) => string | null;
 };
-type Base<T> = { of: Collection<T>; label: string };
+/** `search` words name the box and hint it; a table's box always shows, so it takes words only. */
+type Words = { label: string; placeholder?: string };
+type Base<T> = { of: Collection<T>; label: string; empty?: ReactNode };
 type ListProps<T> = Base<T> & {
   row: (item: T) => RowParts;
-  search?: boolean | "always";
-  empty?: ReactNode;
+  search?: boolean | "always" | Words;
 };
-type TableProps<T> = Base<T> & { columns: readonly Column<T>[] };
+type TableProps<T> = Base<T> & { columns: readonly Column<T>[]; search?: Words };
 const CUT = "min-w-0 truncate";
 const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
 const ROW = "pe-row min-h-row items-center gap-2 border-b border-line whitespace-nowrap";
@@ -60,10 +61,11 @@ function Owned<T>(p: ListProps<T> | TableProps<T>) {
 export const List: <T>(p: ListProps<T>) => ReactNode = Owned;
 export const Table: <T>(p: TableProps<T>) => ReactNode = Owned;
 
-function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
+function Face<T>(p: Base<T> & Partial<ListProps<T> & Pick<TableProps<T>, "columns">>) {
   const { of, row, columns: cols } = p;
-  // A list's box hides on seven rows or fewer (L693); a palette's never does.
-  const search = !!cols || p.search === "always" || (!!p.search && of.total > 7);
+  // A list's box hides on seven rows or fewer (L693); a palette's, or one given words, never does.
+  const [s, said] = [p.search, typeof p.search === "object" ? p.search : { label: "Search" }];
+  const search = !!cols || (!!s && (s !== true || of.total > 7));
   const [base, root, box] = [useId(), useRef<HTMLDivElement>(null), useRef<HTMLInputElement>(null)];
   const pane = useRef<HTMLElement | null>(null);
   const f = useBody(of, +search + +!!cols);
@@ -92,10 +94,8 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
   });
   useKeys(box, {
     ArrowDown: () => (still(root.current), of.move(1)),
-    Enter: () => {
-      const top = of.view.find((e) => e.kind === "row"); // the top result runs (row 11)
-      return top ? of.pick(top.node.key) : false;
-    },
+    // The top result runs (row 11); with none, Enter goes through.
+    Enter: () => of.view.some((e) => e.kind === "row" && (of.pick(e.node.key), true)),
     // Two stages (row 14 as cut): clear the keywords, then let Escape through to the overlay or pane.
     Escape: () => !!q.keywords && of.setQuery({ ...q, keywords: "" }, "now"),
   });
@@ -122,27 +122,15 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
               box.current = el;
               pane.current = el?.closest("[data-pane]") ?? null;
             }}
-            type="search"
-            aria-label="Search"
-            className="min-w-16 flex-1 bg-transparent"
+            {...{ type: "search", "aria-label": said.label, placeholder: said.placeholder }}
+            data-control // write's field frame, at rest too
+            className="min-w-16 flex-1"
             value={q.keywords}
             onChange={(e) => of.setQuery({ ...q, keywords: e.target.value }, "idle")}
           />
-          <span className="text-ink-2">
-            {of.shown} / {of.total}
-          </span>
+          <span className="text-ink-2">{`${of.shown} / ${of.total}`}</span>
         </div>
       )}
-      {of.total === 0
-        ? p.empty
-        : of.shown === 0 && ( // seam: write's `Empty` (COHESION 11) draws both stories
-            <p>
-              0 of {of.total}{" "}
-              <button type="button" onClick={() => of.setQuery({ ...EMPTY, v: q.v }, "now")}>
-                Clear search
-              </button>
-            </p>
-          )}
       <div
         ref={root}
         role={cols ? "grid" : "listbox"}
@@ -166,10 +154,9 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
                 className={`${CUT} px-gutter`}
               >
                 <button
-                  type="button"
+                  {...{ type: "button", onClick: () => press(field) }}
                   disabled={!fields?.some((x) => x.id === field)} // only a declared field sorts
                   className="border border-transparent text-ink-2 enabled:hover:border-line-2"
-                  onClick={() => press(field)}
                 >
                   {fields?.find((x) => x.id === field)?.label ?? field}
                   {{ asc: " ↑", desc: " ↓", none: "" }[dir(field) ?? "none"]}
@@ -257,28 +244,43 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
           })}
         </div>
       </div>
+      {of.total === 0
+        ? p.empty
+        : of.shown === 0 && ( // seam: write's `Empty` (COHESION 11) draws both stories
+            <p>
+              0 of {of.total}{" "}
+              <button type="button" onClick={() => of.setQuery({ ...EMPTY, v: q.v }, "now")}>
+                Clear search
+              </button>
+            </p>
+          )}
     </div>
   );
 }
 
 /**
- * The palette (row 38): a List over the caller's `mode: "fuzzy"` collection, groups as heads, in the
- * overlay's light-dismiss dialog. It opens by id like every dialog (COHESION 9) and the caller's `onPick`
- * closes it; its chords are the frame's. The dialog's `minmax(0,1fr)` column truncates a wide row.
- * Virtual rows are absolute, so the palette takes a fixed 32rem width, capped by the dialog.
+ * The palette (row 38): a List over the caller's `mode: "fuzzy"` collection, groups as heads, with
+ * the caller's chrome (`children`) under the rows. Given an `id` it sits in the overlay's
+ * light-dismiss dialog, opening by id like every dialog (COHESION 9), and the caller's `onPick`
+ * closes it; given none it fills its parent inline. The dialog's `minmax(0,1fr)` column truncates a
+ * wide row; virtual rows are absolute, so in a dialog the palette takes a fixed 32rem width.
  */
-export function Palette<T>(p: ListProps<T> & { id: string }) {
+export function Palette<T>(p: ListProps<T> & Shut & { children?: ReactNode }) {
+  const face = (
+    <div className={`flex min-h-0 max-w-full flex-col gap-1 ${p.id ? "max-h-96 w-128" : "flex-1"}`}>
+      <Scroll className="min-h-0 flex-1">
+        <List {...p} search={p.search ?? "always"} />
+      </Scroll>
+      {p.children}
+    </div>
+  );
+  if (!p.id) return face;
   return (
-    <Dialog id={p.id} heading={p.label} dismiss="any">
-      <div className="w-128 max-w-full">
-        <Scroll className="max-h-96">
-          <List {...p} search="always" />
-        </Scroll>
-      </div>
-    </Dialog>
+    <Dialog {...{ id: p.id, heading: p.label, dismiss: "any", onClose: p.onClose }}>{face}</Dialog>
   );
 }
 
+type Shut = { id?: string; onClose?: () => void };
 type Trigger = ComponentProps<typeof Popover>["trigger"];
 
 /**
@@ -288,10 +290,10 @@ type Trigger = ComponentProps<typeof Popover>["trigger"];
  * passes no trigger and opens by `id` with `showPopover({ source })` from the thing right-clicked
  * (COHESION 15). Keyboard open enters the rows; pointer open leaves focus on the trigger. A pick hides
  * the popover first, so the platform restores focus to the trigger (no ring after a pointer pick), then
- * runs. `search` makes it a picker: 20rem, initial focus in the box. The rows are absolute (virtual), so
- * a menu cannot size to its labels and takes a fixed width.
+ * runs; any close calls `onClose`. `search` makes it a picker: 20rem, initial focus in the box. The
+ * rows are absolute (virtual), so a menu cannot size to its labels and takes a fixed width.
  */
-export function Menu<T>(p: ListProps<T> & { id?: string; search?: true; trigger?: Trigger }) {
+export function Menu<T>(p: ListProps<T> & Shut & { search?: true; trigger?: Trigger }) {
   const [root, { of }] = [useRef<HTMLDivElement>(null), p];
   const pick = (key: Key, range?: boolean) => {
     if (!of.input.refused?.(of.view[of.index.get(key)!]!.node.item))
@@ -299,6 +301,7 @@ export function Menu<T>(p: ListProps<T> & { id?: string; search?: true; trigger?
     of.pick(key, range);
   };
   const enter = (open: boolean) => {
+    if (!open) p.onClose?.();
     const keyed = document.activeElement?.matches(":focus-visible") && "[role=listbox]";
     const into = p.search ? "input, [role=listbox]" : keyed;
     if (open && into) still(root.current?.querySelector<HTMLElement>(into));

@@ -15,7 +15,8 @@ import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attenti
 import { SubjectText } from "@pe/kit/lang/revit-target";
 import { useContext, useState } from "react";
 import { pressure, type Detail } from "@pe/ducts-web/calc/model";
-import { CalcCell, hintOf } from "./calc-cell.tsx";
+import { useHint } from "@pe/ui/overlay";
+import { CalcCell } from "./calc-cell.tsx";
 
 type Ws = Detail<"worksheet">;
 type Side = "supply" | "return";
@@ -81,7 +82,7 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
         onValue={(value) => editing.changeInputs({ flows: { [subject]: value ?? null } })}
       />
       {carried && (
-        <span {...hintOf(flowSource)} className="text-small text-ink-2">
+        <span {...useHint(flowSource)} className="text-small text-ink-2">
           {run.cfm} cfm computed ? {derivedFlowSource(flowSource)}
         </span>
       )}

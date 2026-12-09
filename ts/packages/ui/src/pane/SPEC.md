@@ -80,6 +80,8 @@ export function Split(p: {
 export function Surface(p: { children: ReactNode }): JSX.Element;
 export const FaultReport: Context<(error: unknown, pane: string) => void>;
 export function useWork(active: boolean, what?: string): void;
+/** A lazy chunk's Suspense fallback: busy on its owner while it loads; `what` names it (default "loading"). */
+export function Loading(p: { what?: string }): null;
 
 // pane.tsx
 export function Pane(p: {

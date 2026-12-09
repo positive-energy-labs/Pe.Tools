@@ -63,7 +63,9 @@ test.each([0, 112])(
         />
       </SubjectDoor>,
     );
-    expect(screen.getByRole("searchbox", { name: "Search" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Search fans" })).toBeTruthy();
+    // F4: the empty story is the table's own, drawn only at zero ports.
+    expect(!!screen.queryByText("No fan ports on the roster")).toBe(size === 0);
     fireEvent.click(screen.getByRole("button", { name: "All fans" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear fans" }));
     expect(door.all).toHaveBeenCalledOnce();

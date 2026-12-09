@@ -61,7 +61,8 @@ export function Surface({ children }: { children: ReactNode }) {
   );
 }
 
-const Loading = () => (useWork(true, "loading"), null);
+/** A lazy chunk's fallback: busy on its owner while it loads (a chunk outside a pane passes `what`). */
+export const Loading = ({ what = "loading" }) => (useWork(true, what), null);
 
 type PaneProps = {
   head?: false;

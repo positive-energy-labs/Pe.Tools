@@ -1,7 +1,7 @@
 import { SubjectText } from "@pe/kit/lang/revit-target";
 import { Button } from "@pe/ui/write";
 import { useState } from "react";
-import { hintOf } from "./calc-cell.tsx";
+import { useHint } from "@pe/ui/overlay";
 import type { FittingGroup } from "./fitting-groups.ts";
 
 /*
@@ -19,7 +19,7 @@ function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string })
       data-fitting-group={group.key}
       data-fitting-source={group.source}
     >
-      <span {...hintOf(group.title)} className="min-w-0 truncate">
+      <span {...useHint(group.title)} className="min-w-0 truncate">
         {group.title}
       </span>
       <span className="font-mono text-right">
@@ -49,7 +49,7 @@ function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string })
               <SubjectText text={m.subject} revit={m.ids} owner={`fitting:${m.key}`} />
             </span>
             <span className="font-mono text-right">{inWg(m.lossInWg)}</span>
-            <span {...hintOf(m.note)} className="text-small min-w-0 truncate text-ink-2">
+            <span {...useHint(m.note)} className="text-small min-w-0 truncate text-ink-2">
               {m.note ?? ""}
             </span>
           </div>

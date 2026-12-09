@@ -69,8 +69,9 @@
   [data-control] textarea {
     field-sizing: content;
   }
-  [data-control] ::placeholder,
-  input[aria-busy="true"] {
+  /* Busy mutes write's own inputs (a cell, a switch), never another base's input. */
+  :is([data-control], [data-control] *)::placeholder,
+  :is([data-control] input, [role="switch"])[aria-busy="true"] {
     color: var(--ink-mute);
   }
   [data-staged] {

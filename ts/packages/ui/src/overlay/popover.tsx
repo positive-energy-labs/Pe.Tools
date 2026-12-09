@@ -1,5 +1,5 @@
 import { cloneElement, createContext, use, useId } from "react";
-import type { ReactElement, ReactNode, Ref } from "react";
+import type { ReactElement, ReactNode, Ref, ToggleEvent } from "react";
 
 /** The box overlays inside it anchor to: a subject (row, bar, frame) or a parent overlay. */
 export const OverlayContext = createContext<{ name: string; subject: boolean } | null>(null);
@@ -8,12 +8,18 @@ const useAnchorName = () => `--pe${useId()}`;
 
 /** The one floating face: ground's paint, and placement that flips before it shrinks (#1, L99). */
 export const face =
-  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] max-h-screen overscroll-contain [container-type:anchored]";
+  "text-ink bg-(--page) rounded-(--radius) shadow-(--shadow-float) inset-auto min-w-min [position-area:block-end_span-inline-end] [position-try-fallbacks:flip-block,flip-inline,flip-block_flip-inline] max-h-screen overscroll-contain";
+
+const mid = (el: Element, r = el.getBoundingClientRect()) => r.top + r.bottom;
+/** A box that opened with its middle above its source's opened flipped (#5): its rows reverse.
+ * It measures the event's target: React hands a nested popover's toggle to its parent too. */
+const flip = ({ target: t, newState: n, nativeEvent: e }: ToggleEvent, el = t as Element) =>
+  n === "open" && el.toggleAttribute("data-flipped", !!e.source && mid(el) < mid(e.source));
 
 /**
  * Click popover (auto). `held` = manual + Escape. `hover` adds the 500/200 ms hover card; its
  * press-to-pin lives in `HintHost`. No placement props: below a control, beside a subject. Rows sit
- * in a column that reverses when the popover flips (#5), so the first row always faces the anchor.
+ * in a column that reverses when it opens flipped (#5), so the first row always faces the anchor.
  * `id` lets code open or close it by id, the same shape as `Dialog`.
  */
 export function Popover(p: {
@@ -34,16 +40,12 @@ export function Popover(p: {
       {p.trigger({ commandfor: id, command, interestfor: hover })}
       <div
         {...{ id, role: "dialog", "aria-label": p.label, popover: p.held ? "manual" : "auto" }}
-        className={face}
+        className={`${face} flex-col open:flex data-flipped:flex-col-reverse`}
         style={{ anchorName: name, positionAnchor: subject, positionArea: area }}
         onKeyDown={(e) => p.held && e.key === "Escape" && e.currentTarget.hidePopover()}
-        onToggle={(e) => p.onToggle?.(e.newState === "open")}
+        onToggle={(e) => (flip(e), p.onToggle?.(e.newState === "open"))}
       >
-        <OverlayContext value={{ name, subject: false }}>
-          <div className="flex flex-col [@container_anchored(fallback:flip-block)]:flex-col-reverse">
-            {p.children}
-          </div>
-        </OverlayContext>
+        <OverlayContext value={{ name, subject: false }}>{p.children}</OverlayContext>
       </div>
     </>
   );
@@ -60,8 +62,9 @@ const survivor = (t = document.activeElement as HTMLElement | null): HTMLElement
   return held ? survivor(document.querySelector(`[commandfor="${held.id}"]`)) : t;
 };
 
-const first = (d: Element) =>
-  d.querySelector<HTMLElement>("input,select,textarea,button")?.focus({ preventScroll: true });
+/** A dialog opens on its first field, else on its first button (B14); never on a scroller. */
+const FIRST = "input,select,textarea,dialog:not(:has(input,select,textarea)) button";
+const first = (d: Element) => d.querySelector<HTMLElement>(FIRST)?.focus({ preventScroll: true });
 
 /**
  * Modal dialog, declared at pane or route level and opened from anywhere by
@@ -69,7 +72,8 @@ const first = (d: Element) =>
  * platform blocks the page, traps focus and closes on Escape; `dismiss` maps to `closedby`, whose
  * default for a modal is `closerequest`. Before opening, focus steps out of the popovers that
  * showModal closes onto their surviving trigger, so the platform returns focus there, never to
- * the body (F). Once open, focus goes to the first control, never a scroller ahead of it (COHESION).
+ * the body (F). Once open, focus goes to the first field, else the first button, never a scroller
+ * ahead of it (COHESION).
  */
 export function Dialog(p: {
   id: string;

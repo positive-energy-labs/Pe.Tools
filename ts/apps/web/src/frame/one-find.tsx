@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { documentKeySchema, openFenceSchema } from "@pe/agent-contracts";
 import { emptyListSearch, type ListSearch } from "@pe/agent-contracts/list-search";
-import { List, Scroll, useCollection, type Node } from "@pe/ui/list";
+import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
 import "#/ui.css";
@@ -194,50 +194,49 @@ export function OneFind(props: {
   return (
     <div
       ref={box}
-      className="flex min-h-0 flex-col gap-1"
+      className="flex min-h-0 flex-col"
       // The rows let Escape through; a facet chip holding focus closes the same way.
       onKeyDown={(event) => event.key === "Escape" && !event.defaultPrevented && props.onEscape()}
     >
-      <Scroll className="min-h-0 flex-1">
-        <List
-          of={of}
-          label={props.label}
-          search="always"
-          row={(item) =>
-            isHead(item)
-              ? { title: item.head }
-              : {
-                  title: item.title,
-                  sub: item.sub,
-                  meta:
-                    item.mark ??
-                    (item.aside?.startsWith("Ctrl+") ? <kbd>{item.aside}</kbd> : item.aside),
-                }
-          }
-          empty={
-            <Empty story="scope" exit="Type to find">
-              Nothing to open
-            </Empty>
-          }
-        />
-      </Scroll>
-      {said && <OutcomeLine kind={said.kind} text={said.message} />}
-      <div className="flex flex-wrap items-center gap-1 px-1" role="group" aria-label="Show only">
-        {FACETS.map((group) => (
-          <Button
-            key={group}
-            kind="quiet"
-            label={`Show only ${group}`}
-            pressed={facet === group}
-            onPress={() => choose(facet === group ? undefined : group)}
-          >
-            {group}
-          </Button>
-        ))}
-        <span className="ml-auto text-ink-2">
-          <kbd>Enter</kbd> opens · <kbd>Esc</kbd> closes
-        </span>
-      </div>
+      <Palette
+        of={of}
+        label={props.label}
+        search={{ label: props.label, placeholder: "Type to find" }}
+        row={(item) =>
+          isHead(item)
+            ? { title: item.head }
+            : {
+                title: item.title,
+                sub: item.sub,
+                meta:
+                  item.mark ??
+                  (item.aside?.startsWith("Ctrl+") ? <kbd>{item.aside}</kbd> : item.aside),
+              }
+        }
+        empty={
+          <Empty story="scope" exit="Type to find">
+            Nothing to open
+          </Empty>
+        }
+      >
+        {said && <OutcomeLine kind={said.kind} text={said.message} />}
+        <div className="flex flex-wrap items-center gap-1 px-1" role="group" aria-label="Show only">
+          {FACETS.map((group) => (
+            <Button
+              key={group}
+              kind="quiet"
+              label={`Show only ${group}`}
+              pressed={facet === group}
+              onPress={() => choose(facet === group ? undefined : group)}
+            >
+              {group}
+            </Button>
+          ))}
+          <span className="ml-auto text-ink-2">
+            <kbd>Enter</kbd> opens · <kbd>Esc</kbd> closes
+          </span>
+        </div>
+      </Palette>
     </div>
   );
 }

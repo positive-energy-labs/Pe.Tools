@@ -139,7 +139,7 @@ export interface CellProps {
   onDraft?: (text: string) => void;
   onNavigate?: (key: string) => void;
   pick?: (choose: (value: unknown) => void) => ReactNode;
-  commit: (value: unknown) => ReturnType<Act>; // pending until it settles
+  commit: (value: unknown) => ReturnType<Act>; // pending until it settles; the pending text mutes (a cell's or switch's own input only)
 }
 export function Cell(p: CellProps): JSX.Element;
 export function Input(p: InputHTMLAttributes<HTMLInputElement>): JSX.Element;

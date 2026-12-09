@@ -9,10 +9,11 @@ import { cellSource, espWord } from "@pe/agent-contracts/slots";
  * every live closer (`kind="commit"` when live).
  */
 import { List, Table, useCollection, type Node } from "@pe/ui/list";
+import { useHint } from "@pe/ui/overlay";
 import { Button, Empty } from "@pe/ui/write";
 import { Fragment, useMemo } from "react";
 import { BlockerRow } from "./blocker-row.tsx";
-import { hintOf, settled } from "./calc-cell.tsx";
+import { settled } from "./calc-cell.tsx";
 import type { Closer } from "./closer.ts";
 import { fanLabel, pressure, stableFanKey, type FanPort } from "@pe/ducts-web/calc/model";
 import {
@@ -84,6 +85,7 @@ export function Roster({ props }: { props: RosterProps }) {
       <Table
         of={of}
         label="fans"
+        search={{ label: "Search fans", placeholder: "Mark or kind" }}
         columns={[
           { field: "name", cell: (fan) => fanLabel(fan, named) },
           { field: "kind", cell: (fan) => fan.kind, width: "10ch" },
@@ -103,13 +105,13 @@ export function Roster({ props }: { props: RosterProps }) {
             ),
           },
         ]}
+        // F4: the box stays at zero ports; the story sits under the column heads.
+        empty={
+          <Empty story="scope" exit="Read a model with air movers">
+            No fan ports on the roster
+          </Empty>
+        }
       />
-      {/* F4: the box stays at zero ports; a table takes no empty story, so it sits under the table. */}
-      {!props.roster.length && (
-        <Empty story="scope" exit="Read a model with air movers">
-          No fan ports on the roster
-        </Empty>
-      )}
     </>
   );
 }
@@ -177,7 +179,7 @@ function Sides({ props }: { props: LedgerProps }) {
             <span className="font-mono text-right">
               {pressure(props.inputs?.criteria.allowanceInWg[side].value ?? null)}{" "}
               <span
-                {...hintOf(props.inputs?.criteria.allowanceInWg[side].ref)}
+                {...useHint(props.inputs?.criteria.allowanceInWg[side].ref)}
                 className="text-small text-ink-2"
                 data-input-source={
                   props.inputs

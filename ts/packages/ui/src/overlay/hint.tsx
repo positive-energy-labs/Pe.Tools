@@ -23,8 +23,9 @@ export function Hint(p: { text: string; trigger: (t: { interestfor: string }) =>
   );
 }
 
-/** Hint on anything that cannot carry `interestfor` (SVG mark, cell, span). Needs `<HintHost/>`. */
-export const useHint = (t: string) => ({ "data-hint": t, "aria-description": t, tabIndex: 0 });
+/** Hint on anything that cannot carry `interestfor` (SVG mark, cell, span). Needs `<HintHost/>`. No text, no hint. */
+export const useHint = (t?: string | null) =>
+  t ? { "data-hint": t, "aria-description": t, tabIndex: 0 } : {};
 
 type Sourced = Event & { source: Element; newState?: string };
 const el = (e: Event) => e.target as HTMLElement;

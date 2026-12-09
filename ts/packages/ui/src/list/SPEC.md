@@ -145,11 +145,15 @@ declare function Scroll(p: { children: ReactNode; className?: string }): ReactNo
 type RowParts = { title: ReactNode; failed?: boolean } & {
   [slot in "lead" | "sub" | "meta" | "trail"]?: ReactNode;
 };
+// The box's accessible name ("Search" when no words) and placeholder; the box wears write's field frame at rest.
+type Words = { label: string; placeholder?: string };
+// `empty` draws at zero rows; a query that matches nothing draws "0 of N · Clear search". Both sit under the rows
+// (under a table's column heads).
 declare function List<T>(p: {
   of: Collection<T>;
   label: string;
   row: (item: T) => RowParts;
-  search?: boolean | "always"; // true hides the box at seven rows or fewer; Palette passes "always"
+  search?: boolean | "always" | Words; // true hides the box at seven rows or fewer; "always" or words never do
   empty?: ReactNode;
 }): ReactNode;
 type Column<T> = {
@@ -162,18 +166,27 @@ declare function Table<T>(p: {
   of: Collection<T>;
   label: string;
   columns: readonly Column<T>[];
+  search?: Words; // a table's box always shows
+  empty?: ReactNode;
 }): ReactNode;
-// Opened by id (`commandfor={id} command="show-modal"`); the caller's onPick closes it.
+// With `id`: in overlay's dialog, opened by id (`commandfor={id} command="show-modal"`); the caller's onPick
+// closes it and `onClose` hears every close. Without: inline, filling its parent (bare `/find`).
+// `children` is the caller's chrome (outcome line, facet buttons, key hints), drawn under the rows.
 declare function Palette<T>(p: {
-  id: string;
+  id?: string;
+  onClose?: () => void;
   of: Collection<T>;
   label: string;
   row: (item: T) => RowParts;
+  search?: boolean | "always" | Words; // default "always"
+  empty?: ReactNode;
+  children?: ReactNode;
 }): ReactNode;
 // No trigger = a context menu: getElementById(id).showPopover({ source: theThingRightClicked }).
 // The caller's onPick runs the item; Menu hides the popover first unless the item is refused.
 declare function Menu<T>(p: {
   id?: string;
+  onClose?: () => void; // every close of its popover
   of: Collection<T>;
   label: string;
   row: (item: T) => RowParts;

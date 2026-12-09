@@ -24,7 +24,7 @@ import {
   roster as rosterReadOf,
   type FansDrawContext,
 } from "@pe/fans-web/context";
-import { Pane, Split, useWork as usePaneWork } from "@pe/ui/pane";
+import { Loading, Pane, Split } from "@pe/ui/pane";
 import "#/ui.css";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
@@ -45,9 +45,6 @@ const FanPicture = lazy(() =>
 
 type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
 type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
-
-/** The picture's chunk loads outside a pane, so it registers its own work with the route's owner. */
-const Loading = () => (usePaneWork(true, "loading 3D fan scene"), null);
 
 const FANS_TEACHING: TeachingLayout = {
   id: "fans-root",
@@ -393,7 +390,7 @@ function FansScreen({
                 members={members}
                 references={references}
               >
-                <Suspense fallback={<Loading />}>
+                <Suspense fallback={<Loading what="loading 3D fan scene" />}>
                   <FanPicture
                     ctx={drawCtx}
                     scope={{ kind: "subjects", refs: [] }}
