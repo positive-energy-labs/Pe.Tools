@@ -1077,8 +1077,18 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       raw.prepare("INSERT INTO _pe_migrations (id, applied_ms) VALUES (?, 2000)").run(retiredId);
       raw.close();
 
-      expect(() => openPeDb(path), retiredId).toThrow(/delete|reset/i);
-      expect(() => openPeDb(path), retiredId).toThrow(new RegExp(retiredId));
+      let thrown: unknown;
+      try {
+        openPeDb(path);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, retiredId).toBeInstanceOf(Error);
+      const message = (thrown as Error).message;
+      expect(message, retiredId).toMatch(/delete|reset/i);
+      expect(message, retiredId).toContain(retiredId);
+      expect(message, retiredId).toContain(path);
+      expect(message, retiredId).toContain(peDbFencePath(path));
     }
   });
 });
