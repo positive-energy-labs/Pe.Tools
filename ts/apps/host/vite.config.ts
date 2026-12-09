@@ -1,4 +1,5 @@
-import { defineConfig, type ViteUserConfig } from "vite-plus";
+import { defineConfig } from "vite-plus";
+import type { PackUserConfig } from "vite-plus/pack";
 import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
@@ -18,8 +19,7 @@ const testDefaults = {
   setupFiles: ["../../tests/isolated-home/setup.ts"],
 };
 
-type Pack = Extract<ViteUserConfig["pack"], unknown[]>[number];
-const bundle: Pack = {
+const bundle: PackUserConfig = {
   format: "esm",
   platform: "node",
   shims: true,
@@ -29,7 +29,7 @@ const bundle: Pack = {
 };
 
 // Keep one module per entry. Splitting folds Undici into a CJS-default chunk and loses its named exports.
-const pack: Pack[] = [
+const pack: PackUserConfig[] = [
   {
     ...bundle,
     entry: { "pe-plugin": "src/plugin.ts" },

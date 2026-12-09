@@ -19,7 +19,7 @@ internal static class Launcher {
     };
 
     // Windows CRT argv quoting. Always quote, doubling backslashes before a quote or the end.
-    private static string Quote(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|$)", match =>
+    private static string Quote(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|\\z)", match =>
         new string('\\', 2 * match.Groups[1].Length) + (match.Groups[2].Length == 0 ? "" : "\\\"")) + '"';
 
     internal static int Run(Func<int> launch) {

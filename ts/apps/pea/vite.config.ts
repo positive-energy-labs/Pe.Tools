@@ -1,11 +1,11 @@
-import { defineConfig, type ViteUserConfig } from "vite-plus";
+import { defineConfig } from "vite-plus";
+import type { PackUserConfig } from "vite-plus/pack";
 import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
 
-type Pack = Extract<ViteUserConfig["pack"], unknown[]>[number];
-const bundle: Pack = {
+const bundle: PackUserConfig = {
   outDir: "dist-installed",
   format: "esm",
   platform: "node",

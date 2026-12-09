@@ -13,7 +13,7 @@ import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-import { hostInputs, openJournal } from "./host-program.ts";
+import { hostInputs, hostUpdateLifecycle, openJournal } from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { ActionJournalService } from "./receipt-services.ts";
@@ -183,13 +183,21 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       yield* Deferred.make<import("@pe/host-contracts/pe-service-host").ServiceHostHandle>();
     const webRoot = resolveWebRoot();
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
+    const updates =
+      hostOwnership.lane === "installed"
+        ? yield* hostUpdateLifecycle(
+            telemetry,
+            () => boundPort || null,
+            () => host.requestShutdown(),
+          )
+        : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       latch,
       handle,
-      startTray:
-        hostOwnership.lane === "installed"
-          ? (claimed) => startInstalledTray(claimed, false)
-          : undefined,
+      startTray: updates
+        ? (claimed) =>
+            startInstalledTray(claimed, false, updates.recovering?.requestId, updates.requestId)
+        : undefined,
       requestShutdown: () => host.requestShutdown(),
     };
 
@@ -200,6 +208,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
         capabilities: hostCapabilities,
         authenticateRequest: host.authenticateRequest,
         lifecycle,
+        updateReader: updates?.reader,
         receipts: telemetry,
         webRoot,
       },
