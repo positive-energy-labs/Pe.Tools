@@ -2,8 +2,7 @@ import { callHostRpc } from "#/host/client";
 import { HostCallError } from "@pe/host-contracts/operation-types";
 import { fetchSceneArtifact } from "./artifact";
 import { decodeScene, SCENE_FORMAT, type Psc1Metadata } from "./psc1";
-import { SceneCache, sceneFootprint } from "./scene-cache";
-import { sceneMemory, type SceneMemoryLease } from "./scene-memory";
+import { sceneCache, type ResourceHandle } from "./scene-cache";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { DocumentKey } from "@pe/agent-contracts";
 import type { sceneRequest } from "./host";
@@ -28,7 +27,6 @@ const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
 const isBridgeBusy = (error: unknown) =>
   error instanceof HostCallError && error.problem?.kind === "BridgeBusy";
-const cache = new SceneCache<Decoded>();
 const receipts = new Map<string, { id: string; notice: string | null }>();
 const sources = new Map<string, SceneData>();
 const identity = (source: SceneSource) =>
@@ -52,7 +50,7 @@ class SceneData {
   read = (): SourceSnapshot => {
     if (!this.owned) {
       const id = this.artifactId(),
-        data = id ? cache.get(id)?.data : undefined;
+        data = id ? sceneCache.getDecoded<Decoded>(id) : undefined;
       if (data && (this.current.state !== "ready" || this.current.data !== data))
         this.current = { state: "ready", data, notice: receipts.get(this.key)?.notice };
       if (!data) this.current = PENDING;
@@ -140,23 +138,21 @@ class SceneData {
       return;
     }
     const id = this.source.id;
-    const resident = cache.get(id);
-    let lease: SceneMemoryLease | undefined;
+    const resident = sceneCache.getDecoded<Decoded>(id);
+    let lease: ResourceHandle | undefined;
     owned.release = () => lease?.release();
     if (resident) {
-      lease = resident.acquire();
-      publish({ state: "ready", data: resident.data });
+      lease = sceneCache.trackBuffers([resident.positions.buffer]);
+      publish({ state: "ready", data: resident });
       return;
     }
     void fetchSceneArtifact(id, abort.signal)
       .then((buffer) => {
         abort.signal.throwIfAborted();
-        // Account the whole transport backing before decode/admission can fail.
-        lease = sceneMemory.acquire("decoded", { buffers: [buffer] });
+        lease = sceneCache.trackBuffers([buffer]);
         const { metadata, meshes } = decodeScene(buffer);
         const data = { metadata, positions: meshes.positions, meshes };
-        lease.update(sceneFootprint(data));
-        cache.put(id, data);
+        sceneCache.putDecoded(id, data);
         publish({ state: "ready", data });
       })
       .catch((error: unknown) => {
@@ -178,7 +174,5 @@ export function sceneData(source: SceneSource) {
 /** A domain can keep a clipped/read-only picture while it withdraws action authority or hides
  * its viewport. That CPU lifetime is a data lease, independent of renderer admission/disposal. */
 export function retainSceneMeshes(meshes: readonly (SceneMeshes | null | undefined)[]) {
-  return sceneMemory.acquire("decoded", {
-    buffers: meshes.flatMap((mesh) => (mesh ? [mesh.positions.buffer] : [])),
-  });
+  return sceneCache.trackBuffers(meshes.flatMap((mesh) => (mesh ? [mesh.positions.buffer] : [])));
 }
