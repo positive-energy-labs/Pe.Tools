@@ -78,8 +78,7 @@
     --ink-2: light-dark(#564e42, #ada393);
     --ink-mute: light-dark(#7c7365, #797063);
     --edge: light-dark(#b0a693, #3f392f);
-    /* LEDGER L23 (2026-11-11): line sits midway to line-2; amends the spec table's #d3cab8/#2e2922. */
-    --line: light-dark(#d3caba, #353028);
+    --line: light-dark(#d3cab8, #2e2922);
     --line-2: light-dark(#bdb39f, #433d33);
     --line-dim: light-dark(#c5bba8, #373129);
     --line-2-dim: light-dark(#a69c89, #4e473c);
@@ -104,14 +103,17 @@
     --cast-far: light-dark(rgb(33 29 24 / 30%), rgb(0 0 0 / 78%));
     --contact: light-dark(rgb(33 29 24 / 15%), rgb(0 0 0 / 56%));
     --inset: light-dark(rgb(33 29 24 / 20%), rgb(0 0 0 / 68%));
-    /* Layer lists rebuilt from the shade tokens; the old elevation-0..3 lists were not available clean-room. */
-    --shadow-raised: inset 0 1px 0 var(--lift), 0 1px 2px var(--contact);
-    --shadow-sunk: inset 0 1px 2px var(--inset);
+    /* Raised and sunk share a three-layer shape so a press can interpolate between them. */
+    --shadow-raised:
+      inset 0 1px 0 var(--lift), 0 1.5px 0 var(--cast-near), 0 2px 4px -2px var(--contact);
+    --shadow-sunk: inset 0 1px 2px var(--inset), 0 0 0 transparent, 0 0 0 0 transparent;
     --shadow-float:
-      0 0 0 1px var(--edge), inset 0 1px 0 var(--lift), 0 6px 16px -6px var(--cast-near);
+      0 0 0 1px var(--edge), inset 0 1px 0 var(--lift), 0 2px 0 var(--cast-near),
+      0 10px 20px -7px var(--cast-far);
     --shadow-modal:
-      0 0 0 1px var(--ink-2), 0 4px 10px -4px var(--cast-near), 0 24px 48px -12px var(--cast-far);
-    --shadow-well: inset 0 1px 2px var(--shade);
+      0 0 0 1px var(--ink-2), 0 4px 10px -4px var(--cast-near), inset 0 1px 0 var(--lift),
+      0 3px 0 -1px var(--cast-near), 0 20px 38px -10px var(--cast-far);
+    --shadow-well: inset 0 1px 2px var(--shade), inset 0 0 0 1px var(--hover);
     --radius: 2px;
     --dash-seam: 3 2;
     --dash-reference: 12 3 2 3;
