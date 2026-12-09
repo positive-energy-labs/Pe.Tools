@@ -9,7 +9,7 @@ import { useCommand, type CommandOutcome, type CommandRef } from "./use-command"
  * The host's answer as write's one line. A held act (ADR 0038, ADR 0052) is a refusal carrying the
  * host's own sentence; a detached tab draws no line (COHESION defaults, write).
  */
-const said = (o: CommandOutcome): Outcome | null =>
+export const said = (o: CommandOutcome): Outcome | null =>
   o.kind === "done"
     ? { kind: "ok", text: "written" }
     : o.kind === "held"
