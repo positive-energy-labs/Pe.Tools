@@ -3,11 +3,7 @@ import { Effect } from "effect";
 import type { DocumentActTarget } from "@pe/agent-contracts";
 import { z } from "zod";
 import { NodeServices } from "@effect/platform-node";
-import {
-  nativeProcessSchema,
-  type ActionStep,
-  type SdkEnvelopeEvidence,
-} from "@pe/agent-contracts";
+import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
 import {
   opCancelArgv,
   opResultArgv,
@@ -17,6 +13,11 @@ import {
   type OpReceiptResult,
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
+import {
+  combineVerifiedEvidence,
+  mintVerifiedNativeEvidence,
+  type VerifiedNativeEvidence,
+} from "@pe/host-internal/native-evidence";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
 import { io, refused, StepFailure } from "@pe/host-internal/command-executor";
@@ -42,10 +43,21 @@ export const readSdk = (
     ),
     { signal: typeof limit === "string" ? undefined : limit },
   );
+
+/** The single SDK CLI stdout decoder returning both the parsed envelope and exact wire bytes. */
+export async function sdkWireEnvelope<T, R = unknown>(
+  args: readonly string[],
+  read: SdkReceiptReader = readSdk,
+) {
+  const wire = await read(args);
+  const envelope = parsePeRevitEnvelope<T, R>(wire, args, peRevitLauncher());
+  return { envelope, wire };
+}
+
 export const sdkEnvelope = async <T, R = unknown>(
   args: readonly string[],
   read: SdkReceiptReader = readSdk,
-) => parsePeRevitEnvelope<T, R>(await read(args), args, peRevitLauncher());
+) => (await sdkWireEnvelope<T, R>(args, read)).envelope;
 
 const NOT_DISPATCHED = new Set([
   "op.stale-expectation",
@@ -82,22 +94,237 @@ const namedSessionResult = z.object({
     )
     .max(1),
 });
+export type NamedSdkSessionRow = z.infer<typeof namedSessionResult>["sessions"][number];
 
-/** Start recovery has a sealed session name even when the launch has yet to identify a PID. */
-export async function namedSdkSession(id: string, read: SdkReceiptReader) {
+/** Start recovery reads the exact session row and keeps the raw `session list` wire stdout. */
+async function readNamedSdkSession(
+  id: string,
+  read: SdkReceiptReader,
+): Promise<{ readonly session: NamedSdkSessionRow | null; readonly wire: string }> {
   const args = sessionListArgv({ id });
-  const envelope = await sdkEnvelope(args, read);
+  const { envelope, wire } = await sdkWireEnvelope(args, read);
   if (
     envelope.exitCode === 3 &&
     envelope.diagnostics.length === 1 &&
     envelope.diagnostics[0]?.code === "session.no-match"
   )
-    return null;
+    return { session: null, wire };
   const result = namedSessionResult.safeParse(envelope.result);
   const row = result.data?.sessions[0];
   if (envelope.exitCode !== 0 || envelope.diagnostics.length || !result.success || row?.id !== id)
     throw refused(`The SDK does not name one session '${id}'`);
-  return row;
+  return { session: row, wire };
+}
+
+/** Start recovery has a sealed session name even when the launch has yet to identify a PID. */
+export async function namedSdkSession(id: string, read: SdkReceiptReader) {
+  return (await readNamedSdkSession(id, read)).session;
+}
+
+type SdkClassifiedReply =
+  | { readonly kind: "ok"; readonly value: unknown; readonly wireEvidence: VerifiedNativeEvidence }
+  | {
+      readonly kind: "terminal-error";
+      readonly outcome: "failed" | "cancelled";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+      readonly wireEvidence: VerifiedNativeEvidence;
+    }
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+    }
+  | {
+      readonly kind: "unknown";
+      readonly status: number;
+      readonly message: string;
+      readonly payload: unknown;
+      readonly dispatched: boolean;
+    };
+
+/**
+ * Unified SDK reply classifier for every verb (bootstrap, doc, session).
+ * Mints `VerifiedNativeEvidence` strictly from raw CLI stdout when identity matches.
+ */
+function classifySdkReply(
+  input: SdkStepInput,
+  args: readonly string[],
+  requestId: string,
+  envelope: Awaited<ReturnType<typeof sdkEnvelope<unknown>>>,
+  wire: string,
+  keepEnvelope: boolean,
+): SdkClassifiedReply {
+  const result = envelope.result as {
+    state?: string;
+    requestId?: string | null;
+    legs?: readonly unknown[];
+    ok?: boolean;
+    verb?: string;
+  } | null;
+  const state = result?.state;
+  const expectsRequestId = input.argv.includes(SDK_REQUEST_ID);
+  const reportedId =
+    typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
+  const isBootstrap = args[0] === "bootstrap";
+  const isSessionList = args[0] === "session" && args[1] === "list";
+
+  const identityMatches = expectsRequestId
+    ? reportedId === requestId
+    : (isBootstrap || isSessionList) &&
+      (reportedId === null || reportedId === requestId) &&
+      (!isBootstrap || !result?.verb || result.verb === args[1]);
+
+  const sdkSaid =
+    envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
+    `pe-revit ${state ?? "answered no state"}`;
+  // K1c: no claim holds a live Revit's year, so a start that expected no session row and met one is
+  // the SDK's refusal; its detail names the session. An adoption or a recorded-session expectation is not.
+  const said =
+    input.expectSession === "absent" &&
+    envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
+      ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
+      : sdkSaid;
+
+  if (isBootstrap) {
+    if (!identityMatches) {
+      return {
+        kind: "unknown",
+        status: 504,
+        message: "Bootstrap SDK reply did not match the invoked verb",
+        payload: envelope,
+        dispatched: true,
+      };
+    }
+    const wireEvidence = mintVerifiedNativeEvidence(requestId, "sdk", wire);
+    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
+      return {
+        kind: "terminal-error",
+        outcome: "failed",
+        status: 502,
+        message: "Bootstrap operation failed; inspect the SDK envelope.",
+        payload: envelope,
+        wireEvidence,
+      };
+    }
+    return { kind: "ok", value: envelope, wireEvidence };
+  }
+
+  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
+    if (!identityMatches) {
+      return {
+        kind: "unknown",
+        status: 504,
+        message: said,
+        payload: envelope,
+        dispatched: true,
+      };
+    }
+    return {
+      kind: "terminal-error",
+      outcome: "failed",
+      status: 409,
+      message: said,
+      payload: envelope,
+      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+    };
+  }
+
+  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3)) {
+    return { kind: "refused", status: 409, message: said, payload: result };
+  }
+
+  const hasLegs = Boolean(result?.legs?.length);
+  const preDispatchRefusal =
+    (state === "refused" || state === "bad-invocation") &&
+    !hasLegs &&
+    (args[0] === "doc" || envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code)));
+
+  if (preDispatchRefusal) {
+    // A mismatched non-null requestId belongs to another command, never a refusal of this one.
+    if (expectsRequestId && reportedId !== null && reportedId !== requestId) {
+      return {
+        kind: "unknown",
+        status: 504,
+        message: said,
+        payload: result,
+        dispatched: false,
+      };
+    }
+    return {
+      kind: "refused",
+      status: 409,
+      message: said,
+      payload: args[1] === "dialogs" ? envelope : result,
+    };
+  }
+
+  const isTerminalState =
+    state === "ok" ||
+    state === "failed" ||
+    state === "cancelled" ||
+    (state === "refused" && hasLegs);
+
+  if (!identityMatches) {
+    return {
+      kind: "unknown",
+      status: 504,
+      message: said,
+      payload: result,
+      dispatched: isTerminalState || hasLegs,
+    };
+  }
+
+  if (state === "ok") {
+    return {
+      kind: "ok",
+      value: keepEnvelope ? envelope : envelope.result,
+      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+    };
+  }
+
+  if (state === "failed") {
+    return {
+      kind: "terminal-error",
+      outcome: "failed",
+      status: 502,
+      message: said,
+      payload: result,
+      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+    };
+  }
+
+  if (state === "cancelled") {
+    return {
+      kind: "terminal-error",
+      outcome: "cancelled",
+      status: 499,
+      message: said,
+      payload: result,
+      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+    };
+  }
+
+  if (state === "refused" && hasLegs) {
+    return {
+      kind: "terminal-error",
+      outcome: "failed",
+      status: 409,
+      message: said,
+      payload: result,
+      wireEvidence: mintVerifiedNativeEvidence(requestId, "sdk", wire),
+    };
+  }
+
+  return {
+    kind: "unknown",
+    status: 504,
+    message: said,
+    payload: result,
+    dispatched: hasLegs,
+  };
 }
 
 /** Only parsed SDK outcomes attest dispatch. CLI entry alone proves no native effect. */
@@ -113,85 +340,34 @@ export async function dispatchSdk(
   if (invalid)
     throw new StepFailure(invalid.message, invalid.kind === "cancelled" ? 499 : 409, "refused");
   if (beforeSend) await beforeSend();
-  const envelope = await sdkEnvelope<unknown>(args, read);
-  const result = envelope.result as {
-    state?: string;
-    requestId?: string | null;
-    legs?: readonly unknown[];
-    ok?: boolean;
-  } | null;
-  const state = result?.state;
-  const expectsRequestId = input.argv.includes(SDK_REQUEST_ID);
-  const sdkEvidence = (resolvedState: string): SdkEnvelopeEvidence | null => {
-    const reportedId =
-      typeof result?.requestId === "string" && result.requestId.length ? result.requestId : null;
-    if (expectsRequestId && reportedId !== requestId) return null;
-    if (!expectsRequestId && reportedId !== null && reportedId !== requestId) return null;
-    return {
-      requestId: expectsRequestId ? requestId : null,
-      state: resolvedState,
-      exitCode: envelope.exitCode,
-      diagnostics: envelope.diagnostics.map(({ code, detail }) => ({ code, detail })),
-    };
-  };
-  const recordSdkOutcome = async (resolvedState: string) => {
-    const evidence = sdkEvidence(resolvedState);
-    if (evidence) await recordDecodedTerminal(requestId, { sdkEnvelope: evidence });
-  };
-  const sdkSaid =
-    envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
-    `pe-revit ${state ?? "answered no state"}`;
-  // K1c: no claim holds a live Revit's year, so a start that expected no session row and met one is
-  // the SDK's refusal; its detail names the session. An adoption or a recorded-session expectation is not.
-  const said =
-    input.expectSession === "absent" &&
-    envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
-      ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
-      : sdkSaid;
-  if (args[0] === "bootstrap") {
-    if (envelope.exitCode !== 0 || !result?.ok || envelope.diagnostics.length) {
+  const { envelope, wire } = await sdkWireEnvelope<unknown>(args, read);
+  const classified = classifySdkReply(input, args, requestId, envelope, wire, keepEnvelope);
+  switch (classified.kind) {
+    case "ok":
       await markDispatched(requestId, "sdk");
-      await recordSdkOutcome("failed");
+      await recordDecodedTerminal(requestId, {
+        transport: "sdk",
+        wireEvidence: classified.wireEvidence,
+      });
+      return classified.value;
+    case "terminal-error":
+      await markDispatched(requestId, "sdk");
+      await recordDecodedTerminal(requestId, {
+        transport: "sdk",
+        wireEvidence: classified.wireEvidence,
+      });
       throw new StepFailure(
-        "Bootstrap operation failed; inspect the SDK envelope.",
-        502,
-        "failed",
-        envelope,
+        classified.message,
+        classified.status,
+        classified.outcome,
+        classified.payload,
       );
-    }
-    await markDispatched(requestId, "sdk");
-    await recordSdkOutcome("ok");
-    return envelope;
+    case "refused":
+      throw new StepFailure(classified.message, classified.status, "refused", classified.payload);
+    case "unknown":
+      if (classified.dispatched) await markDispatched(requestId, "sdk");
+      throw new StepFailure(classified.message, classified.status, "unknown", classified.payload);
   }
-  if (envelope.diagnostics.some((d) => d.code === "doc.missing-links")) {
-    await markDispatched(requestId, "sdk");
-    await recordSdkOutcome(state ?? "failed");
-    throw new StepFailure(said, 409, "failed", envelope);
-  }
-  if (!state && (envelope.exitCode === 2 || envelope.exitCode === 3))
-    throw new StepFailure(said, 409, "refused", result);
-  if (state === "ok") {
-    await markDispatched(requestId, "sdk");
-    await recordSdkOutcome("ok");
-    return keepEnvelope ? envelope : envelope.result;
-  }
-  if (result?.legs?.length) await markDispatched(requestId, "sdk");
-  const doc = args[0] === "doc";
-  if (
-    (state === "refused" || state === "bad-invocation") &&
-    (doc || (!result?.legs?.length && envelope.diagnostics.some((d) => NOT_DISPATCHED.has(d.code))))
-  )
-    throw new StepFailure(said, 409, "refused", args[1] === "dialogs" ? envelope : result);
-  if (doc && state === "failed") {
-    await markDispatched(requestId, "sdk");
-    await recordSdkOutcome("failed");
-    throw new StepFailure(said, 502, "failed", result);
-  }
-  if (doc && state === "cancelled") {
-    await recordSdkOutcome("cancelled");
-    throw new StepFailure(said, 499, "cancelled", result);
-  }
-  throw new StepFailure(said, 504, "unknown", result);
 }
 
 export const runSdk = <A = unknown>(
@@ -229,7 +405,7 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
   const argv = (step.input as SdkStepInput).argv;
   const supervisor = argv[0] === "session";
   const args = opResultArgv({ requestId: step.id });
-  const evidence = await sdkEnvelope<OpRead>(args, read);
+  const { envelope: evidence, wire: opResultWire } = await sdkWireEnvelope<OpRead>(args, read);
   const result = evidence.result;
   if (result.requestId !== step.id) return { step, evidence };
   const intent = {
@@ -237,23 +413,9 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     key: step.key,
     kind: step.kind,
     input: step.input,
-    ...(step.transport ? { transport: step.transport } : {}),
+    transport: "sdk" as const,
   };
-  const sdkEvidence = (
-    resolvedState: string,
-    source: { readonly exitCode: number; readonly diagnostics: readonly Diagnostic[] } = evidence,
-  ) =>
-    step.transport === "bridge"
-      ? {}
-      : {
-          transport: "sdk" as const,
-          sdkEnvelope: {
-            requestId: step.id,
-            state: resolvedState,
-            exitCode: source.exitCode,
-            diagnostics: source.diagnostics.map(({ code, detail }) => ({ code, detail })),
-          },
-        };
+  const singleWireEvidence = () => mintVerifiedNativeEvidence(step.id, "sdk", opResultWire);
   const answered = "response" in result && result.response != null;
   const unknownRequest = evidence.diagnostics.some((d) => d.code === "op.unknown-request");
   // The process the SDK recorded running it is gone: it never completes (W2 20). A document op
@@ -265,32 +427,43 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
     const at = argv.indexOf("--id");
     const named = supervisor && argv[1] === "start" && at > 0 ? argv[at + 1]! : null;
     if (supervisor && !named) return { step, evidence };
-    const row = named ? await namedSdkSession(named, read) : null;
-    if (row?.case === "controlled-active")
+    if (named) {
+      const { session: row, wire: sessionListWire } = await readNamedSdkSession(named, read);
+      if (row?.case === "controlled-pending") return { step, evidence };
+      const wireEvidence = combineVerifiedEvidence(step.id, "sdk", opResultWire, sessionListWire);
+      if (row?.case === "controlled-active")
+        return {
+          step: {
+            ...intent,
+            state: "succeeded" as const,
+            result: { state: "ok", id: named, session: row },
+          },
+          evidence,
+          wireEvidence,
+        };
       return {
         step: {
           ...intent,
-          ...sdkEvidence("ok", { exitCode: 0, diagnostics: [] }),
-          state: "succeeded",
-          result: { state: "ok", id: named, session: row },
+          state: "failed" as const,
+          error: `The pe-revit running it is gone and session '${named}' is ${row?.case ?? "not registered"}`,
+          status: 410,
+          // A dead supervisor plus an absent/ended named session proves this created
+          // lifetime cannot finish. A new request may replace it, never replay it.
+          retired: true as const,
         },
         evidence,
+        wireEvidence,
       };
-    if (row?.case === "controlled-pending") return { step, evidence };
+    }
     return {
       step: {
         ...intent,
-        ...sdkEvidence("abandoned"),
-        state: "failed",
-        error: supervisor
-          ? `The pe-revit running it is gone and session '${named}' is ${row?.case ?? "not registered"}`
-          : "The Revit running it is gone; what it did in that Revit ended with it",
+        state: "failed" as const,
+        error: "The Revit running it is gone; what it did in that Revit ended with it",
         status: 410,
-        // A dead supervisor plus an absent/ended named session proves this created
-        // lifetime cannot finish. A new request may replace it, never replay it.
-        ...(supervisor ? { retired: true } : {}),
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
     };
   }
   let response: unknown = answered ? result.response : undefined;
@@ -320,45 +493,46 @@ export async function recoverSdkStep(step: ActionStep, read: SdkReceiptReader = 
   }
   if (result.state === "ok" && answered)
     return {
-      step: { ...intent, ...sdkEvidence("ok"), state: "succeeded", result: response ?? null },
+      step: { ...intent, state: "succeeded" as const, result: response ?? null },
       evidence,
+      wireEvidence: singleWireEvidence(),
     };
   // A document refusal never ran; a supervisor refusal can follow completed effect legs.
   if (result.state === "refused" && (answered || unknownRequest))
     return {
       step: {
         ...intent,
-        ...(notDispatched ? {} : sdkEvidence("refused")),
-        state: "failed",
+        state: "failed" as const,
         error: unknownRequest
           ? "The SDK never admitted this action; nothing was dispatched"
           : `The SDK refused this admitted action${"error" in step && step.error ? `: ${step.error}` : ""}`,
         status: 409,
-        ...(notDispatched ? { notDispatched: true } : {}),
+        ...(notDispatched ? { notDispatched: true as const } : {}),
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
     };
   if (result.state === "failed" && answered)
     return {
       step: {
         ...intent,
-        ...sdkEvidence("failed"),
-        state: "failed",
+        state: "failed" as const,
         error: "The SDK recorded this action failed",
         status: 502,
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
     };
   if (result.state === "cancelled" && answered)
     return {
       step: {
         ...intent,
-        ...sdkEvidence("cancelled"),
-        state: "cancelled",
+        state: "cancelled" as const,
         error: "The SDK cancelled this action",
         status: 499,
       },
       evidence,
+      wireEvidence: singleWireEvidence(),
     };
   // running, timed-out, abandoned: the work may still land; it stays unknown.
   return { step, evidence };

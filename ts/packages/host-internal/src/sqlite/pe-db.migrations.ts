@@ -1,18 +1,24 @@
-import { persistedReceiptSchema, type ActionStep } from "@pe/agent-contracts";
-import { and, eq, gt, isNotNull } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-sqlite";
-import { nativeEvidenceSha } from "./native-evidence.ts";
 import type { SqliteMigration } from "./migrate.ts";
-import { command, kv, opAttempt, peDbSchema } from "./pe-db.schema.ts";
+import { kv, peDbSchema } from "./pe-db.schema.ts";
 import { schemaDdl } from "./schema-ddl.ts";
 
 export const PE_DB_TRIGGERS = [
   "op_attempt_dispatch_sticky",
   "op_attempt_outcome_immutable",
+  "op_attempt_native_cancelled_evidence_insert",
+  "op_attempt_native_cancelled_evidence_update",
   "command_dispatch_sticky",
 ] as const;
 
-const outcomeTrigger = `
+const initialTriggers = `
+-- Once dispatched, an attempt stays dispatched: its dispatch time never clears or moves.
+CREATE TRIGGER op_attempt_dispatch_sticky
+BEFORE UPDATE OF dispatched_ms ON op_attempt
+WHEN OLD.dispatched_ms IS NOT NULL AND NEW.dispatched_ms IS NOT OLD.dispatched_ms
+BEGIN
+  SELECT RAISE(ABORT, 'op_attempt_dispatch_sticky: a dispatched attempt keeps its dispatch time');
+END;
+
 -- A native outcome settled with evidence is final: no later write changes its state or evidence.
 CREATE TRIGGER op_attempt_outcome_immutable
 BEFORE UPDATE ON op_attempt
@@ -23,18 +29,7 @@ WHEN OLD.kind = 'native'
 BEGIN
   SELECT RAISE(ABORT, 'op_attempt_outcome_immutable: a settled native outcome is final');
 END;
-`;
 
-const triggers = `
--- Once dispatched, an attempt stays dispatched: its dispatch time never clears or moves.
-CREATE TRIGGER op_attempt_dispatch_sticky
-BEFORE UPDATE OF dispatched_ms ON op_attempt
-WHEN OLD.dispatched_ms IS NOT NULL AND NEW.dispatched_ms IS NOT OLD.dispatched_ms
-BEGIN
-  SELECT RAISE(ABORT, 'op_attempt_dispatch_sticky: a dispatched attempt keeps its dispatch time');
-END;
-
-${outcomeTrigger}
 CREATE TRIGGER command_dispatch_sticky
 BEFORE UPDATE OF dispatched_ms ON command
 WHEN OLD.dispatched_ms IS NOT NULL AND NEW.dispatched_ms IS NULL
@@ -43,8 +38,47 @@ BEGIN
 END;
 `;
 
+// Append-only forward enforcement for dispatched native cancelled outcomes and immutable
+// cancelled rows with evidence. Never mutates, downgrades, or re-judges historical rows.
+const nativeEvidenceTriggers = `
+CREATE TRIGGER op_attempt_native_cancelled_evidence_insert
+BEFORE INSERT ON op_attempt
+WHEN NEW.kind = 'native'
+  AND NEW.state = 'cancelled'
+  AND NEW.dispatched_ms IS NOT NULL
+  AND NEW.evidence_sha IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'op_attempt_native_cancelled_evidence: a dispatched cancelled native outcome requires evidence');
+END;
+
+CREATE TRIGGER op_attempt_native_cancelled_evidence_update
+BEFORE UPDATE ON op_attempt
+WHEN NEW.kind = 'native'
+  AND NEW.state = 'cancelled'
+  AND NEW.dispatched_ms IS NOT NULL
+  AND NEW.evidence_sha IS NULL
+  AND NOT (OLD.state = 'cancelled' AND OLD.evidence_sha IS NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'op_attempt_native_cancelled_evidence: a dispatched cancelled native outcome requires evidence');
+END;
+
+DROP TRIGGER IF EXISTS op_attempt_outcome_immutable;
+CREATE TRIGGER op_attempt_outcome_immutable
+BEFORE UPDATE ON op_attempt
+WHEN OLD.kind = 'native'
+  AND OLD.state IN ('succeeded', 'failed', 'cancelled')
+  AND OLD.evidence_sha IS NOT NULL
+  AND (NEW.state IS NOT OLD.state OR NEW.evidence_sha IS NOT OLD.evidence_sha)
+BEGIN
+  SELECT RAISE(ABORT, 'op_attempt_outcome_immutable: a settled native outcome is final');
+END;
+`;
+
 export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
-  { id: "0001_pe_db", sql: schemaDdl(peDbSchema, { strict: true, withoutRowId: [kv] }) + triggers },
+  {
+    id: "0001_pe_db",
+    sql: schemaDdl(peDbSchema, { strict: true, withoutRowId: [kv] }) + initialTriggers,
+  },
   {
     id: "0002_prune_shadow_tables",
     sql: ["command_claim", "command_consumes", "work_edit_path", "place"]
@@ -53,57 +87,6 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   },
   {
     id: "0003_native_evidence",
-    sql: "DROP TRIGGER op_attempt_outcome_immutable;",
-    upgrade(raw) {
-      // Retain original receipt bytes and every existing terminal outcome. Refresh evidence_sha
-      // only where stricter transport evidence is present, or clear non-terminal placeholder
-      // hashes; a migration may never downgrade an existing terminal row. Restore the immutable
-      // outcome trigger before committing.
-      const db = drizzle({ client: raw });
-      let after = "";
-      for (;;) {
-        const batch = db
-          .select({ id: command.id, json: command.receiptJson })
-          .from(command)
-          .where(gt(command.id, after))
-          .orderBy(command.id)
-          .limit(256)
-          .all();
-        if (!batch.length) break;
-        for (const row of batch) {
-          const stored = persistedReceiptSchema.safeParse(JSON.parse(row.json));
-          const steps =
-            stored.success && stored.data.body.kind === "action"
-              ? new Map<string, ActionStep>(
-                  stored.data.body.value.steps.map((step) => [step.id, step]),
-                )
-              : new Map<string, ActionStep>();
-          const attempts = db
-            .select()
-            .from(opAttempt)
-            .where(and(eq(opAttempt.commandId, row.id), isNotNull(opAttempt.evidenceSha)))
-            .all();
-          for (const attempt of attempts) {
-            const step = steps.get(attempt.id);
-            const evidenceSha = step ? nativeEvidenceSha(step) : null;
-            const terminalNative =
-              attempt.kind === "native" &&
-              (attempt.state === "succeeded" ||
-                attempt.state === "failed" ||
-                attempt.state === "cancelled");
-            // Never downgrade a historical terminal row (e.g. pre-0003 SDK steps whose receipts
-            // predate sdkEnvelope): keep its terminal state and existing 64-hex evidence_sha.
-            if (terminalNative && evidenceSha === null) continue;
-            if (evidenceSha === attempt.evidenceSha) continue;
-            db.update(opAttempt)
-              .set({ evidenceSha })
-              .where(and(eq(opAttempt.commandId, row.id), eq(opAttempt.id, attempt.id)))
-              .run();
-          }
-        }
-        after = batch.at(-1)!.id;
-      }
-      raw.exec(outcomeTrigger);
-    },
+    sql: nativeEvidenceTriggers,
   },
 ];

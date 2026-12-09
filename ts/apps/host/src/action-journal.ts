@@ -121,8 +121,100 @@ import {
   updateState,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
-import type { PeDb } from "@pe/host-internal/sqlite";
+import { PeSqliteError, type PeDb } from "@pe/host-internal/sqlite";
+import {
+  verifiedEvidenceSha,
+  type VerifiedNativeEvidence,
+} from "@pe/host-internal/native-evidence";
 import { journalRows, writeJournal, pruneJournal } from "./journal-rows.ts";
+
+/** Whether a SQLite commit abort was caused by missing native terminal evidence (CHECK or trigger). */
+function isNativeEvidenceConstraintError(error: unknown): boolean {
+  if (!(error instanceof PeSqliteError)) return false;
+  return (
+    error.message.includes("op_attempt_native_evidence") ||
+    error.message.includes("op_attempt_native_cancelled_evidence") ||
+    (error.code === "SQLITE_CONSTRAINT_CHECK" && error.message.includes("evidence_sha IS NOT NULL"))
+  );
+}
+
+/** Explicit step reconstruction on recovery: preserves immutable intent/dispatch, strips stale state fields. */
+function reconstructRecoveredStep(original: ActionStep, next: ActionStep): ActionStep {
+  const base = {
+    id: original.id,
+    key: original.key,
+    kind: original.kind,
+    input: original.input,
+    ...(original.process
+      ? { process: original.process }
+      : next.process
+        ? { process: next.process }
+        : {}),
+    ...(next.retired
+      ? { retired: true as const }
+      : original.retired
+        ? { retired: true as const }
+        : {}),
+    ...(original.dispatchedAt
+      ? { dispatchedAt: original.dispatchedAt }
+      : next.dispatchedAt
+        ? { dispatchedAt: next.dispatchedAt }
+        : {}),
+  };
+  const transportFields =
+    next.transport === "bridge"
+      ? {
+          transport: "bridge" as const,
+          ...(next.touched !== undefined ? { touched: next.touched } : {}),
+          ...(next.nativeEvidence !== undefined ? { nativeEvidence: next.nativeEvidence } : {}),
+          ...(next.bridgeReply !== undefined ? { bridgeReply: next.bridgeReply } : {}),
+        }
+      : "opReceipt" in next
+        ? {
+            ...(next.transport ? { transport: next.transport } : {}),
+            opReceipt: next.opReceipt,
+            touched: next.touched,
+            ...(next.nativeEvidence !== undefined ? { nativeEvidence: next.nativeEvidence } : {}),
+          }
+        : next.transport === "sdk"
+          ? { transport: "sdk" as const }
+          : {};
+  const outcomeFields = (() => {
+    switch (next.state) {
+      case "running":
+        return { state: "running" as const };
+      case "succeeded":
+        return { state: "succeeded" as const, result: next.result };
+      case "failed":
+        return {
+          state: "failed" as const,
+          error: next.error,
+          status: next.status,
+          ...(next.evidence !== undefined ? { evidence: next.evidence } : {}),
+          ...(next.nativeOutcome !== undefined ? { nativeOutcome: next.nativeOutcome } : {}),
+          ...(next.issues !== undefined ? { issues: next.issues } : {}),
+          ...(next.notDispatched ? { notDispatched: true as const } : {}),
+        };
+      case "unknown":
+        return {
+          state: "unknown" as const,
+          error: next.error,
+          status: next.status,
+          ...(next.evidence !== undefined ? { evidence: next.evidence } : {}),
+          ...(next.nativeOutcome !== undefined ? { nativeOutcome: next.nativeOutcome } : {}),
+          ...(next.issues !== undefined ? { issues: next.issues } : {}),
+        };
+      case "cancelled":
+        return {
+          state: "cancelled" as const,
+          error: next.error,
+          status: next.status,
+          ...(next.notDispatched ? { notDispatched: true as const } : {}),
+        };
+    }
+  })();
+  return actionStepSchema.parse({ ...base, ...transportFields, ...outcomeFields });
+}
 const outputKind = stateKind({
   schema: z.unknown(),
   place: (_id: string, ..._parts: string[]) => "Action outputs",
@@ -175,7 +267,6 @@ import {
   persistActionReceipt,
   persistReceipt,
   actionStepSchema,
-  recordableActionStep,
   actionAdmissionSchema,
   type ActionAdmission,
   type Consumed,
@@ -712,6 +803,8 @@ export class ActionJournal implements ReceiptReader {
   /** Action id to its receipt id, and step id to its action id. */
   private readonly actionReceipt = new Map<string, string>();
   private readonly stepAction = new Map<string, string>();
+  /** Out-of-band verified wire evidence tokens keyed by step.id; never serialized into receipt JSON. */
+  private readonly stepEvidence = new Map<string, VerifiedNativeEvidence>();
   /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
   private readonly interrupted = new Set<string>();
   /** Mapping keys minted since the last commit, and since this journal loaded. */
@@ -1940,30 +2033,48 @@ export class ActionJournal implements ReceiptReader {
                     validate: () => journal.validateDispatch(step.id),
                     dispatched: (transport) => journal.markDispatched(step.id, transport),
                     terminal: async (receipt) => {
-                      await save((current) => ({
-                        ...current,
-                        steps: current.steps.map((held): ActionStep => {
-                          if (held.id !== step.id) return held;
-                          if ("sdkEnvelope" in receipt) {
+                      if (receipt.transport === "sdk") {
+                        if (verifiedEvidenceSha(step.id, receipt.wireEvidence, "sdk") !== null) {
+                          journal.stepEvidence.set(step.id, receipt.wireEvidence);
+                        }
+                        await save((current) => ({
+                          ...current,
+                          steps: current.steps.map((held): ActionStep => {
+                            if (held.id !== step.id) return held;
                             if (
                               (held.transport !== undefined && held.transport !== "sdk") ||
                               "opReceipt" in held
                             )
                               return held;
-                            return {
-                              ...held,
-                              transport: "sdk",
-                              sdkEnvelope: receipt.sdkEnvelope,
-                            };
-                          }
+                            return held.transport === "sdk" ? held : { ...held, transport: "sdk" };
+                          }),
+                        }));
+                        return;
+                      }
+                      if (
+                        receipt.bridgeReply !== "invalid-touched" &&
+                        verifiedEvidenceSha(step.id, receipt.wireEvidence, "bridge") !== null
+                      ) {
+                        journal.stepEvidence.set(step.id, receipt.wireEvidence!);
+                      }
+                      const {
+                        transport: _transport,
+                        wireEvidence: _wire,
+                        ...bridgeFields
+                      } = receipt;
+                      await save((current) => ({
+                        ...current,
+                        steps: current.steps.map((held): ActionStep => {
+                          if (held.id !== step.id) return held;
                           if (
                             held.transport !== "bridge" ||
-                            (receipt.bridgeReply !== "touched" && held.bridgeReply === "touched")
+                            (bridgeFields.bridgeReply !== "touched" &&
+                              held.bridgeReply === "touched")
                           )
                             return held;
                           const base = { ...held };
                           delete base.touched;
-                          return { ...base, ...receipt };
+                          return { ...base, ...bridgeFields };
                         }),
                       }));
                     },
@@ -2005,81 +2116,115 @@ export class ActionJournal implements ReceiptReader {
             );
             if (Exit.isFailure(attempt)) {
               const error = Cause.squash(attempt.cause);
-              yield* io(() =>
-                save((current) => ({
-                  ...current,
-                  ...(error instanceof CommandRejected ? { refusal: error.refusal } : {}),
-                  steps: current.steps.map((held) => {
-                    if (held.id !== step.id) return held;
-                    const outcome: DispatchFailure = !entered
-                      ? {
-                          state:
-                            error instanceof StepFailure && error.status === 499
-                              ? "cancelled"
-                              : "failed",
-                          error: messageOf(error),
-                          status: error instanceof StepFailure ? error.status : 409,
-                          notDispatched: true,
-                        }
-                      : returned
-                        ? checkFailure(error, result)
-                        : failure(error);
-                    // A verified native refusal can confirm the work never ran after the host sent it.
-                    const nativeDidNotTouch =
-                      held.transport === "bridge" &&
-                      held.bridgeReply === "touched" &&
-                      held.touched?.kind === "none";
-                    if (
-                      held.dispatchedAt &&
-                      "notDispatched" in outcome &&
-                      outcome.notDispatched &&
-                      !nativeDidNotTouch
-                    ) {
-                      const { notDispatched: _, ...uncertain } = outcome;
-                      return { ...held, ...uncertain, state: "unknown" };
-                    }
-                    return recordableActionStep({ ...held, ...outcome });
-                  }),
-                })),
-              );
+              let evidenceFailure: StepFailure | undefined;
+              yield* io(async () => {
+                try {
+                  await save((current) => ({
+                    ...current,
+                    ...(error instanceof CommandRejected ? { refusal: error.refusal } : {}),
+                    steps: current.steps.map((held): ActionStep => {
+                      if (held.id !== step.id) return held;
+                      const outcome: DispatchFailure = !entered
+                        ? {
+                            state:
+                              error instanceof StepFailure && error.status === 499
+                                ? "cancelled"
+                                : "failed",
+                            error: messageOf(error),
+                            status: error instanceof StepFailure ? error.status : 409,
+                            notDispatched: true,
+                          }
+                        : returned
+                          ? checkFailure(error, result)
+                          : failure(error);
+                      // A verified native refusal can confirm the work never ran after the host sent it.
+                      const nativeDidNotTouch =
+                        held.transport === "bridge" &&
+                        held.bridgeReply === "touched" &&
+                        held.touched?.kind === "none";
+                      if (
+                        held.dispatchedAt &&
+                        "notDispatched" in outcome &&
+                        outcome.notDispatched &&
+                        !nativeDidNotTouch
+                      ) {
+                        const { notDispatched: _, ...uncertain } = outcome;
+                        return { ...held, ...uncertain, state: "unknown" };
+                      }
+                      return { ...held, ...outcome };
+                    }),
+                  }));
+                } catch (saveError) {
+                  if (!isNativeEvidenceConstraintError(saveError)) throw saveError;
+                  const message = `No terminal native evidence was recorded for '${step.key}'`;
+                  evidenceFailure = new StepFailure(message, 503, "unknown");
+                  await save((current) => ({
+                    ...current,
+                    steps: current.steps.map(
+                      (held): ActionStep =>
+                        held.id === step.id
+                          ? { ...held, state: "unknown", status: 503, error: message }
+                          : held,
+                    ),
+                  }));
+                }
+              });
+              if (evidenceFailure) return yield* Effect.fail(evidenceFailure);
               return yield* Effect.failCause(attempt.cause);
             }
             yield* io(async () => {
               // Persistence is outside the effect catch: a missing receipt never proves no dispatch.
               let noNativeAnswer: StepFailure | undefined;
-              await save((current) => {
-                const steps = current.steps.map((held): ActionStep => {
-                  if (held.id !== step.id) return held;
-                  const answer = recordableActionStep({
-                    ...held,
-                    state: "succeeded",
-                    result: structuredClone(result ?? null),
+              try {
+                await save((current) => {
+                  const steps = current.steps.map((held): ActionStep => {
+                    if (held.id !== step.id) return held;
+                    return {
+                      ...held,
+                      state: "succeeded",
+                      result: structuredClone(result ?? null),
+                    };
                   });
-                  if (answer.state === "unknown")
-                    noNativeAnswer = new StepFailure(answer.error, answer.status, "unknown");
-                  return answer;
+                  const answered = steps.filter(
+                    (held) =>
+                      held.id === step.id &&
+                      (held.kind !== "native" ||
+                        verifiedEvidenceSha(held.id, journal.stepEvidence.get(held.id)) !== null),
+                  );
+                  if (
+                    !executor.retire ||
+                    current.prepared.state !== "ready" ||
+                    !provenOutcomes(answered).length
+                  )
+                    return { ...current, steps };
+                  try {
+                    const retirements = declareRetirements(executor, current, steps);
+                    return { ...current, steps, retirements };
+                  } catch (error) {
+                    declarationFailure = { error };
+                    // One commit holds the answer, why no retirement was declared, and the verdict:
+                    // a crash before settle leaves no "undecided" row behind a landed write.
+                    return {
+                      ...current,
+                      ...(Array.isArray(current.retirements) ? {} : { retirements: "unrecorded" }),
+                      steps: [...steps, retirementDeclarationFailure({ stepId: step.id }, error)],
+                    };
+                  }
                 });
-                const answered = steps.filter((held) => held.id === step.id);
-                if (
-                  !executor.retire ||
-                  current.prepared.state !== "ready" ||
-                  !provenOutcomes(answered).length
-                )
-                  return { ...current, steps };
-                try {
-                  const retirements = declareRetirements(executor, current, steps);
-                  return { ...current, steps, retirements };
-                } catch (error) {
-                  declarationFailure = { error };
-                  // One commit holds the answer, why no retirement was declared, and the verdict:
-                  // a crash before settle leaves no "undecided" row behind a landed write.
-                  return {
-                    ...current,
-                    ...(Array.isArray(current.retirements) ? {} : { retirements: "unrecorded" }),
-                    steps: [...steps, retirementDeclarationFailure({ stepId: step.id }, error)],
-                  };
-                }
-              });
+              } catch (saveError) {
+                if (!isNativeEvidenceConstraintError(saveError)) throw saveError;
+                const message = `No terminal native evidence was recorded for '${step.key}'`;
+                noNativeAnswer = new StepFailure(message, 503, "unknown");
+                await save((current) => ({
+                  ...current,
+                  steps: current.steps.map(
+                    (held): ActionStep =>
+                      held.id === step.id
+                        ? { ...held, state: "unknown", status: 503, error: message }
+                        : held,
+                  ),
+                }));
+              }
               if (noNativeAnswer) throw noNativeAnswer;
               if (declarationFailure) throw declarationFailure.error;
             });
@@ -2203,6 +2348,7 @@ export class ActionJournal implements ReceiptReader {
           this.notify();
           return committed;
         }).finally(() => {
+          for (const s of row.steps) this.stepEvidence.delete(s.id);
           this.activeCallers.delete(row.id);
           this.readOwners.delete(row.id);
           releaseRun();
@@ -2425,6 +2571,7 @@ export class ActionJournal implements ReceiptReader {
     const updates: {
       step: ActionStep;
       evidence: unknown;
+      wireEvidence?: VerifiedNativeEvidence;
       observation?: Extract<ReceiptFact, { kind: "native" }>;
     }[] = [];
     for (const step of asked)
@@ -2446,25 +2593,9 @@ export class ActionJournal implements ReceiptReader {
             canonicalRouteInput(step.process) !== canonicalRouteInput(update.step.process))
         )
           throw Error("Recovery cannot change a step's immutable intent or process");
-        // Recovery supplies a new outcome. Obsolete fields from the previous state are not
-        // part of that outcome; the journal retains immutable intent and dispatch evidence.
-        const variant = actionStepSchema.options
-          .map((option) => option.options)
-          .flat()
-          .find(
-            (schema) =>
-              schema.shape.state.value === update.step.state &&
-              schema.shape.transport.safeParse(update.step.transport).success &&
-              "opReceipt" in schema.shape === "opReceipt" in update.step &&
-              "sdkEnvelope" in schema.shape === "sdkEnvelope" in update.step,
-          )!;
-        update.step = actionStepSchema.parse(
-          recordableActionStep({
-            ...variant.strip().parse(update.step),
-            ...(step.process ? { process: step.process } : {}),
-            ...(step.dispatchedAt ? { dispatchedAt: step.dispatchedAt } : {}),
-          }),
-        );
+        // Recovery supplies a new outcome. Reconstruct explicitly so stale fields from the
+        // previous state are dropped while immutable intent and dispatch evidence stay intact.
+        update.step = reconstructRecoveredStep(step, update.step);
         updates.push({
           ...update,
           evidence:
@@ -2568,7 +2699,20 @@ export class ActionJournal implements ReceiptReader {
           }),
         ];
       });
-      await this.commit([nextRow], native);
+      const recoveredEvidence = new Map<string, VerifiedNativeEvidence>();
+      for (const update of updates) {
+        if (
+          update.wireEvidence &&
+          verifiedEvidenceSha(update.step.id, update.wireEvidence) !== null
+        )
+          recoveredEvidence.set(update.step.id, update.wireEvidence);
+      }
+      try {
+        await this.commit([nextRow], native, recoveredEvidence);
+      } catch (error) {
+        if (!isNativeEvidenceConstraintError(error)) throw error;
+        return structuredClone(current);
+      }
       this.notify();
       return structuredClone(nextRow);
     });
@@ -2744,7 +2888,11 @@ export class ActionJournal implements ReceiptReader {
     return { mappings: new Map(stored.mappings), receipts, interrupted, rows, changed };
   }
 
-  private async commit(rows: readonly ActionReceipt[] = [], facts: readonly Receipt[] = []) {
+  private async commit(
+    rows: readonly ActionReceipt[] = [],
+    facts: readonly Receipt[] = [],
+    extraEvidence?: ReadonlyMap<string, VerifiedNativeEvidence>,
+  ) {
     if (this.pendingRecovery.length) {
       const changes = new Map(this.pendingRecovery.map((row) => [row.id, row]));
       for (const row of rows) changes.set(row.id, row);
@@ -2807,10 +2955,15 @@ export class ActionJournal implements ReceiptReader {
     });
     receipts.push(...facts);
     const mappings = this.fresh.map((key): [string, string] => [key, this.mappings.get(key)!]);
+    const stepEvidence =
+      extraEvidence && extraEvidence.size
+        ? new Map([...this.stepEvidence, ...extraEvidence])
+        : this.stepEvidence;
     if (mappings.length || receipts.length)
       await writeJournal(this.db, {
         mappings,
         receipts: receipts.map((receipt) => ({ receipt, stored: this.persisted(receipt) })),
+        stepEvidence,
         incarnation: this.db.incarnation,
         now: this.now(),
       });

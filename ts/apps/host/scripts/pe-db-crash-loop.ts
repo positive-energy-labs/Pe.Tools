@@ -15,15 +15,11 @@ import { z } from "zod";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { command } from "@pe/host-internal/command-executor";
 import type { AttemptHost } from "@pe/host-internal/action-execution";
-import {
-  nativeEvidenceSha,
-  openPeDb,
-  peDbSchema,
-  type PeDb,
-  type PeDbConnection,
-} from "@pe/host-internal/sqlite";
+import { openPeDb, peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
+import { sha256WireBytes } from "@pe/host-internal/native-evidence";
 import type { FiberOwner } from "../src/action-journal.ts";
 import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { decodeBridgeWireReply } from "../src/sdk-bridge-transport.ts";
 
 const { command: commandRow, hostFact, opAttempt } = peDbSchema;
 const phases = ["admission", "dispatch", "landed", "terminal-write", "committed"] as const;
@@ -33,6 +29,15 @@ const caller = { kind: "human", via: "cli" } as const;
 const state = (root: string) => stateTree(root).directory("crash");
 const dbPath = (root: string) => join(state(root).path, "pe.db");
 const witness = (root: string, id: string) => join(root, id);
+
+const bridgeWireReply = (stepId: string, id: string) =>
+  JSON.stringify({
+    verdict: "ok",
+    requestId: stepId,
+    key,
+    result: { id },
+    touched: { kind: "wrote", transactions: [id], added: 1, modified: 0, deleted: 0 },
+  });
 
 function park(phase: Phase): never {
   writeSync(1, `${phase}\n`);
@@ -90,9 +95,13 @@ async function writer(root: string, id: string, phase: Phase) {
               // This durable witness models an external effect that has already landed.
               writeFileSync(witness(root, id), stepId, { flag: "wx", flush: true });
               if (phase === "landed") park(phase);
+              const decoded = decodeBridgeWireReply(bridgeWireReply(stepId, id), stepId, key);
+              if (!decoded?.terminal || !decoded.wireEvidence)
+                throw Error("Expected decoded bridge wire evidence");
               await recordDecodedTerminal(stepId, {
-                bridgeReply: "touched",
-                touched: { kind: "wrote", transactions: [id], added: 1, modified: 0, deleted: 0 },
+                transport: "bridge",
+                ...decoded.terminal,
+                wireEvidence: decoded.wireEvidence,
               });
               return { id };
             }),
@@ -177,11 +186,12 @@ async function check(root: string, id: string, phase: Phase, floor: number) {
       );
     else {
       const answeredStep = answer?.steps[0];
+      const expectedStepId = readFileSync(witness(root, id), "utf8");
       assert(
         step?.state === "succeeded" &&
           answeredStep &&
-          step.evidenceSha === nativeEvidenceSha(answeredStep) &&
-          step.id === readFileSync(witness(root, id), "utf8"),
+          step.id === expectedStepId &&
+          step.evidenceSha === sha256WireBytes(bridgeWireReply(expectedStepId, id)),
         "native evidence or effect identity was lost",
       );
       assert(

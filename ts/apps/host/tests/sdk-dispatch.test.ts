@@ -21,7 +21,18 @@ test.each([
     state: "refused",
     legs: [{ name: "stop", status: "ok", detail: null, observedAtUtc: "2026-10-14T05:00:13Z" }],
     code: "op.stale-expectation",
-    outcome: "unknown",
+    outcome: "failed",
+    status: 409,
+    markers: 1,
+  },
+  {
+    name: "supervisor failure",
+    argv: ["session", "stop"],
+    state: "failed",
+    legs: [],
+    code: "op.failed",
+    outcome: "failed",
+    status: 502,
     markers: 1,
   },
   {
@@ -31,6 +42,7 @@ test.each([
     legs: [],
     code: "doc.refused",
     outcome: "refused",
+    status: 409,
     markers: 0,
   },
   {
@@ -40,6 +52,7 @@ test.each([
     legs: [],
     code: "op.failed",
     outcome: "failed",
+    status: 502,
     markers: 1,
   },
   {
@@ -49,37 +62,42 @@ test.each([
     legs: [],
     code: "op.cancelled",
     outcome: "cancelled",
-    markers: 0,
+    status: 499,
+    markers: 1,
   },
-])("SDK boundary distinguishes $name", async ({ argv, state, legs, code, outcome, markers }) => {
-  const id = crypto.randomUUID();
-  let marked = 0;
-  const release = bindActionDispatch(id, {
-    refusal: () => null,
-    validate: async () => null,
-    dispatched: async () => {
-      marked++;
-    },
-  });
-  try {
-    const error = await dispatchSdk(
-      { argv: [...argv, "--request-id", SDK_REQUEST_ID] },
-      id,
-      async (actual) => {
-        expect(actual.at(-1)).toBe(id);
-        return replay(argv[0] === "session" ? "session-stop" : "doc-save", {
-          result: argv[0] === "session" ? { state, legs } : { state },
-          diagnostics: [{ code, data: null, detail: "SDK outcome", fix: null }],
-        });
+])(
+  "SDK boundary distinguishes $name",
+  async ({ argv, state, legs, code, outcome, status, markers }) => {
+    const id = crypto.randomUUID();
+    let marked = 0;
+    const release = bindActionDispatch(id, {
+      refusal: () => null,
+      validate: async () => null,
+      dispatched: async () => {
+        marked++;
       },
-    ).catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(StepFailure);
-    expect(error).toMatchObject({ outcome });
-    expect(marked).toBe(markers);
-  } finally {
-    release();
-  }
-});
+    });
+    try {
+      const error = await dispatchSdk(
+        { argv: [...argv, "--request-id", SDK_REQUEST_ID] },
+        id,
+        async (actual) => {
+          expect(actual.at(-1)).toBe(id);
+          return replay(argv[0] === "session" ? "session-stop" : "doc-save", {
+            result:
+              argv[0] === "session" ? { state, requestId: id, legs } : { state, requestId: id },
+            diagnostics: [{ code, data: null, detail: "SDK outcome", fix: null }],
+          });
+        },
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(StepFailure);
+      expect(error).toMatchObject({ outcome, ...(status ? { status } : {}) });
+      expect(marked).toBe(markers);
+    } finally {
+      release();
+    }
+  },
+);
 
 test("lost SDK transport does not invent either dispatch or a no-effect refusal", async () => {
   const id = crypto.randomUUID();
@@ -210,7 +228,7 @@ test.each([
         id,
         async () =>
           replay("session-start", {
-            result: { state: "refused", legs: [] },
+            result: { state: "refused", requestId: id, legs: [] },
             diagnostics: [{ code: "op.stale-expectation", data: null, detail, fix: null }],
           }),
       ).catch((error: unknown) => error);

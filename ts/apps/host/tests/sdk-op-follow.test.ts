@@ -47,7 +47,7 @@ test("an SDK refusal of an unusable request id settles the op as never dispatche
     const { frame, availability } = await settle(
       Effect.gen(function* () {
         const available = yield* Deferred.make<SdkOpAvailability>();
-        const frame = yield* followSdkOp(
+        const { frame } = yield* followSdkOp(
           { port: address.port, token: "t" },
           requestId,
           key,

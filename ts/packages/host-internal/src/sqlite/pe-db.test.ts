@@ -1,16 +1,21 @@
 import { count, eq } from "drizzle-orm";
 import {
+  chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { persistedReceiptSchema, type ActionStep } from "@pe/agent-contracts";
@@ -22,11 +27,13 @@ import {
   applyEmbeddedMigrations,
   decodeSafeInteger,
   moveSubjects,
-  nativeEvidenceSha,
   openPeDb,
+  peDbFencePath,
   peDbRouteDocumentStore,
   readSubject,
+  resetPeDbDiscardFenceOffline,
   peDbSchema,
+  type FenceFs,
   type PeDb,
 } from "./index.ts";
 
@@ -570,9 +577,8 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       commandId: "cmd-bridge",
       state: "succeeded",
       dispatchedMs: 1001,
-      evidenceSha: nativeEvidenceSha(bridgeStep),
+      evidenceSha: oldBridgeSha,
     });
-    expect(attempts.get("cmd-bridge")?.evidenceSha).not.toBe(oldBridgeSha);
     expect(attempts.get("cmd-sdk")).toEqual({
       commandId: "cmd-sdk",
       state: "succeeded",
@@ -585,6 +591,210 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       dispatchedMs: 1003,
       evidenceSha: null,
     });
+  });
+
+  test("C8: unwritable fence fails closed, recovers when writable on first boot, and normal boot flushes + renames + fsyncs parent dir", () => {
+    // 1. Transient unwritable fence directory on first boot: fails closed now, recovers next boot.
+    const transientPath = tempDb();
+    const baseDir = dirname(dirname(transientPath));
+    mkdirSync(dirname(transientPath), { recursive: true });
+    chmodSync(baseDir, 0o555);
+    try {
+      const blocked = openPeDb(transientPath);
+      expect(blocked.admission()).toMatchObject({ open: false });
+      expect(existsSync(blocked.fencePath)).toBe(false);
+      blocked.close();
+    } finally {
+      chmodSync(baseDir, 0o755);
+    }
+    const recovered = open(transientPath);
+    expect(recovered.admission()).toEqual({ open: true });
+    expect(existsSync(recovered.fencePath)).toBe(true);
+
+    // 2. Normal boot writes a unique temp file with flush:true, renames it, and fsyncs parent dir.
+    const normalPath = tempDb();
+    const ops: string[] = [];
+    let tempWritten: string | undefined;
+    let dirFdOpened: number | undefined;
+    const recordingFs: FenceFs = {
+      writeFileSync(file, data, options) {
+        tempWritten = String(file);
+        const flag = typeof options === "object" && options ? options.flag : undefined;
+        const flush = typeof options === "object" && options ? options.flush : undefined;
+        ops.push(`write:${flag}:${String(flush)}`);
+        writeFileSync(file, data, options);
+      },
+      renameSync(oldPath, newPath) {
+        ops.push(`rename:${String(oldPath) === tempWritten}:${String(newPath)}`);
+        renameSync(oldPath, newPath);
+      },
+      rmSync(target, options) {
+        rmSync(target, options);
+      },
+      openSync(target, flags) {
+        const fd = openSync(target, flags);
+        dirFdOpened = fd;
+        ops.push(`openDir:${String(target)}`);
+        return fd;
+      },
+      fsyncSync(fd) {
+        ops.push(`fsyncDir:${fd === dirFdOpened}`);
+        fsyncSync(fd);
+      },
+      closeSync(fd) {
+        ops.push(`closeDir:${fd === dirFdOpened}`);
+        closeSync(fd);
+      },
+    };
+    const db = openPeDb(normalPath, { fenceFs: recordingFs });
+    opened.push(db);
+    expect(db.admission()).toEqual({ open: true });
+    expect(tempWritten).toBeDefined();
+    expect(tempWritten).not.toBe(db.fencePath);
+    expect(tempWritten).toMatch(/\.epoch\.\d+\.[0-9a-f-]+\.tmp$/);
+    if (process.platform !== "win32") {
+      expect(ops).toEqual([
+        "write:wx:true",
+        `rename:true:${db.fencePath}`,
+        `openDir:${dirname(db.fencePath)}`,
+        "fsyncDir:true",
+        "closeDir:true",
+      ]);
+    } else {
+      expect(ops).toEqual(["write:wx:true", `rename:true:${db.fencePath}`]);
+    }
+  });
+
+  test("P30r: an un-migrated pre-slice pe.db missing BOTH fences refuses admission until the offline reset door runs", () => {
+    const path = tempDb();
+    mkdirSync(dirname(path), { recursive: true });
+    const preEpoch = "pre-slice-lost-both-fences";
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
+      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
+    `);
+    raw.exec(preSliceDdl);
+    raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
+    raw.close();
+
+    // Neither `${path}.epoch` nor external fence exists.
+    expect(existsSync(`${path}.epoch`)).toBe(false);
+    expect(existsSync(peDbFencePath(path))).toBe(false);
+
+    const refused = openPeDb(path);
+    expect(refused.admission()).toMatchObject({ open: false });
+    refused.close();
+
+    // Reopening stays refused until operator runs the offline reset door.
+    const stillRefused = openPeDb(path);
+    expect(stillRefused.admission()).toMatchObject({ open: false });
+    stillRefused.close();
+
+    // Offline reset door reopens admission cleanly.
+    const reset = resetPeDbDiscardFenceOffline(path);
+    expect(reset.epoch).toBe(preEpoch);
+    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const reopened = open(path);
+    expect(reopened.epoch).toBe(preEpoch);
+    expect(reopened.admission()).toEqual({ open: true });
+    expect(reopened.discardedAt()).toBe(reset.discardedAt);
+  });
+
+  test("P31: offline reset door refuses against a live writer without sweeping dispatched attempts, and resets offline without sweeping", () => {
+    const path = tempDb();
+    const live = openPeDb(path);
+    insertCommand(live, "c-live", "running", 100);
+    insertAttempt(live, "c-live", "s-live", { state: "dispatched", dispatched: 100 });
+
+    // 1. Live writer open (same process and child process): reset door MUST refuse and leave dispatched untouched.
+    expect(() => resetPeDbDiscardFenceOffline(path)).toThrow(/another process has .* open|locked/i);
+    const scriptPath = resolve(
+      import.meta.dirname,
+      "../../../../apps/host/scripts/pe-db-reset-fence.ts",
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--disable-warning=DEP0205",
+        "--import",
+        "jiti/register",
+        scriptPath,
+        path,
+        "--accept-discard",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(child.status).not.toBe(0);
+    expect(
+      live.db
+        .select({ state: opAttempt.state })
+        .from(opAttempt)
+        .where(eq(opAttempt.id, "s-live"))
+        .get(),
+    ).toEqual({ state: "dispatched" });
+
+    // 2. Host stops, external fence is lost: offline reset reopens fence WITHOUT sweeping dispatched attempts.
+    const fence = live.fencePath;
+    live.close();
+    rmSync(fence);
+
+    const reset = resetPeDbDiscardFenceOffline(path);
+    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // Verify directly via raw SQLite before openPeDb runs its boot sweep: s-live is STILL dispatched!
+    const inspect = new DatabaseSync(path);
+    expect(inspect.prepare("SELECT state FROM op_attempt WHERE id = 's-live'").get()).toEqual({
+      state: "dispatched",
+    });
+    inspect.close();
+
+    const afterReset = open(path);
+    expect(afterReset.admission()).toEqual({ open: true });
+  });
+
+  test("0003 triggers: NEW dispatched cancelled rows require evidence, and cancelled rows with evidence are immutable", () => {
+    const db = open(tempDb());
+    insertCommand(db, "c-can", "cancelled", 10);
+    // Dispatched native cancelled without evidence MUST abort on INSERT and UPDATE.
+    expect(() =>
+      db.transaction("cancelled-no-evidence", () =>
+        insertAttempt(db, "c-can", "a-can", { state: "cancelled", dispatched: 10 }),
+      ),
+    ).toThrow(/op_attempt_native_cancelled_evidence/);
+
+    insertAttempt(db, "c-can", "a-disp", { state: "dispatched", dispatched: 10 });
+    expect(() =>
+      db.transaction("cancelled-update-no-evidence", () =>
+        db.db
+          .update(opAttempt)
+          .set({ state: "cancelled", evidenceSha: null })
+          .where(eq(opAttempt.id, "a-disp"))
+          .run(),
+      ),
+    ).toThrow(/op_attempt_native_cancelled_evidence/);
+
+    // With evidence, dispatched cancelled succeeds and becomes immutable.
+    db.db
+      .update(opAttempt)
+      .set({ state: "cancelled", evidenceSha: "c".repeat(64) })
+      .where(eq(opAttempt.id, "a-disp"))
+      .run();
+    expect(() =>
+      db.transaction("cancelled-immutable-state", () =>
+        db.db.update(opAttempt).set({ state: "failed" }).where(eq(opAttempt.id, "a-disp")).run(),
+      ),
+    ).toThrow(/op_attempt_outcome_immutable/);
+    expect(() =>
+      db.transaction("cancelled-immutable-sha", () =>
+        db.db
+          .update(opAttempt)
+          .set({ evidenceSha: "d".repeat(64) })
+          .where(eq(opAttempt.id, "a-disp"))
+          .run(),
+      ),
+    ).toThrow(/op_attempt_outcome_immutable/);
   });
 });
 

@@ -18,7 +18,8 @@ import { nativeRequestSchema } from "@pe/host-contracts/decoders";
 import type { ScheduleApply } from "@pe/host-contracts/generated";
 import { commandLeafRefusal } from "../src/bridge.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
-import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { markDispatched } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
 import {
   detachedBridge,
@@ -151,8 +152,8 @@ function makeBridge(
         const res = yield* invoke(key, input, documentChanged);
         if (requestId)
           yield* Effect.promise(() =>
-            recordDecodedTerminal(requestId, {
-              bridgeReply: "touched",
+            recordBridgeWireReply(requestId, key, {
+              result: res.value,
               touched:
                 key === "schedule.apply"
                   ? {

@@ -17,18 +17,10 @@ test("an SDK step needs a decoded op receipt to carry touched", () => {
     result: null,
   };
   const touched = { kind: "unknown", reason: "lost-response" };
-  expect(actionStepSchema.safeParse({ ...step, transport: "sdk" }).success).toBe(false);
+  expect(actionStepSchema.safeParse({ ...step, transport: "sdk" }).success).toBe(true);
   expect(actionStepSchema.safeParse({ ...step, transport: "sdk", touched }).success).toBe(false);
   expect(actionStepSchema.safeParse({ ...step, touched }).success).toBe(false);
-  expect(actionStepSchema.safeParse({ ...step, transport: "bridge", touched }).success).toBe(false);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      transport: "bridge",
-      bridgeReply: "touched",
-      touched,
-    }).success,
-  ).toBe(true);
+  expect(actionStepSchema.safeParse({ ...step, transport: "bridge", touched }).success).toBe(true);
   const op = { ...step, key: "surveys.partition" };
   const opReceipt = {
     requestId: op.id,
@@ -43,55 +35,6 @@ test("an SDK step needs a decoded op receipt to carry touched", () => {
   expect(actionStepSchema.safeParse({ ...op, transport: "sdk", opReceipt }).success).toBe(false);
   expect(
     actionStepSchema.safeParse({ ...op, transport: "sdk", opReceipt: {}, touched }).success,
-  ).toBe(false);
-  const sdkEnvelope = {
-    requestId: step.id,
-    state: "ok",
-    exitCode: 0,
-    diagnostics: [],
-  };
-  expect(actionStepSchema.safeParse({ ...step, transport: "sdk", sdkEnvelope }).success).toBe(true);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      transport: "sdk",
-      sdkEnvelope: { ...sdkEnvelope, requestId: "other-step" },
-    }).success,
-  ).toBe(false);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      transport: "sdk",
-      sdkEnvelope: { ...sdkEnvelope, requestId: null },
-    }).success,
-  ).toBe(false);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      input: { argv: ["bootstrap", "install", "--year", "2025", "--json"] },
-      transport: "sdk",
-      sdkEnvelope: { ...sdkEnvelope, requestId: null },
-    }).success,
-  ).toBe(true);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      transport: "sdk",
-      sdkEnvelope: { ...sdkEnvelope, state: "failed", exitCode: 3 },
-    }).success,
-  ).toBe(false);
-  expect(
-    actionStepSchema.safeParse({
-      ...step,
-      transport: "sdk",
-      sdkEnvelope: { ...sdkEnvelope, state: "running" },
-    }).success,
-  ).toBe(false);
-  expect(actionStepSchema.safeParse({ ...step, transport: "bridge", sdkEnvelope }).success).toBe(
-    false,
-  );
-  expect(
-    actionStepSchema.safeParse({ ...step, transport: "sdk", sdkEnvelope, touched }).success,
   ).toBe(false);
 });
 

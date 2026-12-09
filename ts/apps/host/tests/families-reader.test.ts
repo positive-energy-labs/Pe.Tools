@@ -19,7 +19,8 @@ import {
 } from "./effect-test.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
 import { familyExecutors } from "../src/family-actions.ts";
-import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { markDispatched } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { commandResources } from "../src/command-reads.ts";
 import {
@@ -215,10 +216,7 @@ async function makeReadToPlanHarness() {
         return Effect.promise(async () => {
           if (requestId) {
             await markDispatched(requestId, "bridge");
-            await recordDecodedTerminal(requestId, {
-              bridgeReply: "touched",
-              touched: { kind: "none" },
-            });
+            await recordBridgeWireReply(requestId, key, { touched: { kind: "none" } });
           }
           return {
             requestId: requestId ?? "req-catalog",
@@ -244,10 +242,7 @@ async function makeReadToPlanHarness() {
         return Effect.promise(async () => {
           if (requestId) {
             await markDispatched(requestId, "bridge");
-            await recordDecodedTerminal(requestId, {
-              bridgeReply: "touched",
-              touched: { kind: "none" },
-            });
+            await recordBridgeWireReply(requestId, key, { touched: { kind: "none" } });
           }
           return {
             requestId: requestId ?? "req-plan",

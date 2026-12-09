@@ -27,6 +27,7 @@ import {
 import { hostOwnership } from "./host-ownership.ts";
 import { SdkBridgeDiscovery, type SdkBridgeSession } from "./sdk-bridge-discovery.ts";
 import {
+  decodeBridgeWireReply,
   decodeSdkTerminal,
   followSdkOp,
   isUnresolvedSdkFrame,
@@ -110,8 +111,8 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
       const response = yield* Effect.result(
         sdkBridgeOp(endpoint, BridgeWireRoutes.OpRun, "POST", body),
       );
-      if (response._tag !== "Success" || response.success.verdict !== "ok") return;
-      return projectHomeGetResult.safeParse(response.success.result).data;
+      if (response._tag !== "Success" || response.success.frame.verdict !== "ok") return;
+      return projectHomeGetResult.safeParse(response.success.frame.result).data;
     });
 
     const scheduleProjectHomeRead = (row: SdkInventoryDocument, force = false) => {
@@ -163,16 +164,16 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
         const result = yield* Effect.result(
           sdkBridgeOp(endpoint, sdkOpPath(id) + BridgeWireRoutes.OpCancelSuffix, "POST"),
         );
-        if (result._tag === "Failure" || result.success.requestId !== id)
+        if (result._tag === "Failure" || result.success.frame.requestId !== id)
           return yield* Effect.fail(new BridgeError("Revit did not confirm cancellation", 503));
+        const reply = result.success.frame;
         const cancelled =
-          result.success.verdict === "cancelled" ||
-          result.success.code === BridgeWireCodes.StillRunning;
+          reply.verdict === "cancelled" || reply.code === BridgeWireCodes.StillRunning;
         return {
           requestId: id,
           cancelled,
           message:
-            result.success.detail ??
+            reply.detail ??
             (cancelled ? "Revit accepted cancellation." : "The request is no longer cancellable."),
         };
       }),
@@ -256,7 +257,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             }
             sent = true;
             let reconciling = false;
-            const answer = yield* followSdkOp(
+            const { frame: answer, raw } = yield* followSdkOp(
               endpoint,
               requestId,
               operationKey,
@@ -270,8 +271,8 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                   if (observation)
                     yield* Effect.tryPromise(() =>
                       recordDecodedTerminal(requestId, {
+                        transport: "bridge",
                         ...observation,
-                        bridgeReply: "unsettled",
                       }),
                     ).pipe(Effect.ignore);
                   yield* completeSdkOp(live.requests, requestId, {
@@ -295,11 +296,22 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
               );
               return;
             }
-            const receipt = decodeSdkTerminal(answer);
+            const decoded = decodeBridgeWireReply(raw, requestId, operationKey);
+            const receipt =
+              decoded !== undefined
+                ? decoded.terminal
+                : sdkNotDispatched(answer)
+                  ? decodeSdkTerminal(answer)
+                  : undefined;
+            const wireEvidence = decoded?.wireEvidence;
             const recorded = yield* Effect.result(
               Effect.tryPromise({
                 try: () =>
-                  recordDecodedTerminal(requestId, receipt ?? { bridgeReply: "invalid-touched" }),
+                  recordDecodedTerminal(requestId, {
+                    transport: "bridge",
+                    ...(receipt ?? { bridgeReply: "invalid-touched" }),
+                    ...(wireEvidence ? { wireEvidence } : {}),
+                  }),
                 catch: () =>
                   new BridgeError("The action journal could not record the SDK result", 503, {
                     uncertainty: "lost-response",

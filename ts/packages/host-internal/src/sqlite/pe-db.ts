@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { and, eq, ne } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-sqlite";
 import { PeSqliteError, toPeSqliteError } from "./error.ts";
 import { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 import { kv, opAttempt } from "./pe-db.schema.ts";
@@ -12,6 +23,28 @@ import { yieldEventLoop } from "./yield.ts";
 export type PeDbAdmission =
   | { readonly open: true }
   | { readonly open: false; readonly reason: string };
+
+export interface FenceFs {
+  readonly writeFileSync: typeof writeFileSync;
+  readonly renameSync: typeof renameSync;
+  readonly rmSync: typeof rmSync;
+  readonly openSync: typeof openSync;
+  readonly fsyncSync: typeof fsyncSync;
+  readonly closeSync: typeof closeSync;
+}
+
+export interface OpenPeDbOptions {
+  readonly fenceFs?: FenceFs;
+}
+
+const defaultFenceFs: FenceFs = {
+  writeFileSync,
+  renameSync,
+  rmSync,
+  openSync,
+  fsyncSync,
+  closeSync,
+};
 
 type PeDbTransaction = Parameters<Parameters<DrizzleDb["transaction"]>[0]>[0];
 export type PeDbConnection = DrizzleDb | PeDbTransaction;
@@ -63,13 +96,32 @@ const readFence = (path: string): Fence => {
   }
 };
 
-const writeFence = (path: string, record: { epoch: string } | { blocked: string }): void => {
+const writeFence = (
+  path: string,
+  record: { epoch: string } | { blocked: string },
+  fsOps: FenceFs = defaultFenceFs,
+): void => {
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temp, JSON.stringify({ version: 1, ...record }), { flag: "wx", flush: true });
-    renameSync(temp, path);
+    fsOps.writeFileSync(temp, JSON.stringify({ version: 1, ...record }), {
+      flag: "wx",
+      flush: true,
+    });
+    fsOps.renameSync(temp, path);
+    if (process.platform !== "win32") {
+      const dirFd = fsOps.openSync(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
+      try {
+        fsOps.fsyncSync(dirFd);
+      } finally {
+        fsOps.closeSync(dirFd);
+      }
+    }
   } finally {
-    rmSync(temp, { force: true });
+    try {
+      fsOps.rmSync(temp, { force: true });
+    } catch {
+      /* Preserve the primary write or rename failure. */
+    }
   }
 };
 
@@ -85,6 +137,12 @@ const setMeta = (db: PeDbConnection, key: string, value: string): void => {
   db.insert(kv)
     .values({ ns: "meta", key, value })
     .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
+    .run();
+};
+
+const deleteMeta = (db: PeDbConnection, key: string): void => {
+  db.delete(kv)
+    .where(and(eq(kv.ns, "meta"), eq(kv.key, key)))
     .run();
 };
 
@@ -112,6 +170,8 @@ function recoverFence(
   db: DrizzleDb,
   epoch: string,
   migrated: boolean,
+  fencePending: boolean,
+  fsOps: FenceFs,
 ): PeDbAdmission {
   const closed = (reason: string): PeDbAdmission => ({
     open: false,
@@ -119,32 +179,41 @@ function recoverFence(
   });
   let fence = readFence(fencePath);
   if (fence.kind === "missing") {
-    const previous = migrated ? fence : readFence(`${path}.epoch`);
-    // Preserve a legacy refusal outside the directory just as durably as a matching epoch.
-    const record: Exclude<Fence, { kind: "missing" }> =
-      previous.kind === "ok"
-        ? previous
-        : previous.kind === "unreadable"
-          ? {
-              kind: "unreadable",
-              reason: `The previous discard fence was unreadable (${previous.reason}).`,
-            }
-          : !migrated
-            ? { kind: "ok", epoch }
+    let record: Exclude<Fence, { kind: "missing" }>;
+    if (fencePending) {
+      // First boot (or retry after a transient fence write failure before any command could run).
+      record = { kind: "ok", epoch };
+    } else {
+      const previous = migrated ? fence : readFence(`${path}.epoch`);
+      // Preserve a legacy refusal outside the directory just as durably as a matching epoch.
+      // An existing un-migrated DB whose external AND legacy fences are both missing refuses (P30r).
+      record =
+        previous.kind === "ok"
+          ? previous
+          : previous.kind === "unreadable"
+            ? {
+                kind: "unreadable",
+                reason: `The previous discard fence was unreadable (${previous.reason}).`,
+              }
             : { kind: "unreadable", reason: "The discard fence was missing." };
+    }
     try {
       writeFence(
         fencePath,
         record.kind === "ok" ? { epoch: record.epoch } : { blocked: record.reason },
+        fsOps,
       );
     } catch (error) {
+      // Leave fence_pending intact on a transient first-boot write failure so a later open can
+      // complete initialization once the parent directory is writable, while failing closed now.
       return closed(String(error));
     }
     fence = record;
   }
-  if (!migrated)
+  if (!migrated || fencePending)
     syncTransaction(db, "fence-external", (tx) => {
       setMeta(tx, "fence_external", "1");
+      if (fencePending) deleteMeta(tx, "fence_pending");
     });
   if (fence.kind === "unreadable") return closed(fence.reason);
   if (fence.epoch !== epoch)
@@ -153,7 +222,8 @@ function recoverFence(
 }
 
 /** Open FULL/WAL authority, verify triggers, and open dead-incarnation dispatches for recovery. */
-export function openPeDb(path: string): PeDb {
+export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
+  const fenceFs = options?.fenceFs ?? defaultFenceFs;
   const fencePath = peDbFencePath(path);
   const incarnation = randomUUID();
   let handle: OpenedSqliteDatabase | undefined;
@@ -164,21 +234,33 @@ export function openPeDb(path: string): PeDb {
     const boot = syncTransaction(db, "boot", (tx) => {
       const existing = getMeta(tx, "epoch");
       const epoch = existing ?? randomUUID();
-      if (!existing) setMeta(tx, "epoch", epoch);
+      if (!existing) {
+        setMeta(tx, "epoch", epoch);
+        setMeta(tx, "fence_pending", "1");
+      }
       const migrated = getMeta(tx, "fence_external") !== null;
+      const fencePending = !existing || getMeta(tx, "fence_pending") !== null;
       tx.update(opAttempt)
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))
         .run();
-      return { epoch, migrated };
+      return { epoch, migrated, fencePending };
     });
     // Commit the minted epoch before writing the external fence so a boot rollback never leaves
     // an orphan fence file that permanently locks out the next open.
-    let admission = recoverFence(path, fencePath, db, boot.epoch, boot.migrated);
+    let admission = recoverFence(
+      path,
+      fencePath,
+      db,
+      boot.epoch,
+      boot.migrated,
+      boot.fencePending,
+      fenceFs,
+    );
     // The external record is committed. A legacy sibling is only an upgrade input.
     if (admission.open) {
       try {
-        rmSync(`${path}.epoch`, { force: true });
+        fenceFs.rmSync(`${path}.epoch`, { force: true });
       } catch {
         /* The external fence already owns admission. */
       }
@@ -206,8 +288,9 @@ export function openPeDb(path: string): PeDb {
         transaction("reset-discard-fence", (tx) => {
           setMeta(tx, "discarded_at", new Date().toISOString());
           setMeta(tx, "fence_external", "1");
+          deleteMeta(tx, "fence_pending");
         });
-        writeFence(fencePath, { epoch: boot.epoch });
+        writeFence(fencePath, { epoch: boot.epoch }, fenceFs);
         admission = admitted;
       },
       transaction,
@@ -223,6 +306,98 @@ export function openPeDb(path: string): PeDb {
   } catch (error) {
     handle?.close();
     throw toPeSqliteError("open:pe.db", error);
+  }
+}
+
+export interface OfflineFenceResetResult {
+  readonly epoch: string;
+  readonly discardedAt: string;
+  readonly fencePath: string;
+}
+
+/**
+ * Offline operator reset door (P31). Acquires an immediate SQLite WAL/SHM exclusive lock
+ * (`PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE`) without running
+ * `openPeDb`'s incarnation sweep, so a live host's `dispatched` attempts are never altered and
+ * any open connection immediately refuses the reset.
+ */
+export function resetPeDbDiscardFenceOffline(
+  path: string,
+  options?: OpenPeDbOptions,
+): OfflineFenceResetResult {
+  const fenceFs = options?.fenceFs ?? defaultFenceFs;
+  const resolved = resolve(path);
+  const fencePath = peDbFencePath(resolved);
+  const raw = new DatabaseSync(toNamespacedPath(resolved));
+  let inTx = false;
+  try {
+    raw.exec("PRAGMA busy_timeout = 0;");
+    raw.exec("PRAGMA synchronous = FULL;");
+    raw.exec("PRAGMA locking_mode = EXCLUSIVE;");
+    try {
+      raw.exec("BEGIN EXCLUSIVE;");
+      inTx = true;
+    } catch (error) {
+      const sqlError = toPeSqliteError("reset-fence:lock", error);
+      if (
+        sqlError.code === "SQLITE_BUSY" ||
+        sqlError.code === "ERR_SQLITE_ERROR" ||
+        /database is locked|SQLITE_BUSY/i.test(sqlError.message)
+      ) {
+        throw new PeSqliteError({
+          operation: "reset-fence:lock",
+          code: "SQLITE_BUSY",
+          constraint: null,
+          message: `Cannot reset discard fence while another process has ${resolved} open. Stop the host first.`,
+          cause: error,
+        });
+      }
+      throw sqlError;
+    }
+
+    const db = drizzle({ client: raw }) as DrizzleDb;
+    const epoch = getMeta(db, "epoch");
+    if (!epoch) {
+      throw new Error(`Database ${resolved} has no pe.db epoch metadata; cannot reset fence.`);
+    }
+    const migrated = getMeta(db, "fence_external") !== null;
+    const fencePending = getMeta(db, "fence_pending") !== null;
+    const fence = readFence(fencePath);
+    const legacy = !migrated && fence.kind === "missing" ? readFence(`${resolved}.epoch`) : null;
+
+    const alreadyOpen =
+      (fence.kind === "ok" && fence.epoch === epoch) ||
+      (fence.kind === "missing" &&
+        (fencePending || (legacy !== null && legacy.kind === "ok" && legacy.epoch === epoch)));
+    if (alreadyOpen) {
+      throw new Error("This database already admits commands");
+    }
+
+    const discardedAt = new Date().toISOString();
+    setMeta(db, "discarded_at", discardedAt);
+    setMeta(db, "fence_external", "1");
+    if (fencePending) deleteMeta(db, "fence_pending");
+    raw.exec("COMMIT;");
+    inTx = false;
+
+    writeFence(fencePath, { epoch }, fenceFs);
+    try {
+      fenceFs.rmSync(`${resolved}.epoch`, { force: true });
+    } catch {
+      /* External fence already committed. */
+    }
+    return { epoch, discardedAt, fencePath };
+  } catch (error) {
+    if (inTx) {
+      try {
+        raw.exec("ROLLBACK;");
+      } catch {
+        /* Preserve the primary error. */
+      }
+    }
+    throw error;
+  } finally {
+    raw.close();
   }
 }
 

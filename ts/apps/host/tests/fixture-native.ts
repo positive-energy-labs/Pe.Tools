@@ -14,7 +14,7 @@ import { createFixtureHost } from "../../../packages/host-contracts/src/fixture-
 import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { TestSdkBridge, TestSdkBridgeLive, type TestSdkSessionHandle } from "./sdk-test-bridge.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { recordDecodedTerminal } from "../src/action-dispatch.ts";
+import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import { settle, callRouteOver } from "./effect-test.ts";
 import type { makeCallRoute } from "../src/call-route.ts";
 import { gatewayNativeLeaves } from "../src/gateway-actions.ts";
@@ -165,8 +165,8 @@ export async function fixtureNative(
       const reply = lostReply;
       lostReply = undefined;
       if (reply.touched)
-        await recordDecodedTerminal(reply.requestId, {
-          bridgeReply: "touched",
+        await recordBridgeWireReply(reply.requestId, reply.operation, {
+          result: reply.value,
           touched: reply.touched,
         });
       await settle(
@@ -408,12 +408,12 @@ export async function fixtureNative(
                     refuseDeliveredReply = undefined;
                     const opTouched = touched.get(req.key);
                     yield* Effect.promise(() =>
-                      recordDecodedTerminal(
-                        req.requestId,
-                        opTouched
-                          ? { bridgeReply: "touched", touched: opTouched }
-                          : { bridgeReply: "missing-touched" },
-                      ),
+                      recordBridgeWireReply(req.requestId, req.key, {
+                        verdict: "refused",
+                        ...(opTouched
+                          ? { touched: opTouched }
+                          : { code: BridgeWireCodes.QueueDisposed }),
+                      }),
                     );
                     yield* socket.complete(req.requestId, {
                       kind: "failed",
@@ -438,12 +438,10 @@ export async function fixtureNative(
                 }
                 const opTouched = touched.get(req.key);
                 yield* Effect.promise(() =>
-                  recordDecodedTerminal(
-                    req.requestId,
-                    opTouched
-                      ? { bridgeReply: "touched", touched: opTouched }
-                      : { bridgeReply: "missing-touched" },
-                  ),
+                  recordBridgeWireReply(req.requestId, req.key, {
+                    result: value,
+                    ...(opTouched ? { touched: opTouched } : {}),
+                  }),
                 );
                 yield* socket.complete(req.requestId, {
                   kind: "ok",
