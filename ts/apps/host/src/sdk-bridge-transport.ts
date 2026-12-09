@@ -8,7 +8,7 @@ import { Deferred, Effect, Schema, Stream } from "effect";
 import { Sse } from "effect/encoding";
 import { z } from "zod";
 import { sdkInventoryFrame, type SdkInventory } from "./bridge-inventory.ts";
-import type { NativeTerminal } from "./action-dispatch.ts";
+import type { BridgeNativeTerminal } from "./action-dispatch.ts";
 
 export type SdkEndpoint = { readonly port: number; readonly token: string };
 export type SdkOpAvailability = "reached" | "not-sent" | "uncertain";
@@ -34,7 +34,7 @@ export const sdkOpFrame = opFrame.extend({ late: z.unknown().optional() });
 export type SdkOpFrame = z.infer<typeof sdkOpFrame>;
 
 /** Project a validated SDK receipt into the product journal's existing terminal facts. */
-export function decodeSdkTerminal(frame: SdkOpFrame): NativeTerminal | undefined {
+export function decodeSdkTerminal(frame: SdkOpFrame): BridgeNativeTerminal | undefined {
   if (frame.verdict === "ok" && frame.touched !== undefined) {
     const receipt = nativeReceiptResponseSchema.safeParse({
       payload: frame.result,

@@ -18,6 +18,7 @@ import { nativeRequestSchema } from "@pe/host-contracts/decoders";
 import type { ScheduleApply } from "@pe/host-contracts/generated";
 import { commandLeafRefusal } from "../src/bridge.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
 import {
   detachedBridge,
@@ -106,7 +107,14 @@ function makeBridge(
         },
       }),
     ]),
-    invoke: (key: string, input: unknown) => {
+    invoke: (
+      key: string,
+      input: unknown,
+      _act: unknown,
+      _session: unknown,
+      _selection: unknown,
+      requestId?: string,
+    ) => {
       if (key === "settings.schema") {
         return Effect.succeed({
           requestId: "req-schema",
@@ -138,7 +146,27 @@ function makeBridge(
           };
         });
       }
-      return Effect.map(invoke(key, input, documentChanged), (res) => ({ ...res, target }));
+      return Effect.gen(function* () {
+        if (requestId) yield* Effect.promise(() => markDispatched(requestId, "bridge"));
+        const res = yield* invoke(key, input, documentChanged);
+        if (requestId)
+          yield* Effect.promise(() =>
+            recordDecodedTerminal(requestId, {
+              bridgeReply: "touched",
+              touched:
+                key === "schedule.apply"
+                  ? {
+                      kind: "wrote",
+                      transactions: ["schedule.apply"],
+                      added: 1,
+                      modified: 0,
+                      deleted: 0,
+                    }
+                  : { kind: "none" },
+            }),
+          );
+        return { ...res, target };
+      });
     },
   } as never);
   return { bridge, fence, documentChanged };
@@ -474,10 +502,19 @@ test("/pods capture refuses a member collision with 409 and leaves the member (W
       "schedule.capture": { pod: podId, scheduleId: 555, path: existing },
     },
   );
-  // Revit answered before the file refused, so the journal keeps that step: incomplete, not failed.
-  expect(await send("capture", "schedule.capture", {})).toMatchObject({
-    state: "incomplete",
+  // schedule.capture reports touched: none (read-only metadata op), so when the file step refuses
+  // with 409, no model or file mutation occurred: the journal keeps the step and settles failed 409.
+  const collision = await send("capture", "schedule.capture", {});
+  expect(collision).toMatchObject({
+    state: "failed",
     status: 409,
+    steps: expect.arrayContaining([
+      expect.objectContaining({
+        key: "schedule.capture",
+        state: "succeeded",
+        touched: { kind: "none" },
+      }),
+    ]),
   });
   expect(await readFile(join(podDir, existing), "utf8")).toBe(before);
 });

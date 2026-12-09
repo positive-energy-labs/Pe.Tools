@@ -1943,8 +1943,20 @@ export class ActionJournal implements ReceiptReader {
                       await save((current) => ({
                         ...current,
                         steps: current.steps.map((held): ActionStep => {
+                          if (held.id !== step.id) return held;
+                          if ("sdkEnvelope" in receipt) {
+                            if (
+                              (held.transport !== undefined && held.transport !== "sdk") ||
+                              "opReceipt" in held
+                            )
+                              return held;
+                            return {
+                              ...held,
+                              transport: "sdk",
+                              sdkEnvelope: receipt.sdkEnvelope,
+                            };
+                          }
                           if (
-                            held.id !== step.id ||
                             held.transport !== "bridge" ||
                             (receipt.bridgeReply !== "touched" && held.bridgeReply === "touched")
                           )
@@ -2427,7 +2439,7 @@ export class ActionJournal implements ReceiptReader {
           update.step.id !== step.id ||
           update.step.key !== step.key ||
           update.step.kind !== step.kind ||
-          update.step.transport !== step.transport ||
+          (step.transport !== undefined && update.step.transport !== step.transport) ||
           canonicalRouteInput(update.step.input) !== canonicalRouteInput(step.input) ||
           (step.process &&
             update.step.process &&
@@ -2443,7 +2455,8 @@ export class ActionJournal implements ReceiptReader {
             (schema) =>
               schema.shape.state.value === update.step.state &&
               schema.shape.transport.safeParse(update.step.transport).success &&
-              "opReceipt" in schema.shape === "opReceipt" in update.step,
+              "opReceipt" in schema.shape === "opReceipt" in update.step &&
+              "sdkEnvelope" in schema.shape === "sdkEnvelope" in update.step,
           )!;
         update.step = actionStepSchema.parse(
           recordableActionStep({

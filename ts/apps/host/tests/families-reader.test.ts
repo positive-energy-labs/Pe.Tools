@@ -19,6 +19,7 @@ import {
 } from "./effect-test.ts";
 import { crossingOf, ownedSession } from "./callers.ts";
 import { familyExecutors } from "../src/family-actions.ts";
+import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { commandResources } from "../src/command-reads.ts";
 import {
@@ -211,51 +212,69 @@ async function makeReadToPlanHarness() {
         });
       }
       if (key === "revit.catalog.loaded-families") {
-        return Effect.succeed({
-          requestId: "req-catalog",
-          target,
-          value: {
-            families: [
-              {
-                familyId: familyRecord.familyId,
-                familyUniqueId: familyRecord.familyUniqueId,
-                familyName: familyRecord.familyName,
-                categoryName: familyRecord.categoryName,
-                placedInstanceCount: 1,
-                types: [{ typeId: 1365172, typeName: "Heat Recovery Unit (HRU)" }],
-              },
-            ],
-            summary: { truncated: false },
-            page: { totalCount: 1, returnedCount: 1, isTruncated: false },
-          },
+        return Effect.promise(async () => {
+          if (requestId) {
+            await markDispatched(requestId, "bridge");
+            await recordDecodedTerminal(requestId, {
+              bridgeReply: "touched",
+              touched: { kind: "none" },
+            });
+          }
+          return {
+            requestId: requestId ?? "req-catalog",
+            target,
+            value: {
+              families: [
+                {
+                  familyId: familyRecord.familyId,
+                  familyUniqueId: familyRecord.familyUniqueId,
+                  familyName: familyRecord.familyName,
+                  categoryName: familyRecord.categoryName,
+                  placedInstanceCount: 1,
+                  types: [{ typeId: 1365172, typeName: "Heat Recovery Unit (HRU)" }],
+                },
+              ],
+              summary: { truncated: false },
+              page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+            },
+          };
         });
       }
       if (key === "families.plan") {
-        return Effect.succeed({
-          requestId: "req-plan",
-          target,
-          value: {
-            diagnostics: [],
-            families: [
-              {
-                familyId: familyRecord.familyId,
-                familyName: familyRecord.familyName,
-                planHash: "plan-hash-501",
-                changes: [
-                  {
-                    section: "types",
-                    key: "Heat Recovery Unit (HRU).Air Flow",
-                    kind: "Update",
-                    before: "500 CFM",
-                    after: "501 CFM",
-                  },
-                ],
-                runEffects: [],
-                refusals: [],
-                warnings: [],
-              },
-            ],
-          },
+        return Effect.promise(async () => {
+          if (requestId) {
+            await markDispatched(requestId, "bridge");
+            await recordDecodedTerminal(requestId, {
+              bridgeReply: "touched",
+              touched: { kind: "none" },
+            });
+          }
+          return {
+            requestId: requestId ?? "req-plan",
+            target,
+            value: {
+              diagnostics: [],
+              families: [
+                {
+                  familyId: familyRecord.familyId,
+                  familyName: familyRecord.familyName,
+                  planHash: "plan-hash-501",
+                  changes: [
+                    {
+                      section: "types",
+                      key: "Heat Recovery Unit (HRU).Air Flow",
+                      kind: "Update",
+                      before: "500 CFM",
+                      after: "501 CFM",
+                    },
+                  ],
+                  runEffects: [],
+                  refusals: [],
+                  warnings: [],
+                },
+              ],
+            },
+          };
         });
       }
       return Effect.fail(new Error(`Unexpected bridge call: ${key}`));

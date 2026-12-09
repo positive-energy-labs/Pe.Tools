@@ -152,7 +152,7 @@ function stepStates<T extends z.ZodRawShape>(transport: T) {
       .strict(),
   ]);
 }
-/** A bridge reply or a decoded C# op receipt carries model-change evidence; dispatch transport stays immutable. */
+/** A bridge reply, an SDK CLI envelope, or a decoded C# op receipt carries native evidence; dispatch transport stays immutable. */
 const stepDefinition = z.union([
   stepStates({
     transport: z.literal("bridge"),
@@ -166,9 +166,32 @@ const stepDefinition = z.union([
     touched: z.lazy(() => touchedSchema),
     nativeEvidence: z.lazy(() => observedSchema).optional(),
   }),
+  stepStates({
+    transport: z.literal("sdk"),
+    sdkEnvelope: z.lazy(() => sdkEnvelopeEvidenceSchema),
+  }),
   stepStates({ transport: z.literal("sdk").optional() }),
 ]);
 export type ActionStep = z.infer<typeof stepDefinition>;
+
+const SDK_TERMINAL_ENVELOPE_STATES = new Set(["ok", "failed", "cancelled", "refused", "abandoned"]);
+
+function sdkStepAllowsNullRequestId(step: ActionStep): boolean {
+  const input = step.input as { readonly argv?: readonly unknown[] } | null | undefined;
+  const argv = Array.isArray(input?.argv) ? input.argv : null;
+  if (!argv || argv.includes("--request-id")) return false;
+  return argv[0] === "bootstrap" || (argv[0] === "session" && argv[1] === "list");
+}
+
+function sdkEnvelopeAttestsStep(step: ActionStep, envelope: SdkEnvelopeEvidence): boolean {
+  const idMatches =
+    envelope.requestId !== null ? envelope.requestId === step.id : sdkStepAllowsNullRequestId(step);
+  if (!idMatches || !SDK_TERMINAL_ENVELOPE_STATES.has(envelope.state)) return false;
+  if (step.state === "succeeded") return envelope.state === "ok";
+  if (step.state === "cancelled") return envelope.state === "cancelled";
+  if (step.state === "unknown") return false;
+  return true;
+}
 
 /** Only the verified transport fields attest a native outcome. Host error/result details do not. */
 export function nativeStepEvidence(step: ActionStep) {
@@ -185,6 +208,12 @@ export function nativeStepEvidence(step: ActionStep) {
     step.opReceipt.key === step.key
   )
     return step.opReceipt;
+  if (
+    step.transport === "sdk" &&
+    "sdkEnvelope" in step &&
+    sdkEnvelopeAttestsStep(step, step.sdkEnvelope)
+  )
+    return step.sdkEnvelope;
   return null;
 }
 
@@ -404,6 +433,20 @@ export type ActionStatus = z.infer<typeof actionStatusDefinition>;
 export const actionStatusSchema: z.ZodType<ActionStatus> = actionStatusDefinition.overwrite(
   (row) => ({ ...row, outcome: invocationOutcome(row) }),
 );
+
+export const sdkEnvelopeDiagnosticSchema = z.strictObject({
+  code: z.string().min(1),
+  detail: z.string(),
+});
+
+/** Verified CLI envelope fields from `pe-revit --json` attesting an SDK-lane native outcome. */
+export const sdkEnvelopeEvidenceSchema = z.strictObject({
+  requestId: z.string().min(1).nullable(),
+  state: z.string().min(1),
+  exitCode: z.number().int().min(0).max(4),
+  diagnostics: z.array(sdkEnvelopeDiagnosticSchema),
+});
+export type SdkEnvelopeEvidence = z.infer<typeof sdkEnvelopeEvidenceSchema>;
 
 export const nativeReceiptSchema = z.object({
   requestId: z.string(),

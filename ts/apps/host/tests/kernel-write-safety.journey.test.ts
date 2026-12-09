@@ -236,6 +236,13 @@ test("R1 a fresh Work handle with identical native intent cannot redeem an older
 
 test("R8 a Page keeps its caller through suspended preparation", async () => {
   const f = await fixture(true);
+  f.native.reportTouched("revit.apply.parameter-links", {
+    kind: "wrote",
+    transactions: ["Apply parameter links"],
+    added: 0,
+    modified: 1,
+    deleted: 0,
+  });
   let release = () => {};
   const hold = new Promise<void>((resolve) => {
     release = resolve;
@@ -312,6 +319,13 @@ test("R4 a received change still queued in the mark tail refuses the sealed writ
 
 test("R7 two apply admissions cannot both redeem the same reviewed Plan", async () => {
   const f = await fixture();
+  f.native.reportTouched("revit.apply.parameter-links", {
+    kind: "wrote",
+    transactions: ["Apply parameter links"],
+    added: 0,
+    modified: 1,
+    deleted: 0,
+  });
   try {
     expect(await f.submit("plan", "parameter-links.apply.plan")).toMatchObject({
       state: "succeeded",
@@ -383,6 +397,7 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
   );
   try {
     f.select("fresh-ducts.heal.preview", "fresh-ducts.heal");
+    f.reportTouched("ducts.heal.preview", { kind: "none" });
     expect(
       await f.saved.apply(
         { ...f.key, route: "fans" },

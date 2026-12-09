@@ -1,8 +1,8 @@
 /** Transient routing to the journal that owns a wire request. No execution or writable state lives here. */
-import type { Observed, Touched } from "@pe/agent-contracts";
+import type { Observed, SdkEnvelopeEvidence, Touched } from "@pe/agent-contracts";
 
 export type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
-export type NativeTerminal = { readonly nativeEvidence?: Observed } & (
+export type BridgeNativeTerminal = { readonly nativeEvidence?: Observed } & (
   | {
       readonly bridgeReply: "touched";
       readonly touched: Touched;
@@ -10,6 +10,7 @@ export type NativeTerminal = { readonly nativeEvidence?: Observed } & (
   | { readonly bridgeReply: "missing-touched" | "invalid-touched" }
   | { readonly bridgeReply: "unsettled"; readonly touched?: Touched }
 );
+export type NativeTerminal = BridgeNativeTerminal | { readonly sdkEnvelope: SdkEnvelopeEvidence };
 type Owner = {
   refusal(): DispatchRefusal | null | Promise<DispatchRefusal | null>;
   validate(): Promise<DispatchRefusal | null>;

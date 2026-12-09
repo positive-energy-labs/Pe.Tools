@@ -109,9 +109,9 @@ const admitted = { open: true } as const;
 function recoverFence(
   path: string,
   fencePath: string,
-  tx: PeDbConnection,
+  db: DrizzleDb,
   epoch: string,
-  first: boolean,
+  migrated: boolean,
 ): PeDbAdmission {
   const closed = (reason: string): PeDbAdmission => ({
     open: false,
@@ -119,7 +119,6 @@ function recoverFence(
   });
   let fence = readFence(fencePath);
   if (fence.kind === "missing") {
-    const migrated = getMeta(tx, "fence_external") !== null;
     const previous = migrated ? fence : readFence(`${path}.epoch`);
     // Preserve a legacy refusal outside the directory just as durably as a matching epoch.
     const record: Exclude<Fence, { kind: "missing" }> =
@@ -130,7 +129,7 @@ function recoverFence(
               kind: "unreadable",
               reason: `The previous discard fence was unreadable (${previous.reason}).`,
             }
-          : first && !migrated
+          : !migrated
             ? { kind: "ok", epoch }
             : { kind: "unreadable", reason: "The discard fence was missing." };
     try {
@@ -143,7 +142,10 @@ function recoverFence(
     }
     fence = record;
   }
-  setMeta(tx, "fence_external", "1");
+  if (!migrated)
+    syncTransaction(db, "fence-external", (tx) => {
+      setMeta(tx, "fence_external", "1");
+    });
   if (fence.kind === "unreadable") return closed(fence.reason);
   if (fence.epoch !== epoch)
     return closed("The database its fence names was replaced. Earlier commands may have run.");
@@ -163,13 +165,16 @@ export function openPeDb(path: string): PeDb {
       const existing = getMeta(tx, "epoch");
       const epoch = existing ?? randomUUID();
       if (!existing) setMeta(tx, "epoch", epoch);
+      const migrated = getMeta(tx, "fence_external") !== null;
       tx.update(opAttempt)
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))
         .run();
-      return { epoch, admission: recoverFence(path, fencePath, tx, epoch, existing === null) };
+      return { epoch, migrated };
     });
-    let { admission } = boot;
+    // Commit the minted epoch before writing the external fence so a boot rollback never leaves
+    // an orphan fence file that permanently locks out the next open.
+    let admission = recoverFence(path, fencePath, db, boot.epoch, boot.migrated);
     // The external record is committed. A legacy sibling is only an upgrade input.
     if (admission.open) {
       try {

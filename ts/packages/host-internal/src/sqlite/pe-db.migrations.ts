@@ -1,4 +1,4 @@
-import { persistedReceiptSchema, projectReceipt } from "@pe/agent-contracts";
+import { persistedReceiptSchema, type ActionStep } from "@pe/agent-contracts";
 import { and, eq, gt, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { nativeEvidenceSha } from "./native-evidence.ts";
@@ -55,13 +55,15 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
     id: "0003_native_evidence",
     sql: "DROP TRIGGER op_attempt_outcome_immutable;",
     upgrade(raw) {
-      // Retain original receipt bytes for audit. Repair the derived attempt rows in the same
-      // migration transaction, then restore the immutable outcome trigger before committing.
+      // Retain original receipt bytes and every existing terminal outcome. Refresh evidence_sha
+      // only where stricter transport evidence is present, or clear non-terminal placeholder
+      // hashes; a migration may never downgrade an existing terminal row. Restore the immutable
+      // outcome trigger before committing.
       const db = drizzle({ client: raw });
       let after = "";
       for (;;) {
         const batch = db
-          .select({ id: command.id, json: command.receiptJson, state: command.state })
+          .select({ id: command.id, json: command.receiptJson })
           .from(command)
           .where(gt(command.id, after))
           .orderBy(command.id)
@@ -72,8 +74,10 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
           const stored = persistedReceiptSchema.safeParse(JSON.parse(row.json));
           const steps =
             stored.success && stored.data.body.kind === "action"
-              ? new Map(stored.data.body.value.steps.map((step) => [step.id, step]))
-              : new Map<string, import("@pe/agent-contracts").ActionStep>();
+              ? new Map<string, ActionStep>(
+                  stored.data.body.value.steps.map((step) => [step.id, step]),
+                )
+              : new Map<string, ActionStep>();
           const attempts = db
             .select()
             .from(opAttempt)
@@ -82,27 +86,19 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
           for (const attempt of attempts) {
             const step = steps.get(attempt.id);
             const evidenceSha = step ? nativeEvidenceSha(step) : null;
-            const state =
+            const terminalNative =
               attempt.kind === "native" &&
-              evidenceSha === null &&
-              (attempt.state === "failed" || attempt.state === "succeeded")
-                ? attempt.dispatchedMs === null
-                  ? "unknown"
-                  : "open"
-                : attempt.state;
+              (attempt.state === "succeeded" ||
+                attempt.state === "failed" ||
+                attempt.state === "cancelled");
+            // Never downgrade a historical terminal row (e.g. pre-0003 SDK steps whose receipts
+            // predate sdkEnvelope): keep its terminal state and existing 64-hex evidence_sha.
+            if (terminalNative && evidenceSha === null) continue;
+            if (evidenceSha === attempt.evidenceSha) continue;
             db.update(opAttempt)
-              .set({ state, evidenceSha })
+              .set({ evidenceSha })
               .where(and(eq(opAttempt.commandId, row.id), eq(opAttempt.id, attempt.id)))
               .run();
-          }
-          if (stored.success && stored.data.body.kind === "action") {
-            const projected = projectReceipt(stored.data);
-            if (
-              projected.body.kind === "action" &&
-              projected.body.value.state === "unknown" &&
-              stored.data.body.value.state !== "unknown"
-            )
-              db.update(command).set({ state: "unknown" }).where(eq(command.id, row.id)).run();
           }
         }
         after = batch.at(-1)!.id;
