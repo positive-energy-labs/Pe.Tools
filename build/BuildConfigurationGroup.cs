@@ -2,6 +2,5 @@
 
 public enum BuildConfigurationGroup {
     CompileRevit,
-    Pack,
-    AutomationPack
+    Pack
 }

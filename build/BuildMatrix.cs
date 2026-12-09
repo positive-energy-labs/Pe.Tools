@@ -4,7 +4,6 @@ public sealed record BuildMatrix(
     string DefaultRevitConfiguration,
     IReadOnlyList<string> CompileRevitConfigurations,
     IReadOnlyList<string> PackConfigurations,
-    IReadOnlyList<string> AutomationPackConfigurations,
     IReadOnlyList<string> SolutionConfigurations
 ) {
     public string[] ResolveConfigurations(BuildConfigurationGroup group, string? explicitConfiguration) {
@@ -18,7 +17,6 @@ public sealed record BuildMatrix(
         return group switch {
             BuildConfigurationGroup.CompileRevit => [.. this.CompileRevitConfigurations],
             BuildConfigurationGroup.Pack => [.. this.PackConfigurations],
-            BuildConfigurationGroup.AutomationPack => [.. this.AutomationPackConfigurations],
             _ => throw new ArgumentOutOfRangeException(nameof(group), group, null)
         };
     }

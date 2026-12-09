@@ -34,7 +34,6 @@ internal static class BuildConfigurationFile {
             FormatConfiguration("Debug", defaultSpec),
             revitReleaseConfigurations,
             desktopPackConfigurations,
-            specs.Where(spec => spec.SupportsDesignAutomation).Select(spec => FormatConfiguration("Release", spec)).ToArray(),
             [.. revitDebugConfigurations, .. revitReleaseConfigurations, .. revitTestConfigurations]
         );
     }

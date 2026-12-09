@@ -246,8 +246,6 @@ namespace Build {
     ) {
         private static readonly HashSet<string> SupportedCommands =
             ["pack", "publish"];
-        // Automation appbundles are preserved-for-posterity (CreateAutomationBundleModule stays
-        // in-tree, unregistered): the worker is unused and nothing in release.artifacts needs it.
         private static readonly HashSet<string> SupportedPackTargets =
             new(StringComparer.OrdinalIgnoreCase) { "all", "desktop", "installer" };
 
