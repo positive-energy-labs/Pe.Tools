@@ -8,54 +8,25 @@
  * header's button over the same panel, fixed to its own field.
  */
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, Funnel, ListFilter } from "lucide-react";
+import { ChevronLeft, Funnel } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../lang/button";
 import { NarrowChip } from "../lang/chip";
 import { Command, type CommandGroup, type CommandItem } from "../lang/command";
-import { HoverCard, HoverCardTrigger } from "../lang/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "../lang/popover";
-import { resolveStateColumn } from "./master-table-columns";
-import type { Column, QueryVocabulary, TableState } from "./model";
+import type { QueryVocabulary, TableState } from "./model";
 import { chipOf, fieldSaid } from "./query";
 import { hasQueryFilter, restoreQueryFilters, setQueryFilter } from "./query-filters";
 import { SortMark } from "./sort-mark";
 import {
   QUERY_OPS,
   clauseText,
-  conditionValues,
   parseConditionNumber,
   queryWords,
   readClause,
-  visibleRows,
   type QueryOp,
 } from "./view";
-
-/** What a table can be asked, derived once from its resolved columns and the rows in scope. */
-export function queryCapabilities<Row>(
-  rows: readonly Row[],
-  columns: readonly Column<Row>[],
-  state: TableState,
-): QueryVocabulary {
-  const scope = (query: string) => visibleRows(rows, columns, { ...state, query });
-  const resolved = columns.map(resolveStateColumn);
-  return {
-    fields: resolved.map((column) => ({
-      label: column.label,
-      kind: column.condition?.kind,
-      sort: column.sort ? column.key : undefined,
-      enumerated: Boolean(column.condition?.values?.length),
-      title: column.title,
-    })),
-    rules: [],
-    count: (query) => scope(query).length,
-    values: (label, query) => {
-      const condition = resolved.find((column) => column.label === label)?.condition;
-      return condition ? conditionValues(scope(query), condition) : [];
-    },
-  };
-}
 
 interface QueryControl {
   vocabulary: QueryVocabulary;
@@ -459,43 +430,6 @@ function QueryPicker({
         </div>
       }
     />
-  );
-}
-
-/** The table's Filters button: hover (or click, or Enter) opens the picker over the query. */
-export function QueryWorkbench(props: QueryControl) {
-  const [open, setOpen] = useState(false);
-  const active = queryWords(props.state.query).filter((word) => {
-    const clause = readClause(word);
-    return (
-      clause.kind === "field" ||
-      props.vocabulary.filters?.some((filter) => filter.clause === word) ||
-      (clause.kind === "word" && props.vocabulary.rules.some((rule) => rule.word === clause.word))
-    );
-  }).length;
-  return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        kind="framed"
-        data-table-filter-trigger
-        aria-label="Filters"
-        aria-keyshortcuts="Shift+F"
-        className="t-small px-(--control-pad-x)"
-      >
-        <span className="flex items-center gap-1">
-          <ListFilter aria-hidden className="size-3 shrink-0" />
-          Filters
-          {active > 0 && <span className="face-mono">{active}</span>}
-          <ChevronDown aria-hidden className="size-2.5 shrink-0" />
-        </span>
-      </HoverCardTrigger>
-      <PopoverContent
-        aria-label="Filter workbench"
-        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
-      >
-        <QueryPicker {...props} onCommit={() => setOpen(false)} onClose={() => setOpen(false)} />
-      </PopoverContent>
-    </HoverCard>
   );
 }
 

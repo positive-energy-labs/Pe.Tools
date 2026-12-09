@@ -11,7 +11,7 @@ import type { StateCellProps } from "./cell-state";
 
 import "./lang.css";
 
-export const rowRecipe = tv({
+const rowRecipe = tv({
   slots: {
     base: "dl-row",
     lead: "dl-row-lead",

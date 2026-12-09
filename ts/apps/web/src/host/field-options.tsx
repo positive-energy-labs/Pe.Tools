@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { Command, type CommandItem } from "@pe/kit/lang/command";
@@ -22,19 +22,6 @@ export function pickerOptions(reading: Reading<FieldOptionsData>) {
   const status: FieldOptionStatus =
     reading.state === "ready" ? "ready" : reading.state === "failed" ? "failed" : "pending";
   return { items, status };
-}
-
-function ValueChips({ labels, none }: { labels: readonly ReactNode[]; none: ReactNode }) {
-  if (!labels.length) return <span className="truncate text-ink-2">{none}</span>;
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1 py-0.5">
-      {labels.map((label, index) => (
-        <span key={index} className="rounded-sm bg-ink-2/10 px-1 whitespace-nowrap">
-          {label}
-        </span>
-      ))}
-    </span>
-  );
 }
 
 const statusHeader = (status?: FieldOptionStatus) =>
@@ -123,86 +110,6 @@ export function FieldOptionSelect({
           onPick={({ option }) => {
             if (status === undefined || status === "ready") onChange(option);
             setOpen(false);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-export function FieldOptionPicker({
-  items,
-  values,
-  disabled,
-  status,
-  onChange,
-}: {
-  items: FieldOption[];
-  values: string[];
-  disabled?: boolean;
-  status?: FieldOptionStatus;
-  onChange: (values: string[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const choices = useMemo(() => {
-    const missing = values
-      .filter((value) => !items.some((item) => item.value === value))
-      .map((value) => ({ value, label: `${value} (unavailable)`, stale: true }));
-    return [...missing, ...items];
-  }, [items, values]);
-  const labels = choices.filter((item) => values.includes(item.value)).map((item) => item.label);
-
-  type OptionItem = CommandItem & { optionValue: string };
-  const commandItems: OptionItem[] = choices.map((option) => ({
-    value: option.value,
-    label: option.label,
-    sub: "description" in option ? (option.description ?? undefined) : undefined,
-    lines: "description" in option && option.description ? 2 : 1,
-    refusal: "stale" in option && option.stale ? "not in the model now" : null,
-    selected: values.includes(option.value),
-    optionValue: option.value,
-  }));
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        kind="framed"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-label="Source elements"
-        className="w-full justify-between"
-      >
-        <ValueChips labels={labels} none="All elements in the category" />
-        <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
-      </PopoverTrigger>
-      <PopoverContent
-        aria-label="Source elements"
-        className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
-      >
-        <Command<OptionItem>
-          label="Source elements"
-          autoFocus
-          header={statusHeader(status)}
-          groups={[{ key: "elements", label: "", items: commandItems }]}
-          empty={
-            choices.length === 0
-              ? "the live document has no elements in the category"
-              : "no matching live document elements"
-          }
-          footer={
-            <span className="t-small text-ink-2">
-              {values.length === 0
-                ? "All elements in the category"
-                : `${values.length} specific element(s)`}
-            </span>
-          }
-          onEscape={() => setOpen(false)}
-          onPick={({ optionValue }) => {
-            if (status !== undefined && status !== "ready") return;
-            const next = values.includes(optionValue)
-              ? values.filter((v) => v !== optionValue)
-              : [...values, optionValue];
-            onChange(next);
           }}
         />
       </PopoverContent>

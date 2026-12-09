@@ -8,7 +8,7 @@ import { Button } from "./button";
 import { X as RiCloseLine } from "lucide-react";
 
 // One column with a zero minimum: a row wider than the dialog truncates, never scrolls the dialog sideways.
-export const dialogRecipe = tv({
+const dialogRecipe = tv({
   slots: {
     overlay: "fixed inset-0 isolate z-modal bg-scrim supports-backdrop-filter:backdrop-blur-xs",
     content:

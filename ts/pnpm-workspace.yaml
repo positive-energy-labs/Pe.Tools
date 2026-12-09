@@ -45,6 +45,17 @@ catalog:
   fast-check: 4.11.0
   "@lucide/icons": 1.21.0
   cmdk: 1.1.1
+  # CodeMirror 6: the one code/JSON editor (`@pe/kit/lang/editor`).
+  "@codemirror/view": ^6.44.2
+  "@codemirror/state": ^6.7.6
+  "@codemirror/lang-json": ^6.0.2
+  "@codemirror/lint": ^6.9.8
+  "@codemirror/language": ^6.13.1
+  "@codemirror/commands": ^6.11.2
+  "@codemirror/autocomplete": ^6.20.4
+  "@lezer/highlight": ^1.2.5
+  "@lezer/common": ^1.5.0
+  "@tanstack/react-table": 9.1.2
 overrides:
   vite: "catalog:"
   "@smithy/core": 3.33.3

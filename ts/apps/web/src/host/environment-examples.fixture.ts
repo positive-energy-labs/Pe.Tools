@@ -1,7 +1,11 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress } from "#/route/address-transport";
 import type { Reading } from "@pe/agent-contracts";
-import { CHAT_SEEDS, CHAT_SEED_THREADS, CHAT_SEED_THREAD_WORK } from "./chat-examples";
+import {
+  CHAT_SEEDS,
+  CHAT_SEED_THREADS,
+  CHAT_SEED_THREAD_WORK,
+} from "../chat/chat-examples.fixture";
 import { MACHINE_SEEDS } from "../machine/open-examples";
 export function environmentExample(name: string, slot: string): Reading<unknown> {
   if (slot === "machine") {

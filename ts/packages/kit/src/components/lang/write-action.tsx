@@ -34,7 +34,7 @@ export interface WriteCell {
   author: "pea" | "human" | null;
 }
 
-export interface WriteHeld {
+interface WriteHeld {
   /** The review button's word, with the plan's status and count when it has changes. */
   word: string;
   /** The counts line over the list: "3 pass · 1 refused". */
@@ -47,7 +47,7 @@ export interface WriteHeld {
 
 const AUTHOR = { pea: "Pea", human: "you" } as const;
 
-export interface PlanReview {
+interface PlanReview {
   preview?: unknown;
   sentence: string | null;
   rows: readonly string[];

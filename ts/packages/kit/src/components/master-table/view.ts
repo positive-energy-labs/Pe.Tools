@@ -1,15 +1,3 @@
-/**
- * THE VIEW — which rows a table shows, in which order, as one pure function (the approved table
- * reshape). `Table` renders exactly `visibleRows(...)`, and every wrapper (the frame's counts and
- * select-all, an export, a summary) reads the same function, so no two readers can disagree.
- *
- * Semantics: every field clause of the query holds on its column's `condition` (a `facet` column's
- * is derived, `resolveStateColumn`), every free word hits a searchable column (`wordMatches`), and
- * a leading `!` negates either; sorts apply in order, each on its column's `sort`, and ties keep
- * the input order.
- */
-import { useState } from "react";
-
 import { resolveStateColumn } from "./master-table-columns";
 import type { Column, TableState } from "./model";
 
@@ -41,7 +29,7 @@ const CLAUSE = /^(!?)(?:"([^"]*)"|([^\s"~=<>!]+))(~|!=|>=|<=|=|>|<)(?:"([^"]*)"?
 export const queryWords = (text: string): string[] => text.match(/(?:"[^"]*"?|[^\s"])+/g) ?? [];
 
 /** A label or value as the query writes it: quoted when it holds a space or an operator. */
-export const quoted = (text: string) => (!text || /[\s"~=<>!]/.test(text) ? `"${text}"` : text);
+const quoted = (text: string) => (!text || /[\s"~=<>!]/.test(text) ? `"${text}"` : text);
 
 export function readClause(text: string): QueryClause {
   const field = CLAUSE.exec(text);
@@ -64,7 +52,7 @@ export function readClause(text: string): QueryClause {
     : { text, not, kind: "broken" };
 }
 
-export const readQuery = (text: string) => queryWords(text).map(readClause);
+const readQuery = (text: string) => queryWords(text).map(readClause);
 
 /** Each kind's operators in the order the box offers them: `[op, empty, said]`. */
 export const QUERY_OPS: Record<"text" | "number", [QueryOp, boolean, string][]> = {
@@ -132,7 +120,7 @@ export type QueryRead<Row> = {
 
 /** Whether `row` passes every clause: a field clause on `fields` (keyed by lower-case label), a
  * word through `word`. A clause this schema cannot read (`undefined`) narrows nothing. */
-export function passes<Row>(
+function passes<Row>(
   row: Row,
   clauses: readonly QueryClause[],
   fields: ReadonlyMap<string, QueryRead<Row>>,
@@ -152,35 +140,6 @@ export function passes<Row>(
   });
 }
 
-/** A field's distinct values with their counts over `rows`, keyed the way `=` matches
- * (trimmed, case-folded) and offered in the spelling first seen. */
-export function conditionValues<Row>(rows: readonly Row[], field: QueryRead<Row>) {
-  const { match, values } = field;
-  if (values)
-    return values.map((value) => ({
-      value,
-      ...(field.labels?.get(value) !== undefined && field.labels.get(value) !== value
-        ? { label: field.labels.get(value) }
-        : {}),
-      count: rows.filter((row) =>
-        match ? match(row, value) : fieldMatches(field.read(row), field.kind, "=", value),
-      ).length,
-    }));
-  const counts = new Map<string, { value: string; label?: string; count: number }>();
-  for (const row of rows) {
-    const value = String(field.read(row) ?? "").trim();
-    const seen = counts.get(value.toLocaleLowerCase());
-    if (seen) seen.count++;
-    else if (value) counts.set(value.toLocaleLowerCase(), { value, count: 1 });
-  }
-  const number = field.kind === "number";
-  return [...counts.values()].sort((a, b) =>
-    number
-      ? (parseConditionNumber(a.value) ?? 0) - (parseConditionNumber(b.value) ?? 0)
-      : a.value.localeCompare(b.value),
-  );
-}
-
 /** A cell number: signed unless the minus follows a word character ("A-104" holds 104), and
  * "1,200" is one number only when every comma group is exactly three digits. */
 const CELL_NUMBER = /(?:(?<!\w)-)?(?:(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|\.\d+)/g;
@@ -196,11 +155,6 @@ export function wordMatches(text: string, word: string): boolean {
   return (text.match(CELL_NUMBER) ?? []).some(
     (each) => Number(each.replaceAll(",", "")) === number,
   );
-}
-
-/** Uncontrolled table state a route can still read: the frame's search and the grid share it. */
-export function useTableState(initial?: Partial<TableState>) {
-  return useState<TableState>(() => ({ ...emptyTableState(), ...initial }));
 }
 
 function compare(a: string | number | undefined, b: string | number | undefined): number {

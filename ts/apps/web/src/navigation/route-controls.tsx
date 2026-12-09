@@ -81,11 +81,6 @@ export function RouteControlsProvider({ children }: { children: ReactNode }) {
     </Context>
   );
 }
-export function useSituationPresentation(route: string) {
-  const slot = useContext(Context);
-  const primary = useIsPrimaryRoute(route);
-  return !primary || !slot?.band;
-}
 export function useRouteControlPresence(slot: RouteControlName) {
   return Boolean(useContext(Context)?.owners[slot]);
 }

@@ -349,9 +349,7 @@
   height: 4px;
   background: var(--pe-pea-ink);
 }
-.dl-row:not(tr):is([data-stage="proposed"], [data-stage="staged"])[data-staged-by="you"]::before {
-  background: var(--pe-caution);
-}
+
 .dl-row:is([data-stage="proposed"], [data-stage="staged"]) .dl-row-title {
   font-weight: var(--weight-strong);
 }
@@ -369,10 +367,7 @@
   --pe-line: var(--pe-line-dim);
   --pe-line-2: var(--pe-line-2-dim);
 }
-[data-list-bar] [data-search-control][data-face="bar"] {
-  background-color: var(--pe-artifact);
-  box-shadow: none;
-}
+
 [data-list-section-home] {
   display: block;
   height: 0;
@@ -897,22 +892,6 @@ tr.dl-row[data-active] {
   margin-left: 0.5em;
   color: var(--pe-ink-2);
 }
-/* Two-line descriptions stay out of intrinsic width; hints expose the full text. */
-.dl-list-detail {
-  display: -webkit-box;
-  min-width: 0;
-  contain: inline-size;
-  box-sizing: border-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  padding: 4px var(--item-mark-pad-x) 2px;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line-height);
-  color: var(--pe-ink-2);
-  white-space: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
 
 /* Unlayered control frames keep utilities from restyling half a field; embedded fields omit them. */
 .dl-control {
@@ -932,53 +911,6 @@ tr.dl-row[data-active] {
   background-color: transparent;
 }
 
-/* Framed queries use the control frame; list bars use a full-width well. */
-.dl-search {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  cursor: text;
-  background-color: var(--pe-page);
-}
-.dl-search[data-face="bar"] {
-  box-sizing: border-box;
-  min-height: var(--control-h);
-  margin: 0;
-  border: 0;
-  border-bottom: 1px solid var(--pe-line);
-  border-radius: 0;
-  background-color: var(--pe-recess);
-  box-shadow: var(--shadow-well);
-}
-.dl-search [data-search-trail] {
-  padding-inline: calc(var(--gutter) / 2);
-}
-.dl-search [data-search-trail] .dl-control {
-  min-height: calc(var(--control-h) - 6px);
-  background-color: var(--pe-page);
-}
-.dl-search [data-search-trail] .dl-control[aria-pressed="true"] {
-  border-color: var(--pe-ink-2);
-  background-color: var(--pe-select);
-  box-shadow: var(--shadow-well);
-}
-.dl-search[data-face="bar"] [data-search-field] {
-  padding-inline: var(--item-mark-pad-x);
-}
-.dl-search input {
-  text-overflow: ellipsis;
-  height: calc(var(--control-h) - 4px);
-  min-height: 0;
-}
-.dl-search [data-search-glyph] {
-  color: var(--pe-ink-2);
-}
-.dl-search:focus-within [data-search-glyph] {
-  color: var(--pe-ink);
-}
-.dl-search [data-search-field] {
-  padding-block: 1px;
-}
 /* THE LOCK SHADE: once a table scrolls sideways, its last locked column casts a shade over the
    rows passing under it. At rest it casts nothing, because nothing is under it. `::before`, because a
    body cell's `::after` is its inset row rule. */
@@ -1002,50 +934,7 @@ tr.dl-row[data-active] {
   /* Keep the header's query slot when its drawer leaves flow over the grid. */
   min-height: calc(var(--control-h) + var(--gutter));
 }
-[data-table-fold] {
-  max-width: none;
-  padding: calc((var(--gutter) - 1px) / 2) var(--gutter);
-  border-bottom: 1px solid transparent;
-}
-[data-table-fold] [data-search-field] > :last-child {
-  min-width: min(100%, 12ch);
-}
-[data-table-fold] [data-search-lead] {
-  align-self: flex-start;
-  height: calc(var(--control-h) - 2px);
-}
-[data-table-fold]:not(:focus-within, :has([data-popup-open])) [data-search-field] {
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-[data-table-fold]:not(:focus-within, :has([data-popup-open])) [data-search-field] > * {
-  flex-shrink: 0;
-}
-[data-table-fold]:not(:focus-within, :has([data-popup-open])) [data-search-field] > :last-child {
-  order: 1;
-  flex-shrink: 1;
-}
-[data-table-fold]:not(:focus-within, :has([data-popup-open])) [data-fold-hidden] {
-  display: none;
-}
-[data-table-fold]:not(:focus-within, :has([data-popup-open])) [data-fold-more]::after {
-  content: attr(data-fold-more);
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-weight: var(--weight-mono);
-  color: var(--pe-ink-2);
-  white-space: nowrap;
-}
-[data-table-fold]:is(:focus-within, :has([data-popup-open])) {
-  position: absolute;
-  inset-inline: 0;
-  top: 0;
-  /* over the grid's sticky head, under every popup */
-  z-index: calc(var(--z-popup) - 1);
-  background-color: var(--pe-recess);
-  border-bottom-color: var(--pe-line);
-  box-shadow: var(--shadow-float);
-}
+
 /* A control in the lead segment shares the frame's border: it keeps its press ground, not its own frame. */
 .dl-search [data-search-lead] .dl-control {
   border: 0;
@@ -1059,48 +948,6 @@ tr.dl-row[data-active] {
    quarter, under the line, for the fraction of the length a grant has left. */
 .dl-connector {
   color: var(--pe-ink-2);
-}
-.dl-connector-line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1;
-}
-.dl-connector[data-strong] .dl-connector-line {
-  stroke-width: 2;
-}
-.dl-connector[data-dashed] .dl-connector-line {
-  stroke-dasharray: 4 3;
-}
-.dl-connector-band {
-  fill: none;
-  stroke: color-mix(in srgb, currentColor 24%, transparent);
-  stroke-width: 9;
-  stroke-linecap: butt;
-}
-.dl-connector-end {
-  fill: currentColor;
-  stroke: currentColor;
-  stroke-width: 1;
-}
-.dl-connector-end[data-off] {
-  fill: var(--pe-page);
-  stroke-dasharray: 1.5 1.5;
-}
-.dl-connector-hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 12;
-  pointer-events: stroke;
-  cursor: pointer;
-}
-.dl-connector-label {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  pointer-events: auto;
-  white-space: nowrap;
-}
-.dl-connector-label[data-before] {
-  transform: translate(-100%, -50%);
 }
 
 /* SUBJECT REFERENCE: a named element in prose (a Subject) and its footnote number. The name reads as
@@ -1204,14 +1051,6 @@ tr.dl-row[data-active] {
   display: flex;
   flex-direction: column;
 }
-[data-minimap-viewport] {
-  position: absolute;
-  box-sizing: border-box;
-  min-height: 2px;
-  border: 1px solid color-mix(in srgb, var(--pe-ink-2) 70%, transparent);
-  background: color-mix(in srgb, var(--pe-ink) 12%, transparent);
-  pointer-events: none;
-}
 
 /* REACH START: the only physical and shared reach paint in kit. */
 [data-reach="rest"] {
@@ -1295,10 +1134,6 @@ tr.dl-row[data-active] {
   --dl-cell-ring: inset 0 0 0 1px var(--pe-ink-2);
 }
 @container dl-cells (max-width: 24rem) {
-  .dl-cells-item:hover .dl-cells-note,
-  .dl-cells-item:focus-within .dl-cells-note {
-    visibility: visible;
-  }
 }
 [data-list-section-head]:hover {
   background-image: var(--fill-veil);
@@ -1542,24 +1377,8 @@ tr.dl-row[data-active] {
 [data-list-search] input {
   min-inline-size: 8ch;
 }
-[data-list-search] [data-search-field] {
-  min-inline-size: calc(8ch + var(--item-h));
-}
+
 @container list-search (max-width: 360px) {
-  [data-list-pill] .dl-button-label,
-  [data-list-search-label],
-  [data-search-trail] .dl-button-label,
-  [data-search-trail] [data-list-trigger] > svg,
-  [data-list-filter-count] {
-    display: none;
-  }
-  [data-list-pill] .dl-button,
-  [data-search-trail] :is(.dl-button, [data-list-trigger]) {
-    inline-size: var(--item-h);
-    flex: none;
-    justify-content: center;
-    padding-inline: 0;
-  }
 }
 [data-deferred] {
   content-visibility: auto;

@@ -6,7 +6,7 @@ import { tv } from "../../lib/tv";
 
 import "./lang.css";
 
-export const emptyStateRecipe = tv({
+const emptyStateRecipe = tv({
   slots: {
     // Sentence case in the reading ink: an empty is said, not stamped. The exit is the louder half.
     base: "block whitespace-normal wrap-anywhere t-small text-ink-2 first-letter:uppercase",

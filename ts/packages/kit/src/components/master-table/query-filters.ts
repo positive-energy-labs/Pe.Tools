@@ -1,10 +1,6 @@
 import type { QueryFilter } from "./model";
 import { queryWords } from "./view";
 
-/** Default clauses seed caller-owned state once; clearing the query really clears it. */
-export const defaultFilterQuery = (filters: readonly QueryFilter[]) =>
-  [...new Set(filters.filter((filter) => filter.default).map((filter) => filter.clause))].join(" ");
-
 export const hasQueryFilter = (query: string, filter: QueryFilter) =>
   queryWords(query).includes(filter.clause);
 

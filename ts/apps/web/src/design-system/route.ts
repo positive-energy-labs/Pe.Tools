@@ -9,23 +9,18 @@ export const module = route({
     exposure: "Preview",
     group: "Explore / maintain",
     icon: "Palette",
-    runtimeNeed: "Browser component catalogue",
-    summary: "Production design language, laws and component specimens",
+    runtimeNeed: "Browser swatch",
+    summary: "Live tokens, kit primitives, the editor and the Revit facsimile",
     aliases: ["Design", "language"],
     listed: true,
-    satellites: ["band", "list", "arming", "popovers", "swatch", "revit", "lanes-guidance"].map(
-      (name) => ({
-        to: `/design-system/${name}`,
-        label: name,
-      }),
-    ),
+    satellites: [{ to: "/design-system/revit", label: "revit" }],
     surfaces: { web: "full", pwa: "full", tray: false },
   },
   fields: {},
   panes: {
     main: {
       title: "Design System",
-      purpose: "Browse laws and production specimens",
+      purpose: "Browse live tokens and kit primitives",
       body: "scroll",
       draw: draw("scroll", () => import("./mount"), "DesignSystemBody"),
     },

@@ -15,7 +15,7 @@ export type Ref = { doc: string; key: SubjectKey };
 export type SubjectReference = Ref & { name: string; number: number };
 export type Citation = { owner: string; refs: readonly SubjectReference[]; focus: Ref | null };
 /** `cited` is the footnote a prose chip points at. It is not keyboard focus: `focus` is that rung's. */
-export type Rung = "selected" | "cited" | "hover" | "reach" | "rest";
+type Rung = "selected" | "cited" | "hover" | "reach" | "rest";
 const empty: ReadonlySet<SubjectKey> = new Set();
 const label = (name: string) => Atom.withLabel(`attention/${name}`);
 export const hovered = Atom.make<Ref | null>(null).pipe(Atom.keepAlive, label("hovered"));
@@ -27,7 +27,7 @@ const memberOf = Atom.family((id: string) =>
   Atom.make<readonly SubjectKey[] | null>(null).pipe(Atom.keepAlive, label(`${id}/members`)),
 );
 /** A reference to Page's derived atom, never a second writable selection. */
-export const selection = Atom.family((doc: string) =>
+const selection = Atom.family((doc: string) =>
   Atom.make<Atom.Atom<ReadonlySet<SubjectKey>> | null>(null).pipe(label(`${doc}/selection`)),
 );
 export const picture = Atom.family((doc: string) =>
@@ -113,7 +113,7 @@ const citationIn = Atom.family((doc: string) =>
     return value?.refs.some((ref) => ref.doc === doc) ? value : null;
   }),
 );
-export const attention = Atom.family((doc: string) =>
+const attention = Atom.family((doc: string) =>
   Atom.make((get) => {
     const over = get(hoverIn(doc));
     const current = get(citationIn(doc));
@@ -150,36 +150,14 @@ const rungFamily = Atom.family((id: string) => {
     return intersects(state.lit) ? "reach" : "rest";
   }).pipe(label(`${doc}/${key}/rung`));
 });
-export const rung = (ref: Ref) => rungFamily(refId(ref));
-/**
- * Whether a key is lit (hovered, reached or cited) in `doc` right now, without a rung atom per key:
- * for a surface that tests many keys at once (a list's scrollbar marks). Null when nothing is lit.
- */
-export function litTest(registry: AtomRegistry.AtomRegistry, doc: string) {
-  const state = registry.get(attention(doc));
-  const sets = [state.hovered, state.lit, state.cited].filter((set) => set.size);
-  if (!sets.length) return null;
-  // The plain mirror of `memberOf`: reading the family per key would create an atom per row.
-  const plain = declared.get(registry);
-  const seen = new Set<SubjectKey>();
-  const hit = (key: SubjectKey): boolean => {
-    if (seen.has(key)) return false;
-    seen.add(key);
-    const children = plain?.get(refId({ doc, key }));
-    return children ? children.some(hit) : sets.some((set) => set.has(key));
-  };
-  return (key: SubjectKey) => {
-    seen.clear();
-    return hit(key);
-  };
-}
+const rung = (ref: Ref) => rungFamily(refId(ref));
 export const useAttention = (doc: string) => useAtomValue(attention(doc));
 
 export type Members = ReadonlyMap<SubjectKey, readonly SubjectKey[]>;
 /** Declared members per registry, by ref id, written beside `memberOf` for `litTest`. */
 const declared = new WeakMap<AtomRegistry.AtomRegistry, Map<string, readonly SubjectKey[]>>();
 /** Declare plural subjects' members; the returned release withdraws them. */
-export function declareMembers(registry: AtomRegistry.AtomRegistry, doc: string, members: Members) {
+function declareMembers(registry: AtomRegistry.AtomRegistry, doc: string, members: Members) {
   const plain = declared.get(registry) ?? new Map<string, readonly SubjectKey[]>();
   declared.set(registry, plain);
   const atoms = [...members].map(([key, keys]) => {

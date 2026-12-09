@@ -14,4 +14,3 @@ export function focusQuiet(element: HTMLElement | SVGElement | null | undefined)
 
 export * from "./use-copy";
 export * from "../components/lang/land";
-export type { RecipeMetadata } from "./tv";

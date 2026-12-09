@@ -73,7 +73,7 @@ function Counts({ staged, byPea }: ReturnType<typeof tally>) {
     </span>
   );
 }
-export function ProposalHead({ asks, works }: { asks: readonly ReactNode[]; works: HeadWork[] }) {
+function ProposalHead({ asks, works }: { asks: readonly ReactNode[]; works: HeadWork[] }) {
   const [all, setAll] = useState(false);
   const lines = new Map<string, HeadWork[]>();
   for (const work of works.filter(

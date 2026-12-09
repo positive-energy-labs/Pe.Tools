@@ -4,7 +4,7 @@ import type { Tone } from "../../lib/token";
  * `JsonEditor` is paint under a live textarea, framed by its caller. Highlighting is
  * @tanstack/highlight only; `Code` takes a string.
  */
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { useCopy } from "../../lib/use-copy";
 import { createHighlighter, type HighlightDecoration } from "@tanstack/highlight/core";
@@ -53,8 +53,6 @@ const highlighter = createHighlighter({
     csharp,
   ],
 });
-
-export type { HighlightDecoration };
 export { stringify } from "@pe/agent-contracts/code-format";
 
 /**
@@ -237,53 +235,5 @@ export function Code({
         <div {...body} dangerouslySetInnerHTML={{ __html: html }} />
       )}
     </ArtifactFrame>
-  );
-}
-
-/**
- * Controlled editor: the highlighted pre is aria-hidden paint and the transparent textarea
- * sits in the same grid cell, sized by the paint. The pane is the one scroller, so the two
- * layers cannot drift. Font metrics MUST match (both inherit the pane's).
- *
- * No head, no frame — see the module header for why this is not `Code` with a flag. A caller
- * that wants the chrome wraps this in `ArtifactFrame` itself.
- */
-export function JsonEditor({
-  value,
-  onChange,
-  decorations,
-  ...textarea
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  decorations?: readonly HighlightDecoration[];
-} & Omit<ComponentProps<"textarea">, "value" | "onChange">) {
-  const html = useMemo(
-    // Trailing newline keeps the pre's height in step while the caret sits on a fresh line.
-    () => highlighter.highlightToHtml(value + "\n", { lang: "json", decorations }),
-    [value, decorations],
-  );
-
-  return (
-    <div data-code-pane="" data-code-editor="">
-      <div data-code-paint="" aria-hidden dangerouslySetInnerHTML={{ __html: html }} />
-      <textarea
-        data-code-input=""
-        spellCheck={false}
-        autoCapitalize="off"
-        autoComplete="off"
-        wrap="off"
-        {...textarea}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          textarea.onKeyDown?.(e);
-          if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-          e.preventDefault();
-          // execCommand keeps the edit on the native undo stack; setting value would not.
-          document.execCommand("insertText", false, "  ");
-        }}
-      />
-    </div>
   );
 }

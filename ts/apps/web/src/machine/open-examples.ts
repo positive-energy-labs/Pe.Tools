@@ -142,7 +142,7 @@ export const CHECKOUT_HOT = {
 } satisfies MachineSession;
 
 /** A Revit someone started from its icon: observed, addressed by pid, documents from doc list. */
-export const OBSERVED_ICON: MachineSession = {
+const OBSERVED_ICON: MachineSession = {
   whose: "you",
   row: {
     case: "observed-active",
@@ -175,7 +175,7 @@ export const OBSERVED_ICON: MachineSession = {
 };
 
 /** A background Revit with add-ins quarantined, still inside its startup window. */
-export const BACKGROUND_BOOTING: MachineSession = {
+const BACKGROUND_BOOTING: MachineSession = {
   whose: "you",
   row: {
     case: "controlled-pending",
@@ -657,5 +657,3 @@ export const MACHINE_SEEDS = {
     base({ revit: { years: [2024, 2025, 2026], sessions: [], unclassifiedAttachments: [] } }),
   ),
 } satisfies Record<string, Reading<Machine>>;
-
-export type MachineSeed = keyof typeof MACHINE_SEEDS;

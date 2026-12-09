@@ -29,7 +29,7 @@ export function useEnvironmentReadingSlice<T, S>(
     if (name === null) return;
     let active = true;
     void (async () => {
-      const { environmentExample } = await import("../design-system/environment-examples");
+      const { environmentExample } = await import("./environment-examples.fixture");
       const reading = environmentExample(name, slot);
       if (active) setSaved({ key: identity, reading: reading as Reading<T> });
     })().catch((error: unknown) => {

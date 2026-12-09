@@ -1,8 +1,9 @@
 # ops ledger
 
-`/ops` is the host op runner: the situation ladder picks the target, the catalog picks the op, `lib/schema-to-field-render` draws the request form, `callHostRpc` runs it, a generic receipt shows the response. A per-op renderer is opt-in.
+`/ops` is the host op runner: the situation ladder picks the target, the catalog picks the op, kit `CodeEditor` holds the request as JSON, linted and completed by the op's own request schema, `callHostRpc` runs it, a generic receipt shows the response. A per-op renderer is opt-in.
 
 ## Decided
+- 2026-12-08, ADR 0067 Contract 5: the request is JSON in kit `CodeEditor`, not a generated field form. The op's C#-owned request schema lints it inline through Ajv and completes its keys and values; an `x-options` field completes from the `field-options` Reading of the target document. A fresh op seeds from its first example with schema defaults applied. `lib/schema-to-field-render` and `@pe/schema-core` are deleted.
 - 2026-09-15, `/ops` consumes repo primitives and forks none. The five prior run rebuilds (`69c9c7f`, `ca31237`, `c7086fc`, `f79d5c9`, and the era-1 console) each made ops the proving ground for a new framework; that is the failure mode this ledger exists to stop.
 - 2026-09-15, the runtime catalog stays live from `GET /ops` (`apps/host/src/ops-catalog.ts`). A Revit op cannot run without a session, so a form that needs a session costs nothing, and live cannot drift.
 - 2026-09-15, a per-op renderer exists only when it draws what the response schema cannot. Eleven views pass that bar: `revit.detail.sheets`, `revit.detail.electrical-panel-schedules`, `revit.detail.schedules`, `revit.detail.parameter-links`, `revit.matrix.parameter-coverage`, `revit.matrix.schedule-coverage`, `revit.matrix.loaded-families`, `revit.resolve.references`, `revit.catalog.project-browser`, `revit.catalog.project-index`, `revit.context.summary`. The other 24 registered views are tables a generic receipt renders.

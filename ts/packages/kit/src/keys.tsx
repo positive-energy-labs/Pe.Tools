@@ -22,24 +22,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  formatForDisplay,
-  getHotkeyManager,
-  toHotkeyRegistrationView,
-  useHotkeys,
-  type UseHotkeyDefinition,
-} from "@tanstack/react-hotkeys";
+import { formatForDisplay, useHotkeys, type UseHotkeyDefinition } from "@tanstack/react-hotkeys";
 import { flushSync } from "react-dom";
-
-import { readTeaching } from "./components/lang/teach";
-import { TeachLive, useTeach, useTeachingFacts } from "./components/lang/use-teach";
-
-/**
- * Native binding inspection for diagnostics and deterministic tests. Tutorial subscribes to the
- * teach registry after commit; native registrations can change while a component renders.
- */
-export const readRegistrations = () =>
-  Array.from(getHotkeyManager().registrations.state.values()).map(toHotkeyRegistrationView);
+import { TeachLive, useTeach } from "./components/lang/use-teach";
 /** A chord as this platform spells it (Ctrl+K on Windows, ⌘ K on macOS); `Kbd` prints it. */
 export { formatForDisplay as chordLabel };
 
@@ -47,7 +32,7 @@ export { formatForDisplay as chordLabel };
 export type Chord = UseHotkeyDefinition["hotkey"];
 
 /** What `options.meta` carries on every registration. */
-export interface KeyMeta {
+interface KeyMeta {
   actionId?: string;
   name: string;
   description: string;
@@ -59,7 +44,7 @@ export interface KeyMeta {
 }
 
 /** The registration view's meta, or nothing for a chord bound without one (a library default). */
-export const readKeyMeta = (meta: unknown): KeyMeta | null =>
+const readKeyMeta = (meta: unknown): KeyMeta | null =>
   meta && typeof meta === "object" && "scope" in meta ? (meta as KeyMeta) : null;
 
 /* ── The tree ──────────────────────────────────────────────────────────────── */
@@ -195,18 +180,6 @@ export const actionScopeKeys = (actions: readonly ActionDefinition[]): ScopeKey[
     })),
   );
 
-/** Reference facts use the action's bindings without registering or invoking anything. */
-export const actionTeaching = (
-  actions: readonly Pick<ActionDefinition, "id" | "label" | "description" | "bindings">[],
-) =>
-  actions.flatMap((action) =>
-    (action.bindings ?? []).map((key) => ({
-      keys: [formatForDisplay(key)],
-      label: action.label,
-      says: action.description,
-    })),
-  );
-
 const UNMOUNTED: RefObject<HTMLElement | null> = { current: null };
 
 /**
@@ -290,30 +263,8 @@ export interface ScopeGesture {
   says?: string;
 }
 
-/** A declared gesture with the scope node that declared it, as the help page joins it to a pane. */
-export interface DeclaredGesture extends ScopeGesture {
-  scope: string;
-  depth: number;
-  host?: HTMLElement | null;
-}
-
 // Geometry stays here; the teach registry is the only owner of gesture facts.
 const gestureHosts = new Map<string, HTMLElement | null | undefined>();
-export const readGestures = (): DeclaredGesture[] =>
-  readTeaching().flatMap((fact) =>
-    fact.kind === "keys" && fact.gestures
-      ? fact.items.map((g) => ({
-          ...g,
-          scope: fact.scope,
-          depth: fact.depth ?? 0,
-          host: gestureHosts.get(fact.id),
-        }))
-      : [],
-  );
-export function useDeclaredGestures() {
-  const facts = useTeachingFacts();
-  return useMemo(readGestures, [facts]);
-}
 function useScopeGestures(gestures: readonly ScopeGesture[], host?: HTMLElement | null): void {
   const node = use(ScopeContext);
   const id = useTeach(
@@ -338,34 +289,6 @@ export function ScopeGestures({
 }) {
   useScopeGestures(gestures, host);
   return null;
-}
-
-/* ── The route and stage nodes ─────────────────────────────────────────────── */
-
-/**
- * A route or stage scope node: it binds on the document, so its chords fire with nothing focused,
- * and a pane's own chord still wins over it. A refused chord still fires and the handle records
- * the refusal, exactly like a refused button.
- */
-export function KeysNode({
-  id,
-  keys,
-  hidden,
-  children,
-}: {
-  /** What help hangs these keys off: the route name, or `${route}:${stage}`. */
-  id: string;
-  keys: readonly ScopeKey[];
-  /** False-owner gate: a stage embedded where another surface owns the chords (a chat pane). */
-  hidden?: boolean;
-  children?: ReactNode;
-}) {
-  return (
-    <KeyScope id={id} hidden={hidden}>
-      <ScopeKeys keys={keys} />
-      {children}
-    </KeyScope>
-  );
 }
 
 /** Bind chords on the enclosing scope node from inside its tree (a pane body). */
