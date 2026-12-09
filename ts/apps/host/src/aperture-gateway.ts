@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   apertureFamilies,
   apertureGatewaySchema,
+  apertureModelIdSchema,
   apertureSaveSchema,
   type ApertureFamily,
   type ApertureStatus,
@@ -44,7 +45,7 @@ export type GatewayModel = {
   endpoints?: readonly string[];
 };
 const modelRow = z.object({
-  id: z.string().min(1),
+  id: apertureModelIdSchema,
   supported_endpoints: z.array(z.string()).optional().catch(undefined),
   metadata: z
     .object({
@@ -59,6 +60,31 @@ const modelRow = z.object({
 });
 const modelList = z.object({ data: z.array(z.unknown()) });
 const modelListLimit = 1_000_000;
+
+async function readTextBounded(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<string | null> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
 
@@ -78,8 +104,8 @@ export async function readGatewayModels(
       await response.body?.cancel();
       return { ok: false, problem: `The gateway answered ${response.status}.` };
     }
-    const text = await response.text();
-    if (text.length > modelListLimit) return { ok: false, problem: "The model list is too large." };
+    const text = await readTextBounded(response.body, modelListLimit);
+    if (text === null) return { ok: false, problem: "The model list is too large." };
     payload = JSON.parse(text);
   } catch (error) {
     return {
@@ -146,8 +172,10 @@ export const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
   `aperture-${family}-${createHash("sha256").update(gateway).digest("hex").slice(0, 10)}`;
 
 const mcpUrl = (gateway: string) => `${gateway}/v1/mcp`;
-// Single-quoted for T3's launch-argument tokenizer; an origin holds no quote.
-const quoted = (value: string) => `'${value}'`;
+// Encodes a CLI argument token for T3's `tokenizeCliArgs` (single-quoted, escaping `'`).
+const cliToken = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+// Encodes a Codex `-c key=value` TOML basic string setting via JSON string escaping.
+const tomlSetting = (key: string, value: string) => `${key}=${JSON.stringify(value)}`;
 
 /** The T3 `ProviderInstanceConfig` (wire form) a family derives. Only `enabled` is kept from T3. */
 function apertureInstance(
@@ -168,7 +196,7 @@ function apertureInstance(
       environment: [{ name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false }],
       config: {
         customModels: [...models],
-        launchArgs: `--mcp-config ${quoted(
+        launchArgs: `--mcp-config ${cliToken(
           JSON.stringify({ mcpServers: { aperture: { type: "http", url: mcpUrl(gateway) } } }),
         )}`,
       },
@@ -179,13 +207,13 @@ function apertureInstance(
     config: {
       customModels: [...models],
       launchArgs: [
-        `model_provider="aperture"`,
-        `model_providers.aperture.name="Aperture"`,
-        `model_providers.aperture.base_url="${gateway}/v1"`,
-        `model_providers.aperture.wire_api="responses"`,
-        `mcp_servers.aperture.url="${mcpUrl(gateway)}"`,
+        tomlSetting("model_provider", "aperture"),
+        tomlSetting("model_providers.aperture.name", "Aperture"),
+        tomlSetting("model_providers.aperture.base_url", `${gateway}/v1`),
+        tomlSetting("model_providers.aperture.wire_api", "responses"),
+        tomlSetting("mcp_servers.aperture.url", mcpUrl(gateway)),
       ]
-        .map((setting) => `-c ${quoted(setting)}`)
+        .map((setting) => `-c ${cliToken(setting)}`)
         .join(" "),
     },
   };
@@ -201,14 +229,18 @@ const canonical = (value: unknown): string =>
 
 /**
  * What T3 must change so its Aperture instances match the reading: an upsert per family whose
- * instance differs, and a removal per Pe-owned instance the reading no longer derives (another
- * gateway's, or a family that lost its models). Instances Pe does not own are never named.
+ * instance differs, and (when `remove` permits) a removal per Pe-owned instance the reading no
+ * longer derives. Start-up refresh passes `remove: "none"` so a transient empty reading never
+ * wipes lanes without a person in the loop; explicit saves remove stale lanes. Instances Pe does
+ * not own are never named.
  */
 export function planAperture(
   gateway: string,
   models: readonly GatewayModel[],
   current: Readonly<Record<string, unknown>>,
+  options: { remove?: "all" | "other-gateways" | "none" } = {},
 ) {
+  const remove = options.remove ?? "all";
   const desired = new Map(
     apertureFamilies.flatMap((family) => {
       const ids = laneModels(models, family);
@@ -216,14 +248,24 @@ export function planAperture(
       return ids.length ? [[id, apertureInstance(gateway, family, ids, current[id])] as const] : [];
     }),
   );
+  const currentGatewayIds = new Set(
+    apertureFamilies.map((family) => apertureInstanceId(gateway, family)),
+  );
   return [
     ...[...desired]
       .filter(([id, instance]) => canonical(current[id]) !== canonical(instance))
       .map(([instanceId, instance]) => ({ operation: "upsert", instanceId, instance })),
-    ...Object.keys(current)
-      .filter((id) => ownedId.test(id) && !desired.has(id))
-      .toSorted()
-      .map((instanceId) => ({ operation: "remove", instanceId })),
+    ...(remove === "none"
+      ? []
+      : Object.keys(current)
+          .filter(
+            (id) =>
+              ownedId.test(id) &&
+              !desired.has(id) &&
+              (remove === "all" || !currentGatewayIds.has(id)),
+          )
+          .toSorted()
+          .map((instanceId) => ({ operation: "remove", instanceId }))),
   ];
 }
 
@@ -328,7 +370,24 @@ const t3Unavailable = (error: unknown): ApertureRefusal => ({
   message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,
 });
 
-/** Probe, then (only if it answered) keep the URL at the user tier and provision T3 from it. */
+// One in-process mutex so concurrent saves and start-up refresh retries never interleave.
+let apertureQueue: Promise<void> = Promise.resolve();
+async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = apertureQueue;
+  let release!: () => void;
+  apertureQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier.
+ * Passing `gateway: null` is an explicit clear: removes all Pe-owned lanes and clears the user tier. */
 export async function saveApertureGateway(
   body: unknown,
   fetchImpl?: typeof fetch,
@@ -336,50 +395,115 @@ export async function saveApertureGateway(
   const parsed = apertureSaveSchema.safeParse(body);
   if (!parsed.success)
     return { refused: true, status: 400, message: "Enter an http(s) address with no path." };
-  const gateway = parsed.data.gateway.replace(/\/$/, "");
-  const seam = t3;
-  if (!seam)
+  if (!t3)
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+  if (parsed.data.gateway === null) {
+    return withApertureLock(async () => {
+      const seam = t3;
+      if (!seam)
+        return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+      let current: Readonly<Record<string, unknown>>;
+      try {
+        const existing = await seam.read();
+        const removals = Object.keys(existing)
+          .filter((id) => ownedId.test(id))
+          .toSorted()
+          .map((instanceId) => ({ operation: "remove", instanceId }));
+        current = removals.length ? await seam.apply(removals) : existing;
+      } catch (error) {
+        return t3Unavailable(error);
+      }
+      const user = readTier("user", "aperture", null);
+      const hadUserGateway =
+        user.json !== null &&
+        typeof user.json === "object" &&
+        "gateway" in user.json &&
+        user.json.gateway != null;
+      if (hadUserGateway) {
+        const wrote = writeSettingTier({
+          owner: "aperture",
+          tier: "user",
+          path: ["gateway"],
+          value: null,
+          expectedSha256: user.sha256,
+        });
+        if (!wrote.ok)
+          return {
+            refused: true,
+            status: wrote.status === 409 ? 409 : 422,
+            message: wrote.message,
+          };
+      }
+      return statusOf(savedGateway(), null, current);
+    });
+  }
+  const gateway = parsed.data.gateway.replace(/\/$/, "");
   const reading = await readGatewayModels(gateway, fetchImpl);
   if (!reading.ok) return { refused: true, status: 502, message: reading.problem };
-  const saved = savedGateway();
-  if (saved.gateway !== gateway) {
-    const user = readTier("user", "aperture", null);
-    const wrote = writeSettingTier({
-      owner: "aperture",
-      tier: "user",
-      path: ["gateway"],
-      value: gateway,
-      expectedSha256: user.sha256,
-    });
-    if (!wrote.ok)
-      return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
-  }
-  try {
-    const mutations = planAperture(gateway, reading.models, await seam.read());
-    const current = mutations.length ? await seam.apply(mutations) : await seam.read();
+  return withApertureLock(async () => {
+    const seam = t3;
+    if (!seam)
+      return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+    const saved = savedGateway();
+    let current: Readonly<Record<string, unknown>>;
+    try {
+      const mutations = planAperture(gateway, reading.models, await seam.read(), {
+        remove: saved.gateway !== gateway ? "all" : "other-gateways",
+      });
+      current = mutations.length ? await seam.apply(mutations) : await seam.read();
+    } catch (error) {
+      return t3Unavailable(error);
+    }
+    if (saved.gateway !== gateway) {
+      const user = readTier("user", "aperture", null);
+      const wrote = writeSettingTier({
+        owner: "aperture",
+        tier: "user",
+        path: ["gateway"],
+        value: gateway,
+        expectedSha256: user.sha256,
+      });
+      if (!wrote.ok)
+        return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
+    }
     return statusOf(savedGateway(), reading, current);
-  } catch (error) {
-    return t3Unavailable(error);
-  }
+  });
 }
 
 /**
  * On plugin start: bring T3 in line with the saved gateway (a firm default provisions without a
  * click). T3's settings come up after the plugin loads, so a not-ready seam is retried briefly.
+ * Boot refresh only upserts and never removes, and re-reads the saved gateway on every retry so
+ * a newer save in the boot window is never undone.
  */
 export async function refreshApertureOnStart(log: (line: string) => void) {
-  const { gateway } = savedGateway();
-  const seam = t3;
-  if (!gateway || !seam) return;
-  const reading = await readGatewayModels(gateway);
-  if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
+  let cached: { gateway: string; models: GatewayModel[] } | null = null;
   for (let attempt = 0; attempt < 30; attempt++) {
-    try {
-      const mutations = planAperture(gateway, reading.models, await seam.read());
-      if (mutations.length) await seam.apply(mutations);
-      return log(`aperture: ${mutations.length} lane change(s) for ${gateway}`);
-    } catch {
+    const { gateway } = savedGateway();
+    if (!gateway || !t3) return;
+    if (!cached || cached.gateway !== gateway) {
+      const reading = await readGatewayModels(gateway);
+      if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
+      cached = { gateway, models: reading.models };
+    }
+    const step = await withApertureLock(async () => {
+      const currentSaved = savedGateway();
+      const seam = t3;
+      if (!currentSaved.gateway || !seam) return "done" as const;
+      if (currentSaved.gateway !== cached!.gateway) return "reread" as const;
+      try {
+        const mutations = planAperture(currentSaved.gateway, cached!.models, await seam.read(), {
+          remove: "none",
+        });
+        if (mutations.length) await seam.apply(mutations);
+        log(`aperture: ${mutations.length} lane change(s) for ${currentSaved.gateway}`);
+        return "done" as const;
+      } catch {
+        return "retry" as const;
+      }
+    });
+    if (step === "done") return;
+    if (step === "retry" && attempt + 1 < 30) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

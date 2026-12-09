@@ -70,7 +70,8 @@ export const platformSettingOwners = {
       },
     ]),
   },
-  // The Aperture gateway URL: a firm default a person may override (ADR 0068 Aperture lane).
+  // The Aperture gateway URL: firm/user tiers stay readable via settings.tiers.read, while writes
+  // go exclusively through PUT /pe/aperture so probing and T3 provisioning stay in sync (P22).
   aperture: {
     bindings: [],
     ...settingOwner([

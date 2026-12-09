@@ -1297,6 +1297,14 @@ const localEntries = {
   }: LocalCall) {
     const key = "settings.tiers.write";
     const input = yield* decodeRequest(key, request);
+    if (input.owner === "aperture")
+      return yield* Effect.fail(
+        new StepFailure(
+          "Aperture gateway is managed through PUT /pe/aperture so T3 lanes stay in sync.",
+          422,
+          "refused",
+        ),
+      );
     if (input.tier === "project" && (!scope?.documentKey || !scope.documentFence))
       return yield* Effect.fail(
         new StepFailure("Project settings require an exact document act", 409, "refused"),

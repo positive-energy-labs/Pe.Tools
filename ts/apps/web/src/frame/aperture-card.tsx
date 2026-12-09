@@ -54,12 +54,23 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
         setSaid({ text: "Nothing changed.", detail: message(error) });
       }
     });
+  const clear = () =>
+    startTransition(async () => {
+      setSaid(null);
+      try {
+        show(await peClient.call("aperture.put", { body: { gateway: null } }));
+        setSaid({ text: "Aperture lanes removed from T3." });
+      } catch (error) {
+        setSaid({ text: "Nothing changed.", detail: message(error) });
+      }
+    });
   const reading = status?.reading;
   return (
     <div className="flex flex-col gap-2" aria-label="Aperture gateway">
       <span className="font-semibold">Aperture gateway</span>
       <p className="text-ink-2">
-        Claude and Codex through your firm’s gateway. For your own subscriptions, use{" "}
+        Claude and Codex through your firm’s gateway. Aperture lanes are managed by Pe, so edits
+        made directly in T3 revert on start. For your own subscriptions, use{" "}
         <a href={T3_PROVIDER_SETTINGS}>T3 provider settings</a>.
       </p>
       {status && !status.t3 && (
@@ -130,6 +141,24 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
           onClick={save}
         >
           save and refresh
+        </Button>
+        <Button
+          label="clear Aperture gateway and remove lanes"
+          refusal={
+            refusal ??
+            (!status
+              ? "Reading the Aperture lane."
+              : !status.t3
+                ? "No T3 settings to write."
+                : !status.gateway && status.lanes.length === 0
+                  ? "No Aperture gateway is set."
+                  : pending
+                    ? "Updating Aperture lanes…"
+                    : null)
+          }
+          onClick={clear}
+        >
+          clear
         </Button>
       </div>
       {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}

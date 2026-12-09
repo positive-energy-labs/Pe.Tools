@@ -1,3 +1,4 @@
+import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
@@ -7,8 +8,10 @@ import {
   laneModels,
   planAperture,
   readGatewayModels,
+  refreshApertureOnStart,
   saveApertureGateway,
 } from "../src/aperture-gateway.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
 
 const gateway = "https://aperture.example.ts.net";
@@ -166,14 +169,247 @@ test("outside T3 the lane refuses instead of writing", async () => {
 
 test("T3 settings not loaded yet answer 503 and write nothing", async () => {
   const t3 = fakeProviderInstances();
+  const beforeSha = readTier("user", "aperture", null).sha256;
+  const freshGateway = "https://brand-new.example.ts.net";
   unbind = bindT3ProviderInstances({
     read: () => Promise.reject(new Error("T3 settings are not ready yet.")),
     apply: t3.apply,
   });
   expect(await apertureStatus(answering(listing))).toMatchObject({ refused: true, status: 503 });
-  expect(await saveApertureGateway({ gateway }, answering(listing))).toMatchObject({
+  expect(await saveApertureGateway({ gateway: freshGateway }, answering(listing))).toMatchObject({
     refused: true,
     status: 503,
   });
   expect(await t3.read()).toEqual({});
+  expect(readTier("user", "aperture", null).sha256).toBe(beforeSha);
+
+  // An apply failure must also leave Settings/aperture.json untouched.
+  unbind();
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: () => Promise.reject(new Error("T3 apply failed")),
+  });
+  expect(await saveApertureGateway({ gateway: freshGateway }, answering(listing))).toMatchObject({
+    refused: true,
+    status: 503,
+  });
+  expect(readTier("user", "aperture", null).sha256).toBe(beforeSha);
+});
+
+test("start-up refresh never removes owned lanes when the gateway answers an empty model list", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  const applied: unknown[][] = [];
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: (mutations) => {
+      applied.push([...mutations]);
+      return t3.apply(mutations);
+    },
+  });
+  const saved = await saveApertureGateway({ gateway }, answering(listing));
+  if ("refused" in saved) throw new Error(saved.message);
+  const before = await t3.read();
+  applied.length = 0;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering({ object: "list", data: [] });
+  try {
+    await refreshApertureOnStart(() => {});
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(
+    applied.flat().filter((m) => (m as { operation?: string }).operation === "remove"),
+  ).toEqual([]);
+  expect(await t3.read()).toEqual(before);
+});
+
+test("gateway schema restricts host characters, arg builder encodes safely, and model ids disallow control chars and unbounded length", async () => {
+  for (const bad of [
+    "http://a'b.example",
+    'http://a"b.example',
+    "http://a;b.example",
+    "http://a`b.example",
+    "http://a,b.example",
+    "http://a=b.example",
+  ]) {
+    expect(apertureGatewaySchema.safeParse(bad).success, `expected refusal for ${bad}`).toBe(false);
+  }
+  for (const good of [
+    "https://aperture.example.ts.net",
+    "http://127.0.0.1:8080",
+    "http://[::1]:8080",
+  ]) {
+    expect(apertureGatewaySchema.safeParse(good).success, `expected acceptance for ${good}`).toBe(
+      true,
+    );
+  }
+
+  // Defense-in-depth: even if an unvalidated string reaches planAperture, JSON/TOML/CLI encoding escapes quotes.
+  const hostile = "http://a'b\"c.example";
+  const mutations = planAperture(
+    hostile,
+    [
+      { id: "claude-sonnet-5-5", requiresClientAuth: false, endpoints: ["/v1/messages"] },
+      { id: "gpt-6.1-terra", requiresClientAuth: false, endpoints: ["/v1/responses"] },
+    ],
+    {},
+  );
+  const [claudeMutation, codexMutation] = mutations;
+  if (!claudeMutation || !("instance" in claudeMutation)) throw new Error("expected claude upsert");
+  if (!codexMutation || !("instance" in codexMutation)) throw new Error("expected codex upsert");
+  const claudeArgs = (claudeMutation.instance as { config: { launchArgs: string } }).config
+    .launchArgs;
+  const codexArgs = (codexMutation.instance as { config: { launchArgs: string } }).config
+    .launchArgs;
+  expect(claudeArgs).toContain("'\\''");
+  expect(claudeArgs).toContain('\\"');
+  expect(codexArgs).toContain("'\\''");
+  expect(codexArgs).toContain('\\"');
+
+  // P28(c): control chars and unbounded model ids are dropped at decode.
+  const reading = await readGatewayModels(
+    gateway,
+    answering({
+      object: "list",
+      data: [
+        row("claude-sonnet-5-5", ["/v1/messages"], { requires_client_auth: false }),
+        row("claude-evil\nline", ["/v1/messages"], { requires_client_auth: false }),
+        row(`claude-${"x".repeat(200)}`, ["/v1/messages"], { requires_client_auth: false }),
+      ],
+    }),
+  );
+  if (!reading.ok) throw new Error(reading.problem);
+  expect(laneModels(reading.models, "messages")).toEqual(["claude-sonnet-5-5"]);
+});
+
+test("start-up refresh re-reads the saved gateway across retries and does not undo a newer save", async () => {
+  const oldGateway = "https://old.example.ts.net";
+  const newGateway = "https://new.example.ts.net";
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  let ready = true;
+  let firstReadRejected!: () => void;
+  const sawFirstReadFailure = new Promise<void>((resolve) => {
+    firstReadRejected = resolve;
+  });
+  unbind = bindT3ProviderInstances({
+    read: () => {
+      if (!ready) {
+        ready = true;
+        firstReadRejected();
+        return Promise.reject(new Error("T3 settings are not ready yet."));
+      }
+      return t3.read();
+    },
+    apply: (mutations) => t3.apply(mutations),
+  });
+
+  // Start with oldGateway saved, then simulate T3 booting (first read fails).
+  const initial = await saveApertureGateway({ gateway: oldGateway }, answering(listing));
+  if ("refused" in initial) throw new Error(initial.message);
+  ready = false;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    const refreshPromise = refreshApertureOnStart(() => {});
+    await sawFirstReadFailure;
+    // While refresh waits to retry, the user saves newGateway.
+    const savedNew = await saveApertureGateway({ gateway: newGateway }, answering(listing));
+    if ("refused" in savedNew) throw new Error(savedNew.message);
+    await refreshPromise;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: newGateway });
+  const finalInstances = await t3.read();
+  expect(Object.keys(finalInstances)).toContain(apertureInstanceId(newGateway, "messages"));
+  expect(Object.keys(finalInstances)).toContain(apertureInstanceId(newGateway, "responses"));
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "messages"));
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "responses"));
+});
+
+test("a 302 redirect to another origin is refused 502 with no write and only one request", async () => {
+  const redirectGateway = "https://redirect-check.example.ts.net";
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const before = { instances: await t3.read(), file: readTier("user", "aperture", null).sha256 };
+  const calls: string[] = [];
+  const redirecting: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === `${redirectGateway}/v1/models`) {
+      if (init?.redirect !== "manual") {
+        return redirecting("https://other-origin.example/v1/models", init);
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://other-origin.example/v1/models" },
+      });
+    }
+    return new Response(JSON.stringify(listing), { status: 200 });
+  };
+  expect(await saveApertureGateway({ gateway: redirectGateway }, redirecting)).toMatchObject({
+    refused: true,
+    status: 502,
+  });
+  expect(calls).toEqual([`${redirectGateway}/v1/models`]);
+  expect(await t3.read()).toEqual(before.instances);
+  expect(readTier("user", "aperture", null).sha256).toBe(before.file);
+});
+
+test("readGatewayModels streams the body and cancels once it exceeds 1 MB", async () => {
+  let pulled = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(256 * 1024).fill(0x20);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1;
+      if (pulled <= 20) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const streamingFetch: typeof fetch = async () => new Response(stream, { status: 200 });
+  const reading = await readGatewayModels(gateway, streamingFetch);
+  expect(reading).toEqual({ ok: false, problem: "The model list is too large." });
+  expect(cancelled).toBe(true);
+  expect(pulled).toBeLessThan(10);
+});
+
+test("PUT /pe/aperture answers 400 on malformed JSON instead of throwing", async () => {
+  const routes = createPeRoutes({ registrations: [], workspace: {} as never });
+  const response = await routes.fetch(
+    new Request("http://127.0.0.1/pe/aperture", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: "{not-json",
+    }),
+  );
+  expect(response.status).toBe(400);
+});
+
+test("clearing the gateway removes all owned Aperture lanes and leaves other instances intact", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(t3);
+  const saved = await saveApertureGateway({ gateway }, answering(listing));
+  if ("refused" in saved) throw new Error(saved.message);
+  expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gateway, "messages"));
+
+  const cleared = await saveApertureGateway({ gateway: null });
+  expect(cleared).toEqual({
+    gateway: null,
+    from: null,
+    t3: true,
+    reading: { state: "unconfigured" },
+    lanes: [],
+  });
+  expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+  expect((readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway).toBe(
+    undefined,
+  );
 });
