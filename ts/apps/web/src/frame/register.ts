@@ -1,4 +1,4 @@
-import { NOTICE_GROUPS, type RegisterRow, type ShellRuns } from "@pe/agent-contracts";
+import { NOTICE_GROUPS, type RegisterRow, type ShellRuns } from "@pe/host-contracts/agent";
 
 const GROUP_NAME = {
   waits: "Waiting on you",

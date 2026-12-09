@@ -1,4 +1,4 @@
-import { native } from "@pe/agent-contracts/handle";
+import { native } from "@pe/host-contracts/agent/handle";
 import * as contracts from "./contract.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { workRead } from "@pe/host-internal/reads/work";
@@ -9,8 +9,8 @@ import {
   canonicalRouteInput,
   actionReceiptSchema,
   type FamiliesObservation,
-} from "@pe/agent-contracts";
-import { familiesViewData } from "../../../../packages/agent-contracts/src/families-read.ts";
+} from "@pe/host-contracts/agent";
+import { familiesViewData } from "../../../../packages/host-contracts/src/agent/families-read.ts";
 import { documentMark } from "@pe/host-internal/read-graph";
 import { workBinding } from "@pe/host-internal/reads/work";
 import { applyOutcome, applyTally } from "./families-outcome.ts";

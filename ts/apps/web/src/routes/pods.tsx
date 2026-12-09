@@ -16,10 +16,10 @@ import {
   type RouteStatePatch,
   type ScheduleApplyResult,
   type ScheduleCaptureResult,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
-import { hostRead } from "@pe/agent-contracts/route";
-import type { Closer, Goal } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
+import { hostRead } from "@pe/host-contracts/agent/route";
+import type { Closer, Goal } from "@pe/host-contracts/agent/slots";
 import { Button } from "@pe/kit/lang/button";
 import { StateCell } from "@pe/kit/lang/cell";
 import { FactChip } from "@pe/kit/lang/chip";
@@ -533,7 +533,7 @@ function PodActionsPanel({
   refMember: { readonly pod: string; readonly path: string } | null;
   view: PodsView;
   read: PodsAuthorData | undefined;
-  docKey: import("@pe/agent-contracts").DocumentKey | null;
+  docKey: import("@pe/host-contracts/agent").DocumentKey | null;
   target: ExecutionTarget | null;
   work: import("#/work/cell-handle").WorkDoor;
   onRefresh: () => void;

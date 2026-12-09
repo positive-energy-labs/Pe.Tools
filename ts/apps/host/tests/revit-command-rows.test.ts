@@ -1,8 +1,8 @@
-import { capabilitySchema } from "@pe/agent-contracts";
+import { capabilitySchema } from "@pe/host-contracts/agent";
 import type { HostOps } from "@pe/host-contracts/generated";
 import { createCapabilityCatalogSource } from "@pe/mcps";
 import { expect, test, vi } from "vite-plus/test";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { projectRevitCommandRows } from "../src/revit-command-rows.ts";
 
 const png = Buffer.from(

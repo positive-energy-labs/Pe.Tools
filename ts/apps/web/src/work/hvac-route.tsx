@@ -10,7 +10,7 @@ import {
   type ListSearch,
   type ReadingState,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";

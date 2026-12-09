@@ -3,7 +3,7 @@ import { HostFactsService } from "../src/receipt-services.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -26,8 +26,8 @@ import { HttpRouter } from "effect/http";
 import { expect } from "vite-plus/test";
 import { z } from "zod";
 import { canonicalJson, HostNativeRead } from "@pe/host-internal/native-read";
-import { address, bindWork } from "@pe/agent-contracts";
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { address, bindWork } from "@pe/host-contracts/agent";
+import { peRouteUrl } from "@pe/host-contracts/agent/pe-api";
 import type { RouteWorkspace } from "@pe/runtime";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import rosterCapture from "../../../packages/host-contracts/src/fixtures/k2-roster.json" with { type: "json" };

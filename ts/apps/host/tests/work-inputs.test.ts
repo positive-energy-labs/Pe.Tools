@@ -2,7 +2,7 @@ import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
-import { address, bindWork, workKey } from "@pe/agent-contracts";
+import { address, bindWork, workKey } from "@pe/host-contracts/agent";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import {
   RouteWorkspace,
@@ -21,7 +21,7 @@ import {
   type WorkReadContext,
   type WorkReadSource,
 } from "@pe/runtime";
-import { workFingerprintSchema } from "@pe/agent-contracts";
+import { workFingerprintSchema } from "@pe/host-contracts/agent";
 import { createRouteRegistrations } from "@pe/mcps";
 import {
   nativeCatalogIdentity,

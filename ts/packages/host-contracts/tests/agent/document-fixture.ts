@@ -1,4 +1,8 @@
-import { documentKeyCodec, type DocumentKey, type OpenFence } from "../src/document-key.ts";
+import {
+  documentKeyCodec,
+  type DocumentKey,
+  type OpenFence,
+} from "../../src/agent/document-key.ts";
 
 /**
  * Synthetic SDK identity for a test document. The label is the whole key: it never encodes a

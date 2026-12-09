@@ -11,11 +11,11 @@ import {
   type ActionReceipt,
   type DetachedAction,
   type ExecutionTarget,
-} from "@pe/agent-contracts";
-import { commandTable } from "@pe/agent-contracts/command-axes";
-import { handle, type CommandHandle } from "@pe/agent-contracts/handle";
-import { httpRoutes } from "@pe/agent-contracts/pe-api";
-import type { ActionAdmission } from "@pe/agent-contracts/semantic-actions";
+} from "@pe/host-contracts/agent";
+import { commandTable } from "@pe/host-contracts/agent/command-axes";
+import { handle, type CommandHandle } from "@pe/host-contracts/agent/handle";
+import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import type { ActionAdmission } from "@pe/host-contracts/agent/semantic-actions";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,

@@ -8,7 +8,7 @@ import {
   type ContributionKind,
   scriptModeSchema,
   type ScriptMode,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { Dirent } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";

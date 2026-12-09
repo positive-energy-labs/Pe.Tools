@@ -7,8 +7,8 @@ import {
   type Caller,
   type DocumentActTarget,
   type Origin,
-} from "@pe/agent-contracts";
-import type { PaneIntent, PaneSync } from "@pe/agent-contracts/browser";
+} from "@pe/host-contracts/agent";
+import type { PaneIntent, PaneSync } from "@pe/host-contracts/agent/browser";
 
 const nativeViewHeader = "x-pe-native-view";
 type Registration = z.infer<(typeof peRoutes)["page.native-view.register"]["body"]>;

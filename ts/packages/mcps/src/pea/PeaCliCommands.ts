@@ -13,7 +13,7 @@ import {
   capabilityNeedsSchema,
   findCapabilities,
   mentionOf,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { ActionResultError } from "../shared/action-client.ts";
 import { HostRpcCaller } from "../shared/host-rpc-caller.js";
 import type { PodList } from "@pe/host-contracts/operation-types";

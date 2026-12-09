@@ -4,7 +4,7 @@ import {
   packageProjectionSchema,
   parseContributionKey,
   type CapabilityCatalog,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";

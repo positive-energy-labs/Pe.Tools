@@ -1,4 +1,4 @@
-import type { LayoutNode } from "@pe/agent-contracts";
+import type { LayoutNode } from "@pe/host-contracts/agent";
 
 /** The floor a split side holds when its declaration names none. A horizontal side keeps a reading
  * width, so a row too narrow for both folds to a rail or stacks; a vertical side keeps a few rows. */

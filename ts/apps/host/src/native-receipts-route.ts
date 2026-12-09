@@ -1,4 +1,4 @@
-import { receiptProducerSchema } from "@pe/agent-contracts";
+import { receiptProducerSchema } from "@pe/host-contracts/agent";
 import { computeBridgeSessionId, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { invocationContext } from "@pe/runtime/context";

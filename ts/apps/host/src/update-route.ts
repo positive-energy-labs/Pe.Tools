@@ -3,7 +3,7 @@ import { spawnHostChild } from "@pe/host-internal/host-child";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { updateFailure, updateSurfaceSchema } from "@pe/agent-contracts";
+import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";

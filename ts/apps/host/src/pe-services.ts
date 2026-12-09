@@ -1,16 +1,16 @@
-import type { AdmittedRoutes, Receipt } from "@pe/agent-contracts";
+import type { AdmittedRoutes, Receipt } from "@pe/host-contracts/agent";
 import {
   WORK_TIMELINE_READ,
   discoveryMachine,
   documentKeySchema,
   readingKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { settleOnce } from "@pe/runtime/obligation";
-import type { ShellBasis } from "../../../packages/agent-contracts/src/shell-state.ts";
+import type { ShellBasis } from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import {
   acquireContentRoots,
   contentHomes,

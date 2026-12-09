@@ -1,5 +1,5 @@
 import { browserAddress, useAddressVisit } from "#/route/url";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
 import { KeyHint } from "@pe/kit/lang/key-hint";

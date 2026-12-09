@@ -54,7 +54,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "import-boundaries",
   ],
   "lower-pkg-imports-runtime": [
-    "packages/agent-contracts/src/bad-rt.ts",
+    "packages/host-contracts/src/agent/bad-rt.ts",
     `import { x } from "@pe/runtime/basis";\nexport { x };\n`,
     "import-boundaries",
   ],
@@ -144,7 +144,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "domain-invariants",
   ],
   "action-receipt-key": [
-    "packages/agent-contracts/src/action-receipts.ts",
+    "packages/host-contracts/src/agent/action-receipts.ts",
     `export const k = "ducts.snapshot.walk";\n`,
     "domain-invariants",
   ],

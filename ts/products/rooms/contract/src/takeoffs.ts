@@ -2,10 +2,10 @@ import { nativeResponseDefinitionSchema } from "@pe/host-contracts/decoders";
 import type { TakeoffsSnapshot } from "@pe/host-contracts/generated";
 import { z } from "zod";
 
-import { observationSchema } from "@pe/agent-contracts";
-import { addressSchema, documentKeySchema } from "@pe/agent-contracts/target";
-import { documentActTargetSchema } from "@pe/agent-contracts";
-import { nativeOutputSchema } from "@pe/agent-contracts/native-output-read";
+import { observationSchema } from "@pe/host-contracts/agent";
+import { addressSchema, documentKeySchema } from "@pe/host-contracts/agent/target";
+import { documentActTargetSchema } from "@pe/host-contracts/agent";
+import { nativeOutputSchema } from "@pe/host-contracts/agent/native-output-read";
 
 const pointSchema = z.tuple([z.number(), z.number()]);
 const worldLoopsSchema = z

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import type { ActionAdmission } from "@pe/agent-contracts";
+import type { ActionAdmission } from "@pe/host-contracts/agent";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { useCommand } from "./use-command";
 
 const target = { kind: "host" } as const;

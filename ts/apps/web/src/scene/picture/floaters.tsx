@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import type { FloaterSpec } from "@pe/kit/lang/pane";
-import type { PicturePage } from "@pe/agent-contracts";
+import type { PicturePage } from "@pe/host-contracts/agent";
 import { StageGlobe } from "#/scene/stage-globe";
 import type { OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import type { LiveOrbit } from "#/scene/live-orbit";

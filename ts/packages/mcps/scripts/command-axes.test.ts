@@ -1,12 +1,12 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { generateCommandTable, commandTableSource } from "./command-axes.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { tsOnlyOperationCatalog } from "../src/pea/product-operations.generated.ts";
 import { hostActions, commandTarget } from "../src/pea/product-actions.generated.ts";
-import { isWritePreviewKey } from "@pe/agent-contracts/semantic-actions";
-import { commandTable } from "../../agent-contracts/src/command-axes.ts";
+import { isWritePreviewKey } from "@pe/host-contracts/agent/semantic-actions";
+import { commandTable } from "../../host-contracts/src/agent/command-axes.ts";
 
 test("native effect changes flow through generation into browser metadata", () => {
   const source = [...hostOpCatalog, ...tsOnlyOperationCatalog];
@@ -74,7 +74,7 @@ test("a local effect comes from its definition rather than the command name", ()
 
 test("tracked browser table is fresh and contains data alone", () => {
   const generated = readFileSync(
-    new URL("../../agent-contracts/src/generated/command-axes.generated.ts", import.meta.url),
+    new URL("../../host-contracts/src/agent/generated/command-axes.generated.ts", import.meta.url),
     "utf8",
   );
   expect(generated.replace(/\r\n/g, "\n")).toBe(commandTableSource());

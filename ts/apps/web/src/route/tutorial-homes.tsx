@@ -4,7 +4,7 @@ import {
   platformHomes,
   type HomeCost,
   type ProductDeclaration,
-} from "@pe/agent-contracts/product";
+} from "@pe/host-contracts/agent/product";
 import { Table } from "@pe/kit/table";
 import type { Column } from "@pe/kit/table/model";
 

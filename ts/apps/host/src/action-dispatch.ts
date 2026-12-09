@@ -1,5 +1,5 @@
 /** Transient routing to the journal that owns a wire request. No execution or writable state lives here. */
-import type { Observed, Touched } from "@pe/agent-contracts";
+import type { Observed, Touched } from "@pe/host-contracts/agent";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
 
 export type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };

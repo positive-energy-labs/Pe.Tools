@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readdir, rm } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import { address, bindWork } from "@pe/agent-contracts";
+import { address, bindWork } from "@pe/host-contracts/agent";
 import { CaptureStore, CaptureStoreClosed } from "@pe/host-internal/sqlite";
 import { effectTest } from "./effect-test.ts";
 

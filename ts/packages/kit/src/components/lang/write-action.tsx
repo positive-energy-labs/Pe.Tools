@@ -11,7 +11,7 @@
  */
 import { useEffect, useState, useReducer } from "react";
 import { z } from "zod";
-import { writePreviewSchema, writeResponseSchema } from "@pe/agent-contracts";
+import { writePreviewSchema, writeResponseSchema } from "@pe/host-contracts/agent";
 import type { LucideIcon } from "lucide-react";
 
 import { Button } from "./button";

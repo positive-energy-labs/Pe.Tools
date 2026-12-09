@@ -1,9 +1,9 @@
 import { historyOf, captureVisit } from "#/route/url";
-import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
-import { paneIntentSchema, panePresentationSchema } from "@pe/agent-contracts/browser";
+import { pageAddress, shellBasisSchema } from "@pe/host-contracts/agent";
+import { paneIntentSchema, panePresentationSchema } from "@pe/host-contracts/agent/browser";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { nameOf, subjectCode } from "@pe/agent-contracts/subject-ref";
+import { nameOf, subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { useHostValue } from "#/route/host-value";
 import { PlainRoute } from "#/route/plain-route";

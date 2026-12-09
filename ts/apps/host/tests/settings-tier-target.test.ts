@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
@@ -26,7 +26,7 @@ import {
 import { contextHeaders } from "./callers.ts";
 import { serveRoutes } from "./real-server.ts";
 import { fakeT3RunSource } from "./t3-run-source.ts";
-import { bindWork } from "@pe/agent-contracts";
+import { bindWork } from "@pe/host-contracts/agent";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { RouteWorkspace } from "@pe/runtime";
 import { hostTimeline } from "../src/reads/work-timeline.ts";

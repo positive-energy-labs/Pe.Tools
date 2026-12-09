@@ -1,11 +1,11 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   actionReceiptSchema,
   canonicalRouteInput,
   type ActionAdmission,
   type ActionReceipt,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { bodyText } from "./body-text.ts";
 
 const documentKey = fixtureDocumentKey("retained-document");

@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
-import { canonicalRouteInput } from "@pe/agent-contracts";
+import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/command";
 import { KeyHint } from "@pe/kit/lang/key-hint";

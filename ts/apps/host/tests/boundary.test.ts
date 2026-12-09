@@ -7,7 +7,7 @@ import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
 import { pagesRoute } from "../src/pages-route.ts";
-import { httpRoutes } from "@pe/agent-contracts/pe-api";
+import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";

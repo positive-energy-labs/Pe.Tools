@@ -24,7 +24,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { withInvocationContext } from "@pe/runtime/context";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { runReadDocument } from "../src/shared/read-document.ts";
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 
 const parses = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@llamaindex/liteparse", async (importOriginal) => {

@@ -1,7 +1,7 @@
 import { bindingStep } from "@pe/host-internal/command-executor";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
 import { evaluate, read, type InputPort } from "@pe/host-internal/reads/evaluator";
 import { host as rooms } from "@pe/rooms-host/product";
 import { sheetExecutors, sheetWrites } from "../src/slots/sheet.ts";

@@ -13,10 +13,14 @@ import type {
   DocumentKey,
   ShellActRefusal,
   ShellDispatchFence,
-} from "@pe/agent-contracts";
-import { documentActTargetSchema, documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
-import { resolveDocumentKey } from "@pe/agent-contracts/target";
-import type { QueueHolder } from "@pe/agent-contracts/value";
+} from "@pe/host-contracts/agent";
+import {
+  documentActTargetSchema,
+  documentKeySchema,
+  sameOpenFence,
+} from "@pe/host-contracts/agent";
+import { resolveDocumentKey } from "@pe/host-contracts/agent/target";
+import type { QueueHolder } from "@pe/host-contracts/agent/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
 import type { BridgeDocument } from "./bridge.ts";
 import { RequestIdentity } from "./request-identity.ts";

@@ -1,4 +1,4 @@
-import { homeFile, product, productRead } from "@pe/agent-contracts/product";
+import { homeFile, product, productRead } from "@pe/host-contracts/agent/product";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { declareHome, isProductHome } from "@pe/host-internal/home-files";

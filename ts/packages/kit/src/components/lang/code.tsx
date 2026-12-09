@@ -48,7 +48,7 @@ const highlighter = createHighlighter({
     csharp,
   ],
 });
-export { stringify } from "@pe/agent-contracts/code-format";
+export { stringify } from "@pe/host-contracts/agent/code-format";
 
 const PLAIN_NAMES = new Set([plaintext.name, ...(plaintext.aliases ?? [])]);
 const holdsGrammar = (tag: string): boolean => {

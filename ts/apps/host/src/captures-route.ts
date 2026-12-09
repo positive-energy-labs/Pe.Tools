@@ -15,7 +15,7 @@ import { readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/agent-contracts";
+import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/host-contracts/agent";
 import {
   appendLine,
   readLines,

@@ -3,7 +3,7 @@ import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -16,10 +16,10 @@ import {
   workKey,
   documentKeySchema,
   documentLineageEventSchema,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { tools } from "@pe/mcps/product-actions";
 import { takeoffsWork } from "@pe/rooms-contract/product";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { RouteWorkspace } from "@pe/runtime";
@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, expect, test } from "vite-plus/test";
 import { captureWorkTrace } from "./work-trace.ts";
 import { z } from "zod";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../../packages/host-contracts/tests/agent/machine-fixture.ts";
 import type { HostBridgeEvent, BridgeSessionView } from "@pe/host-internal/bridge";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { admitCrossing, bindControl } from "../src/control.ts";

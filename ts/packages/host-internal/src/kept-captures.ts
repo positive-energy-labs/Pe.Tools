@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
 import type { z } from "zod";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import { read as readStoredFile, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
 import { staleBy, type RevitBridge } from "./bridge.ts";
 import { sha256Hex, type CasStore } from "./cas/index.ts";

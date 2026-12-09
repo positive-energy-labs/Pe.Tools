@@ -9,7 +9,7 @@ import {
   HttpServerResponse,
   HttpStaticServer,
 } from "effect/http";
-import { appRouteByPath } from "@pe/agent-contracts";
+import { appRouteByPath } from "@pe/host-contracts/agent";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { hostOwnership } from "./host-ownership.ts";
 import { requireHostMount } from "./command-registry.ts";

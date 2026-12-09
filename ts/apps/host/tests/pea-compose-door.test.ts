@@ -6,7 +6,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { peDo, buildCapabilities } from "@pe/mcps";
 import { tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
 import { withInvocationContext } from "@pe/runtime/context";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../../packages/host-contracts/tests/agent/machine-fixture.ts";
 import { readAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { fixtureNative } from "./fixture-native.ts";
 import { approvedPea } from "./callers.ts";

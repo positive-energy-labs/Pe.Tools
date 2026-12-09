@@ -1,4 +1,4 @@
-import { documentKeySchema, historyPoseKind, historyRecordSchema } from "@pe/agent-contracts";
+import { documentKeySchema, historyPoseKind, historyRecordSchema } from "@pe/host-contracts/agent";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { Effect, Layer } from "effect";

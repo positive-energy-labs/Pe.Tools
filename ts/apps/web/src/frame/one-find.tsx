@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { documentKeySchema, openFenceSchema } from "@pe/agent-contracts";
+import { documentKeySchema, openFenceSchema } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { Command } from "@pe/kit/lang/command";
 import { EmptyState } from "@pe/kit/lang/empty";

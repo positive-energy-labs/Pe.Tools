@@ -19,7 +19,7 @@ import type {
   ExecutionTarget,
   ReceiptTarget,
   CommandRefusal,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { ActionExecution, Step } from "./action-execution.ts";
 import type { RevitBridge } from "./bridge.ts";
 import type { VerifiedNativeEvidence } from "./native-evidence.ts";
@@ -76,9 +76,9 @@ export const nativeStep = <A = unknown>(
     /** Named for a documentless step or to constrain a document to one attachment. */
     session?: string;
     /** The document a read step runs on; a write names it through `act`. */
-    key?: import("@pe/agent-contracts").DocumentKey | null;
+    key?: import("@pe/host-contracts/agent").DocumentKey | null;
     /** The step's exact act; null only for a read or a target that names no document. */
-    act: import("@pe/agent-contracts").DocumentActTarget | null;
+    act: import("@pe/host-contracts/agent").DocumentActTarget | null;
   },
   key: string,
   input: unknown,
@@ -149,7 +149,7 @@ export interface CommandContext {
    * The exact act every native step on this action's document carries (owner ruling 5), fenced
    * once by the journal: refused `missing`, `read-set` or `stale-fence` when there is none.
    */
-  act(): import("@pe/agent-contracts").DocumentActTarget;
+  act(): import("@pe/host-contracts/agent").DocumentActTarget;
   basis: Basis | null;
   /** The same owner the journal gates and publishes. Throws only when a workless fixture uses it. */
   readonly work: CommandWorkReads & Pick<RouteWorkspace, "publish">;
@@ -159,7 +159,7 @@ export interface CommandContext {
     handle: WorkHandle,
     select?: (
       doc: z.output<S>,
-      cells: readonly { path: WorkPath; cell: import("@pe/agent-contracts").CellLike }[],
+      cells: readonly { path: WorkPath; cell: import("@pe/host-contracts/agent").CellLike }[],
     ) => WorkSelection<z.output<S>>,
   ): Promise<z.output<S>>;
   read: { receipts(id?: string): ActionReceipt[] };
@@ -200,7 +200,7 @@ export type StepRecovery = (
   step: ActionStep;
   evidence: unknown;
   wireEvidence?: VerifiedNativeEvidence;
-  observation?: Extract<import("@pe/agent-contracts").ReceiptFact, { kind: "native" }>;
+  observation?: Extract<import("@pe/host-contracts/agent").ReceiptFact, { kind: "native" }>;
 }>;
 
 /** A succeeded external step as the journal recorded it: the only input a retirement reads. */

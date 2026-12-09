@@ -1,8 +1,8 @@
 import { memoryLanding } from "../src/route-workspace.ts";
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, workKey } from "@pe/agent-contracts";
+import { bindWork, workKey } from "@pe/host-contracts/agent";
 import { RouteWorkspace, type RouteDocumentStore } from "../src/route-workspace.ts";
 
 test("instance discovery validates actual persisted Work and never reads, creates, or migrates a scope", async () => {

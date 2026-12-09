@@ -5,9 +5,9 @@ import {
   defaultCapabilityIcon,
   type Capability,
   type PackageProjection,
-} from "@pe/agent-contracts";
-import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+} from "@pe/host-contracts/agent";
+import { machineFixture } from "../../host-contracts/tests/agent/machine-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
 import { skillSnapshot } from "../src/pea/skill-publication.ts";
 import { peDo, pePageAppend, peRead } from "../src/pea/capability-tools.ts";

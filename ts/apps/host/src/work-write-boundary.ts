@@ -19,7 +19,7 @@ import {
   type Consumed,
   type WorkIntentBinding,
   type WriteBoundaryBinding,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { tools } from "@pe/mcps/product-actions";
 import {
   refused,
@@ -103,13 +103,13 @@ const preparedSchema = z.object({
 type WorkSpec = NonNullable<Tool["work"]> & { schema: z.ZodType<Record<string, unknown>> };
 const workSpec = (
   route: string,
-  registeredWork?: import("@pe/agent-contracts").RouteStateSpec<z.ZodType>,
+  registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
 ) =>
   (registeredWork ??
     (Object.values(tools) as readonly Tool[]).find((tool) => tool.work?.route === route)
       ?.work) as WorkSpec;
 type Workspace = {
-  spec(route: string): import("@pe/agent-contracts").RouteStateSpec<z.ZodType> | undefined;
+  spec(route: string): import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType> | undefined;
 };
 /** A door bound to one owner has its spec at boot; `ANY_ROUTE` (the sheet pair) resolves the handle's owner. */
 const specFor =
@@ -124,7 +124,7 @@ const specFor =
 /** Primitive 1 on the host: read the authored cells of the admitted Work, derive the input. */
 async function deriveFromWork(
   ctx: CommandContext,
-  definition: import("@pe/agent-contracts").Command,
+  definition: import("@pe/host-contracts/agent").Command,
   hooks: WorkIntentBinding,
   specOf: (handle: WorkHandle) => WorkSpec,
   bridge: RevitBridge["Service"],
@@ -167,7 +167,7 @@ export function workIntentBoundary(
   bridge: RevitBridge["Service"],
   _deps: { marks?: DocumentMarks } = {},
 ): CommandExecutor {
-  const definition = executor.definition as import("@pe/agent-contracts").Command & {
+  const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
     workIntent: WorkIntentBinding;
   };
   const hooks = definition.workIntent;
@@ -223,11 +223,11 @@ export function workWriteBoundary(
   executor: CommandExecutor,
   bridge: RevitBridge["Service"],
   deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
-  registeredWork?: import("@pe/agent-contracts").RouteStateSpec<z.ZodType>,
+  registeredWork?: import("@pe/host-contracts/agent").RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */
   ownsPreview = false,
 ): CommandExecutor {
-  const definition = executor.definition as import("@pe/agent-contracts").Command & {
+  const definition = executor.definition as import("@pe/host-contracts/agent").Command & {
     authoredInput: z.ZodType;
     writeBoundary: WriteBoundaryBinding;
   };

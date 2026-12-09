@@ -6,8 +6,8 @@ import type {
   ReadingState,
   RouteStatePatch,
   SubjectRefCode,
-} from "@pe/agent-contracts";
-import { hostRead } from "@pe/agent-contracts/route";
+} from "@pe/host-contracts/agent";
+import { hostRead } from "@pe/host-contracts/agent/route";
 import { product } from "@pe/duct-systems-contract/product";
 import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
 import type { WorkPatchError } from "@pe/ducts-web/context";

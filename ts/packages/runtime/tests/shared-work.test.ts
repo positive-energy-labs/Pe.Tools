@@ -1,7 +1,7 @@
 import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, draftCellSchema, type RouteStateSpec } from "@pe/agent-contracts";
+import { bindWork, draftCellSchema, type RouteStateSpec } from "@pe/host-contracts/agent";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 
 test("connected workspace shares edits, stamps either writer and preserves a revision fence", async () => {

@@ -1,5 +1,5 @@
 import { memoryLanding } from "../src/route-workspace.ts";
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../host-contracts/tests/agent/document-fixture.ts";
 /** ADR 0030 rule 9: one stored Work, one handle, however the caller spelled its key. */
 import { expect, test } from "vite-plus/test";
 import { isDeepStrictEqual } from "node:util";
@@ -9,7 +9,7 @@ import {
   catalogWorkSpecs,
   workHandle,
   type RouteStateSpec,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 

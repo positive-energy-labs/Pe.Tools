@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { replay } from "./sdk-replay.ts";
 import { tmpdir } from "node:os";
 import { expect, test } from "vite-plus/test";
-import type { ActionStep } from "@pe/agent-contracts";
+import type { ActionStep } from "@pe/host-contracts/agent";
 import { opResultArgv, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   nativeReceiptArgs,

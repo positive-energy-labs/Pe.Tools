@@ -8,7 +8,7 @@ import { Context, Effect, Layer } from "effect";
 import { randomUUID } from "node:crypto";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
+import { maskSerializedSecrets } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
@@ -24,7 +24,7 @@ import {
   type ReceiptStamp,
   type ReceiptJoin,
   type ReceiptProducer,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { Lane } from "@pe/host-contracts/contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/mcps/product-operations";

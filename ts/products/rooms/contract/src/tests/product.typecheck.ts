@@ -6,9 +6,9 @@ import {
   familyParameter,
   product as define,
   sheetCells,
-} from "@pe/agent-contracts/product";
+} from "@pe/host-contracts/agent/product";
 import { product, roomsWork } from "../product.ts";
-import { targetField } from "@pe/agent-contracts/route";
+import { targetField } from "@pe/host-contracts/agent/route";
 
 const plans = product.readings.plans.handle;
 targetField(z.array(z.string()), [], plans, (roster) => roster.levels.map(({ name }) => name));

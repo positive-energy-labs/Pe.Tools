@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
-import { callerSchema } from "../src/caller.ts";
+import { callerSchema } from "../../src/agent/caller.ts";
 import { pageKeyShape } from "@pe/host-contracts/pe-api";
 import {
   contributionKey,
@@ -11,7 +11,7 @@ import {
   pageKeySchema,
   parseContributionKey,
   type ContributionReference,
-} from "../src/contribution.ts";
+} from "../../src/agent/contribution.ts";
 
 const vectors = JSON.parse(
   readFileSync(new URL("./contribution-vectors.json", import.meta.url), "utf8"),

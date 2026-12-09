@@ -1,4 +1,4 @@
-import { native } from "@pe/agent-contracts/handle";
+import { native } from "@pe/host-contracts/agent/handle";
 import * as contracts from "@pe/duct-systems-contract/contract";
 import { body } from "@pe/host-internal/read-graph";
 import { z } from "zod";

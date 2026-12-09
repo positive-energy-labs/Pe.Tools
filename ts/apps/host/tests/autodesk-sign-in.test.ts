@@ -1,4 +1,4 @@
-import { redactDiagnosticLines } from "@pe/agent-contracts/diagnostic-redaction";
+import { redactDiagnosticLines } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

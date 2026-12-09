@@ -1,13 +1,13 @@
 /**
  * The Pod-facing read door (`@pe/host-internal/read-graph`): what a Pod's host read imports by value.
- * Effect-free, the way `@pe/agent-contracts/subject-ref` is: a Pod artifact bundles only what it
+ * Effect-free, the way `@pe/host-contracts/agent/subject-ref` is: a Pod artifact bundles only what it
  * imports, and the builder refuses an unpinned shared runtime (effect). Imports only zod and
  * effect-free subpaths; `tests/read-graph-door.test.ts` pins them. The evaluator imports from
  * here, never the reverse (the one edge back is the `ReadContext` type, erased).
  */
 import { z } from "zod";
-import { documentKeySchema } from "@pe/agent-contracts/target";
-import { settingTiersSchema } from "@pe/agent-contracts/tiered-setting";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
+import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";
 import {
   nativeArgs,
   nativeOutputAssets,
@@ -15,14 +15,14 @@ import {
   nativeReadValue,
   type NativeArgs,
   type NativeValue,
-} from "@pe/agent-contracts/native-output-read";
+} from "@pe/host-contracts/agent/native-output-read";
 import { nativeDispatchDeclaration } from "../native-declaration.ts";
-import type { AnyReadHandle, ReadHandle } from "@pe/agent-contracts/handle";
-import type { ReadingLoad } from "@pe/agent-contracts/value";
+import type { AnyReadHandle, ReadHandle } from "@pe/host-contracts/agent/handle";
+import type { ReadingLoad } from "@pe/host-contracts/agent/value";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import type { ReadContext } from "./evaluator.ts";
 export type { ReadContext } from "./evaluator.ts";
-export type { CatalogReadKey } from "@pe/agent-contracts/handle";
+export type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 
 export interface Read<I, O> {
   readonly name: string;

@@ -26,7 +26,7 @@ it("lets a product contract import all route helpers without browser dependencie
       ? ts.createSourceFile(
           file,
           `export { field, picturePose, subjectSchema, stageField, listFields, read, hostRead }
-            from "@pe/agent-contracts/route";`,
+            from "@pe/host-contracts/agent/route";`,
           args[0],
         )
       : getSourceFile(file, ...args);

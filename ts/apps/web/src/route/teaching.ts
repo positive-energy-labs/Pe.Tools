@@ -1,5 +1,5 @@
 import { declaredTeaching, type TeachingLayout } from "@pe/kit/lang/teach";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { tutorialProducts } from "./tutorial-products.generated";
 
 export const SHELL_REGIONS = {

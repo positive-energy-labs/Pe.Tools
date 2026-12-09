@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
-import { uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
-import { documentKeySchema } from "@pe/agent-contracts/target";
+import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
+import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import {
   fanClaimSchema,

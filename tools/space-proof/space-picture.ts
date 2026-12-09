@@ -2,7 +2,7 @@
 // serves each artifact from its scene cache by id. Every artifact gets the same URL viewport and pane size, so the
 // camera is identical; all context representations of one request share its reach crop (the scene bounds).
 // usage: node tools/space-proof/space-picture.ts <origin> <viewport> <outDir> <label>=<artifactId> [...]
-//   viewport  orbit:perspective:yaw,elev,zoom@x,y,z (agent-contracts page-keys viewportCodec)
+//   viewport  orbit:perspective:yaw,elev,zoom@x,y,z (host-contracts/agent page-keys viewportCodec)
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { openBrowser } from "../../ts/packages/browser/src/index.ts";

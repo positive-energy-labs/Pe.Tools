@@ -11,7 +11,7 @@ import {
   type DuctsFirm,
   type DuctsFirmFile,
 } from "@pe/ducts-contract/duct-inputs";
-import { serveSetting, type SettingTierRead } from "@pe/agent-contracts";
+import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent";
 import { ductParameterSlots, ductSlotRequest } from "@pe/ducts-contract/system-work";
 import type { FirmValue } from "@pe/host-internal/read-graph";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";

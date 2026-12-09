@@ -6,7 +6,7 @@ import {
   type RouteStatePatch,
   type WorkAuthor,
   type WorkWrite,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 import { createWorkJournal, type JournalWriter } from "../src/work-journal.ts";

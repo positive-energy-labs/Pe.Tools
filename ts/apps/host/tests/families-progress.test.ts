@@ -1,11 +1,11 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { captureStore } from "./effect-test.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vite-plus/test";
-import { address, bindWork } from "@pe/agent-contracts";
+import { address, bindWork } from "@pe/host-contracts/agent";
 
 test("progress survives reconstruction, shares family blobs, and never replaces a completed plan baseline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "families-progress-"));

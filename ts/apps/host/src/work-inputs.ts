@@ -12,7 +12,7 @@ import {
   type ReadingRequest,
   type WorkHandle,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import type { DoorFailure } from "@pe/host-internal/request-contracts";
 import {

@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { documentKeySchema, GUARDED_ACTS, type Caller } from "@pe/agent-contracts";
+import { documentKeySchema, GUARDED_ACTS, type Caller } from "@pe/host-contracts/agent";
 import { CommandRejected } from "@pe/host-internal/command-executor";
 import { guardDiscard, guardSave, guards } from "../src/guards.ts";
 import { human, pea } from "./callers.ts";
@@ -63,7 +63,11 @@ test("R2: exactly two acts hold, and every guard answers with one of them", () =
   expect(acts).toEqual(["synchronize", "overwrite-or-discard", "overwrite-or-discard"]);
   // Census: every place the product words a held act names one of the two. The sentinel keeps
   // a moved file from passing on zero sites.
-  const sources = ["apps/host/src", "packages/mcps/src/shared", "packages/agent-contracts/src"];
+  const sources = [
+    "apps/host/src",
+    "packages/mcps/src/shared",
+    "packages/host-contracts/src/agent",
+  ];
   const root = join(import.meta.dirname, "../../..");
   const named = sources.flatMap((dir) =>
     readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })

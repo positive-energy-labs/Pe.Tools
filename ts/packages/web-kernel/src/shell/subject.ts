@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import { canonicalRouteInput, decodePageField, type RouteGraph } from "@pe/agent-contracts";
+import { canonicalRouteInput, decodePageField, type RouteGraph } from "@pe/host-contracts/agent";
 
 type Declaration = Pick<RouteGraph<any, any>, "fields" | "subjectField" | "name">;
 export type SubjectState = Readonly<{

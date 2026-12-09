@@ -1,5 +1,5 @@
-import { schemaOf } from "@pe/agent-contracts/slots/sheet";
-import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import { schemaOf } from "@pe/host-contracts/agent/slots/sheet";
+import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { ductsApplyInputSchema } from "@pe/duct-systems-contract/ducts";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { ductsSettings } from "@pe/ducts-contract/product";

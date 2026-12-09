@@ -1,8 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { nodeOf, snapshotOf, uniqueIdOf } from "@pe/ducts-domain/test-snapshot";
-import { bindWork, subjectCode, uniqueIdSchema } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { bindWork, subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent";
+import { fixtureDocumentKey } from "../../../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { type ReadContext } from "@pe/host-internal/read-graph";
 import { evaluate, type InputPort, nativeRead } from "@pe/host-internal/reads/evaluator";

@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { MoreHorizontal, Redo2, Undo2 } from "lucide-react";
-import type { ActionStatus, WorkTimeline } from "@pe/agent-contracts";
+import type { ActionStatus, WorkTimeline } from "@pe/host-contracts/agent";
 import { Button, ButtonOutcome } from "@pe/kit/lang/button";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
 import "./situation-band.css";

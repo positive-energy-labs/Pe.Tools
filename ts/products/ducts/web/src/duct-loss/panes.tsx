@@ -1,4 +1,4 @@
-import type { ReadingState } from "@pe/agent-contracts";
+import type { ReadingState } from "@pe/host-contracts/agent";
 import { reasonOf } from "../context.ts";
 /** The graph owns state, acquisition, layout and keys; these adapters supply pane content. */
 import { useEffect, useId, useState, type ReactNode } from "react";

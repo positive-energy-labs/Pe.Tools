@@ -1,9 +1,9 @@
 /** Sheet presentation on the kernel's in-memory Work journal; the route owns no undo stack. */
 import { z } from "zod";
-import { decode } from "@pe/agent-contracts";
+import { decode } from "@pe/host-contracts/agent";
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import type { WorkHistoryEntry } from "@pe/agent-contracts";
+import type { WorkHistoryEntry } from "@pe/host-contracts/agent";
 import { CRITERION_WORDS } from "@pe/ducts-contract/criterion-words.neutral";
 
 export const editMetaSchema = z.strictObject({

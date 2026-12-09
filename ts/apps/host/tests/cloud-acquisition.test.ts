@@ -2,14 +2,14 @@ import { readCredential } from "@pe/host-contracts/credential-read";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { instancesLaunchSchema } from "@pe/agent-contracts";
+import { instancesLaunchSchema } from "@pe/host-contracts/agent";
 import { acquiredDocuments, foldAcquisitions, planAcquisition } from "../src/acquisition.ts";
 import { downloadCloudVersion } from "../src/cloud-version.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";

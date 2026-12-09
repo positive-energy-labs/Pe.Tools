@@ -1,9 +1,9 @@
-import type { SceneSection } from "@pe/agent-contracts";
+import type { SceneSection } from "@pe/host-contracts/agent";
 import {
   spaceCutsSchema,
   validateCutPolyline as validatePolyline,
   offsetSpaceCut,
-} from "@pe/agent-contracts/space-view";
+} from "@pe/host-contracts/agent/space-view";
 import type { z } from "zod";
 import type { Bounds } from "./types.ts";
 

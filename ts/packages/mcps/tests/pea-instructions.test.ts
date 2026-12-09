@@ -1,9 +1,12 @@
-import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
-import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../host-contracts/tests/agent/document-fixture.ts";
+import { machineFixture } from "../../host-contracts/tests/agent/machine-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { type CaptureDisclosure } from "@pe/agent-contracts";
+import { type CaptureDisclosure } from "@pe/host-contracts/agent";
 import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
 import { createPeaMcpServer } from "../src/server.ts";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";

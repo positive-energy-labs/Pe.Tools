@@ -12,7 +12,7 @@ import {
   type FamiliesRefusal,
   type FamiliesRefusalCode,
   type RouteWriteAdmission,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 

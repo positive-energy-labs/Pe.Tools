@@ -18,7 +18,7 @@ import {
   sameOpenFence,
   type WorkKey,
   workKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
 import {
   docOpenArgv,

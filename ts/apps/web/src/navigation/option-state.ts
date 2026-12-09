@@ -1,4 +1,4 @@
-import type { AppSurface } from "@pe/agent-contracts";
+import type { AppSurface } from "@pe/host-contracts/agent";
 
 type OptionScope = "user" | "machine" | "route" | "page" | "window";
 interface OptionBinding<T> {

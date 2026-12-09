@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import { documentKeySchema, sameOpenFence } from "@pe/host-contracts/agent";
 import {
   BridgeWireCodes,
   BridgeWireFields,

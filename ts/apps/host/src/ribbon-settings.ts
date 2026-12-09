@@ -6,7 +6,7 @@ import {
   pageKeySchema,
   parseContributionKey,
   type SettingTier,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import type { HostSessionScope, TsOnlyRequest } from "@pe/host-contracts/operation-types";
 import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";

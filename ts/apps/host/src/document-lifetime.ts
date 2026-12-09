@@ -1,4 +1,4 @@
-import { sameOpenFence, type DocumentActTarget, type DocumentKey } from "@pe/agent-contracts";
+import { sameOpenFence, type DocumentActTarget, type DocumentKey } from "@pe/host-contracts/agent";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
 import { readOriginalProcess, type NativeProcess } from "./native-receipts.ts";

@@ -143,7 +143,7 @@ export const hostShellOpenDataSchema = Schema.Struct({
 });
 export type HostShellOpenData = Schema.Schema.Type<typeof hostShellOpenDataSchema>;
 
-// --- Pointers (ADR 0030 rule 10; agent-contracts pointers.ts): per-thread, kept until dismissed ---
+// --- Pointers (ADR 0030 rule 10; host-contracts/agent pointers.ts): per-thread, kept until dismissed ---
 /** A SubjectRef code, or a route place in its attention codec text. */
 const pointerTargetSchema = Schema.Union([
   Schema.String,
@@ -638,7 +638,7 @@ export const hostSessionSummaryDataSchema = Schema.Struct({
   workbenchResources: hostWorkbenchResourcesDataSchema,
 });
 
-/** Homes MAP slice 6b: one tier's `Settings/<owner>.json` as read. agent-contracts' `settingTierSchema` is the same shape for the read graph. */
+/** Homes MAP slice 6b: one tier's `Settings/<owner>.json` as read. host-contracts/agent's `settingTierSchema` is the same shape for the read graph. */
 const settingTier = Schema.Literals(["user", "project", "firm"]);
 export const settingsTiersReadRequestSchema = Schema.Struct({ owner: Schema.String });
 export const settingsTiersDataSchema = Schema.Struct({

@@ -1,5 +1,5 @@
 import { selectedAct } from "./effect-test.ts";
-import type { DocumentKey } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { Catalogs } from "@pe/ducts-contract/duct-catalog";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { actAs } from "./callers.ts";

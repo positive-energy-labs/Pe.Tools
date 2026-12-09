@@ -23,7 +23,7 @@ import {
   type HistoryRow,
   type ScheduleReading,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { createCasStore, type CasStore } from "../cas/index.ts";
@@ -34,7 +34,7 @@ import type { OpenedSqliteDatabase } from "./open.ts";
 import type { PeDbConnection } from "./pe-db.ts";
 import { yieldEventLoop } from "./yield.ts";
 
-export type { FamiliesObservation } from "@pe/agent-contracts";
+export type { FamiliesObservation } from "@pe/host-contracts/agent";
 
 /** Matrix topics and progress pointers are addressed by document key, so a reopen finds them. */
 export const keyOf = (target: DocumentKey) => target;

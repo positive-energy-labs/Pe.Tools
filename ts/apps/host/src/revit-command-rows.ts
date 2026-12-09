@@ -4,7 +4,7 @@ import {
   doCapabilityKindOf,
   revitCommandKey,
   type Capability,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { HostOps } from "@pe/host-contracts/generated";
 import { createHash } from "node:crypto";
 

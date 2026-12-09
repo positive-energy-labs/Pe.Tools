@@ -1,5 +1,8 @@
-import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
-import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../host-contracts/tests/agent/document-fixture.ts";
+import { machineFixture } from "../../host-contracts/tests/agent/machine-fixture.ts";
 import { readOutbox, withInvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { peDo, peRead } from "../src/pea/capability-tools.ts";
@@ -540,7 +543,7 @@ test("a direct RPC caller recovers its original command before consulting a miss
 import { runCapability } from "../src/shared/admission.ts";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
-import { workHandle } from "@pe/agent-contracts";
+import { workHandle } from "@pe/host-contracts/agent";
 test.each(["draft", "saved", "workspace", "host"] as const)(
   "Duct Systems preview reads exact %s Work with or without a Fans write scope",
   async (binding) => {

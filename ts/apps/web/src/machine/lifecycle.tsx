@@ -10,7 +10,11 @@
  */
 import { useState, type ReactNode } from "react";
 import { Square } from "lucide-react";
-import { instancesActions, nativeProcessSchema, type MachineSession } from "@pe/agent-contracts";
+import {
+  instancesActions,
+  nativeProcessSchema,
+  type MachineSession,
+} from "@pe/host-contracts/agent";
 
 import { ArmingStrip } from "#/machine/arming-strip";
 import { Button } from "@pe/kit/lang/button";

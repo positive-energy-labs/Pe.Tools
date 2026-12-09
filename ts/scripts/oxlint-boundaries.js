@@ -206,7 +206,7 @@ const PRODUCT_PATH_MODULES = new Set([
   "apps/host/src/product-paths.ts",
 ]);
 
-const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime", "kit"]);
+const LOWER_PACKAGES = new Set(["host-contracts", "runtime", "kit"]);
 
 const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/host/catalog-client.ts",
@@ -346,7 +346,7 @@ const importBoundariesRule = {
         }
       }
 
-      // 8. Lower packages direction (host-contracts, agent-contracts, runtime, kit)
+      // 8. Lower packages direction (host-contracts, runtime, kit)
       if (inLowerPkgSrc) {
         const forbidden =
           /^@pe\/(?:mcps|host|web)(?:\/|$)/.test(spec) ||
@@ -361,12 +361,18 @@ const importBoundariesRule = {
         }
       }
 
-      // 9. agent-contracts leaf & ducts-domain boundary
-      if (file === "packages/agent-contracts/src/families-progress.ts" && spec.startsWith(".")) {
+      // 9. host-contracts agent leaf & ducts-domain boundary
+      if (
+        file === "packages/host-contracts/src/agent/families-progress.ts" &&
+        spec.startsWith(".")
+      ) {
         report(node, "families-progress.ts must remain a leaf with no relative imports.");
       }
-      if (file.startsWith("packages/agent-contracts/src/") && spec.startsWith("@pe/ducts-domain")) {
-        report(node, "@pe/agent-contracts cannot import @pe/ducts-domain.");
+      if (
+        file.startsWith("packages/host-contracts/src/agent/") &&
+        spec.startsWith("@pe/ducts-domain")
+      ) {
+        report(node, "@pe/host-contracts/agent cannot import @pe/ducts-domain.");
       }
 
       // 10. Host obtains invocation scope and runtime capabilities below MCP
@@ -788,7 +794,7 @@ const domainInvariantsRule = {
       ((file.startsWith("apps/web/src/") || /^products\/[^/]+\/web\/src\//.test(file)) &&
         !isTestOrFixture(file.replace(/fixture[^/]*\.[jt]sx?$/, "x.ts")) &&
         /fixture[^/]*\.[jt]sx?$/.test(file));
-    const checkActionReceipts = file === "packages/agent-contracts/src/action-receipts.ts";
+    const checkActionReceipts = file === "packages/host-contracts/src/agent/action-receipts.ts";
 
     if (!checkSnapshotSlots && !checkCallEntries && !checkFixtureLane && !checkActionReceipts)
       return {};

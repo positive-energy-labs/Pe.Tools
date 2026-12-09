@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node";
-import { nativeProcessSchema } from "@pe/agent-contracts";
+import { nativeProcessSchema } from "@pe/host-contracts/agent";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import {
   BridgeWireRoutes,

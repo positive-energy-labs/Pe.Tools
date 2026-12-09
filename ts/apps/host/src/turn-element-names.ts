@@ -14,7 +14,7 @@ import {
   type TurnElementNamesObservation,
   type TurnElementNamesRequest,
   type TurnElementNamesSnapshot,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 

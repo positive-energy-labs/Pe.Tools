@@ -1,5 +1,9 @@
 import { browserAddress } from "#/route/url";
-import { historyPointSchema, recordedWorkSchema, type HistoryPoint } from "@pe/agent-contracts";
+import {
+  historyPointSchema,
+  recordedWorkSchema,
+  type HistoryPoint,
+} from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { hostFetch } from "@pe/web-kernel/host/runtime";
 

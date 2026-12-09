@@ -1,12 +1,12 @@
-import { sheetCells } from "@pe/agent-contracts/product";
-import { schemaOf } from "@pe/agent-contracts/slots/sheet";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
-import { resolveValue } from "@pe/agent-contracts/work-value";
+import { sheetCells } from "@pe/host-contracts/agent/product";
+import { schemaOf } from "@pe/host-contracts/agent/slots/sheet";
+import { subjectCode, uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
+import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { draftEditSchema } from "../../../../packages/agent-contracts/src/draft.ts";
+import { draftEditSchema } from "../../../../packages/host-contracts/src/agent/draft.ts";
 import {
   authoredValueSchema,
   fanClaimSchema,

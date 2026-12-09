@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { FeedEvent } from "@pe/agent-contracts";
+import type { FeedEvent } from "@pe/host-contracts/agent";
 import { feed, type FeedClient } from "./feed-client";
 import { feedSnapshot } from "./feed-snapshot";
 

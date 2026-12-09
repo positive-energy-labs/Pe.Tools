@@ -1,7 +1,7 @@
 import type { FansCalcEdits } from "@pe/fans-contract/product";
 import type { ValueHandle, ListPersist } from "@pe/kit/lang/list";
 import { openFanCalcSchema } from "@pe/fans-contract/fans-read";
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 export type OpenCalc = Immutable<z.output<typeof openFanCalcSchema>>;
 import type { Closer } from "./closer.ts";

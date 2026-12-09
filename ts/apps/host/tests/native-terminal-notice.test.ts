@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { actionReceiptSchema, actionStepSchema, type Touched } from "@pe/agent-contracts";
+import { actionReceiptSchema, actionStepSchema, type Touched } from "@pe/host-contracts/agent";
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { buildRuns } from "../src/runs.ts";
 import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";

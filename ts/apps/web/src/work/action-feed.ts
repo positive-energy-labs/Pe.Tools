@@ -1,4 +1,4 @@
-import { actionReceiptSchema } from "@pe/agent-contracts";
+import { actionReceiptSchema } from "@pe/host-contracts/agent";
 import { bindActionObserver } from "@pe/mcps/actions";
 import { peClient } from "#/host/pe-client";
 import { browserAddress } from "#/route/url";

@@ -10,7 +10,7 @@ import {
   READING_MAX_FRAME_BYTES,
   type ThreadWorkSnapshot,
   type WorkKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { ThreadWorkContext } from "./thread-work-context.ts";
 

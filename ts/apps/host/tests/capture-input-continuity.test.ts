@@ -2,7 +2,7 @@ import { workStoreFixture } from "./storage.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -20,7 +20,7 @@ import { Effect, Exit, Layer, Schema, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import { HostNativeRead, canonicalJson } from "@pe/host-internal/native-read";
-import { NATIVE_BODY_VERSION_HEADER, address } from "@pe/agent-contracts";
+import { NATIVE_BODY_VERSION_HEADER, address } from "@pe/host-contracts/agent";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,

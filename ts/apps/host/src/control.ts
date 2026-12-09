@@ -9,8 +9,8 @@ import type {
   Origin,
   Refusal,
   RefusalCode,
-} from "@pe/agent-contracts";
-import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import { parseContributionKey, shellTimelineActor } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,

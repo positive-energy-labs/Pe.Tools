@@ -7,8 +7,8 @@ import {
   writePreviewSchema,
   type JsonValue,
   type RouteStatePatch,
-} from "@pe/agent-contracts";
-import { handle } from "@pe/agent-contracts/handle";
+} from "@pe/host-contracts/agent";
+import { handle } from "@pe/host-contracts/agent/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";

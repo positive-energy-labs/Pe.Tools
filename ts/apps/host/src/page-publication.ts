@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pageKeyOf, pageOpenUrl } from "@pe/agent-contracts";
+import { pageKeyOf, pageOpenUrl } from "@pe/host-contracts/agent";
 import { command, CommandRejected, io, StepFailure } from "@pe/host-internal/command-executor";
 import { Effect } from "effect";
 import { engineDiagnostics } from "./diagnostics/diagnostic.ts";

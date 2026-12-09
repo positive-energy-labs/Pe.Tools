@@ -1,6 +1,6 @@
 /** Chrome reads the same mounted seed as its route. No independent fixture maps. */
 import { useEffect, useMemo, useState } from "react";
-import type { Reading, ReadingRequest } from "@pe/agent-contracts";
+import type { Reading, ReadingRequest } from "@pe/host-contracts/agent";
 import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useReadingSlice } from "#/work/host-reading";

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { threadWorkSnapshotSchema, type Reading } from "@pe/agent-contracts";
+import { threadWorkSnapshotSchema, type Reading } from "@pe/host-contracts/agent";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/work/host-reading";
 

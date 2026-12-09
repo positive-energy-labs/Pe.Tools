@@ -14,7 +14,7 @@ import {
   type CapabilityIcon,
   pageNeedsSchema,
   type PageNeeds,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 

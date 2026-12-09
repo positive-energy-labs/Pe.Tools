@@ -1,4 +1,4 @@
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import { inputPort, type ReadSources } from "../../src/reads/inputs.ts";
 import type { RouteWorkspace } from "@pe/runtime";
 import { hostMarks } from "../../src/document-marks.ts";
@@ -8,10 +8,10 @@ import { settle } from "../effect-test.ts";
 export function calcPort(
   source: Omit<ReadSources, "file" | "resource"> & {
     firm: (owner: string) => Promise<unknown>;
-    catalogs: (target: import("@pe/agent-contracts").DocumentKey | null) => Promise<unknown>;
+    catalogs: (target: import("@pe/host-contracts/agent").DocumentKey | null) => Promise<unknown>;
   },
   workspace: RouteWorkspace,
-  settings: readonly import("@pe/agent-contracts").SettingTierRead[] = [],
+  settings: readonly import("@pe/host-contracts/agent").SettingTierRead[] = [],
 ) {
   return inputPort({
     source: {

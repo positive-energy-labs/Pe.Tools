@@ -19,10 +19,10 @@
  * the fans Work's drops, flows, complete-claim ESP and slots to Revit, and roles to the store. /duct-systems stores its
  * staged rule tables and verdicts and writes no element.
  */
-import { decode, subjectOf, subjectRefCodeSchema } from "@pe/agent-contracts/subject-ref";
-import { isRecord } from "@pe/agent-contracts";
-import { cell, workSchema } from "@pe/agent-contracts/product";
-import { serveSetting, type SettingTierRead } from "@pe/agent-contracts/tiered-setting";
+import { decode, subjectOf, subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
+import { isRecord } from "@pe/host-contracts/agent";
+import { cell, workSchema } from "@pe/host-contracts/agent/product";
+import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { z } from "zod";
 import {
   DUCT_PARAMETER_KEYS,

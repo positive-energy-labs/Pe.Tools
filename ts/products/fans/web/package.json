@@ -28,12 +28,12 @@
     "test": "vp test"
   },
   "dependencies": {
-    "@pe/agent-contracts": "workspace:*",
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-domain": "workspace:*",
     "@pe/ducts-web": "workspace:*",
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-domain": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
     "@pe/kit": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "react": "^19.2.0",

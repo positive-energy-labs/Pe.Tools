@@ -5,7 +5,7 @@ import {
   type DocumentKey,
   type ExecutionTarget,
   type PicturePage,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { commitAddress, historyOf, rawQuery, useAddressVisit } from "#/route/url";

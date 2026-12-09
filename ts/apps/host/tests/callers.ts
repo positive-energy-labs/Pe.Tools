@@ -6,7 +6,7 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
   reveal(registeredMintContext(...args));
 import { hostOwnership } from "../src/host-ownership.ts";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { withInvocationContext } from "@pe/runtime/context";
 import type { Crossing } from "../src/action-journal.ts";
 

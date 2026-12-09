@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Observed, Touched } from "@pe/agent-contracts";
+import type { Observed, Touched } from "@pe/host-contracts/agent";
 import { BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
 import { Deferred, Effect } from "effect";
 import { recordDecodedTerminal } from "../src/action-dispatch.ts";

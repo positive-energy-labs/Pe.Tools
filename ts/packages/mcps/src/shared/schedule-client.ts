@@ -6,7 +6,7 @@ import {
   type ScheduleReading,
   type ScheduleReadKey,
   type DocumentKey,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 type ScheduleResult<K extends ScheduleReadKey> = K extends "schedule.grid.catalog"
   ? ScheduleCatalog
   : ScheduleReading;

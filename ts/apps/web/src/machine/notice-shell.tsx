@@ -1,4 +1,4 @@
-import type { Machine } from "@pe/agent-contracts";
+import type { Machine } from "@pe/host-contracts/agent";
 import { useReading } from "#/work/host-reading";
 import { NoticeCard } from "./notice";
 

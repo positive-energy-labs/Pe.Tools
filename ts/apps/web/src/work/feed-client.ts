@@ -1,4 +1,9 @@
-import { FEED_PATH, feedCursorSchema, feedFactSchema, type FeedFact } from "@pe/agent-contracts";
+import {
+  FEED_PATH,
+  feedCursorSchema,
+  feedFactSchema,
+  type FeedFact,
+} from "@pe/host-contracts/agent";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { browserHasDocument, browserHasWindow } from "@pe/web-kernel/shell/browser-address";
 import { currentFixture, fixtureName } from "@pe/web-kernel/shell/fixture-name";

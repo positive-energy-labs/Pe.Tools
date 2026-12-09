@@ -4,7 +4,7 @@
  * is refused with that reason instead of being sent.
  */
 import { useCallback } from "react";
-import type { Machine, Reading } from "@pe/agent-contracts";
+import type { Machine, Reading } from "@pe/host-contracts/agent";
 
 import { useEnvironmentReading, useEnvironmentReadingSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
@@ -12,7 +12,7 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 
 import { useAction } from "#/actions/use-action";
 
-import { planWaits } from "@pe/agent-contracts";
+import { planWaits } from "@pe/host-contracts/agent";
 import { machineOf } from "./model";
 
 export const SEED_REFUSAL = "Actions are unavailable in this example.";

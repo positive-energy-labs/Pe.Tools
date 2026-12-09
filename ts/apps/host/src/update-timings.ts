@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { z } from "zod";
-import { updateTimingReportSchema, updateTimingSchema } from "@pe/agent-contracts";
+import { updateTimingReportSchema, updateTimingSchema } from "@pe/host-contracts/agent";
 import type { UpdateReceipt } from "@pe/host-contracts/pe-revit-contract";
 
 const timestamp = z.string().regex(/^\d{1,20}$/);

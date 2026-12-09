@@ -14,7 +14,7 @@ import { opsCatalogRoute } from "../src/ops-catalog.ts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { createCapabilityCatalogSource } from "@pe/mcps";
-import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import { machineFixture } from "../../../packages/host-contracts/tests/agent/machine-fixture.ts";
 
 test("missing or ambiguous bridge keeps generated discovery metadata and reports availability separately", async () => {
   const sdk = vi.fn(async () => {

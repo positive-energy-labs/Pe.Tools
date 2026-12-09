@@ -1,5 +1,5 @@
 import { findCredential } from "@pe/host-contracts/credential-read";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { OPAQUE_ORIGIN, PAGE_LOAD_HEADER, pageLoadOf, pageRoot } from "./control.ts";
 
 /** A Page's own static file: what a module script or stylesheet it imports reads, with no token. */

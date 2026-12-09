@@ -23,8 +23,8 @@ import {
   type RouteKey,
   type ShellBasis,
   type TargetResolution,
-} from "@pe/agent-contracts";
-import { routeManifest } from "@pe/agent-contracts/route-manifest";
+} from "@pe/host-contracts/agent";
+import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { subjectState } from "@pe/web-kernel/shell/subject";
 import { peClient } from "#/host/pe-client";
 import { useShellCut } from "#/navigation/notice-feed";

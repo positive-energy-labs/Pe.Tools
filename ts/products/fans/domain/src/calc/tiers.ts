@@ -1,6 +1,6 @@
 import type { DuctsCalcOverview, DuctsCalcResponse } from "@pe/fans-contract/calc-read";
 import type { CalcNote } from "@pe/ducts-contract/duct-inputs";
-import type { Immutable } from "@pe/agent-contracts";
+import type { Immutable } from "@pe/host-contracts/agent";
 type Tier = "taken" | "accept" | "preview";
 type Compact = Immutable<DuctsCalcOverview["blockers"][number]>;
 type Detailed = Immutable<Extract<DuctsCalcResponse, { kind: "inputs" }>["blockers"][number]>;

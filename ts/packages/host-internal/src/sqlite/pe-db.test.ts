@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { persistedReceiptSchema, type ActionStep } from "@pe/agent-contracts";
+import { persistedReceiptSchema, type ActionStep } from "@pe/host-contracts/agent";
 import {
   PeSqliteError,
   toPeSqliteError,

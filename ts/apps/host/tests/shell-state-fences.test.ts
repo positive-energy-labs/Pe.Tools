@@ -5,7 +5,7 @@ import {
   shellTransferSchema,
   type DocumentKey,
   type ShellTransfer,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { describe, expect, test } from "vite-plus/test";
 import { createShellState } from "../src/shell-state.ts";
 

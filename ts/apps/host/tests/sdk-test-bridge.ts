@@ -1,7 +1,7 @@
 import {
   fixtureDocumentKey,
   fixtureFence,
-} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+} from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { computeBridgeSessionId, type BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import {
   RevitBridge,

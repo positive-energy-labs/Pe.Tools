@@ -6,9 +6,9 @@ import {
   documentKeySchema,
   sameAddress,
   type DocumentActTarget,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import type { z } from "zod";
-import type { HostBodies } from "@pe/agent-contracts/product";
+import type { HostBodies } from "@pe/host-contracts/agent/product";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { io } from "@pe/host-internal/command-executor";
 import { HostNativeRead } from "@pe/host-internal/native-read";

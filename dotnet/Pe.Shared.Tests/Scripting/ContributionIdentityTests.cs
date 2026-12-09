@@ -14,7 +14,7 @@ public sealed class ContributionIdentityTests {
             directory = directory.Parent;
         Assert.That(directory, Is.Not.Null, "Run the checked-in vectors from this checkout.");
         var vectors = JObject.Parse(File.ReadAllText(Path.Combine(directory!.FullName,
-            "ts", "packages", "agent-contracts", "tests", "contribution-vectors.json")));
+            "ts", "packages", "host-contracts", "tests", "agent", "contribution-vectors.json")));
         foreach (var path in vectors["sourcePaths"]!["accepted"]!.Values<string>())
             Assert.That(Validate(path!).Success, Is.True, path);
         foreach (var path in vectors["sourcePaths"]!["rejected"]!.Values<string>())

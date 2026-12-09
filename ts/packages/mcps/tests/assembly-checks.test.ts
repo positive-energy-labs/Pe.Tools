@@ -1,4 +1,4 @@
-import { documentRecord, homeFile, ownerBlob, product } from "@pe/agent-contracts/product";
+import { documentRecord, homeFile, ownerBlob, product } from "@pe/host-contracts/agent/product";
 import { expect, test } from "vite-plus/test";
 import { assertOneHomeOwner } from "../src/pea/assembly-checks.ts";
 

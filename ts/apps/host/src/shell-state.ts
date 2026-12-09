@@ -3,8 +3,8 @@ import type {
   DocumentKey,
   DocumentLineageEvent,
   PlacesFile,
-} from "@pe/agent-contracts";
-import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
+import { applyPlaceIntent, placesFileSchema, type AdmittedRoutes } from "@pe/host-contracts/agent";
 import { StateUnavailable } from "@pe/host-contracts/kinds";
 import { basis, compareBasis } from "@pe/runtime/basis";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
@@ -22,7 +22,7 @@ import {
   type ShellRuns,
   type ShellTransfer,
   type ShellVector,
-} from "../../../packages/agent-contracts/src/shell-state.ts";
+} from "../../../packages/host-contracts/src/agent/shell-state.ts";
 import {
   cutOf,
   immutable,

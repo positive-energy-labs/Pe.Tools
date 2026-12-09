@@ -1,4 +1,4 @@
-import { sceneSectionSchema, type SceneSection } from "@pe/agent-contracts";
+import { sceneSectionSchema, type SceneSection } from "@pe/host-contracts/agent";
 import { axisBounds, CUT_AXES, cutPolygon, type Cut } from "@pe/web-kernel/scene/cuts";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 

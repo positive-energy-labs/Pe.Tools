@@ -1,5 +1,5 @@
 import { sessionView, settle } from "./effect-test.ts";
-import { fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureFence } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Effect, FileSystem, Schema } from "effect";
 import { bridgeDocumentSnapshotSchema } from "@pe/host-contracts/contracts";

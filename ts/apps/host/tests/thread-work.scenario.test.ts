@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import { createRouteRegistrations } from "@pe/mcps";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
+import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { openShellState } from "../src/places.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";

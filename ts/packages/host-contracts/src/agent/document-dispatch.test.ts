@@ -10,7 +10,7 @@ import {
   type LiveDocument,
   type OpenFence,
 } from "./index.ts";
-import { machineFixture } from "../tests/machine-fixture.ts";
+import { machineFixture } from "../../tests/agent/machine-fixture.ts";
 
 const keyA = documentKeyCodec.decode("project:file:c:/local-a.rvt");
 const keyB = documentKeyCodec.decode("project:file:c:/local-b.rvt");
@@ -141,7 +141,10 @@ const fenceTuple = ({ incarnationId, openId, keyEpoch }: OpenFence) => [
 
 test("the TLC dispatch witness matches the TypeScript decisions and inputs", () => {
   const trace = readFileSync(
-    new URL("../../../tools/kernel-tla/models/TraceDocumentIdentityConsumer.tla", import.meta.url),
+    new URL(
+      "../../../../tools/kernel-tla/models/TraceDocumentIdentityConsumer.tla",
+      import.meta.url,
+    ),
     "utf8",
   ).replaceAll("\r\n", "\n");
   const observed = dispatches.map(([, key, fence, roster]) =>

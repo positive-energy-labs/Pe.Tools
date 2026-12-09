@@ -8,7 +8,7 @@ import {
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   type Claim,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { command } from "@pe/host-internal/command-executor";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";

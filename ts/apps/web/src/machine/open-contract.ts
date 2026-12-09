@@ -1,5 +1,5 @@
-import { executionTargetSchema, openData } from "@pe/agent-contracts";
-import { contract } from "@pe/agent-contracts/handle";
+import { executionTargetSchema, openData } from "@pe/host-contracts/agent";
+import { contract } from "@pe/host-contracts/agent/handle";
 import { z } from "zod";
 
 /** Open and Sessions share one document-discovery read. */

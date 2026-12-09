@@ -4,7 +4,7 @@ import {
   invocationContext,
   carriesCallerContext,
 } from "@pe/runtime/context";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller } from "@pe/host-contracts/agent";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 afterEach(() => {

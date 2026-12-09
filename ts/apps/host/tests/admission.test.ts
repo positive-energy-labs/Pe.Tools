@@ -1,7 +1,7 @@
 import { serviceHeaders } from "./callers.ts";
 import { expect, test } from "vite-plus/test";
 import { readRequestIdentity, type IdentityOptions } from "../src/request-identity.ts";
-import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
+import { httpRoutes as peRoutes } from "@pe/host-contracts/agent/pe-api";
 import { admitRequest, type RoutePermission } from "../src/control.ts";
 
 const options: IdentityOptions = {

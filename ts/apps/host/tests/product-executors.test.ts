@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";
+import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";
 import { productExecutors } from "../src/product-executors.generated.ts";
 import { detachedBridge, testOffer } from "./effect-test.ts";
 

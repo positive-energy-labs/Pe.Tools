@@ -5,7 +5,7 @@ namespace Pe.Bridge.Tests;
 
 /// <summary>
 ///     The receipt response file's bytes are a contract with the TS host. The TS twin
-///     (agent-contracts <c>receipt-response.test.ts</c>) parses the same fixture.
+///     (host-contracts/agent <c>receipt-response.test.ts</c>) parses the same fixture.
 /// </summary>
 public class OpReceiptResponseTests {
     private static readonly ViewRef View = new("doc-a", "view-uid-1", 4001);

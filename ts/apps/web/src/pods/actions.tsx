@@ -8,7 +8,7 @@ import {
   scheduleApplyResultSchema,
   type DocumentKey,
   type ScheduleApplyResult,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 
 export type PodMemberKind = "schedule" | "schedule-batch" | "family" | "other";
 

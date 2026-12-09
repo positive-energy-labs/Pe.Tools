@@ -10,7 +10,7 @@ import {
   holdOrigin,
   type Caller,
   type GuardedAct,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { CommandRejected } from "@pe/host-internal/command-executor";
 
 /**

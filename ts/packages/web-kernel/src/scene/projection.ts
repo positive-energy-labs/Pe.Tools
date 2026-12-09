@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { HALF_FOV_TAN, ORBIT_FOV, toCamera, type OrbitViewport } from "./orbit.ts";
 import type { Bounds } from "./types.ts";
 import { sectionContains, sectionPlanes } from "./section.ts";
-import type { SceneSection } from "@pe/agent-contracts";
+import type { SceneSection } from "@pe/host-contracts/agent";
 import { axisBounds, axisPoint, CUT_AXES, cutPolygon, polygonContains } from "./cuts.ts";
 
 export type Size = { width: number; height: number };

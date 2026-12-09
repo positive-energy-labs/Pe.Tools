@@ -6,7 +6,7 @@ import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Input } from "@pe/kit/lang/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
 import { Switcher } from "@pe/kit/lang/switcher";
-import type { SceneView, SceneSection } from "@pe/agent-contracts";
+import type { SceneView, SceneSection } from "@pe/host-contracts/agent";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { Project } from "@pe/web-kernel/scene/projection";
 import { PRESETS } from "./presets";

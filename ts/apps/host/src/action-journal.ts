@@ -1,4 +1,4 @@
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/host-contracts/agent";
 import type { ActionExecution, AttemptHost } from "@pe/host-internal/action-execution";
 import type { HostInputContext } from "./input-context.ts";
 import type {
@@ -17,7 +17,7 @@ import {
 } from "@pe/host-internal/command-executor";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
+import { commandCatalogAxes } from "@pe/host-contracts/agent/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 const noRetirementRecord =
@@ -255,7 +255,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Demand, type DemandValue } from "@pe/runtime";
 import { withInvocationContext } from "@pe/runtime/context";
 import { Cause, Effect, Exit, FiberMap, type Fiber } from "effect";
-import type { CausalParentId } from "@pe/agent-contracts";
+import type { CausalParentId } from "@pe/host-contracts/agent";
 import type { RequestIdentityData, ValidatedOwner } from "@pe/host-internal/request-contracts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { z } from "zod";
@@ -305,7 +305,7 @@ import {
   type ReceiptQuery,
   type ReceiptReader,
   type ReceiptStamp,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { commands } from "@pe/mcps/product-actions";
 import {
   live,

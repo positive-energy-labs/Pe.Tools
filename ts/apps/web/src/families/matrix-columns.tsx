@@ -5,7 +5,7 @@ import {
   type FamilyCellState,
   type FamilyCellValue,
   type MeasuredDisplayUnit,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import { CellHost, useCollectionCell, type CellCollection } from "@pe/kit/lang/cell";
 import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { Popover, PopoverContent } from "@pe/kit/lang/popover";
@@ -15,7 +15,7 @@ import { useCellNavigation } from "@pe/kit/table";
 import { cellFromDraft, StateCell, type CellRefusal, type CellTransition } from "@pe/kit/lang/cell";
 import type { MeasuredAnswer } from "#/host/measured-parse";
 import { Button } from "@pe/kit/lang/button";
-import type { FamilyCellAddress } from "@pe/agent-contracts";
+import type { FamilyCellAddress } from "@pe/host-contracts/agent";
 import type { Refusal } from "#/route/refusal";
 export type ProposeFamilyCell = (
   address: FamilyCellAddress,
@@ -24,8 +24,14 @@ export type ProposeFamilyCell = (
 ) => Promise<Refusal | null>;
 import { cn, focusQuiet } from "@pe/kit/lib/utils";
 
-import type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
-export type { TypeRow, ParamColumn } from "../../../../packages/agent-contracts/src/families-read";
+import type {
+  TypeRow,
+  ParamColumn,
+} from "../../../../packages/host-contracts/src/agent/families-read";
+export type {
+  TypeRow,
+  ParamColumn,
+} from "../../../../packages/host-contracts/src/agent/families-read";
 
 const YES_NO = ["Yes", "No"] as const;
 const unitLock = (unit: MeasuredDisplayUnit | null | undefined): string | null =>

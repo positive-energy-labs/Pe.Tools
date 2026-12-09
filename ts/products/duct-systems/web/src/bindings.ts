@@ -1,4 +1,4 @@
-import type { ExecutionTarget, ReadingState } from "@pe/agent-contracts";
+import type { ExecutionTarget, ReadingState } from "@pe/host-contracts/agent";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
 import { ductElements } from "@pe/ducts-web/identity";
 import type { DuctsPricingData } from "./context.ts";

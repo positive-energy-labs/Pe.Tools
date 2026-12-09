@@ -1,13 +1,13 @@
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
-import { builtinCommands } from "@pe/agent-contracts/semantic-actions";
+import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
 import { product as fans } from "@pe/fans-contract/product";
 const fansTool = fans.tool;
 
-import { canonicalRouteInput, isRecord, workKey } from "@pe/agent-contracts";
+import { canonicalRouteInput, isRecord, workKey } from "@pe/host-contracts/agent";
 
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/duct-systems-contract/ducts";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
-import { subjectOf, workHandleSchema } from "@pe/agent-contracts";
+import { subjectOf, workHandleSchema } from "@pe/host-contracts/agent";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
 import type { CommandBody } from "@pe/host-internal/product";
@@ -29,7 +29,7 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { retainedReadings } from "@pe/host-internal/sqlite";
 import type { RunPods } from "@pe/host-internal/pod-runner";
-import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/agent-contracts";
+import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/host-contracts/agent";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
@@ -99,7 +99,7 @@ export interface DuctAction {
       value: unknown,
       subjects: Record<string, string>,
       cells: [string, string][],
-    ) => readonly import("@pe/agent-contracts").WorkPath[];
+    ) => readonly import("@pe/host-contracts/agent").WorkPath[];
   };
 }
 
@@ -189,7 +189,7 @@ function ductActionExecutor(
   const bind = async (ctx: CommandContext, kind: Kind, phase: Phase) => {
     const target = targetOf(ctx);
     // The sheet pair takes the asking route's own handle (/ducts or /fans); the sibling comes from readWorks or the same document.
-    const primary = ctx.admission.input.work as import("@pe/agent-contracts").WorkHandle;
+    const primary = ctx.admission.input.work as import("@pe/host-contracts/agent").WorkHandle;
     needOwner(primary.key.route);
     const siblings = z
       .strictObject({
@@ -353,7 +353,7 @@ function ductActionExecutor(
       const p = prepared.parse(execution.prepared),
         target = targetOf(ctx);
       const { key: asked } = ctx.admission.input.work as {
-        key: import("@pe/agent-contracts").WorkKey;
+        key: import("@pe/host-contracts/agent").WorkKey;
       };
       needOwner(asked.route);
       const { entry } = action;
@@ -379,7 +379,7 @@ function ductActionExecutor(
         key,
         input,
         (id) => nativeStep(bridge, { key: target, act: actFor(ctx, key) }, key, input, id),
-        { process: p.process as import("@pe/agent-contracts").NativeProcess },
+        { process: p.process as import("@pe/host-contracts/agent").NativeProcess },
       );
       // Retain the review and its read evidence. A refusal blocks the whole intent at the write boundary;
       // bookkeeping and computed losses cannot authorize Apply while an authored edit is refused.

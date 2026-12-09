@@ -59,7 +59,7 @@
     "@effect/atom-react": "catalog:",
     "@lezer/common": "catalog:",
     "@lezer/highlight": "catalog:",
-    "@pe/agent-contracts": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
     "@tanstack/highlight": "catalog:",
     "@tanstack/react-hotkeys": "catalog:",
     "@tanstack/react-table": "catalog:",

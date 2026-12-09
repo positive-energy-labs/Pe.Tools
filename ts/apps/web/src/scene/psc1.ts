@@ -7,7 +7,7 @@ import { SceneMeshes, type SceneInstance } from "@pe/web-kernel/scene/types";
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
 import type { Bounds, ScenePrimitive } from "@pe/web-kernel/scene/types";
 import { assertLevels } from "./levels";
-import { spaceElementKey } from "@pe/agent-contracts";
+import { spaceElementKey } from "@pe/host-contracts/agent";
 
 /** The artifact's metadata, as the op declares it. */
 export type Psc1Metadata = RevitDetailSpaceScene.Artifact.SceneMetadata;

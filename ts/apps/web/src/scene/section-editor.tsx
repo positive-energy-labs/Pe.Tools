@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
   type PointerEvent,
 } from "react";
-import type { SceneSection, PlaneViewport } from "@pe/agent-contracts";
+import type { SceneSection, PlaneViewport } from "@pe/host-contracts/agent";
 import { Button } from "@pe/kit/lang/button";
 import { ButtonGroup } from "@pe/kit/lang/button";
 import { StateCell, type CellHandle } from "@pe/kit/lang/cell";

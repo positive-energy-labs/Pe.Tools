@@ -1,11 +1,11 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import { FEED_PATH } from "@pe/agent-contracts";
+import { FEED_PATH } from "@pe/host-contracts/agent";
 import { request, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { hostOpSafety } from "@pe/host-contracts/generated";
-import { familyReads, scheduleReads, type ReadingRequest } from "@pe/agent-contracts";
+import { familyReads, scheduleReads, type ReadingRequest } from "@pe/host-contracts/agent";
 import type { Plugin, ProxyOptions } from "vite-plus";
 import {
   HOST_RUNTIME_SERVICE_HEADER,

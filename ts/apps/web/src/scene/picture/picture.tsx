@@ -10,7 +10,7 @@ import {
   type DocumentKey,
   type PicturePage,
   type PlaneViewport,
-} from "@pe/agent-contracts";
+} from "@pe/host-contracts/agent";
 import {
   AttentionDocument,
   elementUniqueId,

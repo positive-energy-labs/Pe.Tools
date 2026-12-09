@@ -10,7 +10,8 @@ export default defineConfig(({ mode }) => ({
   define: { "process.env.NODE_ENV": JSON.stringify(mode === "test" ? "test" : "production") },
   test: {
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
-    setupFiles: ["./tests/setup.ts"],
+    globalSetup: ["../../tests/isolated-home/global-setup.ts"],
+    setupFiles: ["../../tests/isolated-home/setup.ts", "./tests/setup.ts"],
   },
   build: {
     lib: {

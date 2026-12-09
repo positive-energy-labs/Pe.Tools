@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { Consumed } from "@pe/agent-contracts";
+import type { Consumed } from "@pe/host-contracts/agent";
 import { commandResources } from "../src/command-reads.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { bindPackageScanLogger, listPackages } from "../src/packages.ts";

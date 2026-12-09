@@ -1,6 +1,6 @@
 import { memoryLanding, RouteWorkspace, type RouteDocumentStore } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
-import { bindWork, documentKeySchema } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema } from "@pe/host-contracts/agent";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import storedCapture from "./fixtures/fans-29e4d97e.json" with { type: "json" };
 

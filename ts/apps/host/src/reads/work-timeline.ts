@@ -1,4 +1,4 @@
-import { authorSchema } from "@pe/agent-contracts";
+import { authorSchema } from "@pe/host-contracts/agent";
 import { workActorOf } from "../control.ts";
 import {
   actionStatusSchema,
@@ -13,8 +13,8 @@ import {
   type WorkKey,
   type WorkStepRequest,
   type WorkTimeline,
-} from "@pe/agent-contracts";
-import { FINDINGS_OWNER } from "@pe/agent-contracts/slots";
+} from "@pe/host-contracts/agent";
+import { FINDINGS_OWNER } from "@pe/host-contracts/agent/slots";
 import {
   mergeTimeline,
   sameStep,

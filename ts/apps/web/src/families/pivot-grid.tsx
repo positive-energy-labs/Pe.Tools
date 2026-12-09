@@ -1,6 +1,6 @@
 import { RevitTarget } from "@pe/kit/lang/revit-target";
 import { useMention } from "@pe/kit/lang/attention";
-import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import {
   memo,
   useCallback,
@@ -20,10 +20,13 @@ import {
   type ParamColumn,
   type TypeRow,
 } from "#/families/matrix-columns";
-import type { PivotFamily, PivotRow } from "../../../../packages/agent-contracts/src/families-read";
+import type {
+  PivotFamily,
+  PivotRow,
+} from "../../../../packages/host-contracts/src/agent/families-read";
 import type { ProposeFamilyCell } from "./matrix-columns";
 import type { MeasuredAnswer } from "#/host/measured-parse";
-import { familyCellKey, type MeasuredDisplayUnit } from "@pe/agent-contracts";
+import { familyCellKey, type MeasuredDisplayUnit } from "@pe/host-contracts/agent";
 import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
 
 const GRID = { identity: 336, type: 112, row: 24, header: 52 } as const;
