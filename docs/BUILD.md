@@ -214,6 +214,9 @@ It checks formatting, syntax lint, Knip and the catalog source hash. The full `p
 also runs type-aware lint, package compiler checks, projection checks and repo guards.
 The full host suite is a separate check.
 
+The Linux `main-check` skips tests gated on `process.platform !== "win32"`. The Windows installer
+candidate runs those files whole with `node scripts/windows-tests.ts` (from `ts`; `--list` prints the set).
+
 ## Revit proof decisions
 
 ### The verb chooses the rung; you choose whether to override it
