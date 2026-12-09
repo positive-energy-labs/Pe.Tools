@@ -1,7 +1,11 @@
 /**
  * Comprehensive checkpoint. gate.ts owns source checks and builds the native catalog projections.
- * Every stage runs even after a red one and the verdict lists them all, because a runner that
- * stops at the first red hands its owner one layer of failures per run.
+ * Locally every stage runs even after a red one and the verdict lists them all, because an
+ * integrator repairing a baseline wants every failure in one run. In CI (`CI` set) the run stops at
+ * the first red stage: nobody reads the later stages of a red push, and they cost minutes.
+ *
+ * Flags: --no-restore skips the SDK restore wrapper; --model-checks runs the TLA+ stage even when
+ * its inputs did not change.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -13,6 +17,7 @@ const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
 const shell = process.platform === "win32";
 const noRestore = process.argv.includes("--no-restore");
+const stopAtFirstRed = Boolean(process.env.CI);
 const sdkSource: [string, ...string[]] = [
   "python",
   resolve(ROOT, "tools/workstation.py"),
@@ -41,10 +46,71 @@ const tested = z
   .map(({ name }) => name);
 if (!tested.length) throw new Error("no @pe/* package declares a test script");
 
+const git = (...args: string[]) => {
+  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : undefined;
+};
+
+/**
+ * Exception to "the full check runs everything": the TLA+ stage (model checks and their mutants,
+ * about 7 of verify's 18 minutes) runs only when one of its inputs differs from the comparison base.
+ * A model check's verdict depends only on these files: the models, the runner and its pinned
+ * toolchain (tools/kernel-tla), the host-world library models, the SDK fence model the runner reads
+ * through the global.json SDK pin, mise.toml's Java (CI runs TLC under it with PE_TLA_USE_JAVA_HOME),
+ * and this driver. What still holds: any change to those runs every model and mutant; an unknown
+ * base runs them; a candidate branch and --model-checks always run them.
+ */
+const modelCheckInputs = [
+  "ts/tools/kernel-tla/",
+  "ts/tools/host-world/models/",
+  "global.json",
+  "mise.toml",
+  "ts/scripts/verify.ts",
+];
+
+/** The commit to compare against, or undefined when it cannot be determined. */
+function comparisonBase(): string | undefined {
+  const head = git("rev-parse", "HEAD");
+  const onMain = head !== undefined && git("merge-base", "HEAD", "origin/main") === head;
+  if (!onMain) return git("merge-base", "HEAD", "origin/main");
+  // On main itself: the push's "before" SHA in CI, else the previous commit.
+  const event = process.env.GITHUB_EVENT_PATH;
+  const before = event
+    ? z.object({ before: z.string().optional() }).safeParse(JSON.parse(readFileSync(event, "utf8")))
+        .data?.before
+    : undefined;
+  if (before && !/^0+$/.test(before) && git("cat-file", "-e", `${before}^{commit}`) !== undefined)
+    return before;
+  return git("rev-parse", "HEAD~1");
+}
+
+function modelChecksReason(): string | undefined {
+  if (process.argv.includes("--model-checks")) return "--model-checks";
+  const branch = process.env.GITHUB_REF_NAME ?? git("rev-parse", "--abbrev-ref", "HEAD");
+  if (branch?.startsWith("candidate/")) return `candidate branch ${branch}`;
+  const base = comparisonBase();
+  if (!base) return "no comparison base";
+  // Against the working tree, so an uncommitted model edit counts too.
+  const changed = git("diff", "--name-only", base, "--", ...modelCheckInputs);
+  const untracked = git("ls-files", "--others", "--exclude-standard", "--", ...modelCheckInputs);
+  if (changed === undefined || untracked === undefined) return "git diff failed";
+  const files = [...changed.split("\n"), ...untracked.split("\n")].filter(Boolean);
+  if (files.length) return `${files.length} input(s) changed since ${base.slice(0, 12)}`;
+  console.log(
+    `== verify: TLA+ skipped: no model-check input changed since ${base.slice(0, 12)} (force with --model-checks)`,
+  );
+  return undefined;
+}
+const modelChecks = modelChecksReason();
+if (modelChecks) console.log(`== verify: TLA+ runs: ${modelChecks}`);
+
 type Step = [name: string, cwd: string, cmd: [string, ...string[]]];
 const steps: Step[] = [
   ["source gate", TS, [process.execPath, "scripts/gate.ts"]],
-  ["TLA+", TS, ["pnpm", "tla"]],
+  // The runner directly, not `pnpm tla`, so ts/package.json is not a model-check input.
+  ...(modelChecks
+    ? [["TLA+", TS, [process.execPath, "tools/kernel-tla/run-tlc.ts"]] satisfies Step]
+    : []),
   // @pe/host test owns kit preparation, including when run outside verify.
   // One package at a time and uncached: parallel suites starve each other (a 0.1 s test took 5 s
   // and tripped its timeout), and with the task cache on, `vp run` sat idle with no children
@@ -87,10 +153,21 @@ const steps: Step[] = [
 ];
 
 const failures: string[] = [];
-for (const [name, cwd, [bin, ...args]] of steps) {
+for (const [index, [name, cwd, [bin, ...args]]] of steps.entries()) {
+  if (stopAtFirstRed && failures.length) {
+    const rest = steps.slice(index).map(([skipped]) => skipped);
+    console.log(`\n== verify: CI stops at the first red; not run: ${rest.join(", ")}`);
+    break;
+  }
   const started = Date.now();
   console.log(`\n== verify: ${name}  (${[bin, ...args].join(" ")})`);
-  const r = spawnSync(bin, args, { cwd, stdio: "inherit", shell: shell && bin !== "python" });
+  // PE_VERIFY marks the full check for the guards that run only there (product-removed).
+  const r = spawnSync(bin, args, {
+    cwd,
+    stdio: "inherit",
+    shell: shell && bin !== "python",
+    env: { ...process.env, PE_VERIFY: "1" },
+  });
   if (r.error) console.error(r.error);
   const seconds = ((Date.now() - started) / 1000).toFixed(0);
   if (r.status !== 0) failures.push(name);

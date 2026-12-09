@@ -96,7 +96,17 @@ function fullChecks(): Step[] {
   return checks;
 }
 const failures: string[] = [];
-for (const [name, cwd, [bin, ...args], env] of steps) {
+// Locally every step runs so one pass shows every failure; CI stops at the first red (see verify.ts).
+for (const [index, [name, cwd, [bin, ...args], env]] of steps.entries()) {
+  if (process.env.CI && failures.length) {
+    console.log(
+      `== gate: CI stops at the first red; not run: ${steps
+        .slice(index)
+        .map(([skipped]) => skipped)
+        .join(", ")}`,
+    );
+    break;
+  }
   const started = Date.now();
   console.log(`\n== gate: ${name} (${[bin, ...args].join(" ")})`);
   const result = spawnSync(bin, args, {
