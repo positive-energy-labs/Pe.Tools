@@ -1,0 +1,245 @@
+/** ground falsifiers F1–F7 (src/ground/SPEC.md). */
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { act, renderHook } from "@testing-library/react";
+import { compile } from "tailwindcss";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { setTheme, themeBoot, useScheme, useTheme, type Token } from "../src/ground/index.ts";
+
+const pkg = join(import.meta.dirname, "..");
+const src = join(pkg, "src");
+const entry = join(src, "ground", "ground.css");
+const css = readFileSync(entry, "utf8");
+
+const walk = (dir: string, ext: RegExp): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path, ext) : ext.test(name) ? [path] : [];
+  });
+const uncomment = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+/** Innermost `selector { body }` blocks (nesting flattened to its leaves). */
+const blocks = (text: string) =>
+  [...uncomment(text).matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+    sel: sel!.trim(),
+    body: body!,
+  }));
+const rootBlock = blocks(css).find((b) => b.sel === ":root")!.body;
+const rootTokens = new Map(
+  [...rootBlock.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [
+    name!,
+    value!.trim(),
+  ]),
+);
+
+describe("F1 candidates against the real entry", async () => {
+  const tw = join(pkg, "node_modules", "tailwindcss");
+  const compiler = await compile(`@import "tailwindcss";\n@import "./src/ground/ground.css";`, {
+    base: pkg,
+    async loadStylesheet(id, base) {
+      const path = id === "tailwindcss" ? join(tw, "index.css") : resolve(base, id);
+      return { path, base: dirname(path), content: readFileSync(path, "utf8") };
+    },
+  });
+  const emit = [
+    "text-small",
+    "text-display",
+    "text-ink-2",
+    "border-line",
+    "font-mono",
+    "font-serif",
+  ].concat(["font-strong", "caps", "gap-gutter", "h-row", "p-2"]);
+  const never = ["bg-red-500", "text-xs", "text-alarm", "bg-ink", "font-bold", "shadow-md"].concat([
+    "rounded-lg",
+    "md:flex",
+    "fill-line",
+  ]);
+  const out = compiler.build([...emit, ...never]);
+  const rule = (name: string) =>
+    out.match(new RegExp(`\\.${name.replace(":", "\\\\:")}\\s*\\{([^}]*)\\}`))?.[1];
+
+  it.each(emit)("emits %s", (name) => expect(rule(name)).toBeDefined());
+  it.each(never)("emits nothing for %s", (name) => expect(rule(name)).toBeUndefined());
+  it("ink and hairlines resolve at the use site", () => {
+    expect(rule("border-line")).toContain("var(--line)");
+    expect(rule("text-ink-2")).toContain("var(--ink-2)");
+  });
+});
+
+describe("F2 every Token exists", () => {
+  // The union is a string the compiler splits, so its source text is the list varOf accepts.
+  const union = readFileSync(join(src, "ground", "index.ts"), "utf8")
+    .match(/Words<"([^"]+)">/)![1]!
+    .split(" ");
+  it("the Token union and :root name the same tokens", () => {
+    const probe: Token = "line-2-dim";
+    expect(union).toContain(probe);
+    expect(union.toSorted()).toEqual([...rootTokens.keys()].toSorted());
+  });
+});
+
+describe("F3 sibling rendering", () => {
+  const invariant = ["alarm", "scrim", "on", "select", "hover", "indirect", "press"];
+  const notColour = /^(shadow-|radius|dash-|motion-|ease-)/;
+  /** The arms of a top-level `light-dark(a, b)`, split on depth-0 commas. */
+  const arms = (value: string) => {
+    let depth = 0;
+    return value
+      .slice("light-dark(".length, -1)
+      .split("")
+      .reduce(
+        (parts, ch) => {
+          depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+          if (ch === "," && depth === 0) parts.push("");
+          else parts[parts.length - 1] += ch;
+          return parts;
+        },
+        [""],
+      );
+  };
+  it.each([...rootTokens].filter(([k]) => !invariant.includes(k) && !notColour.test(k)))(
+    "%s is one light-dark() pair",
+    (_, value) => {
+      expect(value).toMatch(/^light-dark\(.+\)$/);
+      expect(arms(value)).toHaveLength(2);
+    },
+  );
+  it("invariant tokens are not light-dark()", () => {
+    for (const k of ["alarm", "scrim"]) expect(rootTokens.get(k)).not.toContain("light-dark");
+  });
+});
+
+describe("F4 declared once across src/**/*.css", () => {
+  it("no custom property, class or attribute selector is declared in two files", () => {
+    const owners = new Map<string, string>();
+    for (const file of walk(src, /\.css$/)) {
+      const text = uncomment(readFileSync(file, "utf8"));
+      const names = new Set([
+        ...[...text.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]!),
+        ...blocks(text).flatMap(({ sel }) => sel.match(/\.[a-z][\w-]*|\[[^\]]+\]/g) ?? []),
+      ]);
+      for (const name of names) {
+        expect(owners.get(name) ?? file, `${name} declared in two files`).toBe(file);
+        owners.set(name, file);
+      }
+    }
+  });
+});
+
+describe("F5 hover moves nothing", () => {
+  const layout =
+    /(^|[;\s])(width|height|margin[\w-]*|padding[\w-]*|inset[\w-]*|border(-[\w-]+)?-width|font-size|font-weight|letter-spacing|display)\s*:/;
+  it("no :hover/:focus/:active/[data-reach rule declares a layout property", () => {
+    for (const file of walk(src, /\.css$/))
+      for (const { sel, body } of blocks(readFileSync(file, "utf8")))
+        if (/:hover|:focus|:active|\[data-reach/.test(sel))
+          expect(body, `${file} ${sel}`).not.toMatch(layout);
+  });
+});
+
+/** Authoring guard: rows 7 and 19, plus native `title=` hints are zero (LEDGER L211). */
+const authoringFaults = (text: string) =>
+  [
+    /\bdark:/.test(text) && "dark: variant",
+    /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
+    /\bopacity-\d/.test(text) && "opacity utility",
+    /\stitle=/.test(text) && "native title",
+    [...text.matchAll(/["'`][^"'`]*["'`]/g)].some(
+      ([s]) => s.includes("font-mono") && s.includes("text-ink-mute"),
+    ) && "mono below ink-2",
+  ].filter(Boolean);
+
+describe("F6 authoring guard", () => {
+  it("bites on a bad sample", () => {
+    expect(
+      authoringFaults(
+        `<b className="dark:text-ink bg-[#fff] opacity-50 font-mono text-ink-mute" title="x" />`,
+      ),
+    ).toHaveLength(5);
+  });
+  it("src/**/*.tsx is clean", () => {
+    for (const file of walk(src, /\.tsx$/))
+      expect(authoringFaults(readFileSync(file, "utf8")), file).toEqual([]);
+  });
+});
+
+describe("F7 theme", () => {
+  // Node 25+ ships its own (file-less, undefined) global localStorage, which shadows jsdom's.
+  const page = (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window;
+  Object.defineProperty(globalThis, "localStorage", { value: page.localStorage });
+  let dark = false;
+  const html = () => document.documentElement;
+  beforeEach(() => {
+    localStorage.clear();
+    html().removeAttribute("style");
+    window.matchMedia = ((q: string) => ({
+      matches: dark && q.includes("dark"),
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof matchMedia;
+  });
+  afterEach(() => {
+    delete (window as { chrome?: unknown }).chrome;
+    history.replaceState(null, "", "/");
+    dark = false;
+  });
+
+  it("setTheme sets inline color-scheme, stores it, notifies useScheme; auto clears", () => {
+    const scheme = renderHook(() => useScheme());
+    expect(scheme.result.current).toBe("light");
+    act(() => setTheme("dark"));
+    expect(html().getAttribute("style")).toBe("color-scheme: dark;");
+    expect(localStorage.getItem("pe.theme")).toBe("dark");
+    expect(scheme.result.current).toBe("dark");
+    act(() => setTheme("auto"));
+    expect(html().style.colorScheme).toBe("");
+    dark = true;
+    scheme.rerender();
+    expect(scheme.result.current).toBe("dark");
+  });
+
+  it("a storage event from another tab re-applies", () => {
+    const theme = renderHook(() => useTheme());
+    localStorage.setItem("pe.theme", "light");
+    act(() => {
+      dispatchEvent(new StorageEvent("storage", { key: "pe.theme", newValue: "light" }));
+    });
+    expect(html().style.colorScheme).toBe("light");
+    expect(theme.result.current).toBe("light");
+  });
+
+  it("inside Revit's WebView a saved choice yields auto unless ?shell", () => {
+    (window as { chrome?: unknown }).chrome = { webview: {} };
+    localStorage.setItem("pe.theme", "dark");
+    expect(renderHook(() => useTheme()).result.current).toBe("auto");
+    setTheme("dark");
+    expect(html().style.colorScheme).toBe("");
+    history.replaceState(null, "", "/?shell=tray");
+    setTheme("dark");
+    expect(html().style.colorScheme).toBe("dark");
+  });
+
+  it("themeBoot in a fresh page yields the same <html> as setTheme", () => {
+    setTheme("dark");
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const fresh = frame.contentWindow as Window & typeof globalThis;
+    fresh.eval(themeBoot);
+    const style = fresh.document.documentElement.getAttribute("style");
+    expect(style).toBe("color-scheme: dark;");
+    expect(style).toBe(html().getAttribute("style"));
+  });
+
+  it("importing with no window does not throw", () => {
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `await import(${JSON.stringify(join(src, "ground", "index.ts"))});`,
+      ],
+      { cwd: pkg, encoding: "utf8" },
+    );
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  });
+});

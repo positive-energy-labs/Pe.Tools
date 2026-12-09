@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./ground.css": "./src/ground/ground.css",
+    "./ground": "./src/ground/index.ts",
     "./overlay": "./src/overlay/index.tsx",
     "./list": "./src/list/index.tsx",
     "./pane": "./src/pane/index.tsx",
