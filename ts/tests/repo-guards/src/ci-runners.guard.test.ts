@@ -38,16 +38,20 @@ test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials",
         `${name} must disable MSBuild node reuse when supplying a NuGet feed credential`,
       ).toBe("1");
     }
-    const jobs = document.get("jobs");
-    expect(isMap(jobs), name).toBe(true);
-    if (!isMap(jobs)) continue;
-    for (const { key, value } of jobs.items) {
-      if (!isMap(value) || !value.has("runs-on")) continue;
+    // Resolved jobs, so an aliased job is checked as GitHub sees it. A job without its own string
+    // `runs-on` (a reusable `uses:` call, a `<<:` merge key, a list or a group) fails closed.
+    const jobs: unknown = document.toJS().jobs;
+    expect(isRecord(jobs), name).toBe(true);
+    if (!isRecord(jobs)) continue;
+    for (const [key, job] of Object.entries(jobs)) {
+      const runner = isRecord(job) ? job["runs-on"] : undefined;
       // Any core count and OS image, optionally Blacksmith's documented flex-scheduling suffix;
       // anything else (ubuntu-latest, windows-latest) silently falls back to GitHub-hosted runners.
-      expect(value.get("runs-on"), `${name} job ${String(key)}`).toMatch(
-        /^blacksmith-\d+vcpu-[a-z0-9-]+(;scheduling=flex)?$/,
-      );
+      expect(
+        typeof runner === "string" &&
+          /^blacksmith-\d+vcpu-[a-z0-9-]+(;scheduling=flex)?$/.test(runner),
+        `${name} job ${key} runs-on ${JSON.stringify(runner)} must be one Blacksmith label`,
+      ).toBe(true);
     }
   }
 });
