@@ -7,7 +7,15 @@ import { cleanup, render } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { Dialog, Floater, HintHost, Popover, Subject, overlayOpen } from "../src/overlay/index.tsx";
+import {
+  Dialog,
+  Floater,
+  HintHost,
+  Popover,
+  Subject,
+  overlayOpen,
+  useHint,
+} from "../src/overlay/index.tsx";
 
 // Node 26 defines a global `localStorage` that shadows jsdom's; bind the page's own storage.
 const { localStorage } = (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window;
@@ -34,6 +42,15 @@ describe("U1 Popover renders inline", () => {
     expect(body.getAttribute("popover")).toBe("auto");
     expect(trigger.getAttribute("commandfor")).toBe(body.id);
     expect(trigger.getAttribute("command")).toBe("toggle-popover");
+  });
+  it("takes a caller id, so code can open and close it by id like Dialog", () => {
+    const { container } = render(
+      <Popover id="row-menu" label="Row" trigger={(t) => <button {...t}>open</button>}>
+        body
+      </Popover>,
+    );
+    expect(container.querySelector("button")!.getAttribute("commandfor")).toBe("row-menu");
+    expect(container.querySelector("[popover]")!.id).toBe("row-menu");
   });
   it("held renders popover=manual", () => {
     const { container } = render(pop(true));
@@ -82,6 +99,12 @@ class Catch extends Component<{ children: ReactNode }, { error?: Error }> {
   static getDerivedStateFromError = (error: Error) => ({ error });
   render = () => this.state.error?.message ?? this.props.children;
 }
+
+describe("U3b useHint", () => {
+  it("gives the mark an accessible description with the hint text", () => {
+    expect(useHint("north")).toMatchObject({ "data-hint": "north", "aria-description": "north" });
+  });
+});
 
 describe("U4 Dialog never lives inside a popover", () => {
   it("throws in dev when rendered inside [popover]", () => {

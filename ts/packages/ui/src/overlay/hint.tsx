@@ -24,7 +24,7 @@ export function Hint(p: { text: string; trigger: (t: { interestfor: string }) =>
 }
 
 /** Hint on anything that cannot carry `interestfor` (SVG mark, cell, span). Needs `<HintHost/>`. */
-export const useHint = (text: string) => ({ "data-hint": text, tabIndex: 0 as const });
+export const useHint = (t: string) => ({ "data-hint": t, "aria-description": t, tabIndex: 0 });
 
 type Sourced = Event & { source: Element; command?: string; newState?: string };
 const el = (e: Event) => e.target as HTMLElement;
@@ -65,7 +65,6 @@ export function HintHost() {
       keydown: () => (still = false),
       focusin: (e: FocusEvent) => still || aim(under(el(e))),
       focusout: () => aim(null),
-      pointerout: (e: PointerEvent) => e.relatedTarget || aim(null),
       pointermove: (e: PointerEvent) => {
         if (!e.movementX && !e.movementY) return; // layout moved under a still pointer
         const t = under(el(e));
