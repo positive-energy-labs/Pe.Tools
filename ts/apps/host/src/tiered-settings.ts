@@ -14,37 +14,15 @@ import { existsSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/agent-contracts";
-import { homeWriteRowSchema, callerSchema } from "@pe/agent-contracts";
+import { homeWriteRowSchema } from "@pe/agent-contracts";
 import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { firmOwner } from "@pe/host-internal/read-graph";
-import {
-  appendLine,
-  homeKind,
-  readLines,
-  rested,
-  stateLog,
-  writeHome,
-  type HomeWrite,
-} from "@pe/host-contracts/kinds";
-import { hostState } from "./host-ownership.ts";
+import { homeKind, rested, writeHome, type HomeWrite } from "@pe/host-contracts/kinds";
+import { hostPeDb, hostState } from "./host-ownership.ts";
 import { registerTimelineSource } from "./reads/work-timeline.ts";
-
-const homeUndoSchema = z.strictObject({
-  kind: z.literal("home-undo"),
-  path: z.string(),
-  sha256: z.string(),
-  by: callerSchema,
-  at: z.string(),
-});
-
-export const homeWritesKind = stateLog({
-  schema: z.union([homeWriteRowSchema, homeUndoSchema]),
-  segments: () => ["home-writes.jsonl"],
-  place: () => "Home writes",
-});
 const tierFileKind = homeKind({
   schema: z.unknown(),
   segments: (owner: string) => [
@@ -58,25 +36,32 @@ export interface HomeWriteSource {
   rows(filter: { owner: string; homes: readonly string[] }): HomeWriteRow[];
   step(ref: { home: string; sha256: string }, by: Caller): HomeWrite;
 }
-const events = () => {
-  const read = readLines(homeWritesKind.in(hostState()));
-  return read.kind === "ok" ? read.values : [];
-};
+/** One saved home write (`pe.db` `home_write`), and when its undo landed. */
+type HomeWriteEvent = { readonly seq: number; readonly row: HomeWriteRow; readonly undoneAt: string | null };
+const events = (): HomeWriteEvent[] =>
+  (
+    hostPeDb()
+      .raw.prepare("SELECT seq, row_json, undone_at FROM home_write ORDER BY seq")
+      .all() as unknown as { seq: number; row_json: string; undone_at: string | null }[]
+  ).flatMap(({ seq, row_json, undone_at }) => {
+    // A row today's decoder refuses grants no undo.
+    const row = homeWriteRowSchema.safeParse(JSON.parse(row_json));
+    return row.success ? [{ seq, row: row.data, undoneAt: undone_at }] : [];
+  });
+const recordHomeWrite = (row: HomeWriteRow) =>
+  hostPeDb().transaction("home-write", (raw) =>
+    raw
+      .prepare(
+        "INSERT INTO home_write (path, home, owner, sha256, prior_sha256, row_json) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.path, row.home, row.owner, row.sha256, row.priorSha256, JSON.stringify(row)),
+  );
 const activeWrites = (log = events()) => {
-  const active: HomeWriteRow[] = [];
-  for (const event of log) {
-    if (event.kind === "home-write") active.push(event);
-    else {
-      const index = active.findLastIndex(
-        (row) => row.path === event.path && row.sha256 === event.sha256,
-      );
-      if (index >= 0) active.splice(index, 1);
-    }
-  }
-  // A crash can land the restore before its completion record. The actual prior bytes consume
+  const writes = log.map(({ row }) => row);
+  const active = log.flatMap(({ row, undoneAt }) => (undoneAt === null ? [row] : []));
+  // A crash can land the restore before its undo is recorded. The actual prior bytes consume
   // that save and the later saves of this file, including after an older undo lands next.
   const restored = new Set<HomeWriteRow>();
-  const writes = log.filter((row): row is HomeWriteRow => row.kind === "home-write");
   for (const path of new Set(writes.map((row) => row.path))) {
     let hash: string;
     try {
@@ -107,15 +92,17 @@ const undoRefusal = (row: HomeWriteRow): string | null => {
 };
 export const homeWriteSource: HomeWriteSource = {
   rows: ({ owner, homes }) =>
-    events().filter(
-      (row): row is HomeWriteRow =>
-        row.kind === "home-write" && row.owner === owner && homes.includes(row.home),
-    ),
+    events()
+      .map(({ row }) => row)
+      .filter((row) => row.owner === owner && homes.includes(row.home)),
   step(ref, by) {
     // StepRef.home identifies the file, as C2's second-source door requires, not just its root.
-    const row = activeWrites().findLast(
-      (row) => row.path === ref.home && row.sha256 === ref.sha256,
+    const log = events();
+    const active = new Set(activeWrites(log));
+    const found = log.findLast(
+      ({ row }) => active.has(row) && row.path === ref.home && row.sha256 === ref.sha256,
     );
+    const row = found?.row;
     if (!row) throw Error("This home write is no longer available to undo. Re-read the Timeline.");
     if (by.kind !== row.by.kind || (by.kind !== "human" && by.kind !== "pea"))
       throw Error("Only the save's author can undo it.");
@@ -129,13 +116,11 @@ export const homeWriteSource: HomeWriteSource = {
       throw Error("The prior bytes are unavailable or damaged. The file is kept.");
     const wrote = writeHome(file, prior.bytes, row.sha256);
     if (wrote.ok) {
-      appendLine(homeWritesKind.in(hostState()), {
-        kind: "home-undo",
-        path: row.path,
-        sha256: row.sha256,
-        by,
-        at: new Date().toISOString(),
-      });
+      hostPeDb().transaction("home-undo", (raw) =>
+        raw
+          .prepare("UPDATE home_write SET undone_at = ?, undone_by_json = ? WHERE seq = ?")
+          .run(new Date().toISOString(), JSON.stringify(by), found!.seq),
+      );
       for (const listener of listeners) listener();
     }
     return wrote;
@@ -152,22 +137,14 @@ registerTimelineSource({
       if (project) roots.add(project);
     }
     const owners = new Set(settingsOwners);
-    const log = events();
-    const active = new Set(activeWrites(log));
-    const rows = log.filter(
-      (row): row is HomeWriteRow =>
-        row.kind === "home-write" && owners.has(row.owner) && roots.has(row.home),
-    );
+    const all = events();
+    const active = new Set(activeWrites(all));
+    const log = all.filter(({ row }) => owners.has(row.owner) && roots.has(row.home));
+    const rows = log.map(({ row }) => row);
     const latest = rows.findLast((row) => active.has(row) && row.by.kind === by);
-    const undone = rows.findLast((row) => !active.has(row) && row.by.kind === by);
-    const undoneAt =
-      undone &&
-      log.findLast(
-        (event) =>
-          event.kind === "home-undo" &&
-          event.path === undone.path &&
-          event.sha256 === undone.sha256,
-      )?.at;
+    const undoneEvent = log.findLast(({ row }) => !active.has(row) && row.by.kind === by);
+    const undone = undoneEvent?.row;
+    const undoneAt = undoneEvent?.undoneAt ?? undefined;
     return {
       rows: rows.map((row) => ({ ...row, undoable: active.has(row) && undoRefusal(row) === null })),
       undo: latest
@@ -331,7 +308,7 @@ export function writeSettingTier(
   );
   if (!wrote.ok)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };
-  appendLine(homeWritesKind.in(hostState()), {
+  recordHomeWrite({
     kind: "home-write",
     place: `${request.owner} ${request.path.join(".")} at ${request.tier}${read.name ? ` (${read.name})` : ""}`,
     path: read.path,

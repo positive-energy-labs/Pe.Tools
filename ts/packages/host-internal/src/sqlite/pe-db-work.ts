@@ -250,15 +250,13 @@ export function peDbRouteDocumentStore(db: PeDb, now: () => number = Date.now): 
       return moved;
     },
     setState: async ({ targetKey, route, value, rejected }) => {
+      // Work its current decoder rejects reads as absent and stays as stored until the next
+      // save replaces it (the owner's 2026-12-01 ruling): a rejection deletes nothing.
+      if (value == null && rejected) return;
       await db.write("work.set", (raw) => {
-        if (value != null) {
+        if (value != null)
           writeSubject(raw, { kind: route, scopeKey: targetKey, value, now: now() });
-          return;
-        }
-        // A rejected decode clears only the value it examined; a newer write is kept.
-        if (rejected && !isDeepStrictEqual(readSubject(raw, route, targetKey), rejected.value))
-          return;
-        raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
+        else raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
       });
     },
     listState: async () => {
