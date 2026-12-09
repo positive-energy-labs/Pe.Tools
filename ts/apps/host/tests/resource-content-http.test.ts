@@ -582,10 +582,10 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
     hostResourceObserver(undefined, undefined, undefined, undefined, undefined, owner),
   );
   try {
-    const unnamed = await http.post({ kind: "sdk" as const, read: "documents" as const });
-    expect(JSON.stringify(unnamed), "a per-session reading without a session refuses").toContain(
-      "session-required",
-    );
+    expect(
+      readingRequestSchema.safeParse({ kind: "sdk", read: "documents" }).success,
+      "the reading boundary refuses a per-session reading without a session",
+    ).toBe(false);
     for (const name of [
       "sessions-observation",
       "sessions-request",

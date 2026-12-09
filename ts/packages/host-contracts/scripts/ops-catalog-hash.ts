@@ -15,6 +15,10 @@
  * from these projections and product actions; `ts/scripts/refresh-command-table.ts` owns its
  * check, run by the gate right after this build.
  *
+ * Every package build that resolves these projections runs this script first, so a fresh clone
+ * builds without a prior setup. Runs do not serialize: start parallel cold builds after one run
+ * (setup, the gate, or CI's own catalog step), or two exports race on Pe.App's build output.
+ *
  * A `*.generated.cs` is a TypeScript projection into C# (`PeRoutes.generated.cs`, written by
  * `codegen:routes`), never an op source, so it stays outside the digest: adding a route must not
  * re-run the exporter. `route-codegen-hash-scope.guard.test.ts` holds that boundary.

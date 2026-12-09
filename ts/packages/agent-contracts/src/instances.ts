@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { documentActTargetSchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./action-receipts.ts";
-import { sdkStandardReadingSchema, holdingsReadingSchema } from "./reading.ts";
+import {
+  holdingsReadingSchema,
+  sdkMachineReadingSchema,
+  sdkSessionReadingSchema,
+} from "./reading.ts";
 import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-session.ts";
 
 /**
@@ -203,7 +207,8 @@ export const instancesReading = {
   needs: "nothing",
   effect: "query",
   input: z.discriminatedUnion("read", [
-    sdkStandardReadingSchema.omit({ kind: true }),
+    sdkMachineReadingSchema.omit({ kind: true }),
+    sdkSessionReadingSchema.omit({ kind: true }),
     holdingsReadingSchema.omit({ kind: true }),
   ]),
 } as const;

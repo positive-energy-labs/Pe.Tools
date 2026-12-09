@@ -3,7 +3,8 @@
     python machine.py run <kind> [--needs anywhere|windows|revit|desk] [--here] [--plan] [--allow-untracked] [--force] [--collect <glob>] -- <command>
     python place.py sweep [--plan]   remove idle offload branches older than two hours
     python place.py sdk-feed    configure NuGet for the private SDK feed
-    python place.py setup       restore the SDK tool and solution packages
+    python place.py setup       restore the SDK tool and solution packages, then build the
+                                native op catalog (run after `pnpm --dir ts install`)
 
 The offload branch includes tracked changes. Use git add -N to include
 a new file (untracked source/test files fail fast unless --allow-untracked is
@@ -464,6 +465,8 @@ def setup(root):
     configure_sdk_feed(root)
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
+    # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+    subprocess.run(["node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], check=True, cwd=root)
 
 
 def run_command(argv, cwd, env):

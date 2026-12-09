@@ -80,15 +80,6 @@ function docListArgs(session: SdkSessionSelection, doc?: string | null): string[
   return docListArgv({ ...session, doc: readOptionalString(doc) });
 }
 
-/** A per-session reading names its session; the SDK default ladder never picks one for a caller. */
-function namedSession(request: SdkReading): SdkSessionSelection {
-  if (!("session" in request) || !request.session)
-    throw Error(
-      `session-required: the ${request.read} reading names its Revit session; the host never picks one for you`,
-    );
-  return request.session;
-}
-
 const STATUS_TIMEOUT_MS = 60_000;
 
 /**
@@ -172,13 +163,13 @@ function sdkReadingArgs(request: SdkReading): string[] {
     case "recents":
       return docRecentsArgs(request.year);
     case "documents":
-      return docListArgs(namedSession(request));
+      return docListArgs(request.session);
     case "dialogs":
-      return sessionDialogsArgv({ ...namedSession(request), all: request.all });
+      return sessionDialogsArgv({ ...request.session, all: request.all });
     case "logs":
-      return sessionLogsArgv({ ...namedSession(request), tail: request.tail ?? 100 });
+      return sessionLogsArgv({ ...request.session, tail: request.tail ?? 100 });
     case "ops":
-      return opListArgv({ ...namedSession(request), tail: request.tail ?? 100 });
+      return opListArgv({ ...request.session, tail: request.tail ?? 100 });
   }
 }
 

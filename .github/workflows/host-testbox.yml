@@ -10,6 +10,10 @@ on:
 
 permissions:
   contents: read
+  packages: read
+
+env:
+  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
 
 jobs:
   host:
@@ -39,8 +43,26 @@ jobs:
         with:
           node-version-file: mise.toml
 
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x # runs Pe.Dev.Catalog, the C# op catalog exporter
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       - name: Install Node dependencies
-        run: pnpm --dir ts install --frozen-lockfile
+        run: |
+          git update-index --assume-unchanged nuget.config
+          pnpm --dir ts install --frozen-lockfile
+
+      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+      - name: Restore SDK and build the native op catalog
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+          EnableWindowsTargeting: "true"
+        run: python .agents/skills/execute/place.py setup
 
       - name: Save the toolchain path for Testbox commands
         run: |

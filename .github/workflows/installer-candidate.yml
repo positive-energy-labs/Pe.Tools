@@ -26,7 +26,10 @@ jobs:
 
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: "10.0.404"
+          # 8 runs Pe.Dev.Catalog, the C# op catalog exporter the TypeScript builds start from.
+          dotnet-version: |
+            10.0.404
+            8.0.x
 
       - uses: actions/setup-python@v6
         with:
@@ -66,6 +69,8 @@ jobs:
           foreach ($year in $years.Split(';')) {
             dotnet restore Pe.Tools.slnx "-p:Configuration=Release.R$($year.Substring(2))" -p:PeIsolatedBuild=true
           }
+          # The op catalog exporter builds Pe.App for Revit 2025 in Debug, outside the release matrix.
+          dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
 
       - name: Compile the release matrix
         run: |
@@ -77,6 +82,10 @@ jobs:
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
+
+      # The payload builds run this too; its own step names the failure. A no-op inside pack after.
+      - name: Build the native op catalog
+        run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
 
       - name: Pack the release artifacts
         run: |
