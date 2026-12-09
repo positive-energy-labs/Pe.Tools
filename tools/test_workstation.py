@@ -360,6 +360,7 @@ class SetupHousekeepingTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    @unittest.skipIf(os.name == "nt", "Windows NTFS does not store POSIX execute bits")
     def test_posix_setup_restores_hook_executable_bits(self):
         hooks = self.root / "tools" / "git-hooks"
         hooks.mkdir(parents=True)

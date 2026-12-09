@@ -382,7 +382,7 @@ except (ValueError,OSError) as error:
             db.execute('UPDATE reservations SET body=? WHERE id=1',(json.dumps([{**row,'budget':-1}]),))
             db.commit()
         marker=self.home/'bad.json'
-        result=subprocess.run([sys.executable,str(HERE/'machine.py'),'run','codegen','--home',str(self.home),'--wait','0','--',sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).touch()',str(marker)],capture_output=True,text=True,timeout=6)
+        result=subprocess.run([sys.executable,str(HERE/'machine.py'),'run','codegen','--here','--home',str(self.home),'--wait','0','--',sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).touch()',str(marker)],capture_output=True,text=True,timeout=6)
         self.assertEqual(result.returncode,3,result.stderr)
         self.assertIn('invalid reservation',result.stderr)
         self.assertFalse(marker.exists())
