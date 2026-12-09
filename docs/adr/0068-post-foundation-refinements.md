@@ -32,6 +32,7 @@ Crusade `foundation-floor-20261208` landed on `origin/main` (`a7745b327`, −109
    - Restore `design-guard.test.ts` (CSS hard zeros) before distilling **`@pe/kit`** from 17.5K to a craft-preserving **~8–10K** (consolidating `collection`+`list-view`+`master-table`, `pane-resize`/overlays, and `.dl-*` CSS onto Tailwind/Base UI/TanStack while keeping `base.css` tokens, `StateCell`, `WriteAction`, `teach*`, `attention`, and CodeMirror 6).
    - Keep Pe's `three@^0.186.1` `BatchedMesh` 3D engine (trimming the 6-layer wrapper chain and 576L `scene-memory` ledger for ~−1.5K–2.3K, and selectively adopting `three-mesh-bvh`, 3D section-box gizmos, progressive orbit refinement, and 2D↔3D hypermodeling clean-room).
    - Collapse triple `/pe/*` routing in `pe-routes.ts`, merge the circular `agent-contracts` ↔ `host-contracts` pair, delete dead Wave 3 host legs and orphaned Wave 2 TLA specs, and collapse `ShellCut` stamps onto `seq` while preserving its three native-write / Save-As / tab safety fences.
+   - Retire [ADR 0062](0062-a-page-is-a-tool-its-document-is-in-its-address.md) rule 5's automatic sole-document fill (`soleOpening`): per the owner's 2026-12-09 foundation-closeout launch spec (which named `soleOpening` for deletion under "no implicit session defaults"), an opener with no target for a Page that needs a document lets the person pick rather than auto-filling a sole open document; the Revit-GUI "follows active" carve-out is unchanged.
 
 ## Consequences
 
