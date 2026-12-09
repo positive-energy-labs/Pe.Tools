@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { mkdir, open, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
 import { canonicalJsonBytes, isSha256Hex, sha256Hex, type PortableCasObject } from "./canonical.ts";
@@ -71,12 +71,6 @@ const isMissing = (error: unknown): boolean =>
   ((error as { code?: unknown }).code === "ENOENT" ||
     (error as { code?: unknown }).code === "ENOTDIR");
 
-const isExists = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === "EEXIST";
-
 const assertSha256 = (operation: string, sha256: string): void => {
   if (!isSha256Hex(sha256)) {
     throw new CasError({
@@ -121,12 +115,39 @@ export function createCasStore(rootDir: string): CasStore {
     return existsSync(join(blobsRoot, sha256.slice(0, 2), sha256));
   };
 
+  const isExpectedSizeSync = (sha256: string, expectedBytes: number): boolean => {
+    const existing = statBlob(sha256);
+    return existing !== null && existing.sizeBytes === expectedBytes;
+  };
+
+  const isIntactBlobAsync = async (
+    target: string,
+    sha256: string,
+    expectedBytes: number,
+  ): Promise<boolean> => {
+    try {
+      const info = await stat(target);
+      if (!info.isFile() || info.size !== expectedBytes) return false;
+      return sha256Hex(await readFile(target)) === sha256;
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw new CasError({
+        operation: "stat",
+        sha256,
+        code: "CAS_IO_ERROR",
+        message: `Failed to verify existing CAS blob ${sha256}.`,
+        cause: error,
+      });
+    }
+  };
+
   const putBytes = (bytes: Uint8Array): CasPutResult => {
     const sha256 = sha256Hex(bytes);
     const target = pathOf(sha256);
-    const existing = statBlob(sha256);
-    if (existing !== null) {
-      return { sha256, sizeBytes: existing.sizeBytes, path: target, existed: true };
+    // Require exact byte length on sync dedup so 0-byte/truncated blobs heal atomically while
+    // same-length tampered authority captures stay inspectable by callers (kept-captures.ts).
+    if (isExpectedSizeSync(sha256, bytes.byteLength)) {
+      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
     }
 
     const dir = dirname(target);
@@ -146,7 +167,7 @@ export function createCasStore(rootDir: string): CasStore {
       try {
         renameSync(tempPath, target);
       } catch (error) {
-        if (isExists(error) || existsSync(target)) {
+        if (isExpectedSizeSync(sha256, bytes.byteLength)) {
           return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
         }
         throw error;
@@ -176,21 +197,8 @@ export function createCasStore(rootDir: string): CasStore {
   ): Promise<CasPutResult> => {
     const sha256 = sha256Hex(bytes);
     const target = pathOf(sha256);
-    try {
-      const info = await stat(target);
-      if (info.isFile()) {
-        return { sha256, sizeBytes: info.size, path: target, existed: true };
-      }
-    } catch (error) {
-      if (!isMissing(error)) {
-        throw new CasError({
-          operation: "stat",
-          sha256,
-          code: "CAS_IO_ERROR",
-          message: `Failed to stat CAS blob ${sha256}.`,
-          cause: error,
-        });
-      }
+    if (await isIntactBlobAsync(target, sha256, bytes.byteLength)) {
+      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
     }
 
     const dir = dirname(target);
@@ -214,7 +222,7 @@ export function createCasStore(rootDir: string): CasStore {
       try {
         await rename(tempPath, target);
       } catch (error) {
-        if (isExists(error) || existsSync(target)) {
+        if (await isIntactBlobAsync(target, sha256, bytes.byteLength)) {
           return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
         }
         throw error;

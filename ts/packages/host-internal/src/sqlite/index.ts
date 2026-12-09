@@ -14,7 +14,9 @@ export {
   type SqliteSynchronousMode,
 } from "./open.ts";
 export {
+  createAsyncWalCheckpointer,
   makeSqliteHandle,
+  type AsyncWalCheckpointer,
   type SqliteCheckpointMode,
   type SqliteCheckpointResult,
   type SqliteHandle,

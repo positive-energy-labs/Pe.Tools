@@ -1,8 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { and, count, eq, like, ne, sql } from "drizzle-orm";
-import { Cause, Clock, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Scope } from "effect";
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Schema,
+  Scope,
+} from "effect";
 import {
   recordingPointIdSchema,
   recordingPointSchema,
@@ -34,6 +46,7 @@ import { canonicalJson } from "@pe/host-internal/native-read";
 import type { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   blob,
+  createAsyncWalCheckpointer,
   openCacheDbSync,
   reading,
   recordBlobRow,
@@ -51,6 +64,16 @@ export interface RecordingBounds {
 const CAPTURE_QUEUE_CAPACITY = 1024;
 /** Max takings drained per event-loop turn: keeps CPU slices short while outpacing bursty live reads. */
 const CAPTURE_BATCH_SIZE = 8;
+/** Soft WAL truncation target applied by SQLite after a completed PASSIVE checkpoint. */
+const WAL_JOURNAL_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
+/** Run an off-path PASSIVE checkpoint after this many write transactions (~1.5–3 MiB WAL). */
+const WAL_CHECKPOINT_TX_INTERVAL = 64;
+/** Also trigger an off-path PASSIVE checkpoint early if cache.db-wal exceeds this high-water mark. */
+const WAL_CHECKPOINT_HIGH_WATER_BYTES = 4 * 1024 * 1024;
+/** Minimum dirty write transactions before re-checking WAL file size against the high-water mark. */
+const WAL_CHECKPOINT_MIN_DIRTY_FOR_SIZE = 8;
+/** Idle delay before checkpointing remaining uncheckpointed WAL frames off the read path. */
+const WAL_IDLE_CHECKPOINT_MS = 250;
 const STATS_ROW_ID = "recording:stats";
 const STATS_ROW_KIND = "recording-stats";
 
@@ -245,9 +268,12 @@ const openBundleState = (
 
   try {
     if (writable) {
-      // Recording bundles are hard-bounded (default 10k takings / ~12 MB WAL). Deferring WAL
-      // checkpoint to close() prevents mid-session synchronous fsync stalls on the event loop.
-      db.raw.exec("PRAGMA wal_autocheckpoint = 0;");
+      // Disable synchronous per-commit autocheckpoint so live reads never stall on mid-tx fsync.
+      // The off-path capture queue runs PASSIVE checkpoints periodically and on idle, and
+      // journal_size_limit truncates cache.db-wal on reset after each completed checkpoint.
+      db.raw.exec(
+        `PRAGMA wal_autocheckpoint = 0; PRAGMA journal_size_limit = ${WAL_JOURNAL_SIZE_LIMIT_BYTES};`,
+      );
     }
     const stamp = new Date().toISOString();
     const manifestJson = metaById(db.db, "recording:manifest");
@@ -566,7 +592,8 @@ export const openRecordingReader = (
 
 type CaptureWork =
   | { readonly kind: "job"; readonly job: CaptureJob }
-  | { readonly kind: "barrier"; readonly done: Deferred.Deferred<void> };
+  | { readonly kind: "barrier"; readonly done: Deferred.Deferred<void> }
+  | { readonly kind: "checkpoint" };
 
 interface PreparedTaking {
   readonly job?: CaptureJob;
@@ -597,10 +624,73 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
   let truncated = state.truncation;
   let closed = false;
   let closeStarted: Deferred.Deferred<void> | null = null;
+  const walPath = `${db.path}-wal`;
+  const checkpointer = createAsyncWalCheckpointer(db.path);
+  let dirtyTxs = 0;
+  let txsSinceCheckpointAttempt = 0;
+  let checkpointQueued = false;
+  const verifiedObs = new Set<string>();
   const clock = yield* Clock.Clock;
   const reader = makeReader(db, cas, identity, truncated, true);
+  const queue = yield* Queue.bounded<CaptureWork, Cause.Done>(CAPTURE_QUEUE_CAPACITY);
 
-  const runTx = <A>(fn: (tx: TxDb) => A): Effect.Effect<A, InvalidRead> =>
+  const walFileBytes = (): number => {
+    try {
+      return statSync(walPath).size;
+    } catch {
+      return 0;
+    }
+  };
+  const shouldCheckpointNow = (): boolean =>
+    dirtyTxs > 0 &&
+    (txsSinceCheckpointAttempt >= WAL_CHECKPOINT_TX_INTERVAL ||
+      (txsSinceCheckpointAttempt >= WAL_CHECKPOINT_MIN_DIRTY_FOR_SIZE &&
+        walFileBytes() >= WAL_CHECKPOINT_HIGH_WATER_BYTES));
+  const runPassiveCheckpoint: Effect.Effect<void> = Effect.suspend(() => {
+    if (closed || db.isClosed || dirtyTxs === 0) return Effect.void;
+    const txsBefore = dirtyTxs;
+    txsSinceCheckpointAttempt = 0;
+    return Effect.tryPromise({
+      try: () => checkpointer.checkpoint(),
+      catch: () => undefined,
+    }).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result.busy === 0 && result.checkpointed >= result.log) {
+            dirtyTxs = Math.max(0, dirtyTxs - txsBefore);
+          }
+        }),
+      ),
+      Effect.asVoid,
+      // PASSIVE checkpoint is best-effort off-path maintenance; never fail live reads or capture.
+      Effect.catch(() => Effect.void),
+    );
+  });
+  const checkObsPresence = (
+    obsId: string,
+    expectedBytes: number,
+  ): { readonly obsExists: boolean; readonly needsCasWrite: boolean } => {
+    if (verifiedObs.has(obsId)) return { obsExists: true, needsCasWrite: false };
+    const row = db.db
+      .select({ blobSha: reading.blobSha })
+      .from(reading)
+      .where(eq(reading.id, obsId))
+      .limit(1)
+      .get();
+    if (!row?.blobSha) return { obsExists: false, needsCasWrite: true };
+    try {
+      const bytes = cas.getBytes(row.blobSha, { verify: true });
+      if (bytes !== null && bytes.byteLength === expectedBytes) {
+        verifiedObs.add(obsId);
+        return { obsExists: true, needsCasWrite: false };
+      }
+    } catch {
+      // Missing or torn CAS blob on disk: rewrite atomically on recapture to heal it.
+    }
+    return { obsExists: true, needsCasWrite: true };
+  };
+
+  const runTx = <A>(fn: (tx: TxDb) => A, fromWorker = false): Effect.Effect<A, InvalidRead> =>
     Effect.try({
       try: () => {
         let result!: A;
@@ -610,6 +700,14 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
           },
           { behavior: "immediate" },
         );
+        dirtyTxs++;
+        txsSinceCheckpointAttempt++;
+        if (!fromWorker && !closed && !checkpointQueued && shouldCheckpointNow()) {
+          checkpointQueued = true;
+          if (!Queue.offerUnsafe(queue, { kind: "checkpoint" })) {
+            checkpointQueued = false;
+          }
+        }
         return result;
       },
       catch: toInvalidRead,
@@ -621,6 +719,8 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
     item: PreparedTaking,
   ): RecordingStats | null => {
     const obsExists = item.holds ? hasReading(tx, item.obsId) : true;
+    // Atomic cap invariant: never commit a ready taking without its observation + blob present.
+    if (item.holds && !obsExists && !item.put) return null;
     const blobExists =
       item.holds && item.put
         ? Boolean(
@@ -785,30 +885,48 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
       );
       if (!baseStats) return;
 
+      const admitted: PreparedTaking[] = [];
       const toWrite: PreparedTaking[] = [];
       const seenObs = new Set<string>();
+      let overCapItem: PreparedTaking | null = null;
       let estCount = baseStats.takingCount;
       let estBytes = baseStats.usedBytes;
       for (const item of prepared) {
-        if (estCount >= bounds.maxTakings) break;
+        if (estCount >= bounds.maxTakings) {
+          overCapItem = item;
+          break;
+        }
         let obsNew = false;
+        let needsCasWrite = false;
         let blobBytes = 0;
         if (item.holds && !seenObs.has(item.obsId)) {
-          const exists = yield* Effect.try({
-            try: () => hasReading(db.db, item.obsId),
+          const itemBlobBytes = Buffer.byteLength(item.bytes, "utf8");
+          const presence = yield* Effect.try({
+            try: () => checkObsPresence(item.obsId, itemBlobBytes),
             catch: toInvalidRead,
-          }).pipe(Effect.orElseSucceed(() => false));
+          }).pipe(Effect.orElseSucceed(() => ({ obsExists: false, needsCasWrite: true })));
           seenObs.add(item.obsId);
-          if (!exists) {
+          if (!presence.obsExists) {
             obsNew = true;
-            blobBytes = Buffer.byteLength(item.bytes, "utf8");
+            blobBytes = itemBlobBytes;
           }
+          needsCasWrite = presence.needsCasWrite;
         }
         const delta = item.takingBytes + (obsNew ? 2 + blobBytes : 0);
-        if (estBytes + delta > bounds.maxBytes) break;
+        if (estBytes + delta > bounds.maxBytes) {
+          overCapItem = item;
+          break;
+        }
         estCount++;
         estBytes += delta;
-        if (obsNew) toWrite.push(item);
+        admitted.push(item);
+        if (needsCasWrite) toWrite.push(item);
+      }
+
+      if (admitted.length === 0) {
+        if (overCapItem) yield* stopCapture(overCapItem.job!.at, "full", overCapItem.job!);
+        else if (failedJob) yield* stopCapture(failedJob.job.at, failedJob.reason, failedJob.job);
+        return;
       }
 
       if (toWrite.length > 0) {
@@ -838,8 +956,8 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
           let stats = readStats(tx);
           const committed: PreparedTaking[] = [];
           let fullItem: PreparedTaking | null = null;
-          let lastStamp = prepared[0]!.stamp;
-          for (const item of prepared) {
+          let lastStamp = admitted[0]!.stamp;
+          for (const item of admitted) {
             const next = insertTakingTx(tx, stats, item);
             if (!next) {
               fullItem = item;
@@ -851,17 +969,20 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
           }
           if (committed.length > 0) writeStats(tx, stats, lastStamp);
           return { committed, fullItem };
-        }),
+        }, true),
       );
       if (Exit.isFailure(txExit)) {
         yield* stopCapture(
-          prepared[0]!.job!.at,
+          admitted[0]!.job!.at,
           captureFailureReason(txExit.cause),
-          prepared[0]!.job!,
+          admitted[0]!.job!,
         );
         return;
       }
 
+      for (const item of txExit.value.committed) {
+        if (item.holds) verifiedObs.add(item.obsId);
+      }
       for (const item of txExit.value.committed) {
         const obsExit = yield* Effect.exit(item.job!.observe(item.taking));
         if (Exit.isFailure(obsExit)) {
@@ -869,20 +990,24 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
           return;
         }
       }
-      if (txExit.value.fullItem) {
-        yield* stopCapture(txExit.value.fullItem.job!.at, "full", txExit.value.fullItem.job!);
+      const stoppedFull = txExit.value.fullItem ?? overCapItem;
+      if (stoppedFull) {
+        yield* stopCapture(stoppedFull.job!.at, "full", stoppedFull.job!);
       } else if (failedJob) {
         yield* stopCapture(failedJob.job.at, failedJob.reason, failedJob.job);
       }
     });
 
-  const queue = yield* Queue.bounded<CaptureWork, Cause.Done>(CAPTURE_QUEUE_CAPACITY);
   const runBatch = (batch: readonly CaptureWork[]): Effect.Effect<void> =>
     Effect.gen(function* () {
       let pendingJobs: CaptureJob[] = [];
+      let checkpointRequested = false;
       for (const item of batch) {
         if (item.kind === "job") {
           pendingJobs.push(item.job);
+        } else if (item.kind === "checkpoint") {
+          checkpointQueued = false;
+          checkpointRequested = true;
         } else {
           if (pendingJobs.length > 0) {
             yield* persistJobBatch(pendingJobs);
@@ -893,9 +1018,25 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
       }
       if (pendingJobs.length > 0) yield* persistJobBatch(pendingJobs);
       yield* yieldEventLoopEffect;
+      if (checkpointRequested || shouldCheckpointNow()) {
+        yield* runPassiveCheckpoint;
+        yield* yieldEventLoopEffect;
+      }
     });
-  const workerLoop = Queue.takeBetween(queue, 1, CAPTURE_BATCH_SIZE).pipe(
-    Effect.flatMap(runBatch),
+  const workerStep = Effect.suspend(() => {
+    const take = Queue.takeBetween(queue, 1, CAPTURE_BATCH_SIZE);
+    if (dirtyTxs === 0) return take.pipe(Effect.flatMap(runBatch));
+    return take.pipe(
+      Effect.timeoutOption(Duration.millis(WAL_IDLE_CHECKPOINT_MS)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => runPassiveCheckpoint.pipe(Effect.andThen(yieldEventLoopEffect)),
+          onSome: runBatch,
+        }),
+      ),
+    );
+  });
+  const workerLoop = workerStep.pipe(
     Effect.forever,
     Effect.catchCause(() => Effect.void),
   );
@@ -925,8 +1066,18 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
         Effect.andThen(Effect.sync(() => void (closed = true))),
         Effect.andThen(Queue.end(queue)),
         Effect.andThen(Fiber.await(worker)),
+        Effect.andThen(
+          Effect.tryPromise({ try: () => checkpointer.close(), catch: () => undefined }).pipe(
+            Effect.catch(() => Effect.void),
+          ),
+        ),
         Effect.andThen(Effect.sync(() => db.close())),
-        Effect.catchCause(() => Effect.sync(() => db.close())),
+        Effect.catchCause(() =>
+          Effect.tryPromise({ try: () => checkpointer.close(), catch: () => undefined }).pipe(
+            Effect.catch(() => Effect.void),
+            Effect.andThen(Effect.sync(() => db.close())),
+          ),
+        ),
         Effect.ensuring(Deferred.succeed(done, undefined)),
       );
     });
@@ -1022,18 +1173,22 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
     append: Effect.fn("Recording.append")(function* (input: TakingInput, outcome: Outcome) {
       const item = prepareTaking(input, outcome);
       if (item.holds) {
+        const blobBytes = Buffer.byteLength(item.bytes, "utf8");
         const precheck = yield* Effect.try({
-          try: () => ({ existingObs: hasReading(db.db, item.obsId), stats: readStats(db.db) }),
+          try: () => ({
+            presence: checkObsPresence(item.obsId, blobBytes),
+            stats: readStats(db.db),
+          }),
           catch: toInvalidRead,
         });
-        if (!precheck.existingObs) {
-          const blobBytes = Buffer.byteLength(item.bytes, "utf8");
-          if (
-            precheck.stats.takingCount >= bounds.maxTakings ||
-            precheck.stats.usedBytes + item.takingBytes + 2 + blobBytes > bounds.maxBytes
-          ) {
-            return yield* refuse("full", "Recording is full; this taking was not kept", 507);
-          }
+        const obsDelta = precheck.presence.obsExists ? 0 : 2 + blobBytes;
+        if (
+          precheck.stats.takingCount >= bounds.maxTakings ||
+          precheck.stats.usedBytes + item.takingBytes + obsDelta > bounds.maxBytes
+        ) {
+          return yield* refuse("full", "Recording is full; this taking was not kept", 507);
+        }
+        if (precheck.presence.needsCasWrite) {
           item.put = yield* Effect.tryPromise({
             try: () => cas.putBytesAsync(Buffer.from(item.bytes, "utf8"), { sync: false }),
             catch: toInvalidRead,
@@ -1045,6 +1200,7 @@ export const openRecordingWriter = Effect.fn("Recording.writer")(function* (
         if (!next) throw refuse("full", "Recording is full; this taking was not kept", 507);
         writeStats(tx, next, item.stamp);
       });
+      if (item.holds) verifiedObs.add(item.obsId);
       return item.taking;
     }),
   };
