@@ -1,55 +1,30 @@
-import type { AgentSettingsField } from "@pe/agent-contracts/agent-settings";
+import { agentSettingsSpecSchema } from "@pe/agent-contracts/agent-settings";
+import { Schema } from "effect";
 import { expect, test } from "vite-plus/test";
 import { settingsSpec } from "../src/engine/settings-spec.ts";
 
-const fieldShape = ({ path, type, nullable, minimum, maximum }: AgentSettingsField) =>
-  [
-    path.join("."),
-    type,
-    nullable ? "nullable" : "",
-    minimum === undefined ? "" : `min=${minimum}`,
-    maximum === undefined ? "" : `max=${maximum}`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+// One upstream T3 field per branch of the schema walker, not the whole list: a field rename upstream
+// breaks this only when it removes an example below.
+test("projects T3 settings schemas into typed, bounded fields", () => {
+  const spec = settingsSpec();
+  expect(() => Schema.decodeUnknownSync(agentSettingsSpecSchema)(spec)).not.toThrow();
+  const general = (key: string) => spec.general.find(({ path }) => path.join(".") === key);
+  const codex = (key: string) =>
+    spec.drivers
+      .find(({ driver }) => driver === "codex")
+      ?.fields.find(({ path }) => path.join(".") === key);
 
-test("pins the editable general and driver fields derived from T3", () => {
-  const { source, general, drivers } = settingsSpec();
-  const sections = [
-    [source.tag],
-    ["general", ...general.map(fieldShape)],
-    ...drivers.map(({ driver, fields }) => [driver, ...fields.map(fieldShape)]),
-  ];
-  expect(sections.map((section) => section.join("\n")).join("\n\n")).toMatchInlineSnapshot(`
-    "v0.1.13
-
-    general
-    responseStreamingMode choice
-    continueThreadsAfterServerUpdate boolean
-    idleCompaction choice
-    snoozeLimitedThreads boolean
-    autoResumeLimitedThreads boolean
-    sidebarAutoSettleAfterDays number nullable min=1 max=90
-    sidebarAutoSettleOnMerge boolean
-    promptSuggestionsEnabled boolean
-    threadTitleInstructions string
-
-    codex
-    binaryPath string
-    homePath string
-    shadowHomePath string
-    launchArgs string
-    setupMode choice
-    enabled boolean
-    customModels json
-
-    claudeAgent
-    binaryPath string
-    homePath string
-    autoCompactWindow string
-    idleCompaction choice
-    launchArgs string
-    enabled boolean
-    customModels json"
-  `);
+  // A nullable number carries its isBetween bounds.
+  expect(general("sidebarAutoSettleAfterDays")).toMatchObject({
+    type: "number",
+    nullable: true,
+    minimum: 1,
+    maximum: 90,
+  });
+  expect(general("responseStreamingMode")).toMatchObject({ type: "choice" });
+  expect(general("responseStreamingMode")?.choices.length).toBeGreaterThan(1);
+  expect(general("continueThreadsAfterServerUpdate")).toMatchObject({ type: "boolean" });
+  expect(codex("binaryPath")).toMatchObject({ type: "string", driver: "codex" });
+  expect(codex("enabled")).toMatchObject({ type: "boolean" });
+  expect(codex("customModels")).toMatchObject({ type: "json" });
 });

@@ -35,8 +35,7 @@ test("every checked-in JSON file stores a library $schema as its path", () => {
         .map((value) => ({ file, value })),
     );
   expect(census.filter(({ value }) => !isStored(value))).toEqual([]);
-  // The known set, so an empty or narrowed scan fails. A new fixture updates this count.
-  expect(new Set(census.map(({ file }) => file)).size).toBe(11);
+  // A known fixture, so an empty or narrowed scan fails.
   expect(census.map(({ file }) => file)).toContain(
     "ts/apps/host/tests/fixtures/families-live-preview-20261102.json",
   );

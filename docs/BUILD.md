@@ -211,7 +211,8 @@ files alone are not sufficient. The default suite excludes browser fixtures.
 
 Before handing off a landing candidate, run `pnpm exec node scripts/gate.ts --fast` from `ts`.
 It checks formatting, syntax lint, Knip and the catalog source hash. The full `pnpm gate`
-also runs type-aware lint, package compiler checks, projection checks and repo guards.
+also runs type-aware lint, package compiler checks, projection checks and repo guards; the
+product-removal guard runs only inside `pnpm verify`, which sets `PE_VERIFY=1`.
 The full host suite is a separate check.
 
 ## Revit proof decisions
