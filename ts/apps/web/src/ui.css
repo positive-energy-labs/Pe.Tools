@@ -1,0 +1,25 @@
+/* The second Tailwind entry: @pe/ui's ground for modules ported off @pe/kit (ADR 0069 strangler,
+   ts/packages/ui/COHESION.md "Strangler coexistence"). A separate build, so ground's `--*: initial`
+   never reaches kit's theme in styles.css. Only ported modules import it; it scans @pe/ui (ground's
+   own `@source`) and the ported files, nothing else. Deleted with kit: styles.css becomes this. */
+@import "tailwindcss" source(none);
+@import "@pe/ui/ground.css";
+@source "./frame/one-find.tsx";
+
+/* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
+   second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
+[data-surface="support"],
+[data-surface="support"] [data-slot="pane"],
+[data-surface="support"] [data-slot="pane-split"],
+[data-list-bar] {
+  --line: var(--line-dim);
+  --line-2: var(--line-2-dim);
+}
+
+/* Ground's global paints yield on kit's DOM: kit's scrollers (`data-scroll=""`; ui's render "true")
+   keep their thumb hidden at rest, and kit's own `[data-pe] :hover` reveal still wins. */
+@layer base {
+  [data-scroll=""] {
+    scrollbar-color: transparent transparent;
+  }
+}

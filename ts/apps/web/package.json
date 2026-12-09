@@ -40,6 +40,7 @@
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
     "@tanstack/react-router": "1.170.31",

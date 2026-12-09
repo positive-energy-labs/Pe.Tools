@@ -12,6 +12,7 @@ import { EmptyState } from "@pe/kit/lang/empty";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { findOp, findPage, runOp, type FindOp, type FindTarget } from "./run-op";
+import "#/ui.css";
 
 /** One Find's four Revit groups, each a plain facet chip. */
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;
