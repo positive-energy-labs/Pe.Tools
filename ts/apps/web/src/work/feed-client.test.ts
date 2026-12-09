@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { createBrowserHistory } from "@tanstack/react-router";
 import type { FeedFact } from "@pe/agent-contracts";
 import { FeedClient } from "./feed-client";
 import { fakeFeed } from "./feed.test-support";
@@ -118,4 +119,117 @@ test("fixture mode makes stream subscription a quiet no-op and resolves ready wi
   await expect(client.ready()).resolves.toBeUndefined();
   expect(client.seq).toBeNull();
   leave();
+});
+
+test("leaving a fixture URL via navigation re-evaluates fixture mode and opens the stream", () => {
+  const listeners = new Map<string, Set<() => void>>();
+  const loc = { href: "http://127.0.0.1/fans?fixture=scene" };
+  vi.stubGlobal("window", {
+    location: loc,
+    addEventListener(type: string, fn: () => void) {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners.get(type)?.delete(fn);
+    },
+  });
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+
+  const { feed, sources } = fakeFeed();
+  const gap = vi.fn();
+  const leave = feed.subscribe({ gap });
+  expect(sources).toHaveLength(0);
+
+  // Navigate off the fixture route to a live route without unsubscribing.
+  loc.href = "http://127.0.0.1/fans";
+  for (const fn of listeners.get("popstate") ?? []) fn();
+
+  expect(sources).toHaveLength(1);
+  sources[0]!.ping(4);
+  expect(gap).toHaveBeenCalledTimes(1);
+  leave();
+});
+
+test("pushing a live URL via router history opens the stream and returning to a fixture closes it", () => {
+  const listeners = new Map<string, Set<() => void>>();
+  const url = new URL("http://127.0.0.1/fans?fixture=scene");
+  const location = {
+    get href() {
+      return url.href;
+    },
+    get pathname() {
+      return url.pathname;
+    },
+    get search() {
+      return url.search;
+    },
+    get hash() {
+      return url.hash;
+    },
+  };
+  let historyState: unknown = { __TSR_index: 0 };
+  const updateUrl = (next: string | URL | null | undefined) => {
+    if (next == null) return;
+    const resolved = new URL(String(next), url.origin);
+    url.pathname = resolved.pathname;
+    url.search = resolved.search;
+    url.hash = resolved.hash;
+  };
+  const fakeWindow = {
+    location,
+    history: {
+      get state() {
+        return historyState;
+      },
+      pushState(state: unknown, _unused: string, next?: string | URL | null) {
+        historyState = state;
+        updateUrl(next);
+      },
+      replaceState(state: unknown, _unused: string, next?: string | URL | null) {
+        historyState = state;
+        updateUrl(next);
+      },
+    },
+    addEventListener(type: string, fn: () => void) {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  vi.stubGlobal("window", fakeWindow);
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+
+  const history = createBrowserHistory({ window: fakeWindow as unknown as Window });
+  const { feed, sources } = fakeFeed();
+  const unbind = feed.bindAddress(history);
+  const gap = vi.fn();
+  const leave = feed.subscribe({ gap });
+  expect(sources).toHaveLength(0);
+
+  // Client-side push off the fixture route opens the shared stream.
+  history.push("/fans");
+  expect(sources).toHaveLength(1);
+  sources[0]!.ping(9);
+  expect(gap).toHaveBeenCalledTimes(1);
+
+  // Pushing back onto a fixture route releases the live stream.
+  history.push("/fans?fixture=scene");
+  expect(sources[0]!.closed).toBe(true);
+
+  leave();
+  unbind();
+  history.destroy();
 });
