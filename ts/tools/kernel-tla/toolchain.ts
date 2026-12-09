@@ -13,6 +13,13 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
+// Git Bash puts GNU tar first on PATH, which reads `C:` as a remote host; prefer the Windows system tar.
+function tarBinary(): string {
+  if (process.platform !== "win32") return "tar";
+  const system = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  return existsSync(system) ? system : "tar";
+}
+
 const jdkVersion = "21.0.10+7";
 const jdkAssets: Record<string, readonly [asset: string, sha256: string]> = {
   "win32-x64": [
@@ -102,7 +109,7 @@ export async function locateToolchain() {
           archive,
           jdkSha256,
         );
-        execFileSync("tar", ["-xf", archive, "-C", staging], { windowsHide: true });
+        execFileSync(tarBinary(), ["-xf", archive, "-C", staging], { windowsHide: true });
         if (!existsSync(join(staging, jdkName, javaPath)))
           throw new Error("JDK archive lacks java");
         publish(join(staging, jdkName), jdkDir, javaBin);
