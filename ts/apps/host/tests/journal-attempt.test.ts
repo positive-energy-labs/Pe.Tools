@@ -1,8 +1,7 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { hostFactsFixture, journalReader, peDbFixture } from "./storage.ts";
+import { hostFactsFixture, journalReader, peDbFixture, removeTestRoot } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
@@ -170,7 +169,7 @@ async function fixture(
       // A failed assertion leaves the step held; release it so the scope's join can finish.
       Deferred.doneUnsafe(native, Effect.succeed(null));
       await settle(Scope.close(host, Exit.void));
-      await rm(dir, { recursive: true, force: true });
+      await removeTestRoot(dir);
     },
   };
 }

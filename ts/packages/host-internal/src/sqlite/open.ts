@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import { drizzle, type NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
@@ -58,7 +58,9 @@ export function openSqliteDatabase<TRelations extends AnyRelations = EmptyRelati
 
   let raw: DatabaseSync;
   try {
-    raw = new DatabaseSync(path);
+    // Windows: the `\\?\` form lifts MAX_PATH (260) for the file and its `-wal`/`-shm` siblings, which
+    // deep state paths (recordings) exceed. On POSIX `toNamespacedPath` returns the path unchanged.
+    raw = new DatabaseSync(isMemoryPath(path) ? path : toNamespacedPath(path));
   } catch (error) {
     throw toPeSqliteError("open", error);
   }

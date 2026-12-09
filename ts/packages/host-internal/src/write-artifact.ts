@@ -17,14 +17,16 @@ export function artifactRelative(root: string, path: string) {
 
 class ContentAddressCorruption extends Error {
   override readonly name = "ContentAddressCorruption";
-  constructor(
-    readonly path: string,
-    readonly expected: string,
-    readonly actual: string,
-  ) {
+  readonly path: string;
+  readonly expected: string;
+  readonly actual: string;
+  constructor(path: string, expected: string, actual: string) {
     super(
       `ContentAddressCorruption: artifact hash collision at ${path}; hashes to ${actual}, expected ${expected}`,
     );
+    this.path = path;
+    this.expected = expected;
+    this.actual = actual;
   }
 }
 

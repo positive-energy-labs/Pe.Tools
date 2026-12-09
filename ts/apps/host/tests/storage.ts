@@ -96,5 +96,5 @@ export const restorePeDb = (directory: string, from: string) => {
 /** Close every shared `pe.db` handle, then remove a test's temp root (Windows refuses `EBUSY` otherwise). */
 export async function removeTestRoot(directory: string) {
   closeAllSharedPeDbs();
-  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  await rm(directory, { recursive: true, force: true });
 }

@@ -6,6 +6,7 @@ import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
@@ -91,7 +92,7 @@ function homeHistory() {
     async close() {
       await owner.close();
       vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
+      await removeTestRoot(root);
     },
   };
 }
@@ -251,7 +252,7 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
     await server.close();
     await owner.close();
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    // The capture store is test-scoped (closed after this body); the temp-root owner removes `root`.
   }
 });
 
@@ -354,7 +355,7 @@ test.each(["project pointer", "document fence"] as const)(
       await server.close();
       await owner.close();
       vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
+      // The capture store is test-scoped (closed after this body); the temp-root owner removes `root`.
     }
   },
 );

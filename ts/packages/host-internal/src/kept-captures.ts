@@ -58,14 +58,26 @@ const keyOf = (target: DocumentKey) => target;
  */
 export class KeptCaptures<T extends Kept> {
   private readonly files;
+  private readonly storage: StateDirectory;
+  private readonly kind: string;
+  private readonly schema: z.ZodType<T>;
+  private readonly live: Live;
+  private readonly db?: OpenedSqliteDatabase;
+  private readonly cas?: CasStore;
   constructor(
-    private readonly storage: StateDirectory,
-    private readonly kind: string,
-    private readonly schema: z.ZodType<T>,
-    private readonly live: Live,
-    private readonly db?: OpenedSqliteDatabase,
-    private readonly cas?: CasStore,
+    storage: StateDirectory,
+    kind: string,
+    schema: z.ZodType<T>,
+    live: Live,
+    db?: OpenedSqliteDatabase,
+    cas?: CasStore,
   ) {
+    this.storage = storage;
+    this.kind = kind;
+    this.schema = schema;
+    this.live = live;
+    this.db = db;
+    this.cas = cas;
     // Captures rejected by the current decoder read as missing after reset (ADR 0065).
     this.files = stateKind({
       schema,
@@ -285,11 +297,14 @@ export class KeptCaptures<T extends Kept> {
 /** Every declared kind of one store, each with one live state for the store's life. */
 export class CaptureKinds {
   private readonly kinds = new Map<string, Live>();
-  constructor(
-    private readonly storage: StateDirectory,
-    private readonly db?: OpenedSqliteDatabase,
-    private readonly cas?: CasStore,
-  ) {}
+  private readonly storage: StateDirectory;
+  private readonly db?: OpenedSqliteDatabase;
+  private readonly cas?: CasStore;
+  constructor(storage: StateDirectory, db?: OpenedSqliteDatabase, cas?: CasStore) {
+    this.storage = storage;
+    this.db = db;
+    this.cas = cas;
+  }
   of<T extends Kept>(kind: string, schema: z.ZodType<T>): KeptCaptures<T> {
     const live = this.kinds.get(kind) ?? new Live();
     this.kinds.set(kind, live);

@@ -1,6 +1,6 @@
 import { CacheReadings } from "@pe/host-internal/sqlite";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { updateFixture } from "./storage.ts";
+import { removeTestRoot, updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 /** ADR 0065. Rejected bytes stay on disk, and replay fences stay closed. */
 import { randomUUID } from "node:crypto";
@@ -26,7 +26,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "pe-store-policies-"));
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => removeTestRoot(root));
 
 const seed = (path: string, bytes: string) => {
   mkdirSync(dirname(path), { recursive: true });

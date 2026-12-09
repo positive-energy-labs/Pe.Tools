@@ -201,14 +201,16 @@ export class RetainedReadings {
   private readonly ownsDb: boolean;
   private bytes = 0;
 
+  private readonly limits: { entries: number; bytes: number; idleMs: number };
   constructor(
-    private readonly limits: { entries: number; bytes: number; idleMs: number } = {
+    limits: { entries: number; bytes: number; idleMs: number } = {
       entries: 16,
       bytes: 256 * 1024 * 1024,
       idleMs: 900_000,
     },
     db?: OpenedSqliteDatabase,
   ) {
+    this.limits = limits;
     this.db = db ?? openCacheDbSync(":memory:");
     this.ownsDb = db === undefined;
   }

@@ -2,8 +2,8 @@ import { CacheReadings } from "@pe/host-internal/sqlite";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { detachedBridge, testRegistry, journalAt, testOffer } from "./effect-test.ts";
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
-import { peDbFixture } from "./storage.ts";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { peDbFixture, removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -107,7 +107,7 @@ async function files() {
       runs.closeAll();
       await journal.close();
       await captures.close();
-      await rm(dir, { recursive: true, force: true });
+      await removeTestRoot(dir);
     },
   };
 }

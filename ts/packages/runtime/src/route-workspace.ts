@@ -224,8 +224,10 @@ export function memoryLanding() {
 /** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
 export class SaveAsOccupied extends Error {
   readonly code = "save-as.occupied";
-  constructor(readonly routes: readonly string[]) {
+  readonly routes: readonly string[];
+  constructor(routes: readonly string[]) {
     super(`Save As Work destination is occupied for '${routes.join("', '")}'.`);
+    this.routes = routes;
   }
 }
 
@@ -318,7 +320,9 @@ export class RouteWorkspace {
     return value;
   }
 
-  constructor(private readonly options: RouteWorkspaceOptions) {
+  private readonly options: RouteWorkspaceOptions;
+  constructor(options: RouteWorkspaceOptions) {
+    this.options = options;
     const limits = options.workHistoryLimits ?? DEFAULT_WORK_HISTORY_LIMITS;
     if (![limits.maxCount, limits.maxBytes].every((n) => Number.isSafeInteger(n) && n >= 0))
       throw Error("Invalid Work history limits");

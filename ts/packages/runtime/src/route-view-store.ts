@@ -15,7 +15,10 @@ const MAX_AGE_MS = 15_000;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 class MountIndex {
-  constructor(private readonly records: ReadonlyMap<string, Mount>) {}
+  private readonly records: ReadonlyMap<string, Mount>;
+  constructor(records: ReadonlyMap<string, Mount>) {
+    this.records = records;
+  }
 
   get(instance: string) {
     const mount = this.records.get(instance);
@@ -48,7 +51,10 @@ export class ViewDeliveryBroker {
   readonly mounts = new MountIndex(this.records);
   private readonly listeners = new Set<(intent: RouteViewOpenIntent) => void>();
 
-  constructor(private readonly registered: () => readonly AdmittedListing[] = () => []) {}
+  private readonly registered: () => readonly AdmittedListing[];
+  constructor(registered: () => readonly AdmittedListing[] = () => []) {
+    this.registered = registered;
+  }
 
   admission(route: string) {
     return viewRoute(route, this.registered().find((each) => each.key === route) ?? null);

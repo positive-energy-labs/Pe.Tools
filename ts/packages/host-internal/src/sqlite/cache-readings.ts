@@ -168,12 +168,15 @@ export class CacheReadings {
   private readonly listeners = new Set<(key: string) => void>();
   private closing = false;
   private readonly writes = new Set<Promise<unknown>>();
+  // Plain fields, not parameter properties: Node's type stripping runs this file without a build.
+  readonly storage: StateDirectory;
+  private readonly apsCachePath: string;
+  private readonly now: () => string;
 
-  constructor(
-    readonly storage: StateDirectory,
-    private readonly apsCachePath: string,
-    private readonly now: () => string,
-  ) {
+  constructor(storage: StateDirectory, apsCachePath: string, now: () => string) {
+    this.storage = storage;
+    this.apsCachePath = apsCachePath;
+    this.now = now;
     this.cas = createCasStore(storage.path);
     this.db = openCacheDbSync(join(storage.path, "cache.db"));
     this.kept = new CaptureKinds(storage, this.db, this.cas);
