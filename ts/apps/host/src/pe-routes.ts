@@ -464,7 +464,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const saved =
         declared.id === "aperture.get"
           ? await apertureStatus()
-          : await saveApertureGateway(await request.json());
+          : await saveApertureGateway(await request.json().catch(() => null));
       return "refused" in saved
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);

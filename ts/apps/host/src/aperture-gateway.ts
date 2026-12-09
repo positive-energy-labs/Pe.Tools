@@ -61,6 +61,31 @@ const modelRow = z.object({
 const modelList = z.object({ data: z.array(z.unknown()) });
 const modelListLimit = 1_000_000;
 
+async function readTextBounded(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<string | null> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
 
 export async function readGatewayModels(
@@ -79,8 +104,8 @@ export async function readGatewayModels(
       await response.body?.cancel();
       return { ok: false, problem: `The gateway answered ${response.status}.` };
     }
-    const text = await response.text();
-    if (text.length > modelListLimit) return { ok: false, problem: "The model list is too large." };
+    const text = await readTextBounded(response.body, modelListLimit);
+    if (text === null) return { ok: false, problem: "The model list is too large." };
     payload = JSON.parse(text);
   } catch (error) {
     return {

@@ -11,6 +11,7 @@ import {
   refreshApertureOnStart,
   saveApertureGateway,
 } from "../src/aperture-gateway.ts";
+import { createPeRoutes } from "../src/pe-routes.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
 
 const gateway = "https://aperture.example.ts.net";
@@ -354,4 +355,37 @@ test("a 302 redirect to another origin is refused 502 with no write and only one
   expect(calls).toEqual([`${redirectGateway}/v1/models`]);
   expect(await t3.read()).toEqual(before.instances);
   expect(readTier("user", "aperture", null).sha256).toBe(before.file);
+});
+
+test("readGatewayModels streams the body and cancels once it exceeds 1 MB", async () => {
+  let pulled = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(256 * 1024).fill(0x20);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1;
+      if (pulled <= 20) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const streamingFetch: typeof fetch = async () => new Response(stream, { status: 200 });
+  const reading = await readGatewayModels(gateway, streamingFetch);
+  expect(reading).toEqual({ ok: false, problem: "The model list is too large." });
+  expect(cancelled).toBe(true);
+  expect(pulled).toBeLessThan(10);
+});
+
+test("PUT /pe/aperture answers 400 on malformed JSON instead of throwing", async () => {
+  const routes = createPeRoutes({ registrations: [], workspace: {} as never });
+  const response = await routes.fetch(
+    new Request("http://127.0.0.1/pe/aperture", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: "{not-json",
+    }),
+  );
+  expect(response.status).toBe(400);
 });
