@@ -244,8 +244,7 @@ export function Palette<T>(p: ListProps<T> & { id: string }) {
   const box = (e: FocusEvent<HTMLElement>) =>
     e.target.hasAttribute("data-scroll") && still(e.currentTarget.querySelector("input"));
   return (
-    // Dialog's `title` is its heading, not the native attribute the ground guard bites on.
-    <Dialog {...{ id: p.id, title: p.label }} dismiss="any">
+    <Dialog id={p.id} heading={p.label} dismiss="any">
       <div className="w-128 max-w-full" onFocus={box}>
         <Scroll className="max-h-96">
           <List {...p} search />

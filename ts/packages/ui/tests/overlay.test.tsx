@@ -112,7 +112,7 @@ describe("U4 Dialog never lives inside a popover", () => {
     const { container } = render(
       <Catch>
         <div popover="auto">
-          <Dialog id="d" title="Delete">
+          <Dialog id="d" heading="Delete">
             body
           </Dialog>
         </div>
@@ -123,7 +123,7 @@ describe("U4 Dialog never lives inside a popover", () => {
   it("does not throw at pane level", () => {
     const { container } = render(
       <Catch>
-        <Dialog id="d" title="Delete">
+        <Dialog id="d" heading="Delete">
           body
         </Dialog>
       </Catch>,

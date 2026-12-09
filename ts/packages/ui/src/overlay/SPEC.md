@@ -173,7 +173,7 @@ Ceiling 300. Target ≤ 275 with motion in `ground/`. If the browser drive refut
 - **`side`/`align`/offset props**: the subject decides (L145).
 - **Pointer-anchored popovers**: I4. A context menu anchors to the right-clicked subject (see Q4).
 - **`usePopoverSide`**: replaced by an anchored container query (#5).
-- **`PopoverTitle`, `DialogHeader`, `DialogTitle`**: a `title` prop renders the one heading.
+- **`PopoverTitle`, `DialogHeader`, `DialogTitle`**: a `heading` prop renders the one heading (named so the native-title guard never needs dodging).
 - **Fixed, field-bounded portal for folded floaters** (L99): the folded body opens as an inline popover bounded by the viewport instead of the field. Q5.
 - **Floater dragging along its edge** (L2 "draggable along the edge they're on"): never built per the ledger; ~12 lines if wanted. Q3.
 - **Closed-tooltip deferred mounting** (L48): a closed `[popover]` is `display:none` and costs no layout; heavy hover-card bodies can mount on `toggle` inside the consumer.

@@ -16,14 +16,14 @@ const survivor = (t = document.activeElement as HTMLElement | null): HTMLElement
  */
 export function Dialog(p: {
   id: string;
-  title: string;
+  heading: string;
   dismiss?: "any" | "closerequest" | "none";
   onClose?: (returnValue: string) => void;
   children: ReactNode;
 }) {
   return (
     <dialog
-      {...{ id: p.id, closedby: p.dismiss, "aria-label": p.title }}
+      {...{ id: p.id, closedby: p.dismiss, "aria-label": p.heading }}
       ref={(d) => {
         // One-owner rule (COHESION 9), not a safety fix: Chrome 159 keeps a nested dialog working.
         if (import.meta.env.DEV && d?.parentElement?.closest("[popover]"))
@@ -33,7 +33,7 @@ export function Dialog(p: {
       onBeforeToggle={(e) => e.newState === "open" && survivor()?.focus()}
       onClose={(e) => p.onClose?.(e.currentTarget.returnValue)}
     >
-      <h1 className="text-title font-strong">{p.title}</h1>
+      <h1 className="text-title font-strong">{p.heading}</h1>
       {p.children}
     </dialog>
   );
