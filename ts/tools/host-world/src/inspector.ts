@@ -252,10 +252,10 @@ function refinementCard(
   pill.title = proven ? "TLC refinement proof" : "Pending trunk request R-1";
   const bridge = document.createElement("p");
   bridge.className = "hw-refine-bridge";
-  const slice = proof.slice.modelId.split("/").at(-1);
+  const slice = proof.slice?.modelId.split("/").at(-1);
   bridge.textContent = proven
-    ? "HostWorld \u2500\u2500\u25b6 " + proof.contract + " \u25c0\u2500\u2500 " + slice
-    : proof.contract + " / " + slice;
+    ? `HostWorld ──▶ ${proof.contract}${slice ? ` ◀── ${slice}` : ""}`
+    : `${proof.contract} / ${slice}`;
   const links = document.createElement("div");
   links.className = "hw-slice-links";
   const contract = sourceButton("Contract .tla", () => openSource({ module: proof.contract }));

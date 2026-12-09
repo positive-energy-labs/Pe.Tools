@@ -29,7 +29,7 @@ const event = z.union([
     applying: z.literal(false),
     outcome: z.object({ kind: z.enum(["commit", "abort"]) }),
   }),
-  // A shell commit's frames are TraceShellReadings' business; here only its order counts.
+  // Only the position of a shell commit in the trace matters to the Work proof.
   z.object({ kind: z.literal("shell-commit") }),
   z.object({ kind: z.literal("capture") }),
   z.object({

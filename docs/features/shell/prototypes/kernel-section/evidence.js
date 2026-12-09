@@ -116,11 +116,7 @@ window.kernelEvidence = {
   models: {
     summary: "Nine default model configurations survive at Pe.Tools 9d41c73d. TransitionMonitor is listed separately because it checks TransitionAdmission using witness state absent from the admission machine itself.",
     sources: [
-      { path: "ts/tools/kernel-tla/models/ContributionLease.tla", line: 1, label: "ContributionLease · generation replacement and teardown" },
       { path: "ts/tools/kernel-tla/models/DocumentIdentityConsumer.tla", line: 1, label: "DocumentIdentityConsumer · identity, open lifetime, and lineage" },
-      { path: "ts/tools/kernel-tla/models/KernelComposition.tla", line: 1, label: "KernelComposition · route, view, and act boundaries" },
-      { path: "ts/tools/kernel-tla/models/RouterEntryHistory.tla", line: 1, label: "RouterEntryHistory · route entries and traversal" },
-      { path: "ts/tools/kernel-tla/models/ShellReadings.tla", line: 1, label: "ShellReadings · atomic cuts and gap recovery" },
       { path: "ts/tools/kernel-tla/models/TransitionAdmission.tla", line: 1, label: "TransitionAdmission · navigation admission and parking" },
       { path: "ts/tools/kernel-tla/models/TransitionMonitor.tla", line: 1, label: "TransitionMonitor · independent admission witnesses" },
       { path: "ts/tools/kernel-tla/models/WorkCommit.tla", line: 1, label: "WorkCommit · durable move and conditional retirement" },

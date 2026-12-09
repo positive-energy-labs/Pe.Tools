@@ -1,7 +1,6 @@
 """Render law-bound verdict and forensic views from an offline takeoff report."""
 
-# COUPLING: ts/apps/web/src/takeoff/visual-law.json is the single visual-law
-# declaration shared with the takeoff partition review. Do not restate its values here.
+# visual-law.json owns the renderer’s colors, layers and semantic dash roles.
 
 import argparse
 import colorsys
@@ -18,14 +17,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 import overlay
 
 
-LAW_PATH = (Path(__file__).resolve().parents[2]
-            / "ts/apps/web/src/takeoff/visual-law.json")
+LAW_PATH = Path(__file__).resolve().with_name("visual-law.json")
 
 # base.css is the ONLY numeric dash authority (ruling 2026-08-28). The visual law names a
 # semantic role; both this renderer and the web takeoff review resolve the pattern from
 # here, so the two can no longer drift the way they did before 2026-08-23.
 BASE_CSS_PATH = (Path(__file__).resolve().parents[2]
-                 / "ts/apps/web/src/base.css")
+                 / "ts/packages/kit/src/base.css")
 
 
 def load_visual_law(path=LAW_PATH):

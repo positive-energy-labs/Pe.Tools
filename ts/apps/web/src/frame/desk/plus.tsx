@@ -6,7 +6,6 @@ import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/agent-contracts";
 import { previousOf, useReading } from "#/work/host-reading";
 import { useShellLine } from "../line-scope";
-import { pageOpening } from "#/shell/page-opening";
 import { toolRefusal, type DeskDoc } from "./model";
 
 /** A builtin tool, or a Pod Page (ADR 0062: a Page is a tool; its slug is the subject it opens on). */
@@ -125,14 +124,9 @@ export function DeskPlus({ docs, onWhole }: { docs: readonly DeskDoc[]; onWhole?
             }
             onEscape={() => (chosenTool ? setChosenTool(null) : close(false))}
             onPick={(row) => {
-              if (row.kind === "tool") {
-                const auto =
-                  !needsDocument(row.tool) ||
-                  (!!row.tool.page && !!pageOpening(row.tool.page, previousOf(catalog), docs));
-                if (!auto) {
-                  setChosenTool(row.tool);
-                  return;
-                }
+              if (row.kind === "tool" && needsDocument(row.tool)) {
+                setChosenTool(row.tool);
+                return;
               }
               picked.current = true;
               line.openTool(

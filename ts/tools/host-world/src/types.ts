@@ -131,7 +131,6 @@ export interface TlcSnapshot {
   tlcMs: number;
   transitionsTruncated: boolean;
   state: Record<string, unknown>;
-  shellQueueCapacity?: number;
   openTokenKeys?: string[];
   workBarrier?: boolean;
   lineagePairs?: Record<string, string>;

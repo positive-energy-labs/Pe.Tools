@@ -94,7 +94,7 @@ import {
   requireHostMount,
   requirePeMount,
 } from "./command-registry.ts";
-import { readThreadWork, resumeWork, type NavigationSources } from "./navigation.ts";
+import { readThreadWork, type NavigationSources } from "./navigation.ts";
 import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
@@ -521,18 +521,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (method === "GET" && declared.id === "thread-work.get") {
       try {
         return json(await readThreadWork(work, options.navigation));
-      } catch (error) {
-        return json({ error: message(error) }, 502);
-      }
-    }
-    if (method === "GET" && declared.id === "work.resume") {
-      const id = url.searchParams.get("id");
-      if (!id || id.length > 16384) return json({ error: "Expected a saved Work id" }, 400);
-      try {
-        const resumed = await resumeWork(work, id, options.navigation);
-        return resumed
-          ? json(resumed)
-          : json({ error: "Saved Work was not found; nothing was changed" }, 404);
       } catch (error) {
         return json({ error: message(error) }, 502);
       }

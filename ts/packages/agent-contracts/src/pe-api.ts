@@ -374,7 +374,6 @@ function hostRouteAxes(
     "plugin.update": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "threads.history": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "thread-work.get": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
-    "work.resume": axes("Document", "One", ["Metadata"], "Read", "Bounded", []),
     "turn.element-names": axes("Elements", "One", ["Metadata"], "SessionWrite", "Bounded", [
       "revit.detail.elements",
     ]),

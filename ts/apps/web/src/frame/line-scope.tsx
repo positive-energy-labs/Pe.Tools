@@ -5,7 +5,6 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeyCodec,
   openFenceSchema,
-  navigationSnapshotSchema,
   routeOf,
   placePolicy,
   shellWorkSchema,
@@ -65,14 +64,6 @@ function useLineValue(compact: boolean) {
   const [state, send] = useReducer(line, LINE_START);
   const nav = useShellNavigation();
   const cut = useShellCut();
-  const threads = cut?.Threads.outcome;
-  const threadState =
-    threads?.kind === "success" && typeof threads.value === "object" ? threads.value : null;
-  const thread = threadState && "selected" in threadState ? threadState.selected : null;
-  const directory =
-    threadState && "directory" in threadState
-      ? (navigationSnapshotSchema.shape.threads.safeParse(threadState.directory).data ?? [])
-      : [];
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
   const { remote } = useEnvironmentAccess();
@@ -132,9 +123,6 @@ function useLineValue(compact: boolean) {
   const works =
     work?.kind === "success" ? (shellWorkSchema.safeParse(work.value).data?.works ?? []) : [];
   const workRow = works.find((row) => row.id === nav?.currentWork);
-  const pea = register?.rows.find(
-    (row) => thread != null && row.threadId === thread && row.key.startsWith("thread:"),
-  );
   const damage = register?.rows.find(
     (row) => row.key.startsWith("machine:") && row.group === "failed",
   );
@@ -186,10 +174,7 @@ function useLineValue(compact: boolean) {
             seen: !isUnseen(register, damage),
           }
         : null,
-    pea:
-      pea && register
-        ? { name: "pea", word: pea.says ?? pea.what, row: pea, seen: !isUnseen(register, pea) }
-        : null,
+    pea: null,
   });
 
   const allTools = manifestTools;
@@ -279,7 +264,6 @@ function useLineValue(compact: boolean) {
     route,
     register,
     works,
-    directory,
     allTools,
     document: picked,
     allDocuments: documents.map((doc) => ({ ...doc, here: doc.key === key })),

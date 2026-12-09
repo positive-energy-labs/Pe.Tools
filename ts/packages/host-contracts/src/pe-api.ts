@@ -167,7 +167,6 @@ export type PeApiSchemas = Record<
   | "capabilityActRequestSchema"
   | "capabilityActOutcomeSchema"
   | "threadWorkSnapshotSchema"
-  | "workResumeSchema"
   | "turnElementNamesRequestSchema"
   | "turnElementNamesObservationSchema"
   | "routeStatePatchSchema"
@@ -429,15 +428,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "/pe/thread-work",
       none,
       schemas.threadWorkSnapshotSchema as S["threadWorkSnapshotSchema"],
-      "read",
-      "pe",
-      "read",
-    ),
-    "work.resume": route(
-      "GET",
-      "/pe/work-resume",
-      none,
-      schemas.workResumeSchema as S["workResumeSchema"],
       "read",
       "pe",
       "read",

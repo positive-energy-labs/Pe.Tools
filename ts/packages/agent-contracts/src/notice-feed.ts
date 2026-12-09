@@ -9,16 +9,11 @@ export const noticeGroupSchema = z.enum(NOTICE_GROUPS);
 export type NoticeGroup = z.infer<typeof noticeGroupSchema>;
 
 /** The door a row opens, when a press answers it instead of only landing on it. */
-export const noticeActSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("reply"), threadId: z.string().min(1) }),
-  /** A host-restart death: Resume re-sends the turn the restart cut off. */
-  z.strictObject({ kind: z.literal("resume"), threadId: z.string().min(1) }),
-  z.strictObject({ kind: z.literal("automatic-updates") }),
-]);
+export const noticeActSchema = z.strictObject({ kind: z.literal("automatic-updates") });
 export type NoticeAct = z.infer<typeof noticeActSchema>;
 
 export const noticeRowSchema = z.strictObject({
-  /** Stable per subject: `thread:<id>`, `action:<id>`, `work:<id>`, `machine:<line>`, `stored:<path>:<sha256>`. */
+  /** Stable per subject: `action:<id>`, `work:<id>`, `machine:<line>`, `stored:<path>:<sha256>`. */
   key: z.string().min(1),
   group: noticeGroupSchema,
   /** Monotonic per key: a card re-raises only when the revision moves. */

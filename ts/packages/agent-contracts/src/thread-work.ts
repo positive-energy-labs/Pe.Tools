@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { workKeySchema } from "./route-state.ts";
 
 /** A remembered document connection is display context, never native execution authority. */
 export const threadWorkSchema = z.strictObject({
@@ -40,12 +39,3 @@ export const threadWorkSnapshotSchema = z.strictObject({
   threads: z.array(threadWorkSchema),
 });
 export type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;
-
-/** A saved Work address is readable without a current native target. This grants no action. */
-export const workResumeSchema = z.strictObject({
-  id: z.string().min(1),
-  key: workKeySchema,
-  url: z.string().startsWith("/").nullable(),
-  reason: z.string().nullable(),
-});
-export type WorkResume = z.infer<typeof workResumeSchema>;

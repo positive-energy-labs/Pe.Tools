@@ -15,26 +15,10 @@ export function currentRegister(cut: ShellCut | null) {
   return parsed.success ? { ...parsed.data, basis: frame.basis } : undefined;
 }
 
-type Row = Pick<RegisterRow, "key" | "revision" | "threadId" | "group">;
+type Row = Pick<RegisterRow, "key" | "revision">;
 
-/** A finished chat's row: whether it is unread is the host's per-chat read number. */
-const isReplyRow = (row: Row) =>
-  row.threadId !== null && row.key === `thread:${row.threadId}` && row.group === "unread";
-
-/** Unread by the host's one record: a finished chat while its latest reply is unread, any other
- *  row until the revision a person last read. */
-export const isUnseen = (runs: Pick<ShellRuns, "seen" | "replies">, row: Row) =>
-  isReplyRow(row)
-    ? runs.replies.some((reply) => reply.threadId === row.threadId)
-    : (Object.hasOwn(runs.seen, row.key) ? (runs.seen[row.key] ?? -1) : -1) < row.revision;
-
-/** A person's press on a row or card. A chat's reply is read where it is shown
- *  (`useAcknowledgeShown`) or by its own card (`readReplies`), never by a press on the chat's row. */
-export const markSeen = (row: Row) => (isReplyRow(row) ? Promise.resolve() : see(row));
-
-/** Reads one chat through run `through`. Reading is always right, so there is no basis. */
-export const readReplies = (thread: string, through: number) =>
-  peClient.call("places.put", { body: { kind: "read-replies", reads: {}, thread, through } });
+export const isUnseen = (runs: Pick<ShellRuns, "seen">, row: Row) =>
+  (Object.hasOwn(runs.seen, row.key) ? (runs.seen[row.key] ?? -1) : -1) < row.revision;
 
 type Register = NonNullable<ReturnType<typeof currentRegister>>;
 
@@ -44,7 +28,7 @@ const putSeen = (register: Register, { key, revision }: Row) =>
     body: { kind: "see", reads: { Runs: register.basis }, items: [{ id: key, revision }] },
   });
 
-async function see(row: Row) {
+export async function markSeen(row: Row) {
   const readings = shellReadings();
   const send = (register: Register) => putSeen(register, row);
   const current = currentRegister(readings.read());

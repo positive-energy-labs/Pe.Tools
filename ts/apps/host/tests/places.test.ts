@@ -12,8 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { noticesKind, openShellState, placesKind } from "../src/places.ts";
-import type { ChatReplyView } from "../src/replies.ts";
+import { openShellState, placesKind } from "../src/places.ts";
 
 const roots: string[] = [];
 const machine = () => {
@@ -44,7 +43,6 @@ const open = {
 const current = {
   format: 2,
   places,
-  selected: null,
   lineage: {},
   lineageThrough: {},
   saveAs: [],
@@ -83,7 +81,7 @@ test.each([
     kind: "success",
     value: { places: [] },
   });
-  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {}, replies: [] } });
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {} } });
 
   expect(read(file)).toMatchObject({ kind: "missing" });
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
@@ -103,14 +101,7 @@ test("a current Places file round-trips unchanged", () => {
 
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toMatchObject({ value: { places } });
-  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {}, replies: [] } });
-  expect(
-    shell.act({
-      kind: "select-thread",
-      reads: { Threads: shell.read().Threads.basis },
-      thread: null,
-    }).kind,
-  ).toBe("committed");
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {} } });
   expect(readFileSync(file.path, "utf8")).toBe(bytes);
   expect(openShellState(root).read().Places.basis.incarnation).toBeGreaterThan(
     shell.read().Places.basis.incarnation,
@@ -300,28 +291,15 @@ test("an old marks file loads with its tabs and no marks, and the next save drop
   );
   const shell = openShellState(root);
   expect(shell.read().Places.outcome).toEqual({ kind: "success", value: { places } });
-  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {}, replies: [] } });
-  shell.project({
-    rows: [],
-    delivery: { tray: false, looking: [] },
-    directory: [
-      {
-        id: "t",
-        route: "chat",
-        label: "Chat",
-        context: "",
-        state: "idle",
-        revision: 0,
-        url: "/chat?thread=t",
-        reason: null,
-      },
-    ],
-  });
-  const select = { kind: "select-thread", thread: "t" } as const;
-  expect(shell.act({ ...select, reads: { Threads: shell.read().Threads.basis } }).kind).toBe(
-    "committed",
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: {} } });
+  expect(shell.act({ kind: "close-place", reads: {}, id: places[0]!.id }).kind).toBe(
+    "place-closed",
   );
-  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({ ...current, selected: "t" });
+  expect(shell.act({ ...open, ...shell.issuePlaceTicket() }).kind).toBe("place-saved");
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual({
+    ...current,
+    places: [expect.objectContaining({ route: "ops" })],
+  });
 });
 
 const row = {
@@ -341,36 +319,8 @@ const row = {
   threadId: null,
   delivery: "ask",
 } as const;
-const project = (shell: ReturnType<typeof openShellState>, chats?: ChatReplyView[]) =>
-  shell.project({
-    directory: [],
-    delivery: { tray: false, looking: [] },
-    rows: [row],
-    ...(chats ? { chats } : {}),
-  });
-type Run = NonNullable<ChatReplyView["runs"]>[number];
-const done = (id: string, ordinal: number, at = 100): Run => ({
-  id,
-  ordinal,
-  reply: { at, says: `${id} done` },
-});
-const going = (id: string, ordinal: number): Run => ({ id, ordinal, reply: null });
-/** Chat t as the engine holds it. A chat met with no runs complete takes every later reply. */
-const chat = (...runs: Run[]): ChatReplyView[] => [
-  { threadId: "t", what: "Size the risers", url: "/chat?thread=t", runs },
-];
-const unread = (shell: ReturnType<typeof openShellState>) =>
-  (shell.read().Runs.outcome as { value: { replies: { run: string }[] } }).value.replies.map(
-    ({ run }) => run,
-  );
-/** The chat's read number as the file holds it. */
-const saved = (root: ReturnType<typeof machine>) => {
-  const stored = read(noticesKind.in(root));
-  if (stored.kind !== "ok") throw Error(`notices file is ${stored.kind}`);
-  return stored.value.replies.t;
-};
-const readThrough = (shell: ReturnType<typeof openShellState>, through: number) =>
-  shell.act({ kind: "read-replies", reads: {}, thread: "t", through });
+const project = (shell: ReturnType<typeof openShellState>) =>
+  shell.project({ delivery: { tray: false, looking: [] }, rows: [row] });
 
 test("a row's read revision persists apart from the saved tabs", () => {
   const root = machine();
@@ -388,97 +338,4 @@ test("a row's read revision persists apart from the saved tabs", () => {
   expect(openShellState(root).read().Runs.outcome).toMatchObject({
     value: { seen: { notice: 1 } },
   });
-});
-
-// A chat is one unread entry, its latest reply; reading it reads the chat through that run.
-test("a chat's latest reply is its one unread entry, and reading it reads the chat", () => {
-  const root = machine();
-  const shell = openShellState(root);
-  project(shell, chat());
-  project(shell, chat(done("a", 1, 100), done("b", 2, 200)));
-  expect(unread(shell)).toEqual(["b"]);
-  expect(shell.read().Runs.outcome).toMatchObject({
-    value: {
-      unreadChats: 1,
-      replies: [{ threadId: "t", run: "b", ordinal: 2, what: "Size the risers", says: "b done" }],
-    },
-  });
-  expect(readThrough(shell, 2).kind).toBe("committed");
-  expect(unread(shell)).toEqual([]);
-  expect(saved(root)).toBe(2);
-  const frames = shell.read().Runs.basis;
-  expect(readThrough(shell, 1).kind).toBe("committed");
-  expect(shell.read().Runs.basis, "already read that far: nothing committed").toEqual(frames);
-  project(shell, chat(done("a", 1), done("b", 2), done("c", 3)));
-  expect(unread(shell)).toEqual(["c"]);
-});
-
-// Required: a surface closed mid-notice loses nothing; the reply is still unread after a restart,
-// and a projection that cannot see the chat leaves it alone.
-test("an unread reply survives a host restart and projections that omit its chat", () => {
-  const root = machine();
-  const first = openShellState(root);
-  project(first, chat());
-  project(first, chat(done("a", 1)));
-  const restarted = openShellState(root);
-  project(restarted, chat(done("a", 1)));
-  expect(unread(restarted)).toEqual(["a"]);
-  project(restarted);
-  expect(unread(restarted)).toEqual(["a"]);
-});
-
-// A run in flight when the host first meets a chat has the highest number (T3 runs a chat's runs
-// one at a time), so the first sight reads through the completed history and the run joins later.
-test("a chat's history stays read at first sight, and a run then in flight joins after a restart", () => {
-  const root = machine();
-  project(openShellState(root), chat(done("old", 1), going("new", 2)));
-  expect(saved(root)).toBe(1);
-  const restarted = openShellState(root);
-  project(restarted, chat(done("old", 1), going("new", 2)));
-  expect(unread(restarted)).toEqual([]);
-  project(restarted, chat(done("old", 1), done("new", 2)));
-  expect(unread(restarted)).toEqual(["new"]);
-});
-
-// A rolled-back run is simply no longer the latest; the reply before it is unread only if unread.
-test("a rolled-back reply stops being unread, and the one before it shows only if unread", () => {
-  const shell = openShellState(machine());
-  project(shell, chat());
-  project(shell, chat(done("a", 1), done("b", 2)));
-  project(shell, chat(done("a", 1)));
-  expect(unread(shell)).toEqual(["a"]);
-  expect(readThrough(shell, 1).kind).toBe("committed");
-  project(shell, chat(done("a", 1), done("b", 2)));
-  project(shell, chat(done("a", 1)));
-  expect(unread(shell)).toEqual([]);
-});
-
-// Review (bb09bfa2): with the file read-only, a rolled-back reply came back: each reload merged the
-// stale file into memory and the retry saved it. The file is now read once, at start; memory owns
-// the read state and the file only follows it.
-test("an unwritable notices file never feeds back: memory owns read state and the file follows", () => {
-  const root = machine();
-  const shell = openShellState(root);
-  project(shell, chat());
-  const file = noticesKind.in(root).path;
-  const locked = process.platform === "win32" ? [file] : [file, root.state];
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  for (const path of locked) chmodSync(path, path === file ? 0o444 : 0o555);
-  try {
-    expect(() => project(shell, chat(done("a", 1), done("b", 2)))).not.toThrow();
-    expect(readThrough(shell, 1).kind).toBe("committed");
-    project(shell, chat(done("a", 1)));
-    expect(unread(shell)).toEqual([]);
-    expect(saved(root), "the file still holds the first sight").toBe(0);
-    expect(warn).toHaveBeenCalledTimes(1);
-  } finally {
-    for (const path of locked) chmodSync(path, path === file ? 0o644 : 0o755);
-    warn.mockRestore();
-  }
-  expect(unread(shell)).toEqual([]);
-  expect(saved(root)).toBe(1);
-  // Another writer's file is never read back while the host runs.
-  writeFileSync(file, JSON.stringify({ seen: {}, replies: { t: 0 } }));
-  project(shell, chat(done("a", 1)));
-  expect(unread(shell)).toEqual([]);
 });

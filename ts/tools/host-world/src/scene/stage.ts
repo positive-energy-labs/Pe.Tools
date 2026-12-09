@@ -17,10 +17,6 @@ import {
   queueLadderTopologyKey,
 } from "./station-queue-ladder";
 import { canRenderWorkCommitStation, createWorkCommitStation } from "./station-work-commit";
-import {
-  canRenderShellReadingsStation,
-  createShellReadingsStation,
-} from "./station-shell-readings";
 
 export interface StageCallbacks {
   onSelectPart(partId: string | null): void;
@@ -268,10 +264,7 @@ export class HostWorldStage {
         : canRenderQueueLadderStation(snapshot)
           ? queueLadderTopologyKey(snapshot)
           : `generic:${snapshot.modelId}:${Object.keys(snapshot.state).sort().join(",")}`;
-    const needsRebuild =
-      !this.layout ||
-      this.layout.topologyKey !== desiredTopology ||
-      this.lastSnapshot?.shellQueueCapacity !== snapshot.shellQueueCapacity;
+    const needsRebuild = !this.layout || this.layout.topologyKey !== desiredTopology;
     this.lastSnapshot = snapshot;
     if (needsRebuild) {
       this.rebuildLayout(snapshot, true);
@@ -297,8 +290,6 @@ export class HostWorldStage {
       this.layout = createWorkCommitStation(snapshot, this.palette);
     } else if (canRenderQueueLadderStation(snapshot)) {
       this.layout = createQueueLadderStation(snapshot, this.palette);
-    } else if (canRenderShellReadingsStation(snapshot)) {
-      this.layout = createShellReadingsStation(snapshot, this.palette);
     } else {
       this.layout = createGenericTlaLayout(snapshot, this.palette);
     }

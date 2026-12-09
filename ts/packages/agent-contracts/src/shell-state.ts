@@ -4,7 +4,7 @@ import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
 import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
 
-export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
+export const shellDomains = ["Machine", "Inventory", "Places", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
 const domain = z.enum(shellDomains);
 const counter = z.int().nonnegative();
@@ -18,55 +18,14 @@ export const shellVectorSchema = z.record(domain, shellBasisSchema);
 export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
-/** The most of a reply's words the Runs reading carries; the chat holds the rest. */
-export const REPLY_PREVIEW = 280;
-
-/**
- * A reply's opening words: at most `REPLY_PREVIEW` characters with the ellipsis, cut at the last
- * space. With no space inside the limit (one long token), the cut lands mid-token.
- */
-export function replyPreview(text: string) {
-  const words = text.trim();
-  if (words.length <= REPLY_PREVIEW) return words;
-  const cut = words.slice(0, REPLY_PREVIEW - 1);
-  const space = cut.search(/\s\S*$/);
-  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
-/**
- * A chat whose latest reply nobody has opened yet. The host keeps one number per chat, the highest
- * run the person has read; a chat is unread while its latest completed reply's run is above it.
- * Every surface reads this same list; a pop-up is only a courtesy over it.
- */
-export const unreadReplySchema = z.strictObject({
-  threadId: z.string().min(1),
-  run: z.string().min(1),
-  /** The engine's number for this run in its chat; reading the reply reads through it. */
-  ordinal: counter,
-  /** When the reply completed (epoch ms). */
-  at: counter,
-  /** The chat's title and the opening of the reply (`replyPreview`), as the host last read them. */
-  what: z.string().max(300),
-  says: z.string().max(REPLY_PREVIEW).nullable(),
-  url: z.string().nullable(),
-});
-export type UnreadReply = z.infer<typeof unreadReplySchema>;
-
-/** The most unread chats one Runs reading carries, the most recent; the rest wait their turn. */
-export const UNREAD_CHATS_SHOWN = 200;
-
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
-  /** The revision a person last read of each row that is not a chat's reply. */
+  /** The revision a person last read of each row. */
   seen: z.record(z.string(), counter),
-  /** One entry per unread chat, the `UNREAD_CHATS_SHOWN` most recent, oldest first. */
-  replies: z.array(unreadReplySchema).max(UNREAD_CHATS_SHOWN),
-  /** Every unread chat, shown or not; null until the host has read the chat roster. */
-  unreadChats: counter.nullable(),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
-export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
+export const shellWorkSchema = navigationSnapshotSchema;
 
 const placeReads = z.strictObject({});
 const placeId = placeSchema.shape.id;
@@ -140,7 +99,6 @@ export type PlaceAct = z.infer<(typeof placeActSchemas)[number]>;
 
 export const shellActSchema = z.discriminatedUnion("kind", [
   ...placeActSchemas,
-  z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
     kind: z.literal("see"),
     reads,
@@ -148,13 +106,6 @@ export const shellActSchema = z.discriminatedUnion("kind", [
       .array(z.strictObject({ id: z.string().min(1), revision: counter }))
       .min(1)
       .max(200),
-  }),
-  /** The person saw one chat's reply (or dismissed its card): the chat is read through its run. */
-  z.strictObject({
-    kind: z.literal("read-replies"),
-    reads: z.strictObject({}),
-    thread: z.string().min(1),
-    through: counter,
   }),
 ]);
 export type ShellAct = z.infer<typeof shellActSchema>;
@@ -164,9 +115,7 @@ export const shellActReads = {
   "retarget-place": [],
   "patch-place": [],
   "close-place": [],
-  "select-thread": ["Threads"],
   see: ["Runs"],
-  "read-replies": [],
   native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 

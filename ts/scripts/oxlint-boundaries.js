@@ -498,15 +498,12 @@ const routeBoundariesRule = {
     const ownRouteFolder = /^apps\/web\/src\/routes\/([^/._]+)\.tsx$/.exec(file)?.[1] ?? null;
     const inRouteFolder = Boolean(fromFolder && !isDesignSystem && ROUTE_FOLDERS.has(fromFolder));
     const checkHostDoor =
-      (inWeb || inWebKernel) &&
-      !isDesignSystem &&
-      !file.startsWith("apps/web/src/shell/") &&
-      !HOST_DOOR_INFRASTRUCTURE.has(file);
+      (inWeb || inWebKernel) && !isDesignSystem && !HOST_DOOR_INFRASTRUCTURE.has(file);
     const checkSelection =
       inWeb &&
       !isDesignSystem &&
       file.endsWith(".tsx") &&
-      !/^apps\/web\/src\/(?:shell|host|navigation|scene|kit|routes)\//.test(file);
+      !/^apps\/web\/src\/(?:host|navigation|scene|kit)\//.test(file);
     const checkRawTransport = inWeb && file !== "apps/web/src/host/catalog-client.ts";
     const checkDuctsComposition = DUCTS_COMPOSITION_FILES.has(file);
 
