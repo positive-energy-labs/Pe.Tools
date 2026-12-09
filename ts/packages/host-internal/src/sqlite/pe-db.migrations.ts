@@ -164,7 +164,7 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   {
     // Verbatim 213baffd1 body (shipped on rc1 candidate branch; preserved append-only).
     id: "0003_native_evidence",
-    sql: "DROP TRIGGER IF EXISTS op_attempt_outcome_immutable;",
+    sql: "DROP TRIGGER op_attempt_outcome_immutable;",
     upgrade(raw) {
       // Retain original receipt bytes and every existing terminal outcome. Refresh evidence_sha
       // only where stricter transport evidence is present, or clear non-terminal placeholder
