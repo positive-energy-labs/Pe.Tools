@@ -115,3 +115,17 @@ J. The list ceiling was 550 from a pre-build estimate; the first honest build of
 - **Frame behaviour to fix at `ub-frame`:** `r4.tsx:284` hides the live tool while the tutorial face shows; the Foldout manual sits beside the tool and never hides it.
 - **Attention:** `web-kernel/src/attention.tsx` already exists at 104 lines; the 160 cap stands and is measured, not raised, when teach lands.
 - **Ceiling:** 280 stands until the build measures; the cold read expects ~290–310 uncut-by-this-section and less after it.
+
+## Pane spec cuts (2026-12-09, orchestrator after `coldread-pane-spec.md`, consumer counts re-checked)
+
+- **Struck, zero consumers:** B18 `tabs`, B27 `band`, B19 `meta` (no `<Pane>` call site passes them; `busy`, `ground` and `head` are what they pass); B29's fold and `<details name>` grouping on `Section`; B15's container-query rail collapse (one multi-item rail, `apps/web/src/scene/picture/picture.tsx:567`); B30 `content-visibility: auto`.
+- **Struck, owned by the frame:** B5 (which side stays open at narrow width). The frame's solver (`apps/web/src/frame/solve.ts:169-188`) already decides; `Split` only exposes the state.
+- **Amended, the frame needs it today (`apps/web/src/frame/r4.tsx:155-180`):** `Split` takes controlled `size`/`onSize` and `folded`/`onFold` per side with a `collapseBelow` threshold on a side, and `ground` (a `data-ground` plane, free from ground); `Pane` takes `ground`, `head={false}`, and optional `id`/`title`. The root work owner and `workAttributes` stay in the frame (`routes/__root.tsx:194`, `route/loading-context.tsx:11`); `useWork` reads them.
+- **Ceiling:** 250 stands until the build measures; the cold read expects 360–380 with the amendments. Ceilings are reset from measurement, never from a read.
+
+## Editor port rulings (2026-12-09, orchestrator after `coldread-editor-spec.md`, consumers re-checked)
+
+- **Struck, zero consumers in the web app or products:** C# and Mermaid rendering and the thirteen other grammars; `Code` keeps `json` and `plaintext` only (`ops/workspace.tsx:157`, `ops/mount.tsx:143`, `design-system/mount.tsx:358`, `components/failure-note.tsx:35`). The standalone Pages example (`examples/pods/snowdon-circuits/pages/tour/instruments.mjs:167`) reaches Mermaid through kit's `pe.js`; `ub-delete-kit` re-homes or retires that, not the editor.
+- **Fix in the port, not carried over:** kit's schema walk stops on a `{type:"null"}` branch of `oneOf [null, $ref]` (`kit/src/components/lang/editor.tsx:216-223`, breaks every catalog `oneOf`), drops `x-options` on array `items`, and prunes no union errors. The port proves itself against real generated catalog schemas, not the kit fixtures.
+- **Kept, consumers depend on it:** the blank-text exemption (`ops/form.tsx:97-99`); a JSON highlight style (monochrome JSON is a loss, a few lines); the `pane/ArtifactFrame` seam for `Code`. B4 and F1 disagree on the synthesized path for `additionalProperties`; the port picks the one `ops/form.tsx` consumes and fixes the other row.
+- **Ceiling:** 700 stands until the port measures; the cold read expects ~450. The port starts after `write` lands (editor copy is write's `Button`).
