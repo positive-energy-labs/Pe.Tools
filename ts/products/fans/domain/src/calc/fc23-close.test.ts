@@ -15,6 +15,7 @@ import { inputsFor } from "@pe/ducts-domain/test-inputs";
  * geometry and pricing fittings still withhold totals until the missing inflows are measured.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 import type { ConnectorPairRuling } from "@pe/ducts-domain/kernel/inferred-joins";
@@ -27,7 +28,13 @@ import { buildCalc, type BuildCalcInput } from "./build.ts";
 import type { EndRuling, Calc } from "./types.ts";
 
 const CHADDS =
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  process.env.PE_CHADDS_HEALTH_SNAPSHOT ||
+  fileURLToPath(
+    new URL(
+      "../../../../../../.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json",
+      import.meta.url,
+    ),
+  );
 const FC23 = 13760867;
 const OTHER_FC23 = 8732550;
 const RV25 = 13770618;

@@ -87,7 +87,7 @@ Suspected the design sweep. **The sweep is exonerated on both counts** — both 
 
 **The host side never lost anything.** Live probes (2026-08-17, host on 5180):
 `settings.workspaces` returns the full real catalog from
-`C:\Users\kaitp\OneDrive\Documents\Pe.Tools\settings` (Global, AutoTag, CmdFFDesiredMigrator,
+`<Documents>\Pe.Tools\settings` (Global, AutoTag, CmdFFDesiredMigrator,
 CmdFFManager, CmdFFMigrator, CmdScheduleManager schedules+batch, FamilyFoundry);
 `settings.schema` for CmdScheduleManager returns the real draft-04 ScheduleProfile schema with
 `x-options` (category-names, Remote resolver, Suggestion mode) — the Revit-populated enum

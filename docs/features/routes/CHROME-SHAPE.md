@@ -89,7 +89,7 @@ Order inside (c): the host feed first (its test), then `ledger.tsx` reads it (it
 
 ## From the triage diff
 
-The owner's uncommitted diff in the root checkout (`C:\Users\kaitp\source\repos\Pe.Tools`, at `205461ae`, 45 files, read only). The docs, skills, roles and `machine.py` parts are not chrome and are out of this slice (several are already on this branch as ADR 0034 and 0035). The TS parts, each kept or dropped:
+The owner's uncommitted diff in the root checkout (at `205461ae`, 45 files, read only). The docs, skills, roles and `machine.py` parts are not chrome and are out of this slice (several are already on this branch as ADR 0034 and 0035). The TS parts, each kept or dropped:
 
 Kept (a fill writer re-authors these; the diff is not copied):
 - `ts/apps/web/src/chat/route.ts`: two panes `threads` and `chat` on `chatLayout`; `fields.mode` and the world inspector deleted; the summary "The Pea agent workbench."; `minOtherSize` as a fixed px floor (the owner: "Layout is data, so the token-derived floor is fixed here"). Seam (a). The `frame` knobs on both panes are dropped (below).

@@ -2,7 +2,7 @@
 
 Adversarial review. The judge ran every command. The judge did not trust the report's claims.
 
-- Proto worktree: `C:\Users\kaitp\source\repos\Pe.Tools-sb-zustand`
+- Proto worktree: `<worktree>/Pe.Tools-sb-zustand`
 - Files judged: `state-bench/zustand/{model.ts,bench.ts,view.tsx,bench.test.ts}`, `routes/state-bench.zustand.tsx`
 - Line references are `file:line` inside `ts/apps/web/src/`.
 

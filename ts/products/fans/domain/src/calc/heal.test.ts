@@ -1,6 +1,7 @@
 import { fittingPricingSchema } from "@pe/fans-contract/calc-read";
 import { inputsFor, TEST_WALK } from "@pe/ducts-domain/test-inputs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { suggestRoster, type FanPort } from "@pe/ducts-domain/roster";
@@ -499,7 +500,13 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
 });
 
 const retained =
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  process.env.PE_CHADDS_HEALTH_SNAPSHOT ||
+  fileURLToPath(
+    new URL(
+      "../../../../../../.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json",
+      import.meta.url,
+    ),
+  );
 it.skipIf(!existsSync(retained))(
   "retained Chadds: compare assumptions with and without served-terminal derivation",
   () => {

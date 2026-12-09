@@ -1,7 +1,7 @@
 # Preact Signals state benchmark
 
 Date: 2026-08-24. Prototype: `/state-bench/preact`. Source clone:
-`C:/Users/kaitp/source/repos/Pe.Tools/.explore/preact-signals` at `1e3ab34`.
+`.explore/preact-signals` at `1e3ab34`.
 
 ## 1. Library facts
 

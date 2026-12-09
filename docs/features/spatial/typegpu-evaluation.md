@@ -14,7 +14,7 @@ PROVEN[deterministic replay + real Chromium GPU execution, `.explore/typegpu/evi
 
 ## Sources and preservation
 
-All work used `C:/Users/kaitp/source/repos/Pe.Tools` on main. No production source/configuration, Revit host, or original capture was changed. The prototype is `.explore/typegpu/prototype`; raw evidence and reproduction drivers are `.explore/typegpu/evidence`. The parent is preserving these in `C:/Users/kaitp/.t3/worktrees/Pe.Tools/archive-typegpu-20261022`, branch `archive/typegpu-20261022`, base `5ca3c10a`. Archive completion and manifest belong to the parent, not this report's proof claim.
+All work used the main checkout on `main`. No production source/configuration, Revit host, or original capture was changed. The prototype is `.explore/typegpu/prototype`; raw evidence and reproduction drivers are `.explore/typegpu/evidence`. The parent is preserving these in `<worktrees>/archive-typegpu-20261022`, branch `archive/typegpu-20261022`, base `5ca3c10a`. Archive completion and manifest belong to the parent, not this report's proof claim.
 
 Preserve prototype source, `baseline/`, package files/lock, `public/*.bin`, and all evidence including images, scripts and historical-answer provenance. `node_modules`, `dist`, `dist-vp`, and the upstream clone can be excluded as reproducible outputs. The upstream clone was pinned at `7c853fa3a20b46050f59dd0360e21237f0debf53`. Record SHA-256 hashes when archiving; `.explore` is ignored and this documentation commit alone does not preserve the experiment.
 
@@ -22,7 +22,7 @@ Versions: TypeGPU 0.12.8, unplugin-typegpu 0.12.6, wgpu-matrix 3.4.0, Three 0.18
 
 ## Real input and baseline
 
-Original PSC1 files were read-only from `C:/Users/kaitp/AppData/Local/Positive Energy/Pe.Tools/cache/space-scenes/`. Complete hashes and capture stamps are in `full-captures.json`.
+Original PSC1 files were read-only from `%LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/space-scenes/`. Complete hashes and capture stamps are in `full-captures.json`.
 
 | Copy | Native filename (SHA-256) | Elements | Payload triangles |
 |---|---|---:|---:|
@@ -136,7 +136,7 @@ An injected missing-WebGPU startup test was not executed: automatic approval rev
 
 ## Reproduction and handoff
 
-Run shell commands with working directory explicitly set to `C:/Users/kaitp/source/repos/Pe.Tools`, or the parent's completed archival checkout after copying fixtures and restoring dependencies. The deterministic camera/layer checks import production reference helpers, so preserve the matching checkout revision as well as the copied baseline. Browser drivers expect their own Chrome CDP port 9351 and preview port 6195; do not attach them to another user's session.
+Run shell commands with working directory explicitly set to the repo root, or the parent's completed archival checkout after copying fixtures and restoring dependencies. The deterministic camera/layer checks import production reference helpers, so preserve the matching checkout revision as well as the copied baseline. Browser drivers expect their own Chrome CDP port 9351 and preview port 6195; do not attach them to another user's session.
 
 ```powershell
 npm --prefix .explore/typegpu/prototype ci

@@ -36,7 +36,7 @@ RULES OF THE FAN-OUT
   honestly pass the gates that already exist. A candidate that passes by moving the bar is a
   rejected candidate and a wasted round.
 - You do **not** decide adoption, do not merge, do not touch `<BRANCH>` itself, and never touch
-  `C:\Users\kaitp\source\repos\Pe.Tools` (the main checkout — kaitpw's uncommitted work lives there).
+  `<MAIN_CHECKOUT>` (the main checkout — the owner's uncommitted work lives there).
 - Never `git add -A`, never `commit -a`. Commit by pathspec inside your own worktree.
 
 MEASURE FIRST, BEFORE YOU BUILD

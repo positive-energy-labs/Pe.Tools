@@ -7,6 +7,8 @@ import { resolveInputs } from "@pe/ducts-domain/calc/inputs";
  * Retained: MUAS-1 on the raw Chadds snapshot, skipped when the file is absent.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { mintWriteRequest } from "./write-request.ts";
@@ -658,7 +660,13 @@ it("R-FACE: two walked stubs whose vacant ends face each other propose a join; w
 });
 
 const CHADDS =
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  process.env.PE_CHADDS_HEALTH_SNAPSHOT ||
+  fileURLToPath(
+    new URL(
+      "../../../../../../.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json",
+      import.meta.url,
+    ),
+  );
 it.skipIf(!existsSync(CHADDS))(
   "MUAS-1 on Chadds: bounded walk, the capped plenum named, FC-23 a stop, no ESP",
   () => {
@@ -1506,15 +1514,18 @@ it("R-SHARE + C3: a proposed transition in front of a shared plenum carries this
 // UI5 defect 5 (2026-10-29): the fittings census listed FC-23's assumed tee 13771256|13771267 on
 // MUAS-1's sheet at loss 0 with no rule: the walk priced a heal whose landing it had already
 // walked, so no end of MUAS-1 crosses it. The census is the fittings this fan's paths cross.
-const GROUNDING = "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/muas-grounding/";
+const GROUNDING =
+  process.env.PE_MUAS_GROUNDING_DIR ||
+  fileURLToPath(new URL("../../../../../../.artifacts/tmp/muas-grounding", import.meta.url));
 it.skipIf(
-  !existsSync(`${GROUNDING}from-muas-t.json`) || !existsSync(`${GROUNDING}from-louver.json`),
+  !existsSync(join(GROUNDING, "from-muas-t.json")) ||
+    !existsSync(join(GROUNDING, "from-louver.json")),
 )(
   "MUAS-1's fittings census lists only fittings its paths cross",
   () => {
     // Kept: an untyped file boundary (a retained host capture outside git), not a constructed shape.
     const load = (n: string) =>
-      JSON.parse(readFileSync(`${GROUNDING}${n}.json`, "utf8")) as DuctSnapshot;
+      JSON.parse(readFileSync(join(GROUNDING, `${n}.json`), "utf8")) as DuctSnapshot;
     const a = load("from-muas-t"),
       b = load("from-louver");
     const union = <T extends { id: number; reason?: string | null }>(x: T[], y: T[]) => {

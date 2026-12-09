@@ -1,6 +1,6 @@
 # Duplicate and unused-code analysis pilot, 2026-11-04
 
-Candidate `t3/duplicate-code-analysis-pilot`, managed checkout `C:\Users\kaitp\.t3\worktrees\Pe.Tools\t3-78bfe34d`, HEAD `5ad5625fdd09663d446f55e82373c907ce179a23`. No commits, merges, PRs or production fixes. Parent files outside this report and its evidence directory were untouched.
+Candidate `t3/duplicate-code-analysis-pilot`, managed checkout `~/.t3/worktrees/Pe.Tools/t3-78bfe34d`, HEAD `5ad5625fdd09663d446f55e82373c907ce179a23`. No commits, merges, PRs or production fixes. Parent files outside this report and its evidence directory were untouched.
 
 ## Verdict
 

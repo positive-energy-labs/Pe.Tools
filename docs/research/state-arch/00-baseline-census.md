@@ -10,8 +10,8 @@ Two checkouts hold the two clusters. Both use the same app root: `ts/apps/web/sr
 
 | Prefix | Checkout | Cluster |
 |---|---|---|
-| `F:` | `C:\Users\kaitp\source\repos\Pe.Tools-takeoff-frontier` | takeoffs · targeting canon · runs · host client |
-| `M:` | `C:\Users\kaitp\source\repos\Pe.Tools` (branch `main`) | targeting-proto · family · family-review |
+| `F:` | `<worktree>/Pe.Tools-takeoff-frontier` | takeoffs · targeting canon · runs · host client |
+| `M:` | `<repo-root>` (branch `main`) | targeting-proto · family · family-review |
 
 All `file:line` citations below use these prefixes. Both checkouts share `components/`, `host/`,
 `lib/` and `workbench/` at the same paths. Where a shared file is cited, the prefix names the

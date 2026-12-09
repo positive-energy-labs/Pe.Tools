@@ -3,6 +3,7 @@
  * stops at, never back into the walk, never through the next unit, and never a priced leg.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 import { suggestRoster } from "@pe/ducts-domain/roster";
@@ -102,7 +103,13 @@ it("a terminal end is not a stop, and an element past two stops is listed once",
 });
 
 const CHADDS =
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  process.env.PE_CHADDS_HEALTH_SNAPSHOT ||
+  fileURLToPath(
+    new URL(
+      "../../../../../../.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json",
+      import.meta.url,
+    ),
+  );
 const MUAS1 = 14577391;
 const RV15 = 6105264;
 const RV7 = 6953852;

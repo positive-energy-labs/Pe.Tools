@@ -229,7 +229,11 @@ public sealed class DuctHealthTests {
             Is.EquivalentTo(new[] { "open-end:10:0", "open-end:10:1" }));
     }
 
-    private const string Chadds = "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-raw.json";
+    private static string ChaddsPath([CallerFilePath] string source = "") =>
+        Environment.GetEnvironmentVariable("PE_CHADDS_RAW_SNAPSHOT") is { Length: > 0 } path
+            ? path
+            : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..",
+                ".artifacts", "tmp", "ducts-sheet", "chadds-snapshot-raw.json"));
 
     /// <summary>
     ///     The retained Chadds whole-document read (2026-10-27, before the health field) given its health by this
@@ -238,13 +242,14 @@ public sealed class DuctHealthTests {
     /// </summary>
     [Test, Explicit("writes the retained Chadds health fixture")]
     public void Write_retained_chadds_health() {
-        if (!File.Exists(Chadds)) Assert.Ignore($"{Chadds} is absent");
+        var chadds = ChaddsPath();
+        if (!File.Exists(chadds)) Assert.Ignore($"{chadds} is absent");
         var settings = new JsonSerializerSettings {
             ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false } },
             Converters = [new StringEnumConverter(new CamelCaseNamingStrategy())]
         };
         var serializer = JsonSerializer.Create(settings);
-        var root = JObject.Parse(File.ReadAllText(Chadds).TrimStart('\uFEFF'));
+        var root = JObject.Parse(File.ReadAllText(chadds).TrimStart('\uFEFF'));
         var result = (JObject)root["result"]!;
         var nodes = result["nodes"]!.ToObject<List<DuctNode>>(serializer)!;
         var segments = result["segments"]!.ToObject<List<DuctSegment>>(serializer)!;
@@ -260,7 +265,7 @@ public sealed class DuctHealthTests {
         result["issues"] = JArray.FromObject(issues, write);
         result["groups"] = JArray.FromObject(DuctHealth.Index(groups, nodes, segments, issues), write);
         result["tolerances"] = JObject.FromObject(Defaults, write);
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Chadds)!, "chadds-snapshot-health.json"), root.ToString(Formatting.None));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(chadds)!, "chadds-snapshot-health.json"), root.ToString(Formatting.None));
     }
 
     private static string SheetFixtures([CallerFilePath] string source = "") =>

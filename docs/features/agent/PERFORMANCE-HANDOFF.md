@@ -119,7 +119,7 @@ The driver is `.artifacts/runtime-bench-20260916/cdp/cdp-root.mjs`. It is a copy
 Each run aborts unless the tab is visible both before and after the scenario. No scenario sends a prompt or touches Revit. `select` with no argument opens a new draft via `/chat`; that navigation creates no thread on the server.
 
 ```powershell
-$d = "C:\Users\kaitp\source\repos\Pe.Tools-unify-runtime\.artifacts\runtime-bench-20260916\cdp"
+$d = "<worktree>\.artifacts\runtime-bench-20260916\cdp"
 # 0. The user makes the root tab visible; confirm with:
 node "$d\cdp-root.mjs" eval "document.visibilityState"
 # 1. Matched scenarios (same order as the spike/baseline runs)
@@ -148,7 +148,7 @@ node "$d\cdp-root.mjs" run root reconnect
 
 | Request | Result |
 |---|---|
-| `5176/pe/resources?keys=[{"kind":"host-status"}]` (first SSE frame) | `controllerId: "pea"`, `resourceId: "pea:QzpcVXNlcnNca2FpdHBcT25lRHJpdmVcRG9jdW1lbnRzXFBlLlRvb2xz"` (base64 of `C:\Users\kaitp\OneDrive\Documents\Pe.Tools`), `serviceName: host-source-cfac28d8dd61-no-revit`, `sourceRoot: C:\Users\kaitp\source\repos\Pe.Tools\ts`, `capabilities.revit: false`, `bridgeIsConnected: false`, pid 40296 |
+| `5176/pe/resources?keys=[{"kind":"host-status"}]` (first SSE frame) | `controllerId: "pea"`, `resourceId: "pea:<base64-of-user-documents-Pe.Tools>"`, `serviceName: host-source-cfac28d8dd61-no-revit`, `sourceRoot: <repo-root>\ts`, `capabilities.revit: false`, `bridgeIsConnected: false`, pid 40296 |
 | `5175/pe/resources…` | no response (spike stopped) |
 | `5176/pe/thread/aa327a56…` | **200, 718,016 B.** It was 500 (locked) before the spike stopped, and the spike served 1,700,039 B for the same thread. The difference is not attributed here; it may come from root's runtime cuts. |
 | `5176/api/agent-controller/pea/sessions/<resourceId>/threads?sessionScope=4bbeabfe…` | **200, 27,535 B, `{threads:[146]}`**, including `aa327a56` ("Revit API docs links", `updatedAt` 2026-09-17T01:03:21Z). The response is identical with `sessionScope=aa327a56…`. |

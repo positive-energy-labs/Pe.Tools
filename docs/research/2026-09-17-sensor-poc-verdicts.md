@@ -69,7 +69,7 @@ Autofix should stay narrow: formatting and proven semantics-preserving native fi
 
 ## Reproduction and retained evidence
 
-All six worktrees are siblings under `C:/Users/kaitp/source/repos/`. Each lane has its code, `REPORT.md`, receipts, and `proof.ps1` at `.artifacts/runs/sensor-poc-20260917/<lane>/`. Run the script from that worktree root. These are local ignored artifacts, not committed or portable packages; absolute dependency paths and SDK/package versions are recorded by the lane reports.
+All six worktrees are sibling checkouts alongside the main repo. Each lane has its code, `REPORT.md`, receipts, and `proof.ps1` at `.artifacts/runs/sensor-poc-20260917/<lane>/`. Run the script from that worktree root. These are local ignored artifacts, not committed or portable packages; absolute dependency paths and SDK/package versions are recorded by the lane reports.
 
 | Worktree | Lane | Parent replay |
 |---|---|---|

@@ -8,6 +8,7 @@ import { inputsFor } from "@pe/ducts-domain/test-inputs";
  * end 13756998:0 is on the sheet in both passes; the raw-walk assertions below predate that.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 import { suggestRoster } from "@pe/ducts-domain/roster";
@@ -17,7 +18,13 @@ import { grids } from "@pe/ducts-domain/tables.fixture";
 import { foreignOwners, graphOf, walkFrom } from "./walk.ts";
 
 const CHADDS =
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  process.env.PE_CHADDS_HEALTH_SNAPSHOT ||
+  fileURLToPath(
+    new URL(
+      "../../../../../../.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json",
+      import.meta.url,
+    ),
+  );
 const FC23 = 8732550;
 const OTHER_FC23 = 13760867;
 
