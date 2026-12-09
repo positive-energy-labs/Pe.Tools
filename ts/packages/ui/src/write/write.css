@@ -21,7 +21,9 @@
   [data-control="framed"]:active {
     box-shadow: var(--shadow-sunk);
   }
-  [data-control="quiet"] {
+  /* A field inside a grid cell: the cell's hairlines are its frame (G2). */
+  [data-control="quiet"],
+  [role="gridcell"] label[data-control] {
     border-color: transparent;
     background-color: transparent;
   }

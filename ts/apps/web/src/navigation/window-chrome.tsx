@@ -3,7 +3,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
 import { routeAt } from "@pe/agent-contracts";
-import { Button } from "@pe/ui/write";
+import { Button, useKeys } from "@pe/ui/write";
 import { glyph } from "#/frame/desk/desk";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { startFeedback } from "#/components/feedback-picker";
@@ -95,14 +95,10 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
   useEffect(() => {
     document.title = (import.meta.env.DEV ? "Pe.Tools Dev" : "Positive Energy") + " / " + title;
   }, [title]);
-  // Feedback (Ctrl+Shift+.) by the key's position: write's `useKeys` types refuse Shift with
-  // punctuation, which shifts to another character on some layouts.
-  useEffect(() => {
-    const feedback = (e: KeyboardEvent) =>
-      (e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "Period" && startFeedback();
-    addEventListener("keydown", feedback);
-    return () => removeEventListener("keydown", feedback);
-  }, []);
+  // Feedback answers in a text field too; the chord matches by the key's position (`code`).
+  useKeys([{ chord: "Mod+Shift+.", label: "feedback", run: startFeedback }], undefined, {
+    ignoreInputs: false,
+  });
   useEffect(() => {
     const node = surface.current;
     if (!node) return;
