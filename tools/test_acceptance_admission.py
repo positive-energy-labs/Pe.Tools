@@ -37,6 +37,28 @@ def machine_result(code=3, output=None):
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_t3_path_requires_dev_web_and_a_built_server_before_acquisition(self):
+        for args in (["--t3-dir", "unused"],
+                     ["--web", "--t3-dir", "missing-t3-runtime"]):
+            with self.subTest(args=args), ExitStack() as stack:
+                barriers(stack)
+                stack.enter_context(patch.object(a, "require_setup_admission"))
+                with self.assertRaisesRegex(SystemExit, "--t3-dir"):
+                    a.setup("guard", args)
+
+    def test_t3_adopts_the_owned_service_as_its_browser_origin(self):
+        state = {"web": True, "t3Port": 43210}
+        service = {"pid": 42, "port": 43210, "file": "claim.json"}
+        with patch.object(a, "service", return_value=service), \
+                patch.object(a, "refuse_owner") as owner, \
+                patch.object(a, "save"), patch.object(a, "log"), \
+                patch.object(a, "read_log", side_effect=AssertionError("T3 does not use a Vite log")):
+            a.adopt_host("drive", state, 41, lambda: True)
+        owner.assert_called_once_with(state, 42, 43210)
+        self.assertEqual(state["web"], "http://127.0.0.1:43210")
+        self.assertEqual(state["host"], {"launcher": 41, "pid": 42, "port": 43210,
+                                         "service": "claim.json"})
+
     def test_denials_precede_every_acquisition(self):
         readings = [machine_result(), machine_result(0), machine_result(4, '{"verdict":"REFUSE"}'),
                     machine_result(0, '{"verdict":"REFUSE","kind":"revit-drive"}'),

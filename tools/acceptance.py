@@ -1,6 +1,6 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web [--t3-dir PATH]] [--host-only] [--foreground] [--all-addins] [--detach] [--model PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py census <run> [label]
@@ -12,6 +12,7 @@ The isolated dev product home lives under the system temp directory, outside the
 Without --model, setup copies the Chadds model from the main checkout's .artifacts/revit/detached, or refuses.
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
+--web --t3-dir uses the built T3 runtime and Pe plugin on one listener, with private T3 state.
 `who` is cli (this host's human/cli context), anon, or ctx:<token>.
 Setup snapshots existing processes and TCP listeners. SDK actions and host calls refuse
 protected targets. Use explicit SDK targets when another Revit was present at setup.
@@ -28,7 +29,7 @@ in the isolated home supply PIDs and ports. A browser started outside that home 
 recorded in run.json under "browser" with its pid and optional port.
 """
 
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
@@ -654,6 +655,12 @@ def setup(run: str, args: list[str]) -> None:
     require_setup_admission(kind, float(wait[0]) if wait else 0)  # Includes the host-timeout resume path, before discovery or acquisition.
     installed = "--installed" in args
     host_only = "--host-only" in args
+    t3_dirs = value_list(args, "--t3-dir")
+    if "--t3-dir" in args and (len(t3_dirs) != 1 or "--web" not in args or installed):
+        sys.exit("--t3-dir requires one built T3 directory and the dev --web lane")
+    t3_dir = Path(t3_dirs[0]).resolve() if t3_dirs else None
+    if t3_dir and not (t3_dir / "apps/server/dist/bin.mjs").is_file():
+        sys.exit("--t3-dir must contain apps/server/dist/bin.mjs")
     if host_only and (installed or "--model" in args):
         sys.exit("--host-only requires dev and takes no models")
     owner = None if host_only else owner_home()
@@ -667,6 +674,8 @@ def setup(run: str, args: list[str]) -> None:
         if "launcher" in host and "pid" not in host and not prior["sessions"]:  # a wait that timed out
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
+            if prior.get("t3Dir") != (str(t3_dir) if t3_dir else None):
+                sys.exit("Resume with the same --t3-dir setting as the original run")
             log(run, f"resume: adopting the host of launcher {host['launcher']}")
             adopt_host(run, prior, host["launcher"], lambda: pid_alive(host["launcher"]))
             if not host_only:
@@ -727,6 +736,11 @@ def setup(run: str, args: list[str]) -> None:
     if installed:
         state["serviceBefore"] = service(state)
         state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
+    if t3_dir:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            state["t3Port"] = listener.getsockname()[1]
+        state["t3Dir"] = str(t3_dir)
     save(run, state)
     log(run, f"setup {run} at {state['commit']}: home {home}, docs {docs}, Revit before {state['revitBefore']}")
 
@@ -735,9 +749,17 @@ def setup(run: str, args: list[str]) -> None:
         return
 
     script = "attach" if state["web"] else "start"
+    command = [shutil.which("vp") or "vp", "run", script]
+    host_cwd = CHECKOUT / "ts" / "apps" / "host"
+    host_env = env(state)
+    if t3_dir:
+        host_env["PE_LANE"] = "dev"
+        command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts"),
+                   "--t3-dir", str(t3_dir), "--port", str(state["t3Port"]),
+                   "--base-dir", str(home.parent / "t3")]
     with (root / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
-            [shutil.which("vp") or "vp", "run", script], cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state),
+            command, cwd=host_cwd, env=host_env,
             stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
             # child it starts gets a new visible window that steals the user's focus. A hidden console
@@ -765,7 +787,12 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
         sys.exit(f"host launcher {launcher} {why}; see {root / 'host.log'}")
     refuse_owner(state, svc["pid"], svc["port"])
     state["host"] = {"launcher": launcher, "pid": svc["pid"], "port": svc["port"], "service": svc["file"]}
-    if web:
+    if t3_port := state.get("t3Port"):
+        if svc["port"] != t3_port:
+            save(run, state)
+            sys.exit("The single-server service receipt does not match the T3 listener port")
+        state["web"] = f"http://127.0.0.1:{t3_port}"
+    elif web:
         # The registered frontend binds its checkout's own port; the attach launcher prints it.
         found = None
         while time.time() < deadline and not (found := re.search(r"Browser: (http\S+)", read_log(root))):
