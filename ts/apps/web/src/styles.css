@@ -6,3 +6,7 @@
 @import "@pe/kit/design-lang.css";
 @import "./revit/revit.css";
 @source "../../../packages/web-kernel/src";
+/* The product web packages are not scanned by this build: these classes reached it only through
+   app files that have since ported to @pe/ui (ub-routes, /pods). Ducts and duct-systems still draw
+   with them. Deleted with kit (ADR 0069). */
+@source inline("font-medium mb-2");

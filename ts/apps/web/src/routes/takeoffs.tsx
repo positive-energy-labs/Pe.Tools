@@ -4,21 +4,17 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   cellPatches,
-  writePreviewSchema,
   type JsonValue,
   type RouteStatePatch,
 } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
-import { Button } from "@pe/kit/lang/button";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Input } from "@pe/kit/lang/input";
-import { PlainList, useList } from "@pe/kit/lang/list";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Pane } from "@pe/kit/lang/pane";
-import type { TeachingLayout } from "@pe/kit/lang/teach";
+import { List, Table, useCollection, type Column } from "@pe/ui/list";
+import { Pane } from "@pe/ui/pane";
+import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
+import "#/ui.css";
 import { workCellAt } from "#/work/cell-handle";
-import { ReviewedCommandButton } from "#/work/kit-command";
+import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { useRouteSearchParams } from "#/work/search-params";
@@ -32,11 +28,13 @@ type PlansData = NonNullable<z.output<typeof declared.reads.plans.output>["value
 type CapturesData = NonNullable<z.output<typeof declared.reads.captures.output>["value"]>["data"];
 type Row = TakeoffsCoreData["rows"][number];
 
-const TAKEOFFS_TEACHING: TeachingLayout = {
-  id: "adoption",
-  label: "View adoption",
-  purpose: "Choose plans and stage designer region names and system tags",
-};
+/** The region table's sortable, searchable columns (list's table sorts only a declared field). */
+const REGION_FIELDS = [
+  { id: "name", label: "name", of: (row: Row) => row.name },
+  { id: "tag", label: "system tag", of: (row: Row) => row.systemTag },
+  { id: "view", label: "plan", of: (row: Row) => row.viewName },
+  { id: "area", label: "area", of: (row: Row) => String(row.sqft), kind: "number" as const },
+];
 
 const replacementSchema = z.object({ owner: z.string(), reason: z.string() }).nullish();
 const evidenceSchema = z.object({ regions: replacementSchema, registry: replacementSchema });
@@ -151,10 +149,66 @@ function TakeoffsScreen({
     if (!outcome.ok) setNotice(outcome.error);
   };
 
+  const regions = useCollection({
+    nodes: useMemo(() => rows.map((item) => ({ key: item.key, item })), [rows]),
+    text: (row) => `${row.name} ${row.systemTag} ${row.viewName}`,
+    fields: REGION_FIELDS,
+    onPick: () => {},
+  });
+  const columns: readonly Column<Row>[] = [
+    {
+      field: "pick",
+      width: "2rem",
+      cell: (row) => (
+        <input
+          type="checkbox"
+          aria-label={`Select ${row.name} in ${row.viewName}`}
+          checked={row.checked}
+          onChange={(event) => choose(row, { checked: event.target.checked })}
+        />
+      ),
+    },
+    {
+      field: "name",
+      cell: (row) => (
+        <Input
+          aria-label={`Name of ${row.name}`}
+          key={row.name}
+          defaultValue={row.name}
+          onBlur={(event) =>
+            event.target.value !== row.name && choose(row, { name: event.target.value })
+          }
+        />
+      ),
+    },
+    {
+      field: "tag",
+      cell: (row) => (
+        <Input
+          aria-label={`System tag of ${row.name}`}
+          key={`tag:${row.systemTag}`}
+          defaultValue={row.systemTag}
+          placeholder="System tag"
+          onBlur={(event) =>
+            event.target.value !== row.systemTag && choose(row, { systemTag: event.target.value })
+          }
+        />
+      ),
+    },
+    { field: "view", cell: (row) => row.viewName },
+    { field: "area", width: "6rem", cell: (row) => `${Math.round(row.sqft)} sf` },
+    {
+      field: "state",
+      cell: (row) =>
+        [row.adopted && "adopted", row.unreadable && `can't read: ${row.unreadable}`]
+          .filter(Boolean)
+          .join(" · "),
+    },
+  ];
+
   return (
     <WorkRoute
       route="takeoffs"
-      teaching={TAKEOFFS_TEACHING}
       documentKey={documentKey}
       revision={work.revision}
       status={{
@@ -180,25 +234,30 @@ function TakeoffsScreen({
         />
       }
     >
-      <Pane title="View adoption" scroll="auto" busy={core.loading}>
-        <section aria-label="Adopt zoning regions" className="py-2 whitespace-normal">
+      <Pane
+        id="takeoffs"
+        title="View adoption"
+        help="Choose plans and stage designer region names and system tags"
+        scroll="auto"
+        busy={core.loading}
+      >
+        <section aria-label="Adopt zoning regions" className="flex flex-col gap-2">
           {unreadable.map((row, index) => (
             <OutcomeLine
               key={index}
               kind="refused"
-              label="Unreadable record"
-              says={`${row.parameter}: ${row.reason}`}
+              text={`Unreadable record · ${row.parameter}: ${row.reason}`}
             />
           ))}
           {plans.error ? (
-            <OutcomeLine kind="refused" label="Plans unavailable" says={plans.error} />
+            <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
           ) : null}
           <fieldset>
             <legend>Plans</legend>
             {levels.flatMap((level) =>
               level.views.map((plan) => (
                 <label key={plan.view} className="flex items-center gap-2">
-                  <Input
+                  <input
                     type="checkbox"
                     checked={views.includes(plan.view)}
                     onChange={(event) => {
@@ -213,21 +272,22 @@ function TakeoffsScreen({
               )),
             )}
           </fieldset>
-          <div className="flex gap-2 py-1">
+          {/* The named button goes last: its outcome slot takes the row's rest. */}
+          <div className="flex items-center gap-2">
             <Button
               label="refresh"
-              onClick={() => {
+              onPress={() => {
                 core.refresh();
                 plans.refresh();
                 captures.refresh();
               }}
-            >
-              refresh
-            </Button>
+            />
             <ReviewedCommandButton
+              name="--pe.takeoffs.adopt"
               command={handle("takeoffs.adopt")}
               label="adopt"
               target={target}
+              work={work}
               refusal={
                 readOnly ?? (rows.some((row) => row.checked) ? null : "Select regions to adopt")
               }
@@ -235,23 +295,21 @@ function TakeoffsScreen({
                 const request = adoptRequest(rows);
                 if (!request) throw Error("Select regions to adopt");
                 const existing = work.doc?.writeIntent?.["takeoffs.adopt"]?.edit?.value;
-                if (canonicalRouteInput(existing) !== canonicalRouteInput(request)) {
-                  const patches = cellPatches(
-                    ["writeIntent"],
-                    "takeoffs.adopt",
-                    (work.doc?.writeIntent?.["takeoffs.adopt"] ?? {}) as never,
-                    { kind: "set", rung: { value: request as JsonValue } },
-                  );
-                  const outcome = await work.apply(patches, { label: "Prepare adopt" });
-                  if (!outcome.ok) {
-                    setNotice(outcome.error);
-                    throw Error(outcome.error);
-                  }
+                if (canonicalRouteInput(existing) === canonicalRouteInput(request)) return {};
+                const patches = cellPatches(
+                  ["writeIntent"],
+                  "takeoffs.adopt",
+                  (work.doc?.writeIntent?.["takeoffs.adopt"] ?? {}) as never,
+                  { kind: "set", rung: { value: request as JsonValue } },
+                );
+                const outcome = await work.apply(patches, { label: "Prepare adopt" });
+                if (!outcome.ok) {
+                  setNotice(outcome.error);
+                  throw Error(outcome.error);
                 }
-                return {};
+                return { work: { key: work.key, revision: outcome.revision } };
               }}
-              present={(result) => {
-                const preview = writePreviewSchema.parse(result);
+              present={(preview) => {
                 const records = evidenceSchema.safeParse(preview.evidence).data;
                 const intent = product.commands["takeoffs.adopt"].authoredInput.safeParse(
                   preview.authoredIntent,
@@ -280,44 +338,17 @@ function TakeoffsScreen({
               }}
             />
           </div>
-          {rows.length === 0 ? (
-            <EmptyState story="scope" exit="Choose plans that hold designer-drawn regions">
-              No regions on the chosen plans
-            </EmptyState>
-          ) : (
-            rows.map((row) => (
-              <div key={row.key} className="flex items-center gap-2 py-1">
-                <Input
-                  type="checkbox"
-                  aria-label={`Select ${row.name} in ${row.viewName}`}
-                  checked={row.checked}
-                  onChange={(event) => choose(row, { checked: event.target.checked })}
-                />
-                <Input
-                  aria-label={`Name of ${row.name}`}
-                  key={row.name}
-                  defaultValue={row.name}
-                  onBlur={(event) =>
-                    event.target.value !== row.name && choose(row, { name: event.target.value })
-                  }
-                />
-                <Input
-                  aria-label={`System tag of ${row.name}`}
-                  key={`tag:${row.systemTag}`}
-                  defaultValue={row.systemTag}
-                  placeholder="System tag"
-                  onBlur={(event) =>
-                    event.target.value !== row.systemTag &&
-                    choose(row, { systemTag: event.target.value })
-                  }
-                />
-                <span>
-                  {row.viewName} · {Math.round(row.sqft)} sf{row.adopted ? " · adopted" : ""}
-                  {row.unreadable ? ` · can't read: ${row.unreadable}` : ""}
-                </span>
-              </div>
-            ))
-          )}
+          <Table
+            of={regions}
+            label="Regions on the chosen plans"
+            columns={columns}
+            search={{ label: "Search regions", placeholder: "name, tag or plan" }}
+            empty={
+              <Empty story="scope" exit="Choose plans that hold designer-drawn regions">
+                No regions on the chosen plans
+              </Empty>
+            }
+          />
           <fieldset>
             <legend>Saved captures</legend>
             <select
@@ -349,19 +380,22 @@ function SavedZones({
     zone: { guid: string; declaredSqft: number; lane: { label: string } };
   }[];
 }) {
-  const list = useList({
-    items: zones,
-    keyOf: (row) => row.zone.guid,
-    search: (row) => ({ text: [row.name] }),
-    select: "none",
+  const of = useCollection({
+    nodes: zones.map((item) => ({ key: item.zone.guid, item })),
+    text: (row) => row.name,
+    onPick: () => {},
   });
   return (
-    <PlainList
-      list={list}
-      aria-label="Saved takeoff zones"
-      empty={{ message: "No adopted zones in this saved takeoff", exit: "Open the live document" }}
+    <List
+      of={of}
+      label="Saved takeoff zones"
+      empty={
+        <Empty story="scope" exit="Open the live document">
+          No adopted zones in this saved takeoff
+        </Empty>
+      }
       row={(row) => ({
-        label: row.name,
+        title: row.name,
         meta: `${row.zone.lane.label} · ${row.zone.declaredSqft} sf · ${row.stage}`,
       })}
     />
