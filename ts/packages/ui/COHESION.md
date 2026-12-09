@@ -55,3 +55,15 @@ Read with each family's `SPEC.md`. Where a spec and this file disagree, this fil
 - **C. One search model for tables too.** Words plus pills with `not`/`empty`, dropping the table's separate parsed grammar (L155) and comparisons until a consumer asks. You asked for one unified search on 2026-11-19.
 - **D. Narrow width.** A split with a foldable side folds (last-focused stays open); only a split with no foldable side stacks. This reconciles "collapsed rail always" (L73) with "a side that cannot hold its floor stacks" (L644).
 - **E. Blur commits a cell.** Yes, since typing is the decision (L175) and Escape is the way out. The alternative is Enter-only.
+
+## Merge rulings (2026-12-09, orchestrator)
+
+- **Opacity guard.** Ground's authoring guard bites only on partial opacities (`opacity-50`); `opacity-0`/`opacity-100` pass as row 15's fade pair, which is how overlay's unfolded floater draws a closed popover in flow.
+- **Focus after a dialog closes the popover that opened it** (overlay drive B3): focus lands on the body. Open question F below; the loss audit proposes the fix if it fits the ceiling.
+- **Nearest row faces the anchor** (overlay B5): the spec said "last row"; the built rule is "the row nearest the anchor", which is what the spec meant for a bar at the bottom.
+- **Not honored by overlay, carried to the loss audit:** L150 floater docking order; L98 final Tab exits and closes.
+- **F6 `focusgroup` on a popover root is allowed** (overlay B10 refuted the spec's prohibition).
+
+## Owner question F
+
+F. When a dialog opened from a popover closes, where does focus go: back to the popover's own trigger (recommended; the dialog closed the popover, so the trigger is the nearest surviving ancestor), or stay on the body?

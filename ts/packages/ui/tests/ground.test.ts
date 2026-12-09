@@ -142,7 +142,7 @@ const authoringFaults = (text: string) =>
   [
     /\bdark:/.test(text) && "dark: variant",
     /\b[a-z-]+-\[[^\]]+\]/.test(text) && "arbitrary value",
-    /\bopacity-\d/.test(text) && "opacity utility",
+    /\bopacity-(?!0\b|100\b)\d/.test(text) && "opacity utility", // row 15: the 0/100 fade pair is legal on chrome
     /\stitle=/.test(text) && "native title",
     [...text.matchAll(/["'`][^"'`]*["'`]/g)].some(
       ([s]) => s.includes("font-mono") && s.includes("text-ink-mute"),
