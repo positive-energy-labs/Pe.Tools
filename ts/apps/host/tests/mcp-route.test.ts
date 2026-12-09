@@ -162,7 +162,7 @@ async function fixture(telemetry?: ReceiptExporter) {
   ) =>
     new Promise<Response>((resolve, reject) => {
       const req = httpRequest(
-        `${mcpBase}/mcp`,
+        `${mcpBase}/pe/mcp`,
         {
           method,
           signal,
@@ -268,7 +268,7 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
         { principal: { kind: "local" }, caller: identity.caller, headers: {} },
         () =>
           door.fetch(
-            new Request(`${base}/mcp`, {
+            new Request(`${base}/pe/mcp`, {
               method: "POST",
               headers: {
                 accept: "application/json, text/event-stream",
@@ -291,8 +291,9 @@ test("initialize ignores x-pe-thread and retains only a verified caller context"
       expect(response.status).toBe(200);
     }
     expect(contexts[0]!.caller).toMatchObject({ kind: "external-mcp" });
+    // A Pea caller keeps the identity request admission gave it; the door mints nothing for it.
     expect(contexts[1]!.caller).toMatchObject({ kind: "pea", thread: "own-thread" });
-    expect(contexts[1]!.headers!["x-pe-context"]).toBe(token);
+    expect(contexts[1]!.headers).toEqual({});
     expect(contexts[2]!.caller).toMatchObject({ kind: "external-mcp" });
     expect(contexts.every((context) => !("x-pe-thread" in context.headers!))).toBe(true);
     await door.close();

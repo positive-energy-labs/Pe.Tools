@@ -8,8 +8,17 @@ export const HOST_RUNTIME_SERVICE_QUERY = "peRuntimeService";
 /** A host-minted caller context token (ADR 0017 D2); the host derives the principal from it. */
 export const HOST_CONTEXT_HEADER = "x-pe-context";
 /**
+ * Pea's MCP door. `/mcp` on the same listener is T3's own; Pe never serves or claims it.
+ */
+export const PE_MCP_PATH = "/pe/mcp";
+/**
+ * Pe's sign-in door: a direct loopback, same-origin navigation lands on T3's embedded conversation
+ * (or a same-origin `next`) holding T3's owner session cookie. Anything else lands without one.
+ */
+export const PE_SIGN_IN_PATH = "/pe/sign-in";
+/**
  * The engine's id for the tool call a T3-bound Pea request belongs to. It labels the call within
- * the run the context token already proves, and the host reads it for no other caller.
+ * the run T3's bearer already proves, and the host reads it for no other caller.
  */
 export const HOST_ENGINE_CALL_HEADER = "x-pe-engine-call";
 /** The env var a harness child and its shell carry their context token in. */

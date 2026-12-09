@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
+import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { subscribeTheme } from "@pe/kit/theme";
@@ -10,8 +11,12 @@ import { browserAddress, openSeparateWindow, useAddressVisit } from "#/route/url
 import { useFace } from "./desk";
 import { useShellLine } from "./line-scope";
 
-/** The conversation is T3's, served by the same server under `/_t3/` (ADR 0067, Contract 4). */
-const T3_EMBED = "/_t3/?embed=pea";
+/**
+ * The conversation is T3's, served by the same server under `/_t3/` (ADR 0067, Contract 4). The
+ * frame enters through Pe's sign-in door, which lands on `/_t3/?embed=pea`: on this machine's own
+ * loopback it first hands the frame T3's owner session, so the local person never pairs.
+ */
+const T3_EMBED = PE_SIGN_IN_PATH;
 const T3_FULL = "/_t3/";
 
 /**

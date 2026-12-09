@@ -3,6 +3,7 @@ import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { claimServiceHost } from "@pe/host-contracts/pe-service-host";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { execFile } from "node:child_process";
+import { request } from "node:http";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,9 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/pages/demo/index.html",
     "/admin/shutdown",
     "/actions",
-    "/mcp",
+    "/pe/sign-in",
+    "/pe/sign-in?next=%2Ffans",
+    "/favicon.ico",
     "/call",
     "/captures/abc.png",
     "/schemas/settings/ducts.json",
@@ -85,6 +88,17 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/pair",
     "/.well-known/t3/config",
     "/unknown-host-endpoint",
+    // T3's own MCP door and home-screen icon share the listener; Pe claims neither.
+    "/mcp",
+    "/mcp/",
+    "/apple-touch-icon.png",
+    "/apple-touch-icon-precomposed.png",
+    // Dot segments resolve before the claim: these are T3's paths, not Pe's.
+    "/pe/../api/auth/session",
+    "/pe/%2e%2e/api/auth/session",
+    "/pe/%2E%2E%2Fapi/auth/session",
+    "/pe\\..\\api/auth/session",
+    "/work/../../_t3/pair",
   ]) {
     expect(claimsPeHttpPath(path), `expected Pe NOT to claim ${path}`).toBe(false);
   }
@@ -103,11 +117,13 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
 
 test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & guest isolation, serves HTTP/MCP/WS, writes schemaVersion 3 receipt, handles /admin/shutdown, and closes DBs cleanly", async () => {
   const mod = await loadBundledPlugin();
-  let authResult: T3PluginAuthResult = { authenticated: false };
+  let authResult: T3PluginAuthResult = { kind: "absent" };
   const harness = createMockPluginServer(() => authResult);
 
   await mod.default(harness.host);
 
+  // `pea` rides beside `t3-code` in every provider session T3 opens, at Pe's one MCP path.
+  expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
   expect(harness.httpHandlers.length).toBeGreaterThan(0);
   expect(harness.wsHandlers.length).toBeGreaterThan(0);
   expect(harness.listeningCbs.length).toBeGreaterThan(0);
@@ -198,7 +214,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       },
     });
     const remoteHeaders = { "x-forwarded-for": "100.64.0.5" };
-    authResult = { authenticated: false };
+    authResult = { kind: "absent" };
 
     const unauthMcp = await fetch(`${base}/pe/mcp`, {
       method: "POST",
@@ -225,6 +241,10 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       { "x-forwarded-host": "evil.example" },
       { "x-forwarded-proto": "https" },
       { forwarded: "for=100.64.0.5" },
+      { "x-forwarded-port": "443" },
+      { "x-real-ip": "100.64.0.5" },
+      { via: "1.1 tailscale" },
+      { "tailscale-user-login": "someone@example.com" },
     ];
     for (const header of forwardingProbes) {
       const spoofedStatus = await fetch(`${base}/host/status`, { headers: header });
@@ -234,13 +254,17 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       expect(spoofedFind.status).toBe(401);
       await spoofedFind.body?.cancel();
     }
+    // A loopback peer that names another host is not the local person (DNS rebinding).
+    for (const name of [`localhost:${port}`, `[::1]:${port}`, `pe.example:${port}`]) {
+      expect((await raw(port, "/host/status", { host: name })).status, name).toBe(401);
+      expect((await raw(port, "/find", { host: name })).status, name).toBe(401);
+    }
 
-    // 5. S1: Remote Guest Share ({ authenticated: true, role: "guest" }) -> 403 on all Pe surfaces.
+    // 5. S1: a Guest Share visitor, or a credential T3 rejected -> 403 on all Pe surfaces.
     for (const deniedAuth of [
-      { authenticated: true, role: "guest" as const },
-      { authenticated: true, role: "client" as const },
-      { authenticated: true },
-    ]) {
+      { kind: "authenticated", role: "guest" },
+      { kind: "rejected" },
+    ] as const) {
       authResult = deniedAuth;
       const guestMcp = await fetch(`${base}/pe/mcp`, {
         method: "POST",
@@ -289,9 +313,41 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       await guestStatus.body?.cancel();
     }
 
-    // 6. S1: Remote owner ({ authenticated: true, role: "owner" }) -> 200 on /pe/mcp & 101 on WS /pe/bridge,
+    // 5b. A paired client reads Pe and nothing else: no MCP session, no write, no browser context.
+    authResult = { kind: "authenticated", role: "client" };
+    const clientStatus = await fetch(`${base}/host/status`, { headers: remoteHeaders });
+    expect(clientStatus.status).toBe(200);
+    await clientStatus.body?.cancel();
+    const clientPage = await fetch(`${base}/fans`, {
+      headers: { ...remoteHeaders, "sec-fetch-mode": "navigate", "sec-fetch-site": "none" },
+    });
+    expect(clientPage.headers.get("set-cookie")).toBeNull();
+    await clientPage.body?.cancel();
+    const clientMcp = await fetch(`${base}/pe/mcp`, {
+      method: "POST",
+      headers: { ...mcpHeaders, ...remoteHeaders },
+      body: mcpInitBody,
+    });
+    expect(clientMcp.status).toBe(403);
+    await clientMcp.body?.cancel();
+    const clientActions = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...remoteHeaders },
+      body: JSON.stringify({}),
+    });
+    expect(clientActions.status).toBe(403);
+    await clientActions.body?.cancel();
+    const clientShutdown = await fetch(`${base}/admin/shutdown`, {
+      method: "POST",
+      headers: { ...remoteHeaders, "x-pe-service-token": reveal(serviceFile!.token) },
+    });
+    expect(clientShutdown.status).toBe(403);
+    await clientShutdown.body?.cancel();
+    expect(harness.shutdownRequested).toBe(0);
+
+    // 6. S1: Remote owner -> 200 on /pe/mcp & 101 on WS /pe/bridge,
     //    while /admin/shutdown stays 403 (never promoted to principal: { kind: "local" }).
-    authResult = { authenticated: true, role: "owner", sessionKind: "tailnet" };
+    authResult = { kind: "authenticated", role: "owner", sessionKind: "tailnet" };
     const remoteInitRes = await fetch(`${base}/pe/mcp`, {
       method: "POST",
       headers: { ...mcpHeaders, ...remoteHeaders },
@@ -321,7 +377,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(harness.shutdownRequested).toBe(0);
 
     // 7. Verify real @pe/mcps on direct loopback: session enforcement, tools/list, live pe_find call.
-    authResult = { authenticated: true, role: "owner" };
+    authResult = { kind: "authenticated", role: "owner" };
     const noSession = await fetch(`${base}/pe/mcp`, {
       method: "POST",
       headers: mcpHeaders,
@@ -448,7 +504,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
 test("S2 + L5: POST /admin/shutdown before onListening does not hang and invokes host.requestShutdown()", async () => {
   const mod = await loadBundledPlugin();
-  const harness = createMockPluginServer(() => ({ authenticated: false }));
+  const harness = createMockPluginServer(() => ({ kind: "absent" }));
 
   await mod.default(harness.host);
   try {
@@ -501,7 +557,11 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
       await mod.default({
         registerHttpHandler: (h) => httpHandlers.push(h),
         registerWsUpgrade: () => {},
-        authenticateRequest: async () => ({ authenticated: true, role: "owner" }),
+        authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
+        registerMcpServer: () => {},
+        resolveMcpSession: async () => undefined,
+        onRunLifecycle: () => {},
+        issueDesktopSession: async () => undefined,
         onListening: (cb) => listeningCbs.push(cb),
         onShutdown: (cb) => shutdownCbs.push(cb),
         requestShutdown: () => { shutdownRequested += 1; },
@@ -594,7 +654,11 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
         await mod.default({
           registerHttpHandler: () => {},
           registerWsUpgrade: () => {},
-          authenticateRequest: async () => ({ authenticated: true, role: "owner" }),
+          authenticateRequest: async () => ({ kind: "authenticated", role: "owner" }),
+          registerMcpServer: () => {},
+          resolveMcpSession: async () => undefined,
+          onRunLifecycle: () => {},
+          issueDesktopSession: async () => undefined,
           onListening: () => {},
           onShutdown: () => {},
           requestShutdown: () => {},
@@ -653,3 +717,217 @@ test("L1: boot error closes pe.db and cache.db handles cleanly so temp dir delet
     rmSync(tempRoot, { recursive: true, force: true });
   }
 }, 20_000);
+
+/** One raw request: Node's client lets a test name its own Host and never follows a redirect. */
+function raw(
+  port: number,
+  path: string,
+  headers: Record<string, string> = {},
+  method = "GET",
+): Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { host: "127.0.0.1", port, path, method, headers: { host: `127.0.0.1:${port}`, ...headers } },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("the sign-in door hands T3's owner session only to the local person's own page load", async () => {
+  const mod = await loadBundledPlugin();
+  let authResult: T3PluginAuthResult = { kind: "absent" };
+  const harness = createMockPluginServer(() => authResult);
+  const cookie = "t3_session=owner-session; Path=/; HttpOnly; SameSite=Strict";
+  harness.desktop.cookies = [cookie];
+  await mod.default(harness.host);
+  try {
+    const { port } = await harness.listen();
+    harness.fireListening(port);
+    const navigate = {
+      accept: "text/html",
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-mode": "navigate",
+    };
+
+    // The local person: a same-origin (or typed) navigation on the direct loopback.
+    for (const site of ["same-origin", "none"]) {
+      const admitted = await raw(port, "/pe/sign-in", { ...navigate, "sec-fetch-site": site });
+      expect(admitted).toMatchObject({
+        status: 303,
+        headers: {
+          location: "/_t3/?embed=pea",
+          "cache-control": "no-store",
+          "set-cookie": [cookie],
+        },
+        body: "",
+      });
+      expect(admitted.headers["x-pe-refusal"]).toBeUndefined();
+    }
+    const withOrigin = await raw(port, "/pe/sign-in?next=%2Ffans", {
+      ...navigate,
+      origin: `http://127.0.0.1:${port}`,
+    });
+    expect(withOrigin).toMatchObject({ status: 303, headers: { location: "/fans" } });
+    expect(withOrigin.headers["set-cookie"]).toEqual([cookie]);
+    const issued = harness.desktop.issued;
+
+    // Every other caller lands on the same page with no session, and pairs there.
+    const refused: Array<[string, Record<string, string>]> = [
+      ["cross-site navigation", { ...navigate, "sec-fetch-site": "cross-site" }],
+      ["same-site navigation", { ...navigate, "sec-fetch-site": "same-site" }],
+      ["no fetch metadata", {}],
+      ["a subresource, not a navigation", { ...navigate, "sec-fetch-mode": "cors" }],
+      ["another origin", { ...navigate, origin: "http://evil.example" }],
+      ["a null origin", { ...navigate, origin: "null" }],
+      ["localhost (rebinding name)", { ...navigate, host: `localhost:${port}` }],
+      ["a LAN name", { ...navigate, host: `pe.example:${port}` }],
+      ["x-forwarded-for", { ...navigate, "x-forwarded-for": "100.64.0.5" }],
+      ["x-forwarded-host", { ...navigate, "x-forwarded-host": "pe.example" }],
+      ["x-forwarded-port", { ...navigate, "x-forwarded-port": "443" }],
+      ["x-real-ip", { ...navigate, "x-real-ip": "100.64.0.5" }],
+      ["via", { ...navigate, via: "1.1 proxy" }],
+      ["forwarded", { ...navigate, forwarded: "for=100.64.0.5" }],
+      ["tailscale serve", { ...navigate, "tailscale-user-login": "someone@example.com" }],
+    ];
+    for (const [why, headers] of refused) {
+      const answer = await raw(port, "/pe/sign-in", headers);
+      expect(answer.status, why).toBe(303);
+      expect(answer.headers["set-cookie"], why).toBeUndefined();
+      expect(answer.headers["x-pe-refusal"], why).toBe("sign-in.not-local");
+      expect(answer.headers.location, why).toBe("/_t3/?embed=pea");
+      expect(answer.body, why).toBe("");
+    }
+    expect((await raw(port, "/pe/sign-in", navigate, "POST")).status).toBe(405);
+    expect(harness.desktop.issued).toBe(issued);
+
+    // `next` lands only on this origin: never another site, never the door again.
+    for (const [next, landing] of [
+      ["//evil.example/x", "/_t3/?embed=pea"],
+      ["/\\evil.example", "/_t3/?embed=pea"],
+      ["https://evil.example", "/_t3/?embed=pea"],
+      ["/pe/sign-in?next=/fans", "/_t3/?embed=pea"],
+      ["/_t3/", "/_t3/"],
+      ["/fans?pin=1", "/fans?pin=1"],
+    ] as const) {
+      const answer = await raw(port, `/pe/sign-in?next=${encodeURIComponent(next)}`, navigate);
+      expect(answer.headers.location, next).toBe(landing);
+    }
+
+    // A request already holding an owner session gets nothing new minted.
+    authResult = { kind: "authenticated", role: "owner" };
+    const held = harness.desktop.issued;
+    expect((await raw(port, "/pe/sign-in", navigate)).headers["set-cookie"]).toBeUndefined();
+    expect(harness.desktop.issued).toBe(held);
+
+    // A stale T3 credential on the local person's page load re-enters through the door; anything
+    // else it presents is refused, never read as the anonymous local person (P15).
+    authResult = { kind: "rejected" };
+    expect(await raw(port, "/fans", navigate)).toMatchObject({
+      status: 303,
+      headers: { location: "/pe/sign-in?next=%2Ffans" },
+    });
+    expect((await raw(port, "/pe/features")).status).toBe(403);
+    expect(
+      (await raw(port, "/fans", { ...navigate, "x-forwarded-for": "100.64.0.5" })).status,
+    ).toBe(403);
+  } finally {
+    await harness.closeAll();
+  }
+}, 30_000);
+
+test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP client stays external", async () => {
+  const mod = await loadBundledPlugin();
+  const harness = createMockPluginServer(() => ({ kind: "absent" }));
+  harness.mcpSessions.set("thread-bearer", {
+    thread: "T",
+    turn: "R1",
+    stopRequested: false,
+    ancestors: [],
+  });
+  await mod.default(harness.host);
+  try {
+    const { port, base } = await harness.listen();
+    harness.fireListening(port);
+    const mcp = {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    };
+    const init = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: mcpProtocolVersion,
+        capabilities: {},
+        clientInfo: { name: "t3-provider", version: "1.0.0" },
+      },
+    });
+    const post = (headers: Record<string, string>, body = init) =>
+      fetch(`${base}/pe/mcp`, { method: "POST", headers: { ...mcp, ...headers }, body });
+    const bearer = { authorization: "Bearer thread-bearer" };
+
+    // Refused: a bearer T3 does not know, a forwarded one, one a browser presents.
+    const unknown = await post({ authorization: "Bearer forged" });
+    expect(unknown.status).toBe(401);
+    expect(unknown.headers.get("x-pe-refusal")).toBe("context.unknown");
+    await unknown.body?.cancel();
+    const forwarded = await post({ ...bearer, "x-forwarded-for": "100.64.0.5" });
+    expect(forwarded.status).toBe(403);
+    expect(forwarded.headers.get("x-pe-refusal")).toBe("identity.local-only");
+    await forwarded.body?.cancel();
+    const browser = await post({ ...bearer, origin: base, "sec-fetch-site": "same-origin" });
+    expect(browser.status).toBe(403);
+    expect(browser.headers.get("x-pe-refusal")).toBe("context.unknown");
+    await browser.body?.cancel();
+    // `/mcp` is T3's: Pe never answers it, with or without a bearer.
+    const t3Mcp = await fetch(`${base}/mcp`, { method: "POST", headers: { ...mcp, ...bearer } });
+    expect(await t3Mcp.json()).toEqual({ owner: "t3-host", url: "/mcp" });
+
+    // Admitted: one session per thread, reused as T3 moves the thread's live turn.
+    const opened = await post(bearer);
+    expect(opened.status).toBe(200);
+    const session = opened.headers.get("mcp-session-id")!;
+    expect(session).toBeTruthy();
+    await opened.body?.cancel();
+    const inSession = {
+      ...bearer,
+      "mcp-session-id": session,
+      "mcp-protocol-version": mcpProtocolVersion,
+    };
+    const list = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" });
+    expect((await post(inSession, list(2))).status).toBe(200);
+    harness.mcpSessions.set("thread-bearer", {
+      thread: "T",
+      turn: "R2",
+      stopRequested: false,
+      ancestors: [],
+    });
+    expect((await post(inSession, list(3))).status).toBe(200);
+    // Another thread's bearer cannot ride this thread's session.
+    harness.mcpSessions.set("other-bearer", {
+      thread: "U",
+      turn: "R9",
+      stopRequested: false,
+      ancestors: [],
+    });
+    const stolen = await post({ ...inSession, authorization: "Bearer other-bearer" }, list(4));
+    expect(stolen.status).toBe(403);
+    await stolen.body?.cancel();
+    // T3 ended the thread: its bearer resolves to nothing and the session refuses.
+    harness.mcpSessions.delete("thread-bearer");
+    expect((await post(inSession, list(5))).status).toBe(401);
+  } finally {
+    await harness.closeAll();
+  }
+}, 30_000);

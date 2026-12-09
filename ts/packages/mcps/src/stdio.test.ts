@@ -1,20 +1,15 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Caller } from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
   HOST_ENGINE_CALL_HEADER,
 } from "@pe/host-contracts/contracts";
-import {
-  PE_AGENT_SHELL_VARIABLE,
-  T3_CONTEXT_PATH,
-  T3_CONTEXT_SECRET_HEADER,
-  T3_CONTEXT_SECRET_VARIABLE,
-  T3_PROVIDER_VARIABLE,
-  contextFetch,
-} from "@pe/runtime/context";
+import { PE_AGENT_SHELL_VARIABLE, contextFetch, type InvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Schema } from "effect";
 import { startPeaMcp } from "./stdio.ts";
+import { createPeaMcpServer } from "./server.ts";
 import { adoptTerminalContext } from "./shared/host-config.ts";
 
 const wire = vi.hoisted(() => ({ transport: undefined as InMemoryTransport | undefined }));
@@ -37,23 +32,6 @@ vi.mock("./pea/index.ts", () => ({
 }));
 
 const host = "http://127.0.0.1:1234";
-const connect = async (provider?: "codex" | "claude") => {
-  vi.stubEnv(PE_AGENT_SHELL_VARIABLE, provider ? "t3" : undefined);
-  vi.stubEnv(T3_PROVIDER_VARIABLE, provider);
-  vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, provider ? "fixture-secret" : undefined);
-  vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
-  vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
-  const [server, transport] = InMemoryTransport.createLinkedPair();
-  wire.transport = server;
-  await startPeaMcp(host);
-  const client = new Client({ name: "fixture", version: "1" });
-  await client.connect(transport);
-  return client;
-};
-const meta = (thread_id: string, turn_id: string, callId?: string) => ({
-  "x-codex-turn-metadata": { thread_id, turn_id },
-  ...(callId ? { callId } : {}),
-});
 const deferred = <T>() => Promise.withResolvers<T>();
 
 afterEach(() => {
@@ -61,30 +39,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("a T3 shell without binding evidence refuses even an inherited operator context", async () => {
+test("a T3 shell adopts no operator context: it reads only, and Pea writes through MCP", async () => {
   vi.stubEnv(PE_AGENT_SHELL_VARIABLE, "t3");
-  vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
-  vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, undefined);
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
-  await expect(adoptTerminalContext()).rejects.toThrow(/T3/);
+  await adoptTerminalContext();
   expect(process.env[HOST_CONTEXT_VARIABLE]).toBeUndefined();
 });
 
 test("T3 shell stdio refuses an inherited operator context before opening a transport", async () => {
   vi.stubEnv(PE_AGENT_SHELL_VARIABLE, "t3");
-  vi.stubEnv(T3_PROVIDER_VARIABLE, undefined);
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   await expect(startPeaMcp(host)).rejects.toThrow("A T3 shell cannot start pea mcp");
 });
 
-test("a desktop T3 Code thread keeps the operator context in shell and MCP calls", async () => {
+test("an operator terminal's pea mcp keeps its context in every call", async () => {
+  vi.stubEnv(PE_AGENT_SHELL_VARIABLE, undefined);
+  vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     expect(new URL(input).pathname).toBe("/probe");
     return Response.json({ context: new Headers(init?.headers).get(HOST_CONTEXT_HEADER) });
   });
-  const client = await connect();
+  const [server, transport] = InMemoryTransport.createLinkedPair();
+  wire.transport = server;
+  await startPeaMcp(host);
+  const client = new Client({ name: "fixture", version: "1" });
+  await client.connect(transport);
   try {
-    await adoptTerminalContext();
     expect((await client.callTool({ name: "probe" })).content).toEqual([
       { type: "text", text: '{"context":"operator-context"}' },
     ]);
@@ -93,89 +73,82 @@ test("a desktop T3 Code thread keeps the operator context in shell and MCP calls
   }
 });
 
-test("Codex calls bind both native IDs and concurrent calls keep their own context", async () => {
-  const observed = deferred<void>();
-  const release = deferred<void>();
-  const requests: unknown[] = [];
-  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
-    const headers = new Headers(init?.headers);
-    if (new URL(input).pathname === T3_CONTEXT_PATH) {
-      const evidence = JSON.parse(String(init?.body));
-      requests.push(evidence);
-      expect(headers.get(T3_CONTEXT_SECRET_HEADER)).toBe("fixture-secret");
-      if (evidence.turn === "R1") {
-        observed.resolve();
-        await release.promise;
-      }
-      if (evidence.turn === "closed")
-        return Response.json(
-          { refusal: { code: "run.closed", detail: "This T3 run has ended." } },
-          { status: 409 },
-        );
-      return Response.json({ context: evidence.turn });
-    }
-    expect(headers.has(T3_CONTEXT_SECRET_HEADER)).toBe(false);
-    const call = headers.get(HOST_ENGINE_CALL_HEADER);
-    return Response.json({ context: headers.get(HOST_CONTEXT_HEADER), ...(call ? { call } : {}) });
+/** A T3 thread's session as `/pe/mcp` holds it: the caller moves with T3's live turn. */
+const t3Session = async () => {
+  const pea = (turn: string): Caller => ({
+    kind: "pea",
+    context: `t3:T:${turn}`,
+    thread: "T",
+    run: { thread: "T", turn },
+    root: { thread: "T", turn },
   });
-  const client = await connect("codex");
-  try {
-    const first = client.callTool({ name: "probe", _meta: meta("T", "R1") });
-    await observed.promise;
-    // Codex 0.162.1 names the call; the host hears that name. A call without one has none.
-    const second = await client.callTool({ name: "probe", _meta: meta("T", "R2", "call_R2") });
-    expect(second.content).toEqual([{ type: "text", text: '{"context":"R2","call":"call_R2"}' }]);
-    release.resolve();
-    expect((await first).content).toEqual([{ type: "text", text: '{"context":"R1"}' }]);
-    expect(await client.callTool({ name: "probe" })).toMatchObject({ isError: true });
-    expect(await client.callTool({ name: "probe", _meta: meta("T", "closed") })).toMatchObject({
-      isError: true,
-      content: [{ type: "text", text: expect.stringContaining("run.closed") }],
+  const context: { -readonly [K in keyof InvocationContext]: InvocationContext[K] } = {
+    hostBaseUrl: host,
+    caller: pea("R1"),
+    headers: { authorization: "Bearer thread-bearer" },
+    admissions: new Map(),
+    running: new Map(),
+  };
+  const server = await createPeaMcpServer(context);
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverEnd);
+  const client = new Client({ name: "t3", version: "1" });
+  await client.connect(clientEnd);
+  return { client, context, pea };
+};
+
+// Moved from the deleted `/t3/context` exchange tests: the engine's own call name still reaches the
+// host, now beside T3's bearer instead of a Pe-minted context, and each call stands on the live turn.
+test("each T3 call carries the thread bearer, the engine's call id, and the turn live when it arrives", async () => {
+  const seen: Array<Record<string, string | null>> = [];
+  vi.stubGlobal("fetch", async (_input: string | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seen.push({
+      authorization: headers.get("authorization"),
+      call: headers.get(HOST_ENGINE_CALL_HEADER),
+      context: headers.get(HOST_CONTEXT_HEADER),
     });
-    expect(requests).toEqual([
-      { kind: "codex", thread: "T", turn: "R1", toolName: "probe" },
-      { kind: "codex", thread: "T", turn: "R2", toolName: "probe" },
-      { kind: "codex", thread: "T", turn: "closed", toolName: "probe" },
+    return Response.json({ ok: true });
+  });
+  const { client, context, pea } = await t3Session();
+  try {
+    await client.callTool({ name: "probe", _meta: { "claudecode/toolUseId": "toolu_1" } });
+    context.caller = pea("R2");
+    await client.callTool({ name: "probe", _meta: { callId: "call_2" } });
+    // A call without an engine name (older Codex) carries none; nothing invents one.
+    await client.callTool({ name: "probe" });
+    expect(seen).toEqual([
+      { authorization: "Bearer thread-bearer", call: "toolu_1", context: null },
+      { authorization: "Bearer thread-bearer", call: "call_2", context: null },
+      { authorization: "Bearer thread-bearer", call: null, context: null },
     ]);
   } finally {
-    release.resolve();
     await client.close();
   }
 });
 
-test("Claude exchanges its startup identity and MCP cancellation aborts the bound host fetch", async () => {
+test("MCP cancellation aborts the bound host fetch of a T3 call", async () => {
   const started = deferred<AbortSignal>();
   const cancelled = deferred<void>();
-  const requests: unknown[] = [];
-  vi.stubGlobal("fetch", (input: string | URL, init?: RequestInit) => {
-    if (new URL(input).pathname === T3_CONTEXT_PATH) {
-      const evidence = JSON.parse(String(init?.body));
-      requests.push(evidence);
-      const startup = evidence.kind === "claude-startup";
-      expect(new Headers(init?.headers).get(T3_CONTEXT_SECRET_HEADER)).toBe(
-        startup ? "fixture-secret" : "fixture-claude-thread",
-      );
-      if (startup) return Promise.resolve(Response.json({ context: "fixture-claude-thread" }));
-      return Promise.resolve(Response.json({ context: "R1" }));
-    }
-    return new Promise((_resolve, reject) => {
-      const signal = init!.signal!;
-      expect(new Headers(init?.headers).get(HOST_CONTEXT_HEADER)).toBe("R1");
-      expect(new Headers(init?.headers).get(HOST_ENGINE_CALL_HEADER)).toBe("toolu_fixture");
-      signal.addEventListener(
-        "abort",
-        () => {
-          cancelled.resolve();
-          reject(signal.reason);
-        },
-        { once: true },
-      );
-      started.resolve(signal);
-    });
-  });
-  const client = await connect("claude");
+  vi.stubGlobal(
+    "fetch",
+    (_input: string | URL, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        const signal = init!.signal!;
+        expect(new Headers(init?.headers).get(HOST_ENGINE_CALL_HEADER)).toBe("toolu_fixture");
+        signal.addEventListener(
+          "abort",
+          () => {
+            cancelled.resolve();
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+        started.resolve(signal);
+      }),
+  );
+  const { client } = await t3Session();
   try {
-    expect(requests).toEqual([{ kind: "claude-startup", thread: "T3-thread-from-env" }]);
     const controller = new AbortController();
     const call = client.callTool(
       { name: "probe", _meta: { "claudecode/toolUseId": "toolu_fixture" } },
@@ -187,12 +160,6 @@ test("Claude exchanges its startup identity and MCP cancellation aborts the boun
     await failure;
     await cancelled.promise;
     expect(signal.aborted).toBe(true);
-    expect(requests[1]).toEqual({
-      kind: "claude",
-      thread: "T3-thread-from-env",
-      toolName: "probe",
-      toolUse: "toolu_fixture",
-    });
   } finally {
     await client.close();
   }

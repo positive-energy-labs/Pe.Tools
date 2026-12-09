@@ -16,7 +16,6 @@ const allow = new Set([
   "packages/mcps/src/shared/host-config.ts",
   "packages/mcps/src/shared/read-document.ts",
   "packages/mcps/src/stdio.ts",
-  "packages/mcps/src/t3-context.ts",
   "packages/runtime/src/invocation-context.ts",
 ]);
 

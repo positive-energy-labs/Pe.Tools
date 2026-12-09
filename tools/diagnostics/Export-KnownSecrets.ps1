@@ -236,7 +236,6 @@ function Import-DiagnosticSecrets([string]$state, [string]$user, $manifest, [str
   $engineVariables = 'OPENAI_API_KEY','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN',
     'LLAMA_CLOUD_API_KEY','PE_GATEWAY_API_KEY','PE_GATEWAY_TOKEN','GATEWAY_API_KEY','GATEWAY_TOKEN',
     'GITHUB_TOKEN','GITLAB_TOKEN'
-  # PE_T3_SIDECAR_SECRET lives only in host memory and the engine logger already masks it.
   $credentialVariables = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $roots = @($state, $user)
   $t3 = Join-Path $state 't3'

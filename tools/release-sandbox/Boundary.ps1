@@ -27,9 +27,9 @@ function Invoke-GateMcpRead([string]$BaseUrl, [string]$Output) {
     function Rpc($name, $body) {
         $request = $body | ConvertTo-Json -Depth 15 -Compress
         $request | Set-Content "$Output\$name.request.json"
-        $response = Invoke-WebRequest "$BaseUrl/mcp" -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body $request -TimeoutSec 30
+        $response = Invoke-WebRequest "$BaseUrl/pe/mcp" -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body $request -TimeoutSec 30
         $response.Content | Set-Content "$Output\$name.response.json"
-        @{ method = 'POST'; url = "$BaseUrl/mcp"; headers = $headers; status = $response.StatusCode } | ConvertTo-Json -Depth 5 -Compress | Add-Content "$Output\mcp-http.jsonl"
+        @{ method = 'POST'; url = "$BaseUrl/pe/mcp"; headers = $headers; status = $response.StatusCode } | ConvertTo-Json -Depth 5 -Compress | Add-Content "$Output\mcp-http.jsonl"
         return $response
     }
     try {
@@ -51,8 +51,8 @@ function Invoke-GateMcpRead([string]$BaseUrl, [string]$Output) {
     } catch { $failure = $_.Exception.Message } finally {
         if ($sessionId) {
             try {
-                $closed = Invoke-WebRequest "$BaseUrl/mcp" -Method Delete -UseBasicParsing -Headers $headers -TimeoutSec 10
-                @{ method = 'DELETE'; url = "$BaseUrl/mcp"; headers = $headers; status = $closed.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content "$Output\session-close.json"
+                $closed = Invoke-WebRequest "$BaseUrl/pe/mcp" -Method Delete -UseBasicParsing -Headers $headers -TimeoutSec 10
+                @{ method = 'DELETE'; url = "$BaseUrl/pe/mcp"; headers = $headers; status = $closed.StatusCode } | ConvertTo-Json -Depth 5 | Set-Content "$Output\session-close.json"
                 if ($closed.StatusCode -ne 200) { throw "MCP session close returned $($closed.StatusCode)." }
             } catch { $cleanupFailed = $true; $failure = (($failure, ('MCP cleanup failed: ' + $_.Exception.Message) | Where-Object { $_ }) -join '; ') }
         }

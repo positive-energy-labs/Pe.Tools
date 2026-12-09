@@ -15,7 +15,6 @@ import { parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
-  HOST_ENGINE_CALL_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
 import {
@@ -83,8 +82,6 @@ const expireHostCredential = (token: Secret, delay: number, cleanup: () => void)
   };
 };
 const contexts = new Map<Secret, Caller>();
-type RunAdmission = Pick<RunRegistry["Service"], "isOpen">;
-const t3Runs = new Map<Secret, RunAdmission>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
 const browserContexts = new Map<string, Extract<Caller, { kind: "human" }>>();
 const browserSigningKey = randomBytes(32);
@@ -166,15 +163,82 @@ export function mintContext(spec: MintSpec): Secret {
 }
 export const retireContext = (token: Secret) => {
   contexts.delete(token);
-  t3Runs.delete(token);
   retireHostCredential(token);
 };
 
-/** A context from the T3 exchange remains bound to its original registry and run. */
-export function mintT3RunContext(spec: Extract<MintSpec, { kind: "pea" }>, runs: RunAdmission) {
-  const token = mintContext(spec);
-  t3Runs.set(token, runs);
-  return token;
+/**
+ * The Pea caller of one T3 turn, built per request. Pe mints no token for it: T3's per-thread MCP
+ * bearer is the credential and T3 owns its lifetime (SEAMS P3). `run` is `thread:turn` of the live
+ * turn; `root` is the subagent root's run, whose Stop stops this one.
+ */
+export function mintT3RunContext(spec: {
+  kind: "pea";
+  run: { thread: string; turn: string };
+  root: { thread: string; turn: string };
+}): Extract<Caller, { kind: "pea" }> {
+  const run = Object.freeze({ thread: spec.run.thread, turn: spec.run.turn });
+  const root = Object.freeze({ thread: spec.root.thread, turn: spec.root.turn });
+  return Object.freeze({
+    kind: "pea",
+    context: `t3:${run.thread}:${run.turn}`,
+    thread: run.thread,
+    run,
+    root,
+  });
+}
+
+export interface T3RunRef {
+  readonly thread: string;
+  readonly turn: string;
+}
+/** What a T3 per-thread MCP bearer names right now (`T3PluginHost.resolveMcpSession`). */
+export interface T3McpSession {
+  readonly thread: string;
+  /** The thread's live turn; null between turns. */
+  readonly turn: string | null;
+  readonly stopRequested: boolean;
+  /** Live turns of the subagent ancestors, nearest first; the last is the root run. */
+  readonly ancestors: ReadonlyArray<T3RunRef>;
+}
+export type T3RunLifecycleEvent =
+  | ({ readonly type: "stop-requested" } & T3RunRef)
+  | ({ readonly type: "ended"; readonly reason: "completed" | "failed" | "stopped" } & T3RunRef);
+
+/** What Pe asks T3 about a bearer and its turns: the `T3PluginHost` seam, nothing else of T3's. */
+export interface T3RunSource {
+  readonly resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
+  readonly onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
+}
+
+/**
+ * T3 owns which turn is live and when it ends; the run registry owns what Pe admits under it. A
+ * Stop or turn end closes the run synchronously, before any later write's admission or step
+ * checkpoint can read it (ADR 0038: a racing write is refused, never half-applied).
+ */
+export function bindT3Runs(source: T3RunSource) {
+  source.onRunLifecycle((event) => {
+    const runs = sources.runs;
+    if (!runs) return;
+    const ref = { thread: event.thread, turn: event.turn };
+    if (event.type === "stop-requested" || event.reason === "stopped") runs.stop(ref);
+    if (event.type === "ended") runs.close(ref, event.reason);
+  });
+  return async (bearer: string): Promise<Caller | undefined> => {
+    const session = await source.resolveMcpSession(bearer);
+    if (!session) return undefined;
+    if (!session.turn)
+      // Between turns Pea reads; a write has no run to stand on and is refused as `run.none`.
+      return Object.freeze({
+        kind: "pea",
+        context: `t3:${session.thread}`,
+        thread: session.thread,
+      });
+    const run = { thread: session.thread, turn: session.turn };
+    const root = session.ancestors.at(-1) ?? run;
+    sources.runs?.register(run, session.ancestors);
+    if (session.stopRequested) sources.runs?.stop(run);
+    return mintT3RunContext({ kind: "pea", run, root });
+  };
 }
 
 /** Origin comes only from authenticated transport, never a caller-supplied body. */
@@ -293,29 +357,16 @@ export function callerOf(
   const token = findCredential(presented);
   const browser = headers.origin !== undefined || headers["sec-fetch-site"] !== undefined;
   if (presented !== undefined) {
-    if (browser || (token && t3Runs.has(token) && principal.kind !== "local"))
+    if (browser)
       return {
         refusal: {
           code: "context.unknown",
-          detail: browser
-            ? "A browser request cannot present a caller context."
-            : "T3 caller contexts require the local transport.",
+          detail: "A browser request cannot present a caller context.",
         },
       };
     const caller = token && contexts.get(token);
-    const runs = token && t3Runs.get(token);
-    if (caller && runs && !runs.isOpen(originOf(caller)))
-      return { refusal: { code: "run.closed", detail: "This T3 run has ended." } };
-    // A T3 run's token proves the run; the engine's call id only names a call inside it.
-    const engineCallId =
-      runs && caller?.kind === "pea" && caller.run ? headers[HOST_ENGINE_CALL_HEADER] : undefined;
     return caller
-      ? {
-          caller:
-            engineCallId && caller.kind === "pea" && caller.run
-              ? Object.freeze({ ...caller, run: Object.freeze({ ...caller.run, engineCallId }) })
-              : caller,
-        }
+      ? { caller }
       : {
           refusal: {
             code: "context.unknown",

@@ -6,7 +6,12 @@ import type { Duplex } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { expect } from "vite-plus/test";
 import { WebSocketServer } from "ws";
-import type { T3PluginAuthResult, T3PluginHost } from "../src/plugin.ts";
+import type {
+  T3McpSession,
+  T3PluginAuthResult,
+  T3PluginHost,
+  T3RunLifecycleEvent,
+} from "../src/plugin.ts";
 
 export const pluginBundlePath = resolve(import.meta.dirname, "../dist/pe-plugin.mjs");
 
@@ -40,6 +45,12 @@ export function createMockPluginServer(
   const listeningCbs: Array<(info: { host: string; port: number }) => void> = [];
   const shutdownCbs: Array<() => void | Promise<void>> = [];
   const authSeen: string[] = [];
+  const mcpServers: Array<{ name: string; path: string }> = [];
+  /** T3's per-thread bearers and what each names now; tests move turns by editing this. */
+  const mcpSessions = new Map<string, T3McpSession>();
+  const lifecycle: Array<(event: T3RunLifecycleEvent) => void> = [];
+  /** What `issueDesktopSession` hands out; undefined stands for T3 outside desktop mode. */
+  const desktop = { cookies: undefined as string[] | undefined, issued: 0 };
   let shutdownRequested = 0;
 
   const host: T3PluginHost = {
@@ -48,6 +59,14 @@ export function createMockPluginServer(
     authenticateRequest: async (req) => {
       authSeen.push(req.url ?? "");
       return getAuth(req);
+    },
+    registerMcpServer: (spec) => void mcpServers.push({ ...spec }),
+    resolveMcpSession: async (bearer) => mcpSessions.get(bearer),
+    onRunLifecycle: (cb) => void lifecycle.push(cb),
+    issueDesktopSession: async () => {
+      if (!desktop.cookies) return undefined;
+      desktop.issued += 1;
+      return desktop.cookies;
     },
     onListening: (cb) => void listeningCbs.push(cb),
     onShutdown: (cb) => void shutdownCbs.push(cb),
@@ -99,6 +118,12 @@ export function createMockPluginServer(
     listeningCbs,
     shutdownCbs,
     authSeen,
+    mcpServers,
+    mcpSessions,
+    desktop,
+    emitRun(event: T3RunLifecycleEvent) {
+      for (const cb of lifecycle) cb(event);
+    },
     get shutdownRequested() {
       return shutdownRequested;
     },

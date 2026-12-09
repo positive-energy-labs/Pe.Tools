@@ -40,7 +40,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
   const mod = await loadBundledPlugin();
   const asked: string[] = [];
   const harness = createMockPluginServer(
-    () => ({ authenticated: false }),
+    () => ({ kind: "absent" }),
     (req, res) => {
       if (!req.url?.startsWith("/_t3/")) return false;
       asked.push(req.url);
@@ -107,7 +107,8 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         expect(navigation.errorText, path).toBeUndefined();
         // The frame is drawn, the door is beside it, and Pe answered the frame's hello with a theme.
         await expect.poll(embedded, { timeout: 30_000, message: path }).toMatchObject({
-          frame: "/_t3/?embed=pea",
+          // The frame enters through the sign-in door, which lands it on `/_t3/?embed=pea`.
+          frame: "/pe/sign-in",
           door: "/_t3/",
           heard: [{ type: "pe:theme", mode: expect.stringMatching(/^(dark|light)$/) }],
         });

@@ -1,21 +1,24 @@
-import { findCredential, reveal, type Secret } from "@pe/host-contracts/credential-read";
+import { reveal, type Secret } from "@pe/host-contracts/credential-read";
 import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { createPeaMcpServer, WebStandardStreamableHTTPServerTransport } from "@pe/mcps/server";
 import { invocationContext, type InvocationContext } from "@pe/runtime/context";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { callerOf, mintContext, retireContext } from "./control.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { instrumentHostMcp } from "./mcp-analytics.ts";
 
 const version = "2025-11-25";
+// A T3 thread keeps one session across its turns; each request names the live turn (below).
 const principalKey = (context: InvocationContext) =>
   JSON.stringify(
     context.device
       ? ["device", context.device]
-      : [context.principal, context.caller ?? { kind: "anonymous" }],
+      : context.caller?.kind === "pea"
+        ? ["t3", context.caller.thread]
+        : [context.principal, context.caller ?? { kind: "anonymous" }],
   );
 const error = (status: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }, { status });
@@ -27,7 +30,8 @@ export function createMcpDoor(
 ) {
   type Session = {
     principal: string;
-    context: InvocationContext;
+    /** Live: a T3 thread's caller and headers move to each request's turn. */
+    context: { -readonly [K in keyof InvocationContext]: InvocationContext[K] };
     transport: WebStandardStreamableHTTPServerTransport;
     server: Awaited<ReturnType<typeof makeServer>>;
     mintedToken?: Secret;
@@ -76,26 +80,23 @@ export function createMcpDoor(
           body.params.protocolVersion !== version
         )
           return error(400, "Unsupported MCP protocol version.");
-        // Only the verified bearer context can bind a thread. A thread-id header carries no authority.
-        const inherited =
-          caller.caller?.kind === "pea"
-            ? findCredential(request.headers.get(HOST_CONTEXT_HEADER))
-            : null;
+        // T3's thread bearer already named Pea and its turn (request-identity.ts); Pe mints nothing
+        // for it. Only a caller without one becomes a read-only external MCP client.
+        const t3 = caller.caller?.kind === "pea";
         const info = (body.params as { clientInfo?: { name?: unknown } }).clientInfo;
-        const mintedToken = inherited
+        const mintedToken = t3
           ? undefined
           : mintContext({
               kind: "external-mcp",
               label: typeof info?.name === "string" ? info.name : "MCP client",
               ...(caller.device ? { device: caller.device } : {}),
             });
-        const headers: Record<string, string> = {
-          ...caller.headers,
-          [HOST_CONTEXT_HEADER]: reveal(inherited ?? mintedToken!),
-        };
+        const headers: Record<string, string> = mintedToken
+          ? { ...caller.headers, [HOST_CONTEXT_HEADER]: reveal(mintedToken) }
+          : { ...caller.headers };
         // This is a host-to-host context, not a browser bearer. Terminal human tokens have no MCP audience.
         delete headers.origin;
-        const identity = callerOf(caller.principal, headers);
+        const identity = t3 ? { caller: caller.caller! } : callerOf(caller.principal, headers);
         if ("refusal" in identity) {
           if (mintedToken) retireContext(mintedToken);
           return error(403, identity.refusal.detail);
@@ -147,7 +148,11 @@ export function createMcpDoor(
       // HTTP disconnect does not cancel admitted work. The SDK owns protocol cancellation;
       // the session retains its admission context until explicit DELETE or host retirement.
       // The session keeps its caller token; address and transport evidence follow this request.
-      if (caller.device && session.context.headers) {
+      if (caller.caller?.kind === "pea") {
+        // The turn moves under one thread session: every call stands on the turn live now.
+        session.context.caller = caller.caller;
+        session.context.headers = { ...caller.headers };
+      } else if (caller.device && session.context.headers) {
         const carried = session.context.headers as Record<string, string>;
         for (const key of Object.keys(carried))
           if (key !== HOST_CONTEXT_HEADER) delete carried[key];
@@ -185,7 +190,6 @@ export const mcpRoute = (base: () => string, telemetry?: ReceiptExporter) =>
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
       const handle = HttpEffect.fromWebHandler((request) => door.fetch(request));
-      yield* router.add(...requireHostMount("*", "/mcp", "Command").address, handle);
-      yield* router.add(...requireHostMount("*", "/pe/mcp", "Command").address, handle);
+      yield* router.add(...requireHostMount("*", PE_MCP_PATH, "Command").address, handle);
     }),
   );

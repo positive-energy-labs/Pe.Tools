@@ -16,7 +16,6 @@ import {
 } from "@pe/host-contracts/service-identity";
 import { firstNonBlank } from "./cli-values.ts";
 import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
-import { exchangeT3Context, T3_THREAD_VARIABLE, t3ExchangeCredential } from "../t3-context.ts";
 
 export { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -131,23 +130,12 @@ export function resolveWorkspaceKey(value?: string): string {
 }
 
 /**
- * Pea agent shells need their own run context. An operator terminal can adopt its host's human token.
+ * An operator terminal adopts its host's human token. A T3 agent shell adopts nothing and reads
+ * only: Pea writes through its MCP tools, where T3's bearer names the live turn.
  */
 export async function adoptTerminalContext() {
   if (process.env[PE_AGENT_SHELL_VARIABLE] !== undefined) {
     delete process.env[HOST_CONTEXT_VARIABLE];
-    const thread = process.env[T3_THREAD_VARIABLE]?.trim();
-    const credential = t3ExchangeCredential();
-    if (!thread || !credential)
-      throw Error("This T3 shell has no run binding credential. Use Pea's MCP tools.");
-    const base = resolveHostBaseUrl();
-    const context = await exchangeT3Context(
-      base,
-      { kind: "shell", thread },
-      credential,
-      AbortSignal.timeout(5_000),
-    );
-    process.env[HOST_CONTEXT_VARIABLE] = reveal(context);
     return;
   }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;

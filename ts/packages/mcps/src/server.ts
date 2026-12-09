@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { withInvocationContext, type InvocationContext } from "@pe/runtime/context";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
-import { Effect, Schema } from "effect";
+import { HOST_CONTEXT_HEADER, HOST_ENGINE_CALL_HEADER } from "@pe/host-contracts/contracts";
+import { Option, Schema } from "effect";
 /** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
@@ -9,20 +9,16 @@ import { peaAgentInstructions } from "./pea/instructions.ts";
 import { capResultText } from "./shared/spill.ts";
 import type { McpTool } from "./shared/tool.ts";
 
-const id = Schema.NonEmptyString;
-const toolName = Schema.optionalKey(id.check(Schema.isMaxLength(100)));
-export const T3ContextRequest = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("claude-startup"), thread: id }),
-  Schema.Struct({ kind: Schema.Literal("claude"), thread: id, toolUse: id, toolName }),
-  Schema.Struct({ kind: Schema.Literal("codex"), thread: id, turn: id, toolName }),
-  Schema.Struct({ kind: Schema.Literal("shell"), thread: id }),
+/** The engine's own name for one tool call: Claude's tool-use id, or Codex's call id (0.162+). */
+const engineCall = Schema.Union([
+  Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString }),
+  Schema.Struct({ callId: Schema.NonEmptyString }),
 ]);
-export type T3ContextRequest = typeof T3ContextRequest.Type;
-
-type CallBinding = (
-  meta: unknown,
-  toolName: string,
-) => Effect.Effect<Record<string, string>, Error>;
+const engineCallId = (meta: unknown) =>
+  Option.match(Schema.decodeUnknownOption(engineCall)(meta), {
+    onNone: () => undefined,
+    onSome: (call) => ("callId" in call ? call.callId : call["claudecode/toolUseId"]),
+  });
 
 /** A tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
 export function toContent(tool: McpTool, result: unknown): CallToolResult {
@@ -53,16 +49,17 @@ export function toContent(tool: McpTool, result: unknown): CallToolResult {
   return { content: [{ type: "text", text: capResultText(tool.id, result, text) }] };
 }
 
-export async function createPeaMcpServer(
-  context: InvocationContext,
-  bindCall?: CallBinding,
-): Promise<McpServer> {
-  const bound = { ...context, headers: Object.freeze({ ...context.headers }) };
+/**
+ * Pea's tools over one MCP session. `context` is the session's live context: a T3 thread's caller
+ * names the turn live when each call arrives, so every call reads it then (`mcp-route.ts`).
+ */
+export async function createPeaMcpServer(context: InvocationContext): Promise<McpServer> {
   // A T3 session gets the kernel in its provider's system prompt (t3-provider-homes.ts); a second
   // copy here doubled it in Claude's context. External clients still read it from MCP.
+  const t3 = context.caller?.kind === "pea";
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
-    bindCall ? {} : { instructions: peaAgentInstructions },
+    t3 ? {} : { instructions: peaAgentInstructions },
   );
   const calls = new Map<string, string>();
   for (const tool of Object.values(peaProductTools))
@@ -73,16 +70,30 @@ export async function createPeaMcpServer(
         const { id: requestId, signal, _meta } = ctx.mcpReq;
         try {
           signal.throwIfAborted();
-          // The SDK owns the request and cancellation outside Effect.
-          const binding = bindCall
-            ? // effect-edge: als-crossing
-              await Effect.runPromise(bindCall(_meta, tool.id), { signal })
-            : undefined;
-          const headers = { ...bound.headers, ...binding };
-          return await withInvocationContext({ ...bound, headers, signal }, async () => {
+          const live = { ...context };
+          // T3's bearer proves the run; the engine's call id only names a call inside it.
+          const call =
+            live.caller?.kind === "pea" && live.caller.run ? engineCallId(_meta) : undefined;
+          const headers: Readonly<Record<string, string>> = Object.freeze({
+            ...live.headers,
+            ...(call ? { [HOST_ENGINE_CALL_HEADER]: call } : {}),
+          });
+          const caller =
+            call && live.caller?.kind === "pea" && live.caller.run
+              ? Object.freeze({
+                  ...live.caller,
+                  run: Object.freeze({ ...live.caller.run, engineCallId: call }),
+                })
+              : live.caller;
+          const bound = { ...live, caller, headers, signal };
+          return await withInvocationContext(bound, async () => {
             await bound.beforeTool?.(tool.id);
             signal.throwIfAborted();
-            const key = JSON.stringify([headers[HOST_CONTEXT_HEADER], requestId]);
+            const key = JSON.stringify([
+              headers[HOST_CONTEXT_HEADER] ??
+                (live.caller?.kind === "pea" ? live.caller.context : undefined),
+              requestId,
+            ]);
             let id = calls.get(key);
             if (!id) {
               id = randomUUID();
