@@ -1,11 +1,12 @@
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type PluginOption } from "vite-plus";
+import { chromiumCss } from "../../tools/chromium-css.ts";
 
 // Chromium only (browser policy, 2026-12-09): Tailwind's optimizer targets Chrome 111 and lowers
 // light-dark() into a prefers-color-scheme query, which ignores ground's inline color-scheme (a
 // saved theme). Vite minifies the CSS for Chromium 123+ instead, where light-dark() is native.
 export default defineConfig(({ mode }) => ({
-  plugins: tailwindcss({ optimize: false }) as PluginOption[],
+  plugins: [tailwindcss({ optimize: false }) as PluginOption[], chromiumCss()],
   resolve: { dedupe: ["react", "react-dom"] },
   define: { "process.env.NODE_ENV": JSON.stringify(mode === "test" ? "test" : "production") },
   test: {

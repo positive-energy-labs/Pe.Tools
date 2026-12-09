@@ -15,9 +15,15 @@ if (!existsSync(src)) {
 }
 // light-dark() lowered to a prefers-color-scheme query ignores a saved theme (ground's inline
 // color-scheme): the web and Pages CSS must be built for Chromium (apps/web/vite.config.ts).
+// Any @supports left is a branch for another engine the build did not strip (tools/chromium-css.ts).
 const lowered = (file: string) => {
-  if (readFileSync(file, "utf8").includes("--lightningcss-dark"))
+  const css = readFileSync(file, "utf8");
+  if (css.includes("--lightningcss-dark"))
     throw Error(`${file} lowers light-dark(); build its CSS for Chromium 123+ (cssTarget)`);
+  if (css.includes("@supports"))
+    throw Error(
+      `${file} carries an @supports branch; strip it for Chromium (tools/chromium-css.ts)`,
+    );
 };
 for (const name of readdirSync(join(src, "assets")).filter((n) => n.endsWith(".css")))
   lowered(join(src, "assets", name));
