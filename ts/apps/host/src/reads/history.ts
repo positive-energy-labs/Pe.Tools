@@ -42,7 +42,7 @@ type Published = {
   address: DocumentKey;
 };
 
-/** The durable versions are kept BEFORE the synchronous publication commit, never acknowledged by a browser. */
+/** Off-path History capture: publications answer live first, then persist FIFO onto cache.db. */
 export class History {
   private readonly published = new Map<string, Published>();
   // Recording-owned references to durable takings, not live Values, slots or read leases.
@@ -57,6 +57,36 @@ export class History {
     private readonly writer?: RecordingWriter,
     private readonly ledger?: Publications,
   ) {}
+
+  /** Queue publication persistence off the live read path in FIFO order. */
+  enqueueRecord(
+    subscription: string,
+    read: string,
+    pose: HistoryPose,
+    address: DocumentKey,
+    publication: Publication<unknown>,
+    prepare?: () => Promise<void>,
+  ): void {
+    const step = this.pending.then(async () => {
+      try {
+        await prepare?.();
+        const commit = await this.record(subscription, read, pose, address, publication);
+        commit();
+      } catch (error) {
+        this.problem = String(error);
+      }
+    });
+    this.pending = step;
+  }
+
+  private async drain(): Promise<void> {
+    for (;;) {
+      const current = this.pending;
+      await current;
+      if (this.pending === current) break;
+    }
+    if (this.writer) await this.run(this.writer.flush);
+  }
 
   /** Only recording is ancillary (K4); live inventory and read-set preparation must already succeed. */
   async record(...args: Parameters<History["keep"]>): Promise<() => void> {
@@ -158,7 +188,8 @@ export class History {
     return [...this.published.values()];
   }
 
-  pose(address: DocumentKey, raw: unknown) {
+  async pose(address: DocumentKey, raw: unknown) {
+    await this.drain();
     const pose = historyPoseSchema.parse(raw);
     if (
       !this.openPublications().some(
@@ -205,8 +236,11 @@ export class History {
     };
   }
   capture(address: DocumentKey, reason: RecordingPointReason = { kind: "captured" }) {
-    const point = this.snapshot(address, reason);
+    if (!this.writer || this.writer.capture.truncated())
+      throw fail("History storage is full or unavailable");
     const write = this.pending.then(async () => {
+      await this.run(this.writer!.flush);
+      const point = this.snapshot(address, reason);
       // Every root must still be complete; an ancillary input capture failure cannot mint a point.
       for (const binding of historyPointSchema.parse(point).history.publications)
         await this.run(readSetRecords(this.reader, binding.inputs));
@@ -236,7 +270,7 @@ export class History {
       this.enqueue(address, { kind: "afterWrite", receipt });
   }
   async list(address: DocumentKey) {
-    await this.pending;
+    await this.drain();
     const points: HistoryPoint[] = [];
     for (const id of this.reader.points.ids()) {
       const point = await this.run(this.reader.points.get(id));
@@ -269,7 +303,7 @@ export class History {
     };
   }
   async get(id: string) {
-    await this.pending;
+    await this.drain();
     return immutable(historyPointSchema.parse(await this.run(this.reader.points.get(id))));
   }
   async publication(id: string, instance: string, read: string, key?: string) {
@@ -368,6 +402,6 @@ export class History {
     return [...found.entries()].filter(([key]) => !ambiguous.has(key)).map(([, value]) => value);
   }
   async close() {
-    await this.pending;
+    await this.drain();
   }
 }

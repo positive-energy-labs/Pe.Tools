@@ -6,6 +6,16 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-09, History (`?at=`) capture moved off the live read path and re-enabled by default (`wb-history-offpath`, `host-program.ts`, `plugin.ts`, `native-recording.ts`, `input-recording.ts`, `builtin-inputs.ts`, `reads/history.ts`): `captured()` and `History.enqueueRecord()` now answer live first and enqueue persistence onto a bounded FIFO Effect `Queue` (1,024 capacity, batch 8) backed by a persistent Drizzle `cache.db` connection (`PRAGMA wal_autocheckpoint = 0` for the bounded 10k-taking WAL), incremental `recording:stats` PK accounting (no `computeUsedBytes` sum, no `takings[]`/`freshRows` re-decode), indexed `pointer_slot`/`document_key` lookups (`0003_reading_kind_slot`), fast `canonicalJson`, and async `cas.putBytesAsync(..., { sync: false })` matching `cache.db`'s `synchronous=NORMAL` tier. Fixed-cost breakdown on the 91 KB `driver-ducts.snapshot.walk.json` reading before the change (BACKLOG P19): `withDb` open+write+close WAL create/checkpoint churn ~49.6 ms p50 (open 0.56 ms, first-WAL write 23.76 ms, close checkpoint 25.31 ms vs 0.10 ms on an open connection), `cas.putBytes` `fsyncSync` 10.17 ms p50 / 26.47 ms p95 (vs 0.04 ms/blob batched async), `canonicalJson` 1.47 ms p50 / 9.31 ms max (optimized to 0.74 ms p50 / 1.96 ms max), `sha256` 0.06 ms, plus synchronous 1,000-page `wal_autocheckpoint` spikes up to 224.5 ms. Measured at `6421f603f` before vs after on Linux ext4 (Node 26.14) with `node scripts/history-bench.ts --takings 10000 --stream <s> [--max-bytes 4294967296]`:
+
+  | stream | before p50 / p99 / max (ms) | before stalls>50ms / max block | after p50 / p99 / max (ms) | after stalls>50ms / max block | kept / drain |
+  |---|---|---|---|---|---|
+  | distinct, 256 MB | 63.4–78.3 / 103.7–134.8 / 199.7 | 2,681 / 200.7 ms | 0.29–0.40 / 0.34–0.65 / 1.20 | 0 / 21.2 ms | 2,989 (`full`) / 0.4 ms |
+  | repeat, 256 MB | 52.2–101.6 / 86.7–156.3 / 203.8 | 8,930 / 221.6 ms | 0.32–0.38 / 0.39–0.73 / 2.23 | 0 / 18.8 ms | 10,000 / 1.2 ms |
+  | distinct, 4 GB | 69.1–99.2 / 105.9–169.4 / 352.7 | 9,917 / 362.3 ms | 0.32–0.53 / 0.39–1.03 / 4.60 | 0 / 22.3 ms | 10,000 / 1.6 ms |
+
+  Total 3-stream runtime dropped from 31m03s to 53s. Browser proof of historical view (`?at=`) + compare-now remains owned by the crusade driver (`J-history`).
+
 - 2026-12-09, History (`?at=`) capture stays dormant (`wb-history-bench`): with capture on, a live read on SQLite WAL (`cache.db` + CAS) pays the synchronous `Recording.append` before it answers, and that cost grows with the takings kept (O(N) per read, O(N²) per session), so the ADR 0066 zero-stall bar fails. Measured at base `12b020395` on Linux ext4 (Ryzen 7 7700, Node 26.14) with `node apps/host/scripts/history-bench.ts --takings 10000 --stream <s>` from `ts/`, reading `driver-ducts.snapshot.walk.json` (91 KB), ms per read:
 
   | stream | takings kept | capture off p50 / p99 | capture on p50 / p95 / p99 / max | reads > 50 ms |
@@ -331,8 +341,6 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-12-07, blaming unsigned MSIs for the 120 s SRP stall before an install starts. Measured across Windows Sandbox logs, Microsoft's own signed Visual C++ runtime and .NET 8.0.31 installers stall 120.3 to 120.5 s too; real desktops show 0.00 to 0.01 s, including Hap's `MSI51526.LOG` at 0.007 s. The stall belongs to Windows Sandbox alone, so signing buys no install time and sandbox timings carry an extra 120 s.
 
 ## Owed
-
-- Move History capture off the live read path before re-enabling `?at=` by default: no per-append re-decode of all takings or full-table byte sum, no synchronous write before the read answers. Then rerun `history-bench.ts` and require flat p99 with no read > 50 ms through 10k takings.
 
 - `FFP-1` — Delete the unused `requestId?` on `readBridge` in `bridge.ts:56`.
 - `FFP-2` — Settle any unrecognized `refused` frame for the matching request ID and add a loop deadline in `followSdkOp`.

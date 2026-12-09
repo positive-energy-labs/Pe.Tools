@@ -62,8 +62,9 @@ export const recordingInputSelection = (
 ): Effect.Effect<HostInputSelection, InvalidRead> => {
   const flags = argv.filter((arg) => arg.toLowerCase().startsWith("--recording"));
   const capture = argv.includes("--capture-recording");
+  const noCapture = argv.includes("--no-capture-recording");
   if (!flags.length)
-    return Effect.succeed({ kind: "live", capture: capture ? "automatic" : "off" });
+    return Effect.succeed({ kind: "live", capture: noCapture ? "off" : "automatic" });
   if (capture)
     return Effect.fail(
       new InvalidRead({
@@ -227,12 +228,9 @@ export const hostProgram = (
     ready: Deferred.Deferred<string>,
   ) => Effect.Effect<never, Error, Scope.Scope>,
   onShutdown?: () => void,
-  // Exception to ADR 0031 rule 5: in field 0.7.40, ADR 0065's takingsLock, full loadBundle()
-  // and fsyncSync stalled live HTTP reads with O(N²) work, and build-pinned buckets orphaned History
-  // after updates. --capture-recording and --recording <dir> keep capture and replay available
-  // until History moves off the read path onto local SQLite WAL (ADR 0066). On WAL it still stalls:
-  // `scripts/history-bench.ts` measured p50 31 -> 106 ms per captured read over 10k takings (host LEDGER).
-  inputSelection: HostInputSelection = { kind: "live", capture: "off" },
+  // Automatic History capture runs off the live read path on cache.db WAL + async CAS
+  // (bounded FIFO background fiber, incremental byte/count accounting; host LEDGER 2026-12-09).
+  inputSelection: HostInputSelection = { kind: "live", capture: "automatic" },
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

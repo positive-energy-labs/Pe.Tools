@@ -84,53 +84,61 @@ for (const file of ["dev.ts", "host-main.ts"]) {
   );
   const choice = call?.arguments[2];
   const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${defaultSelection})`);
-  effectTest(`${file} starts with capture off and keeps installed/baked identity strict`, () =>
-    Effect.gen(function* () {
-      const dir = yield* Effect.acquireRelease(
-        Effect.promise(() => mkdtemp(join(tmpdir(), "pe-source-entry-"))),
-        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
-      );
-      sandbox.root = dir;
-      const selection = select.runInNewContext({ selection: undefined });
-      expect(selection).toEqual({ kind: "live", capture: "off" });
-      expect((yield* hostInputs(admittedReceiptStamps().host, selection)).source).toEqual({
-        kind: "live",
-        capturing: false,
-      });
+  effectTest(
+    `${file} starts with automatic capture and keeps installed/baked identity strict`,
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(
+          Effect.promise(() => mkdtemp(join(tmpdir(), "pe-source-entry-"))),
+          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+        );
+        sandbox.root = dir;
+        const selection = select.runInNewContext({ selection: undefined });
+        expect(selection).toEqual({ kind: "live", capture: "automatic" });
+        expect((yield* hostInputs(admittedReceiptStamps().host, selection)).source).toEqual({
+          kind: "live",
+          capturing: true,
+        });
 
-      const metadata = { version: "dev", build: "a".repeat(12), commit: "a".repeat(40) };
-      for (const sea of [false, true]) {
-        sandbox.sea = sea;
-        vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", metadata);
-        const inputs = yield* hostInputs(admittedReceiptStamps().host, selection);
-        expect(inputs.source).toEqual({ kind: "live", capturing: false });
-        expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeUndefined();
-      }
-      vi.unstubAllGlobals();
-      expect(admittedReceiptStamps().host).toBeNull(); // SEA cannot derive source identity.
-      sandbox.sea = false;
-      sandbox.installed = true;
-      expect(admittedReceiptStamps().host).toBeNull();
-      sandbox.installed = false;
-      vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", {});
-      expect(admittedReceiptStamps().host).toBeNull(); // Malformed baked identity cannot fall back.
-      vi.unstubAllGlobals();
-    }),
+        const metadata = { version: "dev", build: "a".repeat(12), commit: "a".repeat(40) };
+        for (const sea of [false, true]) {
+          sandbox.sea = sea;
+          vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", metadata);
+          const inputs = yield* hostInputs(admittedReceiptStamps().host, selection);
+          expect(inputs.source).toEqual({ kind: "live", capturing: true });
+          expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeDefined();
+        }
+        vi.unstubAllGlobals();
+        expect(admittedReceiptStamps().host).toBeNull(); // SEA cannot derive source identity.
+        sandbox.sea = false;
+        sandbox.installed = true;
+        expect(admittedReceiptStamps().host).toBeNull();
+        sandbox.installed = false;
+        vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", {});
+        expect(admittedReceiptStamps().host).toBeNull(); // Malformed baked identity cannot fall back.
+        vi.unstubAllGlobals();
+      }),
   );
 }
 
-effectTest("recording capture requires explicit opt-in and cannot accompany replay", () =>
-  Effect.gen(function* () {
-    expect(yield* recordingInputSelection([])).toEqual({ kind: "live", capture: "off" });
-    expect(yield* recordingInputSelection(["--capture-recording"])).toEqual({
-      kind: "live",
-      capture: "automatic",
-    });
-    const failure = yield* Effect.flip(
-      recordingInputSelection(["--recording", "./bundle", "--capture-recording"]),
-    );
-    expect(failure).toMatchObject({ status: 400, problem: "recording.argument" });
-  }),
+effectTest(
+  "recording capture defaults to automatic, supports opt-out, and cannot accompany replay",
+  () =>
+    Effect.gen(function* () {
+      expect(yield* recordingInputSelection([])).toEqual({ kind: "live", capture: "automatic" });
+      expect(yield* recordingInputSelection(["--no-capture-recording"])).toEqual({
+        kind: "live",
+        capture: "off",
+      });
+      expect(yield* recordingInputSelection(["--capture-recording"])).toEqual({
+        kind: "live",
+        capture: "automatic",
+      });
+      const failure = yield* Effect.flip(
+        recordingInputSelection(["--recording", "./bundle", "--capture-recording"]),
+      );
+      expect(failure).toMatchObject({ status: 400, problem: "recording.argument" });
+    }),
 );
 
 effectTest("two dirty source builds at one HEAD refuse each other's recordings", () =>

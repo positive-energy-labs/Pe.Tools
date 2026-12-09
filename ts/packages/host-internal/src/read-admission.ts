@@ -1,15 +1,49 @@
 import { Effect, Schema } from "effect";
 import type { PreparedRead, ReadDescriptor } from "./request-contracts.d.ts";
 
+const SAFE_JSON_KEY = /^[A-Za-z0-9_$.:/-]*$/;
+
+const appendCanonical = (value: Schema.Json, out: string[]): void => {
+  if (value === null) {
+    out.push("null");
+    return;
+  }
+  const kind = typeof value;
+  if (kind === "string") {
+    out.push(JSON.stringify(value));
+    return;
+  }
+  if (kind === "number" || kind === "boolean") {
+    out.push(JSON.stringify(value));
+    return;
+  }
+  if (Array.isArray(value)) {
+    out.push("[");
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) out.push(",");
+      appendCanonical(value[i]!, out);
+    }
+    out.push("]");
+    return;
+  }
+  const record = value as Schema.JsonObject;
+  const keys = Object.keys(record);
+  if (keys.length > 1) keys.sort();
+  out.push("{");
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    if (i > 0) out.push(",");
+    out.push(SAFE_JSON_KEY.test(key) ? `"${key}":` : `${JSON.stringify(key)}:`);
+    appendCanonical(record[key]!, out);
+  }
+  out.push("}");
+};
+
 /** Stable JSON: object key order is irrelevant, array order is part of identity. */
 export function canonicalJson(value: Schema.Json): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value !== null && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Schema.JsonObject)[key]!)}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
+  const out: string[] = [];
+  appendCanonical(value, out);
+  return out.join("");
 }
 
 /** Only admission mints the frozen nominal type. Inputs cross their operation Schema first. */

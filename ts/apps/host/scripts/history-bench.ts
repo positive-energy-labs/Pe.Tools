@@ -106,10 +106,14 @@ const bench = Effect.gen(function* () {
       on = [];
     }
   }
+  const drainStart = performance.now();
+  yield* writer.flush;
+  const drainMs = performance.now() - drainStart;
   loop.disable();
   console.log(
-    `stalls>50ms ${stalls} | event-loop max block ${(loop.max / 1e6).toFixed(1)} ms | kept ${writer.takingCursor()} | stopped ${JSON.stringify(writer.truncation)}`,
+    `stalls>50ms ${stalls} | event-loop max block ${(loop.max / 1e6).toFixed(1)} ms | drain ${drainMs.toFixed(1)} ms | kept ${writer.takingCursor()} | stopped ${JSON.stringify(writer.truncation)}`,
   );
+  yield* writer.close;
 });
 
 // effect-edge: cli-main

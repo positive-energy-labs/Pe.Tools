@@ -114,11 +114,13 @@ effectTest(
         HomeFiles.capturing(writer).pipe(Layer.provide(liveFiles)),
       );
       expect(yield* files.home("home-file:Catalogs", undefined)).toEqual(catalogs);
+      yield* writer.flush;
       expect(writer.coverage()).toEqual(["files"]);
       const recorded = yield* service(HomeFiles, HomeFiles.recorded(yield* reader(dir)));
       expect(yield* recorded.home("home-file:Catalogs", undefined)).toEqual(catalogs);
       expect(yield* problem(recorded.firm("ducts"))).toBe("recording.miss");
       yield* files.firm("ducts");
+      yield* writer.flush;
       const again = yield* service(HomeFiles, HomeFiles.recorded(yield* reader(dir)));
       expect(yield* again.firm("ducts")).toEqual(firm);
     }),
@@ -145,6 +147,7 @@ effectTest(
       );
       expect(yield* marks.snapshot(A)).toEqual({ observedSince: 5, changedAt: 42 });
       yield* marks.snapshot(B);
+      yield* writer.flush;
       const recorded = yield* service(
         HostDocumentMarks,
         HostDocumentMarks.recorded(yield* reader(dir)),
@@ -158,6 +161,7 @@ effectTest(
       expect(() => recorded.changedAt(A)).toThrow(InvalidRead);
       expect(() => recorded.observedSince).toThrow(InvalidRead);
       yield* marks.snapshot(A);
+      yield* writer.flush;
       const twice = yield* service(
         HostDocumentMarks,
         HostDocumentMarks.recorded(yield* reader(dir)),
@@ -190,6 +194,7 @@ effectTest("inventory replays recorded answers and refusal classes without an SD
     yield* asPea(inventory.attachment("sdk-alias"));
     yield* asPea(Effect.flip(inventory.document(ref)));
     yield* asPea(Effect.flip(inventory.list()));
+    yield* writer.flush;
     const recorded = yield* service(
       HostSessionInventory,
       HostSessionInventory.recorded(yield* reader(dir)),
@@ -228,6 +233,7 @@ effectTest(
       );
       // K4: the live failure is returned as it was; capture stops instead of failing the read.
       expect((yield* Effect.flip(files.firm("ducts"))) as unknown).toEqual(new Error("disk"));
+      yield* writer.flush;
       expect(writer.capture.truncated()).toEqual({
         at: 1,
         stoppedAt: expect.any(Number),
@@ -247,6 +253,7 @@ effectTest(
       );
       yield* kept.home("home-file:Catalogs", undefined);
       expect(yield* kept.home("home-file:Catalogs", undefined)).toEqual(catalogs);
+      yield* full.flush;
       expect(full.capture.truncated()).toEqual({
         at: 2,
         stoppedAt: expect.any(Number),
@@ -276,6 +283,7 @@ effectTest(
       yield* files.firm("ducts");
       yield* files.firm("ducts");
       yield* files.home("home-file:Catalogs", undefined);
+      yield* writer.flush;
       const [first, second, catalog] = seen;
       expect(first!.id).not.toBe(second!.id);
       const open = yield* reader(dir);
@@ -321,6 +329,7 @@ effectTest(
       );
       yield* files.firm("ducts");
       expect(yield* files.firm("ducts")).toEqual(firm);
+      yield* writer.flush;
       expect(writer.capture.truncated()).toEqual({
         at: 2,
         stoppedAt: expect.any(Number),
@@ -340,6 +349,7 @@ effectTest(
         HomeFiles.capturing(other, () => Effect.fail(broken)).pipe(Layer.provide(liveFiles)),
       );
       expect(yield* refusing.firm("ducts")).toEqual(firm);
+      yield* other.flush;
       expect(other.capture.truncated()).toEqual({
         at: 1,
         stoppedAt: expect.any(Number),
@@ -374,6 +384,7 @@ effectTest(
         servedAt: 200,
       });
       yield* marks.readFrame(A, "fans:frame-2", 150);
+      yield* writer.flush;
       yield* TestClock.setTime(10_000);
       const recorded = yield* service(
         HostDocumentMarks,
