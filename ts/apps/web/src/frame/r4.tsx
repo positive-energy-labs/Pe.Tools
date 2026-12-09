@@ -189,8 +189,6 @@ function Page(props: FrameProps) {
                   place,
                   <FaceDoors hasSettingsFace={hasSettingsFace} />,
                 )}
-                pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
-                floor={frame.minimums.end?.width ?? 0}
               />
             </Pane>
           }

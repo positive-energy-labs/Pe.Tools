@@ -1,50 +1,38 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
-import {
-  bindWork,
-  cellPatches,
-  emptyListSearch,
-  type JsonValue,
-  type RouteStatePatch,
-} from "@pe/agent-contracts";
+import { cellPatches } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
-import { fanEditPatches, product, type FansCalcEdits } from "@pe/fans-contract/product";
+import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
-import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
-import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
-import { ductElements } from "@pe/ducts-web/identity";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/fans-web/calc";
+import { calc as calcRead, roster as rosterReadDef, type FansCalcData } from "@pe/fans-web/context";
 import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
-import {
-  calc as calcRead,
-  roster as rosterReadDef,
-  type FansDrawContext,
-} from "@pe/fans-web/context";
 import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
-import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
-import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
+import { PreviewAction } from "@pe/kit/lang/write-action";
+import { useReviewedCommand } from "#/work/command-button";
+import { RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
+import {
+  HvacPaneScope,
+  HvacRouteBoundary,
+  parseListSearch,
+  parseSort,
+  useDuctAttention,
+  useHvacRoute,
+  type HvacRouteNav,
+} from "#/work/hvac-route";
 import { ModelPictureView } from "#/work/picture";
-import { ProductPaneScope, buildProductDrawContext } from "#/work/product-context";
-import { usePicturePose, useRouteSearchParams } from "#/work/search-params";
 import { Sheet } from "#/work/sheet";
 import { useSubjectParam } from "#/work/subject-param";
-import { useWorkTimeline } from "#/work/use-timeline";
-import { useWork } from "#/work/use-work";
 import { WorkRoute } from "#/work/work-route";
 
 const FanPicture = lazy(() =>
   import("@pe/fans-web/picture").then((module) => ({ default: module.FanPicture })),
 );
-
-const declared = product.routes.fans;
-type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
-type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
 
 const FANS_TEACHING: TeachingLayout = {
   id: "fans-root",
@@ -70,52 +58,34 @@ const FANS_TEACHING: TeachingLayout = {
   },
 };
 
-function parseListSearch(raw: string | null) {
-  if (!raw) return emptyListSearch();
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return { ...emptyListSearch(), keywords: raw };
-  }
-}
-
 export const Route = createFileRoute("/fans")({
   component: FansRoute,
 });
 
 export function FansRoute() {
-  const nav = useRouteSearchParams("/fans");
-  return (
-    <HistoryBoundary address={nav.historyAddress}>
-      {(snapshot) => <FansScreen {...nav} recorded={snapshot} />}
-    </HistoryBoundary>
-  );
+  return <HvacRouteBoundary path="/fans">{(nav) => <FansScreen nav={nav} />}</HvacRouteBoundary>;
 }
 
-function FansScreen({
-  params,
-  search,
-  setParams,
-  historyAddress,
-  documentKey,
-  target,
-  workBinding,
-  fixture,
-  compare,
-  recorded,
-}: ReturnType<typeof useRouteSearchParams> & {
-  recorded?: import("#/work/history").HistorySnapshot;
-}) {
+function FansScreen({ nav }: { nav: HvacRouteNav }) {
+  const {
+    params,
+    search,
+    setParams,
+    historyAddress,
+    documentKey,
+    target,
+    fixture,
+    compare,
+    recorded,
+  } = nav;
   const fanSubject = useSubjectParam("fan", params, setParams, { max: FAN_DETAIL_LIMIT });
-  const pose = usePicturePose(params, setParams);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const work = useWork(workBinding, { route: "fans", schema: fansDocumentSchema });
-  const watchWorks = useMemo(
-    () => [work.key, bindWork("duct-systems", documentKey)],
-    [work.key, documentKey],
-  );
-  const readOnly = recorded ? "Recorded snapshot is read-only" : null;
+  const hvac = useHvacRoute({
+    route: "fans",
+    peerRoute: "duct-systems",
+    schema: fansDocumentSchema,
+    restoreLabel: "Restore recorded Fans Work",
+    nav,
+  });
 
   const rosterArgs = useMemo(() => ({ fan: [] as string[] }), []);
   const calcArgs = useMemo(
@@ -128,29 +98,26 @@ function FansScreen({
   const rosterRead = useHostRead<FansCalcData>(
     rosterReadDef,
     target || fixture ? rosterArgs : null,
-    { target, fixture, watchWorks },
+    { target, fixture, watchWorks: hvac.watchWorks },
   );
   const calc = useHostRead<FansCalcData>(calcRead, target || fixture ? calcArgs : null, {
     target,
     fixture,
-    watchWorks,
+    watchWorks: hvac.watchWorks,
   });
 
-  const timeline = useWorkTimeline({
-    works: [work.key],
-    document: documentKey,
-    route: "fans",
-    work,
-    readOnly: Boolean(recorded),
-  });
+  const refreshAll = () => {
+    calc.refresh();
+    rosterRead.refresh();
+  };
 
   const lossesVerb = useReviewedCommand({
     command: handle("sheet.apply"),
     label: "Write to Revit",
     target,
-    refusal: readOnly ?? (target ? null : "Open a Revit project document"),
+    refusal: hvac.writeRefusal,
     prepare: async () => {
-      if (work.doc?.writeIntent.edit?.value?.walk) return {};
+      if (hvac.work.doc?.writeIntent.edit?.value?.walk) return {};
       const rows = calc.value?.rows ?? rosterRead.value?.rows ?? [];
       const fan = fanSubject.value;
       const port =
@@ -162,13 +129,13 @@ function FansScreen({
             ? rows.find((row) => stableFanKey(row) === fan.ids[0])
             : undefined;
       if (!port) throw Error(fanWriteScopeMessage);
-      const patches = cellPatches([], "writeIntent", (work.doc?.writeIntent ?? {}) as never, {
+      const patches = cellPatches([], "writeIntent", (hvac.work.doc?.writeIntent ?? {}) as never, {
         kind: "set",
         rung: { value: { walk: { unitId: port.unitId, portIndex: port.portIndex } } },
       });
-      const outcome = await work.apply(patches, { label: "Write scope" });
+      const outcome = await hvac.work.apply(patches, { label: "Write scope" });
       if (!outcome.ok) {
-        setNotice(outcome.error);
+        hvac.setNotice(outcome.error);
         throw Error(outcome.error);
       }
       return {};
@@ -178,140 +145,27 @@ function FansScreen({
         page: { stage: "calc" },
         readings: {
           calcSnapshot: { value: calc.value?.calcSnapshot as never },
-          fansWork: { value: work.doc as never },
+          fansWork: { value: hvac.work.doc as never },
         },
       }),
-    onDone: () => {
-      calc.refresh();
-      rosterRead.refresh();
-    },
+    onDone: refreshAll,
   });
 
   const rosterSearch = useMemo(() => parseListSearch(params.get("rosterSearch")), [params]);
-  const rosterSort = params.get("rosterSort") === "name" ? "name" : "";
-  const selectedItems = useMemo(
-    () => pose.selectedIds.map((id) => ({ kind: "focus" as const, id })),
-    [pose.selectedIds],
-  );
-  const pageState = useMemo(
-    () => ({
-      ...pose.page,
-      fan: fanSubject.value,
-      rosterSearch,
-      rosterSort,
-      selected: selectedItems,
-    }),
-    [pose.page, fanSubject.value, rosterSearch, rosterSort, selectedItems],
-  );
-
-  const readsMap = useMemo(
-    () =>
-      new Map<string, typeof calc.reading>([
-        [calcRead.key, calc.reading],
-        [declared.reads.roster.key, rosterRead.reading],
-      ]),
-    [calc.reading, rosterRead.reading],
-  );
-
-  const drawCtx = useMemo(
-    () =>
-      buildProductDrawContext<typeof pageState, FansCalcData, FansWorkDoc, FansCalcEdits>({
-        route: "fans",
-        page: pageState,
-        setPose: (patch) => pose.setPage(patch),
-        setQuery: (patch) => {
-          const next: Record<string, string | null> = {};
-          if ("rosterSearch" in patch)
-            next.rosterSearch = patch.rosterSearch ? JSON.stringify(patch.rosterSearch) : null;
-          if ("rosterSort" in patch)
-            next.rosterSort = patch.rosterSort ? String(patch.rosterSort) : null;
-          setParams(next, { replace: true });
-        },
-        setSelected: (items) => pose.setSelected(items.map((item) => item.id)),
-        target,
-        value: calc.reading,
-        reads: readsMap,
-        work,
-        editPatches: fanEditPatches,
-        describeEdit: describeInputHistory as never,
-        verbs: { losses: lossesVerb },
-        readOnly,
-        onWorkOutcome: (outcome) => setNotice(outcome.ok ? null : outcome.error),
-        refresh: () => {
-          calc.refresh();
-          rosterRead.refresh();
-        },
-      }) as unknown as FansDrawContext,
-    [pageState, pose, setParams, target, calc, rosterRead, readsMap, work, lossesVerb, readOnly],
-  );
-
-  const rosterCtx = useMemo(
-    () => ({ ...drawCtx, value: rosterRead.reading }) as unknown as FansDrawContext,
-    [drawCtx, rosterRead.reading],
-  );
-
-  const snapshot = calc.value?.calcSnapshot;
-  const elements = useMemo(
-    () => ductElements(snapshot && !("kind" in snapshot) ? snapshot : undefined),
-    [snapshot],
-  );
-  const focusSelected = useMemo(() => selectedKeys(pose.selectedIds), [pose.selectedIds]);
-  const members = useMemo(() => cellMembers(focusSelected, elements), [focusSelected, elements]);
-  const references = useMemo(
-    () =>
-      !snapshot || "kind" in snapshot
-        ? []
-        : [...snapshot.nodes, ...snapshot.segments].map(({ id, uniqueId }) => ({
-            elementId: id,
-            uniqueId,
-          })),
-    [snapshot],
-  );
-
-  const onRestoreRecorded = async (snap: import("#/work/history").HistorySnapshot) => {
-    const saved = snap.work.find((entry) => entry.handle.key.route === "fans");
-    if (!saved) return;
-    const parsed = fansDocumentSchema.safeParse(saved.doc);
-    if (!parsed.success) return;
-    const patches: RouteStatePatch[] = Object.entries(parsed.data).map(([key, value]) => ({
-      path: [key],
-      value: value as JsonValue,
-    }));
-    const outcome = await work.restore(patches, { label: "Restore recorded Fans Work" });
-    if (!outcome.ok) setNotice(outcome.error);
-  };
+  const rosterSort = parseSort(params.get("rosterSort"));
+  const attention = useDuctAttention(calc.value?.calcSnapshot, hvac.pose.selectedIds);
+  const onEdit = (edits: FansCalcEdits, history?: unknown) =>
+    hvac.patchWork(fanEditPatches(edits), history);
 
   return (
     <WorkRoute
       route="fans"
       teaching={FANS_TEACHING}
       documentKey={documentKey}
-      revision={work.revision}
-      status={{
-        says:
-          notice ??
-          work.error ??
-          calc.error ??
-          (calc.loading && !calc.value ? "Loading Fans…" : null),
-        blocked: Boolean(notice || work.error || calc.error),
-        detail: notice ?? work.error ?? calc.error ?? null,
-        readiness:
-          work.error || calc.error ? "blocked" : work.loading || calc.loading ? "pending" : "ready",
-      }}
-      verbs={[
-        <ReviewedCommandButton
-          key="losses"
-          command={handle("sheet.apply")}
-          label="Write to Revit"
-          target={target}
-          refusal={readOnly ?? (target ? null : "Open a Revit project document")}
-          onDone={() => {
-            calc.refresh();
-            rosterRead.refresh();
-          }}
-        />,
-      ]}
-      timeline={timeline.owner}
+      revision={hvac.work.revision}
+      status={hvac.statusOf(calc, "Loading Fans…")}
+      verbs={[<PreviewAction key="losses" handle={lossesVerb} label="Write to Revit" />]}
+      timeline={hvac.timeline.owner}
       recorded={
         <RecordedPoints
           document={documentKey}
@@ -319,7 +173,7 @@ function FansScreen({
           address={historyAddress}
           snapshot={recorded}
           compare={compare}
-          onRestore={recorded ? onRestoreRecorded : undefined}
+          onRestore={recorded ? hvac.onRestoreRecorded : undefined}
         />
       }
       subjectDoor={fanSubject.door}
@@ -338,40 +192,47 @@ function FansScreen({
               resize={{ target: "end", defaultSize: 360, minSize: 180 }}
               start={
                 <Pane title="Fans" scroll="auto" busy={rosterRead.loading}>
-                  <ProductPaneScope
+                  <HvacPaneScope
                     route="fans"
                     documentKey={documentKey}
                     value={rosterRead.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
+                    attention={attention}
                   >
-                    <RosterBody ctx={rosterCtx} />
-                  </ProductPaneScope>
+                    <RosterBody
+                      roster={rosterRead.reading}
+                      calc={calc.reading}
+                      target={target}
+                      fan={fanSubject.value}
+                      rosterSearch={rosterSearch}
+                      rosterSort={rosterSort}
+                      onQuery={(nextSearch, nextSort) =>
+                        hvac.onQuery({ rosterSearch: nextSearch, rosterSort: nextSort })
+                      }
+                      onSelect={hvac.select}
+                    />
+                  </HvacPaneScope>
                 </Pane>
               }
               end={
                 <Pane title="Inputs" scroll="auto" busy={calc.loading}>
-                  <ProductPaneScope
+                  <HvacPaneScope
                     route="fans"
                     documentKey={documentKey}
                     value={calc.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
+                    attention={attention}
                   >
                     <Sheet
                       slot={fansCalc}
-                      work={work}
+                      work={hvac.work}
                       read={calc.value}
                       reading={calc.reading}
                       rows={fanSubject.ids}
                       target={target}
                       search={search}
-                      readOnly={readOnly}
-                      onWorkOutcome={(outcome) => setNotice(outcome.ok ? null : outcome.error)}
+                      readOnly={hvac.readOnly}
+                      onWorkOutcome={hvac.onWorkOutcome}
                     />
-                  </ProductPaneScope>
+                  </HvacPaneScope>
                 </Pane>
               }
             />
@@ -383,24 +244,27 @@ function FansScreen({
               grow
               resize={{ target: "start", defaultSize: 360, minSize: 200 }}
               start={
-                <ProductPaneScope
+                <HvacPaneScope
                   route="fans"
                   documentKey={documentKey}
                   value={calc.reading}
-                  selected={focusSelected}
-                  members={members}
-                  references={references}
+                  attention={attention}
                 >
                   <Suspense fallback={<PaneLoading what="3D fan scene" />}>
                     <FanPicture
-                      ctx={drawCtx}
-                      scope={{ kind: "subjects", refs: [] }}
+                      calc={calc.reading}
+                      target={target}
+                      fan={fanSubject.value}
+                      pose={hvac.pose.page}
+                      onPose={hvac.pose.setPage}
+                      selected={hvac.pose.selectedIds}
+                      onSelect={hvac.select}
                       picture={(parts) => (
                         <ModelPictureView
                           doc={documentKey}
                           name="Fans"
-                          page={pose.page}
-                          onPage={pose.setPage}
+                          page={hvac.pose.page}
+                          onPage={hvac.pose.setPage}
                           parts={parts}
                           compareDigests
                           evaluation={calc.reading.publication?.evaluation ?? ""}
@@ -409,20 +273,24 @@ function FansScreen({
                       )}
                     />
                   </Suspense>
-                </ProductPaneScope>
+                </HvacPaneScope>
               }
               end={
                 <Pane title="Ledger" scroll="auto" busy={calc.loading}>
-                  <ProductPaneScope
+                  <HvacPaneScope
                     route="fans"
                     documentKey={documentKey}
                     value={calc.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
+                    attention={attention}
                   >
-                    <LedgerBody ctx={drawCtx} />
-                  </ProductPaneScope>
+                    <LedgerBody
+                      calc={calc.reading}
+                      target={target}
+                      selected={hvac.pose.selectedIds}
+                      onSelect={hvac.select}
+                      onEdit={onEdit}
+                    />
+                  </HvacPaneScope>
                 </Pane>
               }
             />
