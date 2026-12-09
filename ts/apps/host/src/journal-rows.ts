@@ -8,6 +8,7 @@ import {
   type Receipt,
 } from "@pe/agent-contracts";
 import type { OpAttemptState, PeDb } from "@pe/host-internal/sqlite";
+import { raiseFactFloor } from "./host-facts.ts";
 
 /**
  * The action journal's rows in `pe.db` (ADR 0067 Contract 1). The journal keeps its projection in
@@ -208,13 +209,17 @@ export function pruneJournal(
   expired: { readonly facts: readonly string[]; readonly mappings: readonly string[] },
 ): Promise<void> {
   return db.write("journal.prune", (raw) => {
-    raw
-      .prepare(
-        `DELETE FROM host_fact WHERE kind = 'receipt'
-           AND json_extract(payload_json, '$.body.kind') <> 'action'
-           AND json_extract(payload_json, '$.id') IN (SELECT value FROM json_each(?))`,
-      )
-      .run(JSON.stringify(expired.facts));
+    raiseFactFloor(
+      raw,
+      raw
+        .prepare(
+          `DELETE FROM host_fact WHERE kind = 'receipt'
+             AND json_extract(payload_json, '$.body.kind') <> 'action'
+             AND json_extract(payload_json, '$.id') IN (SELECT value FROM json_each(?))
+           RETURNING seq`,
+        )
+        .all(JSON.stringify(expired.facts)) as unknown as { readonly seq: number }[],
+    );
     const mapping = raw.prepare("DELETE FROM kv WHERE ns = 'opaque' AND key = ?");
     for (const key of expired.mappings) mapping.run(key);
   });

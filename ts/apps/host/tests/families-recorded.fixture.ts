@@ -1,7 +1,7 @@
 import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { rm } from "node:fs/promises";
+import { removeTestRoot } from "./storage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { address, bindWork } from "@pe/agent-contracts";
@@ -92,7 +92,7 @@ export async function familiesRecorded() {
     async close() {
       release();
       await native.close();
-      await rm(dir, { recursive: true, force: true });
+      await removeTestRoot(dir);
     },
   };
 }

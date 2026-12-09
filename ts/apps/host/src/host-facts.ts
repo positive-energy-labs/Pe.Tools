@@ -40,6 +40,23 @@ const decode = (row: Row): HostFactEntry | null => {
  * synchronous and in `seq` order; `publish()` hands subscribers whatever committed since the last
  * delivery, so a writer outside this class needs only to call it after its commit.
  */
+/**
+ * Raise the `host_fact` floor watermark past every row a prune just deleted. Pruning is selective
+ * (kept action receipts can sit below deleted telemetry), so `min(seq)` alone would hide the gap;
+ * the watermark only moves up. Call inside the pruning transaction with the deleted rows' `seq`s.
+ */
+export const raiseFactFloor = (raw: PeDb["raw"], deleted: readonly { readonly seq: number }[]) => {
+  if (deleted.length === 0) return;
+  const next = Math.max(...deleted.map((row) => row.seq)) + 1;
+  raw
+    .prepare(
+      `INSERT INTO kv (ns, key, value) VALUES ('meta', 'host_fact_floor', ?)
+       ON CONFLICT (ns, key) DO UPDATE
+         SET value = CAST(max(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)`,
+    )
+    .run(String(next));
+};
+
 const lastSeq = (db: PeDb) =>
   (
     db.raw.prepare("SELECT coalesce(max(seq), 0) AS last FROM host_fact").get() as {
@@ -69,12 +86,18 @@ export class HostFacts {
   get last(): number {
     return lastSeq(this.db);
   }
-  /** The lowest `seq` retention still keeps. */
+  /**
+   * The lowest `seq` a reader can resume from without a gap: above every row retention deleted
+   * (the monotonic `host_fact_floor` watermark), and never below the oldest row still kept.
+   */
   get floor(): number {
-    const row = this.db.raw.prepare("SELECT min(seq) AS floor FROM host_fact").get() as {
-      readonly floor: number | null;
-    };
-    return row.floor ?? this.last + 1;
+    const row = this.db.raw
+      .prepare(
+        `SELECT (SELECT min(seq) FROM host_fact) AS minSeq,
+                (SELECT CAST(value AS INTEGER) FROM kv WHERE ns = 'meta' AND key = 'host_fact_floor') AS watermark`,
+      )
+      .get() as { readonly minSeq: number | null; readonly watermark: number | null };
+    return Math.max(row.watermark ?? 0, row.minSeq ?? this.last + 1);
   }
 
   /** Commit one document lifecycle event (and where that document now is), then publish it. */
@@ -142,12 +165,16 @@ export class HostFacts {
     this.sincePrune = 0;
     // Telemetry facts are the journal's to expire; here only publications past the window go.
     this.db.transaction("host-fact.retain", (raw) =>
-      raw
-        .prepare(
-          `DELETE FROM host_fact WHERE seq <= (SELECT max(seq) FROM host_fact) - ?
-             AND (kind <> 'receipt' OR json_extract(payload_json, '$.body.kind') = 'action')`,
-        )
-        .run(RETAIN_FACTS),
+      raiseFactFloor(
+        raw,
+        raw
+          .prepare(
+            `DELETE FROM host_fact WHERE seq <= (SELECT max(seq) FROM host_fact) - ?
+               AND (kind <> 'receipt' OR json_extract(payload_json, '$.body.kind') = 'action')
+             RETURNING seq`,
+          )
+          .all(RETAIN_FACTS) as unknown as { readonly seq: number }[],
+      ),
     );
   }
 }

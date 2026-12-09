@@ -1,5 +1,4 @@
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
@@ -13,6 +12,7 @@ import {
 import { command } from "@pe/host-internal/command-executor";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
+import { seedJournalEntries } from "./storage.ts";
 
 // K1c option B: only a running action holds a claim. A running launch still refuses a rival
 // (journal-open-means-running.test.ts, "a running action still ... holds its claim"). Rows are
@@ -75,10 +75,7 @@ async function journalFile(rows: object[]) {
       },
     );
   });
-  await writeFile(
-    join(dir, "partition-operations.json"),
-    lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
-  );
+  await seedJournalEntries(dir, lines);
   return dir;
 }
 
@@ -125,6 +122,8 @@ test("case 4(b): a succeeded launch whose Revit ended outside the host holds no 
   for (const id of ["second", "after-reload"]) {
     const f = await journalAt(dir);
     try {
+      // The seeded launch is loaded (not an empty journal passing vacuously): it holds a claim slot.
+      expect(await f.journal.readProjected((row) => row.key)).toContain("instances.start");
       expect(await f.start(id)).toMatchObject({ state: "succeeded" });
       expect(f.ran).toEqual([id]);
     } finally {

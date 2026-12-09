@@ -1062,8 +1062,10 @@ export class ActionJournal implements ReceiptReader {
     // them), so it projects without loading: a load from inside an install's notice would read and
     // install the file again before the first install finished. Nothing is told before the first
     // load settles, so a listener is never called before its subscriber holds the release.
+    // An unreadable `pe.db` is told as `undefined`, never `[]`: an empty journal and one that
+    // could not be read are different answers to a page reader.
     const emit = () => {
-      if (live && loaded) listener(this.projected(project));
+      if (live && loaded) listener(this.unreadable ? undefined : this.projected(project));
     };
     this.listeners.add(emit);
     void this.load()
@@ -2636,12 +2638,18 @@ export class ActionJournal implements ReceiptReader {
     return next;
   }
   /** Read `pe.db` once: the host is its only writer, so the projection stays current after. */
+  /** The last load of `pe.db` failed: projections tell `undefined` until one succeeds. */
+  private unreadable = false;
   private load(): Promise<void> {
     // A failed load is forgotten, so the next caller on this same instance tries again.
     this.loading ??= Promise.resolve()
-      .then(() => this.install())
+      .then(() => {
+        this.install();
+        this.unreadable = false;
+      })
       .catch((error: unknown) => {
         this.loading = undefined;
+        this.unreadable = true;
         throw error;
       });
     return this.loading;

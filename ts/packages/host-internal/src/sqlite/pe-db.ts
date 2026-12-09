@@ -231,3 +231,10 @@ export function closeSharedPeDb(path: string): void {
   shared.get(path)?.close();
   shared.delete(path);
 }
+/**
+ * Close every shared handle (test teardown): Windows refuses to delete a directory whose `pe.db`
+ * is still open (`EBUSY`), so a fixture that removes its temp root closes these first.
+ */
+export function closeAllSharedPeDbs(): void {
+  for (const path of [...shared.keys()]) closeSharedPeDb(path);
+}

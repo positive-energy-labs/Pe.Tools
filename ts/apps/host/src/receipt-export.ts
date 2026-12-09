@@ -419,7 +419,7 @@ export function createReceiptExport(options: {
   // Opened on each use, so a `pe.db` that cannot open fails that use and the next retries.
   const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
   const putKv = (ns: string, key: string, value: unknown, label: string) =>
-    db().transaction(label, (raw) =>
+    db().write(label, (raw) =>
       raw
         .prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)")
         .run(ns, key, JSON.stringify(value)),
@@ -492,7 +492,7 @@ export function createReceiptExport(options: {
     if (event) enqueue(event);
   });
   /** The one bounded export queue: at 64 pending, an event is dropped and counted, never awaited. */
-  function enqueue(event: ExportEvent, delivered?: () => void) {
+  function enqueue(event: ExportEvent, delivered?: () => Promise<unknown>) {
     if (!send) return;
     if (remotePending === 64) {
       dropped++;
@@ -638,7 +638,7 @@ export function createReceiptExport(options: {
     record,
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      putKv("feedback", id, feedback, "feedback.save");
+      await putKv("feedback", id, feedback, "feedback.save");
       await record(
         {
           kind: "feedback",
@@ -676,7 +676,7 @@ export function createReceiptExport(options: {
         harnessProvider: context?.provider ?? null,
         harnessModel: context?.model ?? null,
       };
-      putKv("agent-feedback", feedbackId, row, "agent-feedback.save");
+      await putKv("agent-feedback", feedbackId, row, "agent-feedback.save");
       exportAgentFeedback(row);
       return { feedbackId };
     },

@@ -1,4 +1,4 @@
-import { hostFactsFixture, workStoreFixture } from "./storage.ts";
+import { hostFactsFixture, removeTestRoot, workStoreFixture } from "./storage.ts";
 import { HostFactsService } from "../src/receipt-services.ts";
 import {
   fixtureDocumentKey,
@@ -18,7 +18,7 @@ import { CaptureStore, RetainedReadings } from "@pe/host-internal/sqlite";
 import type { NativeReadInput } from "@pe/host-internal/native-read";
 import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { unavailableFieldOptions, journalAt, callRouteOver } from "./effect-test.ts";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
@@ -458,7 +458,7 @@ export async function fixture(
       nativeHold?.release.resolve();
       for (const hold of holds.values()) hold.release.resolve();
       await web.dispose();
-      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      await removeTestRoot(dir);
     },
   };
 }

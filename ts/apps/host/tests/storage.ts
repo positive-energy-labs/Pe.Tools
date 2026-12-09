@@ -1,5 +1,11 @@
 import { basename, dirname, join } from "node:path";
-import { closeSharedPeDb, peDbRouteDocumentStore, sharedPeDb } from "@pe/host-internal/sqlite";
+import {
+  closeAllSharedPeDbs,
+  closeSharedPeDb,
+  peDbRouteDocumentStore,
+  sharedPeDb,
+} from "@pe/host-internal/sqlite";
+import { rm } from "node:fs/promises";
 import { copyFileSync, rmSync } from "node:fs";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { ActionJournal } from "../src/action-journal.ts";
@@ -87,3 +93,8 @@ export const restorePeDb = (directory: string, from: string) => {
   for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true });
   copyFileSync(from, path);
 };
+/** Close every shared `pe.db` handle, then remove a test's temp root (Windows refuses `EBUSY` otherwise). */
+export async function removeTestRoot(directory: string) {
+  closeAllSharedPeDbs();
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+}

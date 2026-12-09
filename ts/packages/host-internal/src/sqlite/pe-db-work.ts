@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { RouteDocumentStore } from "@pe/runtime";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 import type { PeDb } from "./pe-db.ts";
+import { yieldEventLoop } from "./yield.ts";
 
 /** The most one saved Work document holds; a larger write is refused before it commits. */
 export const MAX_SAVED_BYTES = 16 * 1024 * 1024;
@@ -254,6 +255,8 @@ export function peDbRouteDocumentStore(
     },
     moveState: async (input) => {
       const moved = moveSubjects(open(), input, now());
+      // A move is one synchronous transaction: yield after it, as every `PeDb.write` does.
+      await yieldEventLoop();
       if (moved)
         emitRuntimeTrace(trace, () => ({
           kind: "work-move",

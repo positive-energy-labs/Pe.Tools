@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
-import { sharedPeDb } from "@pe/host-internal/sqlite";
+import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Clock, Context, Effect, FiberMap, Layer, Option } from "effect";
 import { NodeFileSystem, NodeHttpClient, NodePath } from "@effect/platform-node";
 import type { HttpClient } from "effect/http";
@@ -11,7 +11,11 @@ import { HostFacts } from "./host-facts.ts";
 import { hostState, hostOwnership } from "./host-ownership.ts";
 
 /** The `pe.db` a host state directory holds: the host's one, or a test's own. */
-const peDbIn = (dir: StateDirectory) => () => sharedPeDb(join(dir.path, "pe.db"));
+const peDbPath = (dir: StateDirectory) => join(dir.path, "pe.db");
+const peDbIn = (dir: StateDirectory) => () => sharedPeDb(peDbPath(dir));
+/** Close the directory's shared `pe.db` handle when the owning scope closes (Windows `EBUSY`). */
+const closePeDbOnRelease = (dir: StateDirectory) =>
+  Effect.addFinalizer(() => Effect.sync(() => closeSharedPeDb(peDbPath(dir))));
 const hostDirectory = () => hostState().directory("host", hostOwnership.serviceName);
 
 /** The host's publication order (`host_fact`), read with the runtime Clock. */
@@ -22,6 +26,9 @@ export class HostFactsService extends Context.Service<HostFactsService, HostFact
     return Layer.effect(
       HostFactsService,
       Effect.gen(function* () {
+        // Acquired before ActionJournalService (which requires this service), so it is
+        // finalized after `journal.close()` commits its last receipts.
+        yield* closePeDbOnRelease(dir);
         const clock = yield* Clock.clockWith(Effect.succeed);
         return new HostFacts(peDbIn(dir), () => clock.currentTimeMillisUnsafe());
       }),
@@ -107,9 +114,14 @@ export class ActionJournalService extends Context.Service<ActionJournalService, 
     retain: number | undefined,
     http: Layer.Layer<HttpClient.HttpClient>,
   ) {
-    return Layer.effect(ActionJournalService, makeActionJournal(dir, now, stamp, retain)).pipe(
-      Layer.provide(attemptHost(http)),
-    );
+    return Layer.effect(
+      ActionJournalService,
+      Effect.gen(function* () {
+        // Registered before the journal, so it runs after the journal's own close.
+        yield* closePeDbOnRelease(dir);
+        return yield* makeActionJournal(dir, now, stamp, retain);
+      }),
+    ).pipe(Layer.provide(attemptHost(http)));
   }
   /** The journal with its publication order: both services, for a runtime that owns them. */
   static live(

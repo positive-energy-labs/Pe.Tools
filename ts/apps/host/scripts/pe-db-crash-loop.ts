@@ -156,15 +156,26 @@ function check(path: string, floor: number): { error: string } | { seq: number }
 }
 
 async function crashOnce(path: string): Promise<void> {
-  const child = spawn(process.execPath, [import.meta.filename, "--writer", path], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
+  // The writer runs under the same node flags as this loop (type stripping, loaders, inspector).
+  const child = spawn(
+    process.execPath,
+    [...process.execArgv, import.meta.filename, "--writer", path],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  let kill: NodeJS.Timeout | undefined;
   await new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code) => reject(Error(`writer exited (${code}) before it was killed`)));
+    // An early exit or spawn error settles the loop: its pending kill must not fire later.
+    const fail = (error: Error) => {
+      clearTimeout(kill);
+      reject(error);
+    };
+    child.once("error", fail);
+    child.once("exit", (code) => fail(Error(`writer exited (${code}) before it was killed`)));
     child.stdout.once("data", () => {
       // Kill somewhere inside the write loop: a few milliseconds is many transactions.
-      setTimeout(
+      kill = setTimeout(
         () => {
           child.removeAllListeners("exit");
           child.once("exit", () => resolve());
