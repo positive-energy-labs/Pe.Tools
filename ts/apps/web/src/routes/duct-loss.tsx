@@ -67,6 +67,7 @@ function DuctLoss() {
             id="duct-loss-main"
             axis="column"
             sized={{ side: "end", px: 360 }}
+            startSide={{ floor: 200 }}
             endSide={{ floor: 220 }}
             start={pane("wheel", <Wheel ctx={ctx} />)}
             end={pane("charts", <Charts ctx={ctx} />)}
