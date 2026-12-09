@@ -582,7 +582,7 @@ internal sealed class TrayContext : ApplicationContext {
             var start = install && installed is null
                 ? PwaLauncher.Install(edge, service.ViewOrigin, PwaLauncher.StandardProfileRoot)
                 : PwaLauncher.Launch(edge, service.ViewOrigin, destination, installed, PwaLauncher.StandardProfileRoot);
-            Process.Start(start)?.Dispose();
+            PwaLauncher.StartBreakaway(start);
         } catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or HttpRequestException
                                        or JsonException or UnauthorizedAccessException or ArgumentException or OperationCanceledException
                                        or System.Security.SecurityException or InvalidOperationException) {

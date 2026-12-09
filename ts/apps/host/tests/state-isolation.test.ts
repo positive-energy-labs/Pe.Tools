@@ -33,5 +33,7 @@ test("startup refuses a dev home inside installed state before host code runs", 
 
 test("source startup cannot claim the installed lane", async () => {
   vi.stubEnv("PE_LANE", "installed");
-  await expect(import("../src/host-ownership.ts")).rejects.toThrow("Installed host");
+  await expect(import("../src/host-ownership.ts")).rejects.toThrow(
+    /requires the shared Node from its SDK install/i,
+  );
 });

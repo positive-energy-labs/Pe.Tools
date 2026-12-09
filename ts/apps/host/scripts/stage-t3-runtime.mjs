@@ -21,6 +21,7 @@ import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+const defaultManifest = resolve(import.meta.dirname, "../../../..", "product.payloads.json");
 const monitor = "t3-resource-monitor.exe";
 const required = [
   "dist/bin.mjs",
@@ -132,6 +133,75 @@ async function stageCheckout(checkout, destination) {
     if (name !== "win32-x64") rmSync(join(ptyPrebuilds, name), { recursive: true, force: true });
 }
 
+function validateTarArchive(tar, archive) {
+  const listOptions = { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 };
+  const splitLines = (text) => text.split(/\r?\n/).filter((line) => line.length > 0);
+  const names = splitLines(execFileSync(tar, ["-tf", archive], listOptions));
+  const verbose = splitLines(execFileSync(tar, ["-tvf", archive], listOptions));
+  assert(names.length > 0, "T3 release archive is empty");
+  assert(
+    names.length === verbose.length,
+    "Unsafe tar archive entry count mismatch (possible newline in entry name)",
+  );
+  for (let index = 0; index < verbose.length; index++) {
+    const line = verbose[index];
+    const kind = line[0];
+    assert(kind !== "l" && kind !== "h", `Unsafe tar link entry: ${line}`);
+    assert(
+      /^[-d][rwxstST-]{9}[.+@]?\s/.test(line),
+      `Unsafe tar entry (only regular files and directories are allowed): ${line}`,
+    );
+    const name = names[index];
+    assert(
+      !/[\0-\x1f]/.test(name),
+      `Unsafe tar control character in entry: ${JSON.stringify(name)}`,
+    );
+    assert(
+      !name.startsWith("/") && !name.startsWith("\\") && !/^[a-zA-Z]:/.test(name),
+      `Unsafe tar absolute path entry: ${name}`,
+    );
+    assert(!name.split(/[/\\]/).includes(".."), `Unsafe tar traversal entry (..): ${name}`);
+  }
+}
+
+function readManifestPin(manifestPath) {
+  if (!manifestPath || !existsSync(manifestPath)) return {};
+  const manifest = readJson(manifestPath);
+  const t3 = manifest.payloads?.find(
+    (payload) => payload.type === "LooseFiles" && payload.name === "t3",
+  );
+  const archive =
+    typeof t3?.archive === "string" && t3.archive.trim() ? t3.archive.trim() : undefined;
+  const sha256 = typeof t3?.sha256 === "string" && t3.sha256.trim() ? t3.sha256.trim() : undefined;
+  return { archive, sha256 };
+}
+
+function resolveRuntimeSource({ checkout, archive, sha256, manifest } = {}) {
+  const explicitCheckout = checkout?.trim() || undefined;
+  const explicitArchive = archive?.trim() || undefined;
+  const explicitSha256 = sha256?.trim() || undefined;
+  if (explicitCheckout) {
+    assert(
+      !explicitArchive && !explicitSha256,
+      "Set either T3CODE_PE_DIR or T3CODE_PE_ARCHIVE (and its SHA-256), not both",
+    );
+    return { checkout: explicitCheckout };
+  }
+  if (explicitArchive || explicitSha256) {
+    assert(
+      explicitArchive && explicitSha256,
+      "Explicit T3CODE_PE_ARCHIVE override requires both T3CODE_PE_ARCHIVE and T3CODE_PE_ARCHIVE_SHA256",
+    );
+    return { archive: explicitArchive, sha256: explicitSha256 };
+  }
+  const pinned = readManifestPin(manifest);
+  assert(
+    pinned.archive && pinned.sha256,
+    "Pin payloads[name=t3].archive and sha256 in product.payloads.json, or pass explicit T3CODE_PE_DIR or T3CODE_PE_ARCHIVE + T3CODE_PE_ARCHIVE_SHA256 overrides",
+  );
+  return pinned;
+}
+
 async function stageArchive(input, sha256, scratch, destination) {
   assert(
     /^[0-9a-f]{64}$/i.test(sha256 ?? ""),
@@ -150,6 +220,7 @@ async function stageArchive(input, sha256, scratch, destination) {
   assert(hash.digest("hex") === sha256.toLowerCase(), "T3 release archive SHA-256 mismatch");
   const systemTar = join(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe");
   const tar = process.platform === "win32" && existsSync(systemTar) ? systemTar : "tar";
+  validateTarArchive(tar, archive);
   execFileSync(tar, ["-xf", "../runtime.tar.gz"], {
     cwd: destination,
     stdio: "inherit",
@@ -157,19 +228,16 @@ async function stageArchive(input, sha256, scratch, destination) {
   });
 }
 
-export async function stageT3Runtime(output, { checkout, archive, sha256 }) {
-  assert(
-    Boolean(checkout) !== Boolean(archive),
-    "Set T3CODE_PE_DIR or T3CODE_PE_ARCHIVE (and its SHA-256)",
-  );
+export async function stageT3Runtime(output, options = {}) {
+  const source = resolveRuntimeSource(options);
   output = resolve(output);
   mkdirSync(dirname(output), { recursive: true });
   const scratch = mkdtempSync(join(dirname(output), ".t3-runtime-"));
   const destination = join(scratch, "payload");
   try {
     mkdirSync(destination);
-    if (checkout) await stageCheckout(resolve(checkout), destination);
-    else await stageArchive(archive, sha256, scratch, destination);
+    if (source.checkout) await stageCheckout(resolve(source.checkout), destination);
+    else await stageArchive(source.archive, source.sha256, scratch, destination);
     assert.deepEqual(readdirSync(destination).sort(), ["dist", "node_modules", "resource-monitor"]);
     for (const file of required)
       assert(statSync(join(destination, file)).isFile(), `Missing T3 runtime file: ${file}`);
@@ -189,5 +257,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     T3CODE_PE_ARCHIVE: archive,
     T3CODE_PE_ARCHIVE_SHA256: sha256,
   } = process.env;
-  await stageT3Runtime(process.argv[2], { checkout, archive, sha256 });
+  await stageT3Runtime(process.argv[2], { checkout, archive, sha256, manifest: defaultManifest });
 }

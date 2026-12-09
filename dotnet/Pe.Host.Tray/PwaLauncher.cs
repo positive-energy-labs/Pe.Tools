@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -37,7 +39,7 @@ internal static class PwaLauncher {
             || EdgeExecutable is not { } edge) return 1;
         var origin = uri.GetLeftPart(UriPartial.Authority);
         var installed = await ResolveAsync(origin);
-        Process.Start(Launch(edge, origin, canonical, installed, StandardProfileRoot))?.Dispose();
+        StartBreakaway(Launch(edge, origin, canonical, installed, StandardProfileRoot));
         return 0;
     }
     internal static string? EdgeExecutable => new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
@@ -161,4 +163,54 @@ internal static class PwaLauncher {
         } else start.ArgumentList.Add("--app=" + canonical);
         return start;
     }
+
+    internal const uint CreateBreakawayFromJob = 0x01000000;
+
+    internal static string BuildCommandLine(ProcessStartInfo start) =>
+        string.Join(" ", new[] { start.FileName }.Concat(start.ArgumentList).Select(QuoteArg));
+
+    private static string QuoteArg(string argument) => '"' + Regex.Replace(argument, "(\\\\*)(\"|\\z)", match =>
+        new string('\\', 2 * match.Groups[1].Length) + (match.Groups[2].Length == 0 ? "" : "\\\"")) + '"';
+
+    // Edge windows belong to the user and must outlive the installed host's kill-on-close job.
+    // Request explicit breakaway; fall back to Process.Start only when an outer dev/CI job denies it.
+    internal static void StartBreakaway(ProcessStartInfo start) {
+        var commandLine = new StringBuilder(BuildCommandLine(start));
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+        if (CreateProcessW(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob,
+            IntPtr.Zero, null, ref startup, out var process)) {
+            CloseHandle(process.Thread);
+            CloseHandle(process.Process);
+            return;
+        }
+        var error = Marshal.GetLastWin32Error();
+        if (error == 5) {
+            Process.Start(start)?.Dispose();
+            return;
+        }
+        throw new Win32Exception(error);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo {
+        public int Size;
+        public string? Reserved, Desktop, Title;
+        public int X, Y, Width, Height, CharsX, CharsY, Fill, Flags;
+        public short ShowWindow, ReservedSize;
+        public IntPtr ReservedPointer, StdInput, StdOutput, StdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation {
+        public IntPtr Process, Thread;
+        public int ProcessId, ThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcessW(
+        string? applicationName, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
+        bool inheritHandles, uint creationFlags, IntPtr environment, string? currentDirectory,
+        ref StartupInfo startupInfo, out ProcessInformation processInformation);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 }

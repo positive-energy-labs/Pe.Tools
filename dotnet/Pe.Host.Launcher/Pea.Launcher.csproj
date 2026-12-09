@@ -7,6 +7,6 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Host.cs;ChildLifetime.cs" />
+    <Compile Remove="Host.cs" />
   </ItemGroup>
 </Project>

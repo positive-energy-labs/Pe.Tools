@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 
-import { updateVerb } from "../src/update-route.ts";
+import { resolveUpdateSpawn, updateVerb } from "../src/update-route.ts";
 import { peRevitLauncher } from "../src/pe-revit-launch.ts";
 import { sdkFrame } from "./sdk-replay.ts";
 
@@ -59,4 +59,31 @@ test("a detached run resolves on its envelope while the pipe stays open", async 
   ]);
   expect(result).not.toBe("slow");
   expect(Date.now() - started).toBeLessThan(3000);
+});
+
+test("detached installed Windows update handoff routes through Pe.Host.exe --breakaway", () => {
+  const launch = { cmd: "C:\\Pe\\shims\\pe-revit.exe", args: [] };
+  const verbArgs = ["update", "apply", "plan-1"];
+  const installedWin = {
+    platform: "win32" as const,
+    lane: "installed" as const,
+    executablePath: "C:\\Pe\\bin\\host\\Pe.Host.exe",
+  };
+  expect(resolveUpdateSpawn(launch, verbArgs, true, installedWin)).toEqual({
+    command: "C:\\Pe\\bin\\host\\Pe.Host.exe",
+    args: ["--breakaway", "C:\\Pe\\shims\\pe-revit.exe", "update", "apply", "plan-1"],
+    detached: false,
+  });
+  // Non-detached reads (update check, op result) stay inside the host job.
+  expect(resolveUpdateSpawn(launch, ["update", "check"], false, installedWin)).toEqual({
+    command: "C:\\Pe\\shims\\pe-revit.exe",
+    args: ["update", "check"],
+    detached: false,
+  });
+  // Dev / non-Windows launches run directly with detached passed through.
+  expect(resolveUpdateSpawn(launch, verbArgs, true, { ...installedWin, lane: "dev" })).toEqual({
+    command: "C:\\Pe\\shims\\pe-revit.exe",
+    args: ["update", "apply", "plan-1"],
+    detached: true,
+  });
 });

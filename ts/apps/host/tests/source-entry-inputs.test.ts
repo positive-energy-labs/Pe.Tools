@@ -20,9 +20,7 @@ import {
   nativeCatalogIdentity,
 } from "../src/native-recording.ts";
 
-const sandbox = vi.hoisted(() => ({ root: "", installed: false, sea: false }));
-vi.mock("node:sea", () => ({ isSea: () => sandbox.sea }));
-// Synthetic SEA identity must not ask runtime-owner to treat this test's Node process as installed.
+const sandbox = vi.hoisted(() => ({ root: "", installed: false }));
 vi.mock("@pe/runtime/analytics", async (original) => ({
   ...(await original<typeof import("@pe/runtime/analytics")>()),
   readOrCreateInstallId: () => "7f183ae6-a157-4eb4-838a-931b950a0bdf",
@@ -101,19 +99,20 @@ for (const file of ["dev.ts", "host-main.ts"]) {
         });
 
         const metadata = { version: "dev", build: "a".repeat(12), commit: "a".repeat(40) };
-        for (const sea of [false, true]) {
-          sandbox.sea = sea;
+        for (const installed of [false, true]) {
+          sandbox.installed = installed;
           vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", metadata);
-          const inputs = yield* hostInputs(admittedReceiptStamps().host, selection);
+          const stamp = admittedReceiptStamps().host;
+          expect(stamp).toMatchObject({ ...metadata, lane: installed ? "installed" : "dev" });
+          const inputs = yield* hostInputs(stamp, selection);
           expect(inputs.source).toEqual({ kind: "live", capturing: true });
           expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeDefined();
         }
         vi.unstubAllGlobals();
-        expect(admittedReceiptStamps().host).toBeNull(); // SEA cannot derive source identity.
-        sandbox.sea = false;
         sandbox.installed = true;
-        expect(admittedReceiptStamps().host).toBeNull();
+        expect(admittedReceiptStamps().host).toBeNull(); // Installed runtime cannot derive source identity.
         sandbox.installed = false;
+        expect(admittedReceiptStamps().host).toMatchObject({ lane: "dev", version: "dev" });
         vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", {});
         expect(admittedReceiptStamps().host).toBeNull(); // Malformed baked identity cannot fall back.
         vi.unstubAllGlobals();

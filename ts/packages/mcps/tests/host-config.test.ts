@@ -10,12 +10,8 @@ import { contextFetch } from "@pe/runtime/context";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { claimFixtureHost } from "./runtime-host-fixture.ts";
 
-const { sea } = vi.hoisted(() => ({ sea: { bundled: false } }));
-vi.mock("node:sea", async (original) => ({
-  ...(await original<typeof import("node:sea")>()),
-  isSea: () => sea.bundled,
-}));
 const executable = process.execPath;
+const originalScript = process.argv[1];
 
 let appBase: string;
 let host: ServiceHostHandle | undefined;
@@ -29,6 +25,7 @@ beforeEach(() => {
   vi.stubEnv("PE_TOOLS_SOURCE_ROOT", "");
   vi.stubEnv("PE_TOOLS_HOST_BASE_URL", "");
   vi.stubEnv("PE_TOOLS_HOST_SERVICE_NAME", "");
+  vi.stubEnv("T3CODE_PLUGIN_ENTRY", "");
 });
 afterEach(async () => {
   try {
@@ -36,14 +33,14 @@ afterEach(async () => {
   } finally {
     host = undefined;
     process.execPath = executable;
-    sea.bundled = false;
+    process.argv[1] = originalScript!;
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(appBase, { recursive: true, force: true });
   }
 });
 
-/** An SDK install under the stubbed LOCALAPPDATA: its manifest names the root an installed SEA owns. */
+/** An SDK install under the stubbed LOCALAPPDATA: its manifest names the root shared Node owns. */
 function sdkInstall(): string {
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", ""); // an installed runtime refuses a home override
   const root = join(appBase, "Positive Energy", "Pe.Tools");
@@ -55,13 +52,23 @@ function sdkInstall(): string {
   return root;
 }
 
+function enterInstalledApp(installed: string, role: "host" | "pea") {
+  vi.stubEnv("PE_LANE", "installed");
+  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  if (role === "host") {
+    process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+    vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
+  } else {
+    process.argv[1] = join(installed, "bin", "pea", "main.mjs");
+    vi.stubEnv("T3CODE_PLUGIN_ENTRY", "");
+  }
+}
+
 test.each(["host", "pea"] as const)(
-  "canonical installed %s SEA resolves the same installed owner",
+  "canonical installed %s on shared Node resolves the same installed owner",
   (role) => {
-    sea.bundled = true;
-    vi.stubEnv("PE_LANE", "installed");
     const installed = sdkInstall();
-    process.execPath = join(installed, productInstallLayout[`VersionedApp:${role}`]);
+    enterInstalledApp(installed, role);
     expect(resolveLaneAndRoot()).toEqual({
       lane: "installed",
       sourceRoot: null,
@@ -71,26 +78,32 @@ test.each(["host", "pea"] as const)(
   },
 );
 
-test.each(["Pe.Host.exe", "pea.exe"])(
-  "copied %s SEA never authorizes installed context",
-  (name) => {
-    sea.bundled = true;
-    vi.stubEnv("PE_LANE", "installed");
-    process.execPath = join(appBase, name);
-    expect(() => resolveLaneAndRoot()).toThrow(/must execute/);
-  },
-);
-
-test("non-SEA source cannot claim installed even with canonical host executable spelling", () => {
+test("copied node.exe outside an SDK install never authorizes installed context", () => {
   vi.stubEnv("PE_LANE", "installed");
-  process.execPath = join(sdkInstall(), productInstallLayout["VersionedApp:host"]);
-  expect(() => resolveLaneAndRoot()).toThrow(/Source CLI code/);
+  process.execPath = join(appBase, "node.exe");
+  process.argv[1] = join(appBase, "main.mjs");
+  expect(() => resolveLaneAndRoot()).toThrow(/requires the shared Node from its SDK install/i);
+});
+
+test("installed shared Node executing a copied script outside its SDK install refuses", () => {
+  const installed = sdkInstall();
+  vi.stubEnv("PE_LANE", "installed");
+  process.execPath = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  process.argv[1] = join(appBase, "copied", "main.mjs");
+  expect(() => resolveLaneAndRoot()).toThrow(/must execute an app from its SDK install/i);
+});
+
+test("dev Node cannot claim installed even with canonical installed script and plugin spelling", () => {
+  const installed = sdkInstall();
+  vi.stubEnv("PE_LANE", "installed");
+  process.execPath = executable;
+  process.argv[1] = join(installed, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  vi.stubEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
+  expect(() => resolveLaneAndRoot()).toThrow(/requires the shared Node from its SDK install/i);
 });
 
 test("installed host contextFetch stamps its canonical installed owner", async () => {
-  sea.bundled = true;
-  vi.stubEnv("PE_LANE", "installed");
-  process.execPath = join(sdkInstall(), productInstallLayout["VersionedApp:host"]);
+  enterInstalledApp(sdkInstall(), "host");
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
   await contextFetch("http://127.0.0.1:19999/host/status");
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-pe-runtime-service")).toBe("host");
@@ -148,7 +161,7 @@ test("source-root spawn plumbing cannot relabel another checkout", () => {
 });
 test("source code cannot relabel itself installed", () => {
   vi.stubEnv("PE_LANE", "installed");
-  expect(() => discoverHostBaseUrl()).toThrow(/Source CLI code/);
+  expect(() => discoverHostBaseUrl()).toThrow(/requires the shared Node from its SDK install/i);
 });
 
 test("configured capability suffix remains pinned to the actual checkout", () => {
