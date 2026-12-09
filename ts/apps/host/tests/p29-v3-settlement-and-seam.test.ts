@@ -1,23 +1,27 @@
 import { createServer, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import ts from "typescript";
 import { and, eq } from "drizzle-orm";
-import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import type { ActionStep } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { command } from "@pe/host-internal/command-executor";
+import { command, StepFailure } from "@pe/host-internal/command-executor";
 import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import { sha256WireBytes } from "@pe/host-internal/native-evidence";
 import { peDbSchema } from "@pe/host-internal/sqlite";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { readBridge, RevitBridgeLive } from "../src/bridge.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { SdkBridgeDiscovery } from "../src/sdk-bridge-discovery.ts";
+import { followSdkOp, type SdkOpAvailability } from "../src/sdk-bridge-transport.ts";
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { recoverSdkStep } from "../src/sdk-dispatch.ts";
 import { writeJournal } from "../src/journal-rows.ts";
@@ -80,17 +84,20 @@ function sendSnapshot(response: ServerResponse, frame: ReturnType<typeof snapsho
 
 interface LateBridgeHarness {
   readonly dir: string;
+  readonly port: number;
   readonly journal: ActionJournalService["Service"];
   readonly invoke: (id: string, mode: string) => Promise<void>;
   readonly abandonedPost: PromiseWithResolvers<string>;
   readonly allowLate: PromiseWithResolvers<void>;
   readonly lastLateWire: () => string | undefined;
+  readonly lastOkWire: () => string | undefined;
   readonly dispose: () => Promise<void>;
 }
 
 async function createLateBridgeHarness(
   options: {
     readonly check?: (mode: string, result: unknown) => void;
+    readonly afterStep1?: (step1Id: string) => Effect.Effect<void>;
     readonly recover?: (step: ActionStep) => Promise<{
       step: ActionStep;
       evidence: unknown;
@@ -103,6 +110,7 @@ async function createLateBridgeHarness(
   const abandonedPost = Promise.withResolvers<string>();
   const allowLate = Promise.withResolvers<void>();
   let lateWire: string | undefined;
+  let okWire: string | undefined;
   let stream: ServerResponse | undefined;
   const server = createServer((request, response) => {
     const handle = async () => {
@@ -157,7 +165,30 @@ async function createLateBridgeHarness(
           abandonedPost.resolve(requestId);
           return;
         }
-        send({
+        if (body.mode === "alt-ok") {
+          send({
+            requestId,
+            key,
+            verdict: "ok",
+            result: { value: 999 },
+            touched: wrote,
+            evidence: observation,
+          });
+          return;
+        }
+        if (body.mode === "alt-fail") {
+          send({
+            requestId,
+            key,
+            verdict: "failed",
+            detail: "conflicting late failure",
+            statusCode: 500,
+            touched: wrote,
+            evidence: observation,
+          });
+          return;
+        }
+        okWire = send({
           requestId,
           key,
           verdict: "ok",
@@ -255,33 +286,42 @@ async function createLateBridgeHarness(
           bind: async () => ({ effects: [] }),
           ...(options.recover ? { recover: options.recover } : {}),
           run: ({ admission }, execution) =>
-            execution.step(
-              "native",
-              "test.sdk.http",
-              { mode: admission.input.mode },
-              (requestId) =>
-                readBridge(
-                  bridge,
-                  { session: sessionId, key: null },
-                  "test.sdk.http",
-                  { mode: admission.input.mode },
-                  requestId,
-                ),
-              options.check
-                ? {
-                    check: (result) => options.check!(admission.input.mode, result),
-                  }
-                : undefined,
-            ),
+            Effect.gen(function* () {
+              let step1Id = "";
+              const out = yield* execution.step(
+                "native",
+                "test.sdk.http",
+                { mode: admission.input.mode },
+                (requestId) => {
+                  step1Id = requestId;
+                  return readBridge(
+                    bridge,
+                    { session: sessionId, key: null },
+                    "test.sdk.http",
+                    { mode: admission.input.mode },
+                    requestId,
+                  );
+                },
+                options.check
+                  ? {
+                      check: (result) => options.check!(admission.input.mode, result),
+                    }
+                  : undefined,
+              );
+              if (options.afterStep1) yield* options.afterStep1(step1Id);
+              return out;
+            }),
         },
       ),
   });
   return {
     dir,
+    port: address.port,
     journal,
     abandonedPost,
     allowLate,
     lastLateWire: () => lateWire,
+    lastOkWire: () => okWire,
     invoke: async (id, mode) => {
       await journal.invoke(
         { id, key: "wire", target: { kind: "host" }, input: { mode } },
@@ -299,10 +339,29 @@ async function createLateBridgeHarness(
 }
 
 test("V3-A: recoverSdkStep and readNativeReceipt accept no caller-supplied byte reader", async () => {
-  // Production functions must not accept a caller-supplied reader returning arbitrary bytes:
-  // recoverSdkStep(step) has arity 1 (was 2 with read); readNativeReceipt(step, original, successor?) has arity 3 (was 4 with read).
+  // Production functions must not accept a caller-supplied reader or stdout returning arbitrary bytes:
+  // recoverSdkStep(step) has arity 1 (was 2 with read); readNativeReceipt(step, original, successor?) has arity 3 (was 4 with read);
+  // spawnPeRevit(args, limit) must have strictly 2 parameters (note `.length` alone stops at `limit = "15 minutes"`, so check AST too).
   expect(recoverSdkStep.length).toBe(1);
   expect(readNativeReceipt.length).toBe(3);
+
+  const wirePath = resolve(import.meta.dirname, "../src/native-wire.ts");
+  const wireSource = ts.createSourceFile(
+    wirePath,
+    readFileSync(wirePath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const spawnDecl = wireSource.statements.find(
+    (stmt): stmt is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(stmt) && stmt.name?.text === "spawnPeRevit",
+  );
+  expect(spawnDecl).toBeDefined();
+  expect(
+    spawnDecl!.parameters.map((param) =>
+      ts.isIdentifier(param.name) ? param.name.text : param.name.getText(wireSource),
+    ),
+  ).toEqual(["args", "limit"]);
 
   // Even calling reflectively with a fabricated reader callback must NEVER invoke it to mint
   // a VerifiedNativeEvidence token or commit a fabricated terminal to pe.db.
@@ -577,6 +636,174 @@ test("V3-B: recovery settling an abandoned step before the late bridge reply unr
     await new Promise((r) => setTimeout(r, 150));
     expect(internal.lateDispatches.has(abandonedId)).toBe(false);
   } finally {
+    await h.dispose();
+  }
+});
+
+test("V3-B (R5a): once a late-bridge step settles succeeded, a second late-bridge reply never changes state, result, evidence_sha, or re-runs check", async () => {
+  let checkCalls = 0;
+  const h = await createLateBridgeHarness({
+    check: () => {
+      checkCalls++;
+    },
+  });
+  try {
+    await h.invoke("abandoned", "abandoned");
+    const abandonedId = await h.abandonedPost.promise;
+    expect((await h.journal.wait("abandoned")).steps[0]?.state).toBe("unknown");
+
+    const internal = h.journal as unknown as {
+      lateDispatches: Map<string, () => void>;
+    };
+    await expect.poll(() => internal.lateDispatches.has(abandonedId)).toBe(true);
+
+    // Mint two real wire-backed bridge terminals for the same stepId from the loopback HTTP server:
+    // reply 1 is ok ({ value: 1 }), reply 2 is a conflicting ok ({ value: 999 }) and a conflicting failure.
+    const mintBridgeTerminal = async (mode: "ok" | "alt-ok" | "alt-fail") => {
+      const available = Deferred.makeUnsafe<SdkOpAvailability>();
+      const followed = await settle(
+        followSdkOp(
+          { port: h.port, token },
+          abandonedId,
+          "test.sdk.http",
+          JSON.stringify({ requestId: abandonedId, key: "test.sdk.http", body: { mode } }),
+          available,
+          () => Effect.void,
+        ),
+      );
+      expect(followed.terminal).toBeDefined();
+      expect(followed.wireEvidence).toBeDefined();
+      const outcome =
+        followed.frame.verdict === "ok"
+          ? { state: "succeeded" as const, result: followed.frame.result }
+          : {
+              state: "failed" as const,
+              error: followed.frame.detail ?? "conflicting late failure",
+              status: 502,
+            };
+      return {
+        transport: "bridge" as const,
+        ...followed.terminal!,
+        outcome,
+        wireEvidence: followed.wireEvidence!,
+      };
+    };
+
+    const firstReply = await mintBridgeTerminal("ok");
+    const expectedSha = sha256WireBytes(h.lastOkWire()!);
+    const conflictingOk = await mintBridgeTerminal("alt-ok");
+    const conflictingFail = await mintBridgeTerminal("alt-fail");
+
+    // Fire reply 1 and both conflicting replies concurrently while the late handler is registered
+    // so reply 2 & 3 queue behind reply 1 inside settleStep({ source: "late-bridge" }).
+    await Promise.all([
+      recordDecodedTerminal(abandonedId, firstReply),
+      recordDecodedTerminal(abandonedId, conflictingOk),
+      recordDecodedTerminal(abandonedId, conflictingFail),
+    ]);
+
+    expect(checkCalls).toBe(1);
+    const row = (await h.journal.list(undefined, "abandoned"))[0]!;
+    expect(row.steps[0]).toMatchObject({
+      id: abandonedId,
+      state: "succeeded",
+      result: { value: 1 },
+    });
+    const attempt = peDbFixture(h.dir)
+      .db.select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
+      .from(opAttempt)
+      .where(and(eq(opAttempt.commandId, "abandoned"), eq(opAttempt.id, abandonedId)))
+      .get();
+    expect(attempt).toEqual({ state: "succeeded", evidenceSha: expectedSha });
+  } finally {
+    h.allowLate.resolve();
+    await h.dispose();
+  }
+});
+
+test("V3-B (R5b): once a live step settles succeeded, a second live settlement never changes state, result, evidence_sha, or re-runs check", async () => {
+  let checkCalls = 0;
+  const step1Settled = Promise.withResolvers<string>();
+  const releaseCommand = Promise.withResolvers<void>();
+  const h = await createLateBridgeHarness({
+    check: () => {
+      checkCalls++;
+    },
+    afterStep1: (step1Id) =>
+      Effect.promise(async () => {
+        step1Settled.resolve(step1Id);
+        await releaseCommand.promise;
+      }),
+  });
+  try {
+    const invoked = h.invoke("live-twice", "ok");
+    const step1Id = await step1Settled.promise;
+    const expectedSha = sha256WireBytes(h.lastOkWire()!);
+    expect(checkCalls).toBe(1);
+
+    const internal = h.journal as unknown as {
+      stepChecks: Map<string, (result: unknown) => void>;
+      settleStep: (received: {
+        readonly source: "live";
+        readonly actionId: string;
+        readonly stepId: string;
+        readonly stepKey: string;
+        readonly entered: boolean;
+        readonly outcome:
+          | { readonly kind: "returned"; readonly result: unknown }
+          | { readonly kind: "threw"; readonly error: unknown };
+        readonly executor: Record<string, unknown>;
+        readonly onRow: (row: unknown) => void;
+        readonly onDeclarationFailure: (error: unknown) => void;
+      }) => Promise<{ readonly evidenceFailure?: unknown; readonly checkError?: unknown }>;
+    };
+    // Re-attach the check spy to prove settleStep({ source: "live" }) never re-runs it for a settled step.
+    internal.stepChecks.set(step1Id, () => {
+      checkCalls++;
+    });
+
+    // Deliver a conflicting second live return AND a conflicting live throw while the action row
+    // is still running (step 2 paused) and step 1 is already succeeded.
+    await internal.settleStep({
+      source: "live",
+      actionId: "live-twice",
+      stepId: step1Id,
+      stepKey: "test.sdk.http",
+      entered: true,
+      outcome: { kind: "returned", result: { value: 999 } },
+      executor: {},
+      onRow: () => {},
+      onDeclarationFailure: () => {},
+    });
+    await internal.settleStep({
+      source: "live",
+      actionId: "live-twice",
+      stepId: step1Id,
+      stepKey: "test.sdk.http",
+      entered: true,
+      outcome: { kind: "threw", error: new StepFailure("duplicate live failure", 500, "failed") },
+      executor: {},
+      onRow: () => {},
+      onDeclarationFailure: () => {},
+    });
+
+    releaseCommand.resolve();
+    await invoked;
+    const finished = await h.journal.wait("live-twice");
+    expect(checkCalls).toBe(1);
+    expect(finished.steps[0]).toMatchObject({
+      id: step1Id,
+      state: "succeeded",
+      result: { value: 1 },
+    });
+    const attempt = peDbFixture(h.dir)
+      .db.select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
+      .from(opAttempt)
+      .where(and(eq(opAttempt.commandId, "live-twice"), eq(opAttempt.id, step1Id)))
+      .get();
+    expect(attempt).toEqual({ state: "succeeded", evidenceSha: expectedSha });
+  } finally {
+    releaseCommand.resolve();
     await h.dispose();
   }
 });

@@ -1028,6 +1028,68 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
       4,
     );
     insertStep.run("hist-open", openStep.id, openStep.key, "open", 1004, null);
+    const openWithDigestSha = "e".repeat(64);
+    const openWithDigestStep = {
+      id: "hist-open-digest-step",
+      key: "fans.apply",
+      kind: "native" as const,
+      transport: "bridge" as const,
+      input: {},
+      dispatchedAt: "2026-12-08T12:00:05Z",
+      state: "unknown" as const,
+      error: "host crashed after partial write",
+      status: 503,
+    };
+    const openWithDigestJson = JSON.stringify(
+      persistedReceiptSchema.parse({
+        schema: 1,
+        id: uuid(805),
+        revision: 1,
+        at: "2026-12-08T12:00:05Z",
+        stamp: null,
+        join: { actionId: uuid(805), requestId: uuid(805) },
+        body: {
+          kind: "action",
+          value: {
+            id: "hist-open-digest",
+            key: "fans.apply",
+            state: "unknown",
+            error: "host crashed after partial write",
+            status: 503,
+            caller: { kind: "human", via: "local" },
+            basis: null,
+            effects: [],
+            consumes: [],
+            claims: [],
+            target: { kind: "host" },
+            input: {},
+            steps: [openWithDigestStep],
+            prepared: { state: "unprepared" },
+            recovery: [],
+            retirements: "none",
+            startedAt: "2026-12-08T12:00:05Z",
+          },
+        },
+      }),
+    );
+    insertCmd.run(
+      "hist-open-digest",
+      uuid(805),
+      "fans.apply",
+      "e".repeat(64),
+      "unknown",
+      1005,
+      openWithDigestJson,
+      5,
+    );
+    insertStep.run(
+      "hist-open-digest",
+      openWithDigestStep.id,
+      openWithDigestStep.key,
+      "open",
+      1005,
+      openWithDigestSha,
+    );
     raw
       .prepare(
         "INSERT INTO host_fact (kind, run_ref, subject_id, payload_json, created_ms) VALUES ('receipt', NULL, NULL, ?, 1001)",
@@ -1052,11 +1114,17 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
     ).map((r) => r.id);
     expect(migrationIds).toEqual(["0001_pe_db", "0002_native_evidence_and_prune"]);
 
-    // Every historical row comes through byte-for-byte unchanged.
+    // Every historical row — including a non-terminal open attempt carrying a non-null digest —
+    // comes through byte-for-byte unchanged.
     expect(upgraded.raw.prepare("SELECT * FROM command ORDER BY id").all()).toEqual(commandsBefore);
     expect(upgraded.raw.prepare("SELECT * FROM op_attempt ORDER BY command_id, id").all()).toEqual(
       attemptsBefore,
     );
+    expect(
+      upgraded.raw
+        .prepare("SELECT state, evidence_sha FROM op_attempt WHERE id = ?")
+        .get(openWithDigestStep.id),
+    ).toEqual({ state: "open", evidence_sha: openWithDigestSha });
     expect(upgraded.raw.prepare("SELECT * FROM host_fact ORDER BY seq").all()).toEqual(factsBefore);
   });
 
