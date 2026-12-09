@@ -9,14 +9,18 @@ import {
   type ComponentProps,
   type CSSProperties,
   type FocusEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Dialog, Popover } from "../overlay/index.tsx";
-import { EMPTY, useCollection, type Collection } from "./collection.ts";
-import { useKeys } from "./keys.ts";
+import { EMPTY, type Collection, type Entry, type Key } from "./collection.ts";
+import { CONTROL, useKeys } from "./keys.ts";
 import { Scroll, useBody, useOwner } from "./scroll.tsx";
 
-export type RowParts = { lead?: ReactNode; title: ReactNode; meta?: ReactNode; trail?: ReactNode };
+/** `sub` wraps under the title, up to two lines (row 25 as amended); `failed` underlines the title (row 28). */
+export type RowParts = { title: ReactNode; failed?: boolean } & {
+  [slot in "lead" | "sub" | "meta" | "trail"]?: ReactNode;
+};
 export type Column<T> = {
   field: string;
   cell: (item: T) => ReactNode;
@@ -24,7 +28,11 @@ export type Column<T> = {
   damage?: (item: T) => string | null;
 };
 type Base<T> = { of: Collection<T>; label: string };
-type ListProps<T> = Base<T> & { row: (item: T) => RowParts; search?: boolean; empty?: ReactNode };
+type ListProps<T> = Base<T> & {
+  row: (item: T) => RowParts;
+  search?: boolean | "always";
+  empty?: ReactNode;
+};
 type TableProps<T> = Base<T> & { columns: readonly Column<T>[] };
 const CUT = "min-w-0 truncate";
 const ARIA = { asc: "ascending", desc: "descending", none: undefined } as const;
@@ -33,7 +41,16 @@ const HEAD = `${ROW} flex group pe-head pointer-events-auto sticky bg-(--on) fon
 const BODY_ROW = `${ROW} absolute inset-x-0 top-0`;
 const BAR =
   "pe-bar sticky top-0 flex min-h-row items-center gap-1 bg-(--recess) px-gutter shadow-(--shadow-well)";
+const SUB = "line-clamp-2 whitespace-normal text-ink-2";
+const FOLD = (
+  <i data-fold className="group-aria-expanded:rotate-90">
+    ›
+  </i>
+);
 const still = (el?: HTMLElement | null) => el?.focus({ preventScroll: true });
+/** A cut title carries its full text in the hint `HintHost` opens, attached on reach (row 25, L812). */
+const reach = ({ currentTarget: t }: PointerEvent<HTMLElement>) =>
+  t.scrollWidth > t.clientWidth ? (t.dataset.hint = t.innerText) : delete t.dataset.hint;
 
 /** A face mounts its own `Scroll` when no ancestor owns scrolling. */
 function Owned<T>(p: ListProps<T> | TableProps<T>) {
@@ -45,7 +62,8 @@ export const Table: <T>(p: TableProps<T>) => ReactNode = Owned;
 
 function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
   const { of, row, columns: cols } = p;
-  const search = !!cols || (!!p.search && of.total > 7); // a list's box hides on seven rows or fewer (L693)
+  // A list's box hides on seven rows or fewer (L693); a palette's never does.
+  const search = !!cols || p.search === "always" || (!!p.search && of.total > 7);
   const [base, root, box] = [useId(), useRef<HTMLDivElement>(null), useRef<HTMLInputElement>(null)];
   const pane = useRef<HTMLElement | null>(null);
   const f = useBody(of, +search + +!!cols);
@@ -55,6 +73,8 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
   const dir = (field: string) => (of.sort?.field === field ? of.sort.dir : undefined);
   const press = (field: string) =>
     of.setSort(dir(field) === "desc" ? null : { field, dir: dir(field) ? "desc" : "asc" });
+  // A head with a subject is a row too: Enter picks it; its chevron and the arrows fold it.
+  const fold = (e: Entry<T>) => e.kind === "head" && !subject?.(e.node.item);
   const side = (open: boolean) => () =>
     at?.kind === "head" && at.open !== open && of.toggle(at.node.key);
   // Escape is not bound: on the rows it propagates to the overlay or pane.
@@ -67,7 +87,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
     End: () => of.move(Infinity),
     ArrowRight: side(true),
     ArrowLeft: side(false),
-    Enter: () => (at?.kind === "head" ? of.toggle(at.node.key) : at ? of.pick(at.node.key) : false),
+    Enter: () => (at ? (fold(at) ? of.toggle(at.node.key) : of.pick(at.node.key)) : false),
     Space: () => (at && selection === "many" ? of.flip(at.node.key) : false),
   });
   useKeys(box, {
@@ -85,8 +105,9 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
     if (e.target !== e.currentTarget || of.cursor != null || !e.target.matches(":focus-visible"))
       return;
     const under = (f.v.scrollOffset ?? 0) + f.v.options.scrollPaddingStart; // below the stuck stack
-    const it = f.v.getVirtualItemForOffset(under);
-    of.enter(it ? it.index + +(it.start < under) : 0);
+    const it = f.v.getVirtualItemForOffset(under); // first keyboard focus: no scroll (L77, L972)
+    const i = Math.min(it ? it.index + +(it.start < under) : 0, of.view.length - 1);
+    of.setCursor(of.view[i]?.node.key ?? null);
   };
   const frame = {
     "--chrome": +search + +!!cols,
@@ -117,7 +138,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
         : of.shown === 0 && ( // seam: write's `Empty` (COHESION 11) draws both stories
             <p>
               0 of {of.total}{" "}
-              <button type="button" onClick={() => of.setQuery(EMPTY, "now")}>
+              <button type="button" onClick={() => of.setQuery({ ...EMPTY, v: q.v }, "now")}>
                 Clear search
               </button>
             </p>
@@ -146,7 +167,8 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
               >
                 <button
                   type="button"
-                  className="border border-transparent text-ink-2 hover:border-line-2"
+                  disabled={!fields?.some((x) => x.id === field)} // only a declared field sorts
+                  className="border border-transparent text-ink-2 enabled:hover:border-line-2"
                   onClick={() => press(field)}
                 >
                   {fields?.find((x) => x.id === field)?.label ?? field}
@@ -166,7 +188,7 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
               !head && (marks?.(item).damage ?? cols?.map((c) => c.damage?.(item)).find(Boolean)); // every column rolls up (row 37)
             const parts: RowParts | undefined = head
               ? {
-                  lead: <i className="group-aria-expanded:rotate-90">›</i>,
+                  lead: FOLD,
                   title: row?.(item).title ?? cols?.[0]?.cell(item),
                   meta: head.count,
                 }
@@ -183,24 +205,30 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
                 aria-disabled={no ? true : undefined}
                 aria-description={no || undefined}
                 data-hint={no || undefined}
-                data-subject={head ? undefined : subject?.(item)}
+                data-subject={subject?.(item)}
+                data-failed={parts?.failed || undefined}
                 data-cursor={of.cursor === key || undefined}
                 data-landed={of.landed === key || undefined}
                 data-damage={bad || undefined}
                 data-depth={e.depth}
                 className={head ? HEAD : `${BODY_ROW} ${cols ? "grid grid-cols-(--cols)" : "flex"}`}
                 style={head ? undefined : f.place(i, start)}
-                onClick={(ev) =>
-                  head
-                    ? (of.toggle(key), f.v.scrollToIndex(i, { align: "start" }))
-                    : of.pick(key, ev.shiftKey)
-                }
+                onClick={(ev) => {
+                  const t = ev.target as Element;
+                  if (t.closest(CONTROL)) return; // an embedded control's press is its own
+                  if (!head || (subject?.(item) && !t.closest("[data-fold]")))
+                    return of.pick(key, ev.shiftKey);
+                  of.toggle(key);
+                  f.v.scrollToIndex(i, { align: "start" });
+                }}
               >
-                {/* seam: overlay hint carries a cut title's full text (L812) */}
                 {parts ? (
                   <>
                     {parts.lead && <span className="flex-none">{parts.lead}</span>}
-                    <span className={`pe-title ${CUT} flex-auto`}>{parts.title}</span>
+                    <span className={`pe-title ${CUT} flex-auto`} onPointerEnter={reach}>
+                      {parts.title}
+                      {parts.sub && <span className={SUB}>{parts.sub}</span>}
+                    </span>
                     {parts.meta != null && (
                       <span className={`pe-meta ${CUT} text-ink-2`}>{parts.meta}</span>
                     )}
@@ -247,65 +275,41 @@ export function Palette<T>(p: ListProps<T> & { id: string }) {
     <Dialog id={p.id} heading={p.label} dismiss="any">
       <div className="w-128 max-w-full" onFocus={box}>
         <Scroll className="max-h-96">
-          <List {...p} search />
+          <List {...p} search="always" />
         </Scroll>
       </div>
     </Dialog>
   );
 }
 
-export type MenuItem = {
-  key: string;
-  label: string;
-  detail?: string;
-  refused?: string;
-  run: () => void;
-};
 type Trigger = ComponentProps<typeof Popover>["trigger"];
 
 /**
- * A menu (rows 39, 42, 43) is the List over `items` in the overlay's click popover, right after its
- * `trigger`. A context menu passes no trigger and opens by `id` with `showPopover({ source })` from the
- * thing right-clicked (COHESION 15). Keyboard open enters the rows; pointer open leaves focus on the
- * trigger. A pick hides the popover first, so the platform restores focus to the trigger (no ring after a
- * pointer pick), then runs. `search` makes it a picker: 20rem, initial focus in the box. The rows are
- * absolute (virtual), so a menu cannot size to its labels and takes a fixed width.
+ * A menu (rows 39, 42, 43) is the List over the caller's collection and row function, like `Palette`,
+ * in the overlay's click popover right after its `trigger`: groups are heads, meta and lead are row
+ * parts, the current value is `selected`, each item's action is the caller's `onPick`. A context menu
+ * passes no trigger and opens by `id` with `showPopover({ source })` from the thing right-clicked
+ * (COHESION 15). Keyboard open enters the rows; pointer open leaves focus on the trigger. A pick hides
+ * the popover first, so the platform restores focus to the trigger (no ring after a pointer pick), then
+ * runs. `search` makes it a picker: 20rem, initial focus in the box. The rows are absolute (virtual), so
+ * a menu cannot size to its labels and takes a fixed width.
  */
-export function Menu(p: {
-  id?: string;
-  label: string;
-  items: readonly MenuItem[];
-  search?: true;
-  trigger?: Trigger;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const of = useCollection({
-    nodes: p.items.map((item) => ({ key: item.key, item })),
-    text: (i) => i.label,
-    mode: "fuzzy",
-    refused: (i) => i.refused ?? null,
-    onPick(key) {
+export function Menu<T>(p: ListProps<T> & { id?: string; search?: true; trigger?: Trigger }) {
+  const [root, { of }] = [useRef<HTMLDivElement>(null), p];
+  const pick = (key: Key, range?: boolean) => {
+    if (!of.input.refused?.(of.view[of.index.get(key)!]!.node.item))
       root.current?.closest<HTMLElement>("[popover]")?.hidePopover();
-      p.items.find((i) => i.key === key)?.run();
-    },
-  });
+    of.pick(key, range);
+  };
   const enter = (open: boolean) => {
     const keyed = document.activeElement?.matches(":focus-visible") && "[role=listbox]";
     const into = p.search ? "input, [role=listbox]" : keyed;
     if (open && into) still(root.current?.querySelector<HTMLElement>(into));
   };
-  const row = (i: MenuItem) => ({
-    title: (
-      <>
-        {i.label}
-        {i.detail && <span className="whitespace-normal line-clamp-2 text-ink-2">{i.detail}</span>}
-      </>
-    ),
-  });
   return (
     <Popover id={p.id} label={p.label} trigger={p.trigger ?? (() => null)} onToggle={enter}>
       <div ref={root} className={`${p.search ? "w-80" : "w-56"} max-w-screen`}>
-        <List of={of} label={p.label} row={row} search={p.search} />
+        <List of={{ ...of, pick }} label={p.label} row={p.row} search={p.search} />
       </div>
     </Popover>
   );

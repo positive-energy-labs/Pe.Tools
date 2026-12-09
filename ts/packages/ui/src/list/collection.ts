@@ -11,6 +11,7 @@ export type Field<T> = {
 };
 /** The search address as `@pe/agent-contracts` list-search shapes it, so the app passes it through unchanged. */
 export type Query = {
+  v: number;
   keywords: string;
   pills: readonly { field: string; op: string; value: string }[];
 };
@@ -41,7 +42,7 @@ export interface CollectionInput<T> {
 /** The spec's Public surface plus the operations faces drive; faces own no state, so they live here. */
 export type Collection<T> = ReturnType<typeof useCollection<T>>;
 
-export const EMPTY: Query = { keywords: "", pills: [] };
+export const EMPTY: Query = { v: 1, keywords: "", pills: [] };
 const low = (s: string) => s.toLocaleLowerCase();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const vals = <T>(f: Field<T> | undefined, item: T) => (f ? [f.of(item)].flat() : []);
@@ -78,9 +79,10 @@ export function useCollection<T>(input: CollectionInput<T>) {
     const words = low(q.keywords).split(/\s+/).filter(Boolean);
     const field = (id: string) => fields.find((f) => f.id === id);
     const score = (item: T) => {
-      // A pill the app hands over is an equality; any other operator matches nothing (never broadens).
-      const hit = (p: Query["pills"][number]) =>
-        p.op === "=" && vals(field(p.field), item).includes(p.value);
+      // A pill on an undeclared field is ignored (the address may carry another view's pill); on a
+      // declared field it is an equality, and any other operator matches nothing (never broadens).
+      const hit = ({ field: id, op, value }: Query["pills"][number]) =>
+        !field(id) || (op === "=" && vals(field(id), item).includes(value));
       if (!q.pills.every(hit)) return null;
       if (mode === "fuzzy")
         return words.length ? (fuzzy(words.join(""), text(item))?.score ?? null) : 0;
@@ -103,13 +105,13 @@ export function useCollection<T>(input: CollectionInput<T>) {
     const active = words.length + q.pills.length > 0;
     const walk = (list: readonly Node<T>[], depth: number, parent?: Key): [Entry<T>[], number] => {
       let [out, count] = [[] as Entry<T>[], 0];
-      const scored = list.map((n): Scored => [n, n.children ? 0 : score(n.item)]);
+      const scored = list.map((n): Scored => [n, score(n.item)]); // a head's own label is searched too
       for (const [node, s] of scored.toSorted(order)) {
         if (parent) up.set(node.key, parent);
         if (node.children) {
           const [inner, n] = walk(node.children, depth + 1, node.key);
           const open = !closed.has(node.key);
-          if (n || !active)
+          if (n || !active || s !== null)
             out = out.concat([{ kind: "head", node, depth, open, count: n }], open ? inner : []);
           count += n;
         } else if (++total && s !== null) {
@@ -162,10 +164,6 @@ export function useCollection<T>(input: CollectionInput<T>) {
       if (!e) return;
       setCursor(e.node.key);
       goal.current = e.node.key;
-    },
-    enter(from: number) {
-      const e = view[Math.min(from, view.length - 1)]; // first keyboard focus: no scroll (L77, L972)
-      if (e) setCursor(e.node.key);
     },
     pick(key: Key, range?: boolean) {
       const e = view[index.get(key) ?? -1];

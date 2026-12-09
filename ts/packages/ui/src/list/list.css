@@ -10,6 +10,7 @@
   inset-block-start: calc(
     (var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--spacing-row)
   );
+  z-index: 1; /* stacking inside the scroller: the bar over column heads over group heads */
 }
 /* Meta keeps up to 6ch; the title's 12ch floor gives way first (row 25). */
 .pe-title {
@@ -30,13 +31,14 @@
   outline: 1px solid var(--ink-2);
   outline-offset: -1px;
 }
-/* Stacking inside the scroller: the bar over column heads over group heads. */
-.pe-head {
-  z-index: 1;
-}
 .pe-cols {
   z-index: 2;
 }
 .pe-bar {
   z-index: 3;
+}
+/* A failed row's title: a wavy underline at offset 0, which the title's own line box never clips (row 28, L21). */
+[data-failed] .pe-title {
+  text-decoration: underline wavy var(--alarm) 1px;
+  text-underline-offset: 0;
 }
