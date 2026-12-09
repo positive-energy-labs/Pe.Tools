@@ -1,21 +1,10 @@
-/**
- * The pane's one strip (ledger 2026-10-21): modes as one segmented control (exclusive), floaters as
- * toggle buttons that show open or closed, layers as toggle chips. Every option's chord binds
- * through `useScopeKeys` on the pane's own scope node, so Help lists it; a hidden pane binds none.
- * The rail's container queries fold the strip: layers into one popover, then floaters into
- * one, then mode labels to their first letter, and last the trail drops under the title (pane.css),
- * so a breadcrumb title is never cut to a letter. Chords bind the same folded or not.
- */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-
-import { useScopeKeys, useScopeLive, type Chord, type ScopeKey } from "../../keys";
+import { useMemo } from "react";
+import { useScopeKeys, type Chord, type ScopeKey } from "@pe/kit/keys";
 import { Button } from "./button";
 import { ButtonGroup } from "./button-group";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover-internal";
-
 import type { FloaterSpec } from "./floater";
-import { Switcher } from "./switcher";
-import { TeachOwner, useTeach } from "./use-teach";
+import { KeyHint } from "./key-hint";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 export interface StripOption {
   key: string;
@@ -25,169 +14,200 @@ export interface StripOption {
   busy?: boolean;
 }
 
-interface PaneModes {
-  value: string;
-  options: readonly StripOption[];
-  onChange(key: string): void;
-  label?: string;
-}
-
-interface PaneLayers {
-  value: readonly string[];
-  options: readonly StripOption[];
-  onToggle(key: string): void;
-}
-
 export interface PaneStripProps {
-  modes?: PaneModes;
+  modes?: {
+    value: string;
+    options: readonly StripOption[];
+    onChange(key: string): void;
+    label?: string;
+  };
   floaters?: readonly FloaterSpec[];
-  layers?: PaneLayers;
+  layers?: {
+    value: readonly string[];
+    options: readonly StripOption[];
+    onToggle(key: string): void;
+  };
 }
 
-function Folded({ label, count, children }: { label: string; count: string; children: ReactNode }) {
-  const owner = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  // CSS owns folding; close a popup when its trigger leaves the visible layout.
-  useEffect(() => {
-    if (!open || !owner.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) setOpen(false);
-    });
-    observer.observe(owner.current);
-    return () => observer.disconnect();
-  }, [open]);
+type ToggleItem = {
+  key: string;
+  label: string;
+  active: boolean;
+  busy?: boolean;
+  says?: string;
+  chord?: Chord;
+  onToggle: () => void;
+};
+
+function ToggleGroup({
+  group,
+  count,
+  items,
+}: {
+  group: "floaters" | "layers";
+  count: number;
+  items: readonly ToggleItem[];
+}) {
+  const trigger = `${group} ${count}/${items.length}`;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger ref={owner} kind="framed" className="t-small">
-        {label} <span className="face-mono">{count}</span>
-      </PopoverTrigger>
-      <PopoverContent
-        keepMounted
-        align="end"
-        aria-label={label}
-        className="flex w-auto flex-col gap-1 p-1"
-      >
-        <TeachOwner value={owner}>{children}</TeachOwner>
-      </PopoverContent>
-    </Popover>
+    <div className="flex items-center">
+      <span data-strip-inline={group} className="flex items-center">
+        <ButtonGroup label={group}>
+          {items.map((item) => (
+            <Button
+              key={item.key}
+              kind="quiet"
+              pressed={item.active}
+              busy={item.busy}
+              label={item.label}
+              reason={item.says}
+              onPress={item.onToggle}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </ButtonGroup>
+      </span>
+      <span data-strip-folded={group} className="hidden items-center">
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button kind="quiet" label={trigger}>
+                {trigger}
+              </Button>
+            }
+          />
+          <PopoverContent side="bottom" align="end" className="p-1">
+            <div className="flex flex-col gap-0.5">
+              {items.map((item) => (
+                <Button
+                  key={item.key}
+                  kind="quiet"
+                  pressed={item.active}
+                  busy={item.busy}
+                  label={item.label}
+                  reason={item.says}
+                  onPress={item.onToggle}
+                >
+                  <span className="flex flex-1 items-center justify-between gap-2">
+                    <span>{item.label}</span>
+                    {item.chord ? <KeyHint chord={item.chord} /> : null}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </span>
+    </div>
   );
 }
 
+/** Header strip for pane modes, floaters, and layers with container-query folding. */
 export function PaneStrip({ modes, floaters, layers }: PaneStripProps) {
-  const live = useScopeLive();
-  useTeach({
-    kind: "views",
-    label: "views and layers",
-    options: [
-      ...(floaters?.map((f) => ({
-        key: f.key,
-        label: f.label,
-        says: f.says,
-        active: f.open,
-        place: f.place,
-      })) ?? []),
-      ...(layers?.options.map((o) => ({
-        key: o.key,
-        label: o.label,
-        says: o.says,
-        active: layers.value.includes(o.key),
-      })) ?? []),
+  const keys = useMemo<ScopeKey[]>(
+    () => [
+      ...(modes?.options ?? []).flatMap((o) =>
+        o.chord
+          ? [
+              {
+                hotkey: o.chord,
+                label: o.label,
+                says: o.says,
+                callback: () => modes?.onChange(o.key),
+              },
+            ]
+          : [],
+      ),
+      ...(floaters ?? []).flatMap((f) =>
+        f.chord
+          ? [
+              {
+                hotkey: f.chord,
+                label: f.label,
+                says: f.says,
+                callback: () => f.onOpenChange(!f.open),
+              },
+            ]
+          : [],
+      ),
+      ...(layers?.options ?? []).flatMap((o) =>
+        o.chord
+          ? [
+              {
+                hotkey: o.chord,
+                label: o.label,
+                says: o.says,
+                callback: () => layers?.onToggle(o.key),
+              },
+            ]
+          : [],
+      ),
     ],
-  });
-  const bind = (option: StripOption, run: () => void): ScopeKey[] =>
-    option.chord == null
-      ? []
-      : [
-          {
-            hotkey: option.chord,
-            label: option.label,
-            says: option.says,
-            callback: run,
-            available: () => live,
-          },
-        ];
-  useScopeKeys([
-    ...(modes?.options.flatMap((o) => bind(o, () => modes.onChange(o.key))) ?? []),
-    ...(floaters?.flatMap((f) => bind(f, () => f.onOpenChange(!f.open))) ?? []),
-    ...(layers?.options.flatMap((o) => bind(o, () => layers.onToggle(o.key))) ?? []),
-  ]);
-  const floaterButtons = floaters?.map((f) => (
-    <Button
-      kind="quiet"
-      key={f.key}
-      label={f.label}
-      reason={f.says}
-      pressed={f.open}
-      onClick={() => f.onOpenChange(!f.open)}
-    >
-      {f.label}
-    </Button>
-  ));
-  const layerButtons = layers?.options.map((o) => (
-    <Button
-      key={o.key}
-      label={o.label}
-      reason={o.says}
-      busy={o.busy}
-      pressed={layers.value.includes(o.key)}
-      onClick={() => layers.onToggle(o.key)}
-    >
-      {o.label}
-    </Button>
-  ));
+    [modes, floaters, layers],
+  );
+  useScopeKeys(keys);
+
+  const hasModes = (modes?.options.length ?? 0) > 0;
+  const hasFloaters = (floaters?.length ?? 0) > 0;
+  const hasLayers = (layers?.options.length ?? 0) > 0;
+  if (!hasModes && !hasFloaters && !hasLayers) return null;
+
+  const activeLayers = new Set(layers?.value ?? []);
   return (
-    <div data-slot="pane-strip" className="flex shrink-0 items-center">
-      {modes && (
-        <span data-strip-modes="">
-          <Switcher
-            ariaLabel={modes.label ?? "mode"}
-            value={modes.value}
-            onChange={modes.onChange}
-            options={modes.options.map((o) => ({
-              value: o.key,
-              label: (
-                <>
-                  <span data-strip-label="full" aria-hidden>
-                    {o.label}
-                  </span>
-                  <span data-strip-label="short" aria-hidden>
-                    {o.label.slice(0, 1)}
-                  </span>
-                  <span className="sr-only">{o.label}</span>
-                </>
-              ),
-              title: o.says ? `${o.label}: ${o.says}` : o.label,
-            }))}
-          />
-        </span>
-      )}
-      {floaters && floaters.length > 0 && (
-        <div data-strip-group="floaters">
-          <div data-strip-full="">
-            <ButtonGroup label="floaters">{floaterButtons}</ButtonGroup>
-          </div>
-          <div data-strip-folded="">
-            <Folded
-              label="floaters"
-              count={`${floaters.filter((f) => f.open).length}/${floaters.length}`}
+    <div
+      data-slot="pane-strip"
+      className="flex shrink-0 items-center gap-2 [&>*+*]:border-l [&>*+*]:border-line [&>*+*]:pl-2"
+    >
+      {hasModes && modes ? (
+        <ButtonGroup label={modes.label ?? "mode"}>
+          {modes.options.map((opt) => (
+            <Button
+              key={opt.key}
+              kind="quiet"
+              pressed={modes.value === opt.key}
+              busy={opt.busy}
+              label={opt.label}
+              reason={opt.says}
+              onPress={() => modes.onChange(opt.key)}
             >
-              {floaterButtons}
-            </Folded>
-          </div>
-        </div>
-      )}
-      {layers && (
-        <div data-strip-group="layers">
-          <div data-strip-full="">
-            <ButtonGroup label="layers">{layerButtons}</ButtonGroup>
-          </div>
-          <div data-strip-folded="">
-            <Folded label="layers" count={`${layers.value.length}/${layers.options.length}`}>
-              {layerButtons}
-            </Folded>
-          </div>
-        </div>
-      )}
+              <span data-slot="strip-full">{opt.label}</span>
+              <span data-slot="strip-abbr" aria-hidden="true" className="hidden">
+                {opt.label.slice(0, 1)}
+              </span>
+            </Button>
+          ))}
+        </ButtonGroup>
+      ) : null}
+      {hasFloaters && floaters ? (
+        <ToggleGroup
+          group="floaters"
+          count={floaters.filter((f) => f.open).length}
+          items={floaters.map((f) => ({
+            key: f.key,
+            label: f.label,
+            active: f.open,
+            says: f.says,
+            chord: f.chord,
+            onToggle: () => f.onOpenChange(!f.open),
+          }))}
+        />
+      ) : null}
+      {hasLayers && layers ? (
+        <ToggleGroup
+          group="layers"
+          count={layers.value.length}
+          items={layers.options.map((o) => ({
+            key: o.key,
+            label: o.label,
+            active: activeLayers.has(o.key),
+            busy: o.busy,
+            says: o.says,
+            chord: o.chord,
+            onToggle: () => layers.onToggle(o.key),
+          }))}
+        />
+      ) : null}
     </div>
   );
 }

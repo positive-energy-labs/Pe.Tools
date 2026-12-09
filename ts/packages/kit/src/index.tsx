@@ -6,7 +6,7 @@ export { createElement as h, useEffect, useReducer, useState } from "react";
 export { createRoot } from "react-dom/client";
 export { ArtifactFrame } from "./components/lang/artifact-frame";
 export { reduceLayout } from "./components/lang/layout-graph";
-export type { Ground } from "./components/lang/pane-resize";
+export type { Ground } from "./components/lang/pane-split";
 export { Switcher } from "./components/lang/switcher";
 export { Code } from "./components/lang/code";
 export { Button } from "./components/lang/button";
