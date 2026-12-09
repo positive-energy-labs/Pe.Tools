@@ -1,4 +1,4 @@
-import { token } from "@pe/kit/lib/token";
+import { varOf } from "@pe/ui/ground";
 import { LOOK } from "./grounds.ts";
 import type { Project } from "./projection.ts";
 import type { SceneMeshes } from "./types.ts";
@@ -25,7 +25,7 @@ export function ContinuationMarks({ meshes, project }: { meshes: SceneMeshes; pr
   const mark = LOOK.read().captions.markPx;
   return (
     <g aria-label="continuation ends">
-      <g fill="none" stroke={token("ink-2")}>
+      <g fill="none" stroke={varOf("ink-2")}>
         {[...meshes.cuts].flatMap(([id, cuts]) =>
           cuts.map((cut, index) => {
             const at = project(cut.at),

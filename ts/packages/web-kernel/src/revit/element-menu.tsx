@@ -1,18 +1,15 @@
 /**
- * The element menu: anything on any page that stands for Revit elements (a kit Row's `revit`,
- * or `revitTarget(ids)` spread on any element) answers right-click with Revit's own two verbs,
+ * The element menu: anything on any page that stands for Revit elements (`revitTarget(ids)` spread
+ * on any element) answers right-click with Revit's own two verbs, anchored to the thing clicked,
  * Selection Box and Select, and answers BX (Revit's Selection Box shortcut) under the pointer or
  * focus. One delegate at the root serves every surface; a surface only declares its ids.
  * Double-click stays free. The nearest displayed-observation scope is mandatory.
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { decode } from "@pe/agent-contracts/subject-ref";
-import { SelectInRevitIcon, SelectionBoxKey } from "@pe/kit/lang/key-hint";
-import { Command, type CommandItem } from "@pe/kit/lang/command";
-import { Popover, PopoverContent } from "@pe/kit/lang/popover";
-import { Button } from "@pe/kit/lang/button";
-import { FactChip } from "@pe/kit/lang/chip";
-import { revitTarget } from "@pe/kit/lang/revit-target";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Select, SelectionBox } from "@pe/ui/teach";
+import { Button, Chip } from "@pe/ui/write";
 import {
   documentActTargetSchema,
   type ActionAdmission,
@@ -22,6 +19,7 @@ import {
 import {
   elementTargetOf as targetOf,
   prepareElements,
+  revitTarget,
   prepareFamilyPlacements,
   showElementsMessage,
   type ElementTarget as Target,
@@ -45,7 +43,7 @@ export const ElementActionSubmission = createContext<Submit>(() => {
 });
 
 /**
- * `refProps` for kit `SubjectText`: each Subject token answers this menu with its own element and
+ * `refProps` for `SubjectText`: each Subject token answers this menu with its own element and
  * the displayed-observation scope, which it carries itself because a popover portals it out of the
  * scope's subtree.
  */
@@ -151,29 +149,34 @@ export function useShowInRevit() {
   );
 }
 
+/** The thing right-clicked (COHESION 15): a subject, cell or row, else the element declaring the
+ * target. A picture canvas has no element per subject, so a caret at the pointer stands in for it. */
+const ANCHOR =
+  "[data-subject], [role=gridcell], [role=option], [data-revit-ids], [data-revit-refs]";
+type Verb = { key: string; label: string; selectOnly?: boolean };
+type Open = { target: Target | null; code: string | null; route: string | null; at: Element };
+
 export function ElementMenu() {
   const show = useShowInRevit();
-  const [menu, setMenu] = useState<{
-    target: Target | null;
-    code: string | null;
-    route: string | null;
-    x: number;
-    y: number;
-  } | null>(null);
-  const count = menu?.target
-    ? new Set([...menu.target.ids, ...(menu.target.refs ?? []).map((ref) => ref.elementId)]).size
-    : 0;
-  const subject = menu?.target?.family
-    ? "current placements across all family types"
-    : `${count} element(s)`;
-  const [said, setSaid] = useState<{ text: string; x: number; y: number } | null>(null);
-  const caret = useRef<HTMLSpanElement>(null);
-  // The answer stands by the pointer: what Revit did, or why it refused.
+  const [menu, setMenu] = useState<Open | null>(null);
+  const [said, setSaid] = useState<{ text: string; at: Element } | null>(null);
+  const [caret, out, id] = [
+    useRef<HTMLSpanElement>(null),
+    useRef<HTMLOutputElement>(null),
+    useId(),
+  ];
+  const anchor = (node: Element | null, x: number, y: number) => {
+    const at = node?.closest(ANCHOR);
+    if (at && at.localName !== "canvas") return at;
+    caret.current!.style.cssText = `left:${x}px;top:${y}px`;
+    return caret.current!;
+  };
+  // The answer stands by the subject: what Revit did, or why it refused.
   const run = useCallback(
-    (target: Target, selectOnly: boolean, x: number, y: number) => {
-      setSaid({ text: selectOnly ? "selecting…" : "boxing…", x, y });
+    (target: Target, selectOnly: boolean, at: Element) => {
+      setSaid({ text: selectOnly ? "selecting…" : "boxing…", at });
       void show(target, selectOnly).then((result) =>
-        setSaid({ text: showElementsMessage(result), x, y }),
+        setSaid({ text: showElementsMessage(result), at }),
       );
     },
     [show],
@@ -194,15 +197,13 @@ export function ElementMenu() {
         node?.closest("[data-findings-route]")?.getAttribute("data-findings-route") ?? null;
       if (!target && !(code && route)) return;
       event.preventDefault();
-      setMenu({ target, code, route, x: event.clientX, y: event.clientY });
+      setMenu({ target, code, route, at: anchor(node, event.clientX, event.clientY) });
     };
     const onOver = (event: PointerEvent) => {
       pointer = event.target as Element;
       at = { x: event.clientX, y: event.clientY };
     };
     const onKey = (event: KeyboardEvent) => {
-      // A right-click leaves focus on the page, so the popup's own Escape never hears it.
-      if (event.key === "Escape") return setMenu(null);
       if (
         event.defaultPrevented ||
         event.ctrlKey ||
@@ -222,11 +223,11 @@ export function ElementMenu() {
       const wasArmed = armed;
       armed = null;
       if (key !== "x" || wasArmed === null || event.timeStamp - wasArmed > 1500) return;
-      const target =
-        targetOf(pointer?.isConnected ? pointer : null) ?? targetOf(document.activeElement);
+      const from = pointer?.isConnected ? pointer : null;
+      const target = targetOf(from) ?? targetOf(document.activeElement);
       if (!target) return;
       event.preventDefault();
-      run(target, false, at.x, at.y);
+      run(target, false, anchor(targetOf(from) ? from : document.activeElement, at.x, at.y));
     };
     document.addEventListener("contextmenu", onMenu);
     document.addEventListener("pointerover", onOver, { passive: true });
@@ -239,96 +240,59 @@ export function ElementMenu() {
   }, [run]);
 
   useEffect(() => {
-    if (!said || said.text.endsWith("…")) return;
-    const id = setTimeout(() => setSaid(null), 4000);
-    return () => clearTimeout(id);
+    if (menu) document.getElementById(id)?.showPopover({ source: menu.at as HTMLElement });
+  }, [menu, id]);
+  useEffect(() => {
+    if (!said) return out.current?.hidePopover();
+    out.current?.showPopover({ source: said.at as HTMLElement });
+    if (said.text.endsWith("…")) return;
+    const t = setTimeout(() => setSaid(null), 4000);
+    return () => clearTimeout(t);
   }, [said]);
 
+  const count = menu?.target
+    ? new Set([...menu.target.ids, ...(menu.target.refs ?? []).map((ref) => ref.elementId)]).size
+    : 0;
+  const subject = menu?.target?.family
+    ? "current placements across all family types"
+    : `${count} element(s)`;
+  const verbs: readonly Verb[] = [
+    ...(menu?.target ? VERBS : []),
+    ...(menu?.code && menu.route ? [{ key: "findings", label: "Findings" }] : []),
+  ];
+  const of = useCollection<Verb>({
+    nodes: verbs.map((item) => ({ key: item.key, item })),
+    text: (verb) => verb.label,
+    onPick: (key) => {
+      if (!menu) return;
+      if (key === "findings")
+        document.dispatchEvent(
+          new CustomEvent("pe:findings", { detail: { code: menu.code, route: menu.route } }),
+        );
+      else if (menu.target) run(menu.target, key === "select", menu.at);
+    },
+  });
   return (
     <>
-      <span
-        ref={caret}
-        aria-hidden
-        className="pointer-events-none fixed size-px"
-        style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }}
+      <span ref={caret} aria-hidden className="pointer-events-none fixed size-px" />
+      <Menu
+        {...{ id, of, label: menu?.target ? `Revit ${subject}` : "Subject actions" }}
+        onClose={() => setMenu(null)}
+        row={(verb) => ({
+          title: verb.label,
+          lead: verb.key === "select" && <Select />,
+          trail: verb.key === "box" && <SelectionBox />,
+        })}
       />
-      {menu ? (
-        <Popover
-          // The positioner tracks its anchor's scroll and size, not a moved caret: each open mounts anew.
-          key={`${menu.x},${menu.y}`}
-          open
-          onOpenChange={(next) => {
-            if (!next) setMenu(null);
-          }}
-        >
-          <PopoverContent
-            anchor={caret.current ?? undefined}
-            aria-label={menu.target ? `Revit ${subject}` : "Subject actions"}
-            className="flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden p-1"
-          >
-            <Command<CommandItem & { verbKey: string; selectOnly?: boolean }>
-              label={menu.target ? `Revit ${subject}` : "Subject actions"}
-              searchable={false}
-              autoFocus
-              groups={[
-                {
-                  key: "verbs",
-                  label: "",
-                  items: [
-                    ...(menu.target ? VERBS : []),
-                    ...(menu.code && menu.route ? [{ key: "findings", label: "Findings" }] : []),
-                  ].map((verb) => ({
-                    value: verb.key,
-                    verbKey: verb.key,
-                    selectOnly: "selectOnly" in verb ? verb.selectOnly : undefined,
-                    label:
-                      verb.key === "box" ? (
-                        <span className="inline-flex items-center gap-2">
-                          {SECTION_BOX_LABEL}
-                          <span aria-hidden>
-                            <SelectionBoxKey />
-                          </span>
-                        </span>
-                      ) : (
-                        verb.label
-                      ),
-                    lead: verb.key === "select" ? <SelectInRevitIcon aria-hidden /> : undefined,
-                    title:
-                      verb.key === "findings"
-                        ? "Read and write findings on this subject"
-                        : verb.key === "box"
-                          ? SECTION_BOX_LABEL
-                          : `select ${subject} in Revit; the view stays as it is`,
-                  })),
-                },
-              ]}
-              empty="no verbs"
-              onEscape={() => setMenu(null)}
-              onPick={(verb) => {
-                setMenu(null);
-                if (verb.verbKey === "findings")
-                  document.dispatchEvent(
-                    new CustomEvent("pe:findings", {
-                      detail: { code: menu.code, route: menu.route },
-                    }),
-                  );
-                else if (menu.target) run(menu.target, verb.selectOnly ?? false, menu.x, menu.y);
-              }}
-            />
-          </PopoverContent>
-        </Popover>
-      ) : null}
-      {said ? (
-        <span
-          role="status"
-          data-element-menu-said=""
-          data-surface="artifact"
-          className="t-small border-line fixed z-50 max-w-80 rounded-sm border px-1.5 py-0.5 text-ink-2 shadow-sm"
-          style={{ left: said.x + 12, top: said.y + 12 }}
-        >
-          {said.text}
-        </span>
-      ) : null}
+      <output
+        ref={out}
+        popover="manual"
+        data-element-menu-said=""
+        className="inset-auto rounded-(--radius) bg-(--page) px-1.5 text-small text-ink-2 shadow-(--shadow-float)"
+        style={{ positionArea: "block-end span-inline-end" }}
+      >
+        {said?.text}
+      </output>
     </>
   );
 }
@@ -353,8 +317,8 @@ export function SelectionBoxButton({ target }: { target: Target }) {
         busy={busy}
         refusal={prepared.kind === "refused" ? prepared.message : null}
         label={SELECTION_BOX_LABEL}
-        reason={SELECTION_BOX_LABEL}
-        onClick={() => {
+        hint={SELECTION_BOX_LABEL}
+        onPress={() => {
           setResult(null);
           setBusy(true);
           void show(target, false)
@@ -362,12 +326,10 @@ export function SelectionBoxButton({ target }: { target: Target }) {
             .finally(() => setBusy(false));
         }}
       >
-        <SelectionBoxKey />
+        <SelectionBox />
       </Button>
       {result ? (
-        <FactChip title="what revit.context.show-elements answered">
-          {showElementsMessage(result)}
-        </FactChip>
+        <Chip hint="what revit.context.show-elements answered">{showElementsMessage(result)}</Chip>
       ) : null}
     </span>
   );
