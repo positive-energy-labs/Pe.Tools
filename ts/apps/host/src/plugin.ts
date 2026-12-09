@@ -165,6 +165,13 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     return shutdownPromise;
   };
 
+  const requestShutdown = () => {
+    if (closed) return;
+    // The Tray must drain before T3 exits Node. T3's listener can close while the Pe scope
+    // is still releasing its children, so finish the owned service shutdown first.
+    void shutdownPlugin({ awaitClaim: true }).then(() => host.requestShutdown());
+  };
+
   const boot = Effect.gen(function* () {
     const stamps = admittedReceiptStamps();
     const inputs = yield* hostInputs(stamps.host, { kind: "live", capture: "off" });
@@ -185,11 +192,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
       hostOwnership.lane === "installed"
-        ? yield* hostUpdateLifecycle(
-            telemetry,
-            () => boundPort || null,
-            () => host.requestShutdown(),
-          )
+        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       latch,
@@ -198,7 +201,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
         ? (claimed) =>
             startInstalledTray(claimed, false, updates.recovering?.requestId, updates.requestId)
         : undefined,
-      requestShutdown: () => host.requestShutdown(),
+      requestShutdown,
     };
 
     const { routes, services } = makePeAppLayer(
@@ -318,7 +321,8 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
       Effect.asVoid,
     );
     // effect-edge: process-main
-    claimPromise = Effect.runPromise(claim).catch(async (error) => {
+    claimPromise = Effect.runPromise(claim);
+    void claimPromise.catch(async (error) => {
       console.error("pe-plugin: service claim failed", error);
       // Never allow two hosts to serve one lane: stop accepting Pe requests immediately,
       // release scopes + pe.db/cache.db, and request outer server shutdown (S2).
