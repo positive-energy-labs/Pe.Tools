@@ -1,4 +1,4 @@
-import { getTableName, SQL, sql } from "drizzle-orm";
+import { getTableName, SQL } from "drizzle-orm";
 import {
   getTableConfig,
   SQLiteBaseInteger,
