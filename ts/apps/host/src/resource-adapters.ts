@@ -233,7 +233,7 @@ export function hostResourceObserver(
   captures: () => CacheReadings = () => {
     throw Error("Captures are unavailable: pass the host's CaptureStore.");
   },
-  origin = "http://127.0.0.1",
+  origin: string | (() => string) = "http://127.0.0.1",
   // Resolved at the call, not at the build: one observer outlives any one `fetch` binding.
   read: (url: URL, init?: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
   machine?: Pick<MachineOwnerPromise, "observe" | "current">,
@@ -258,7 +258,8 @@ export function hostResourceObserver(
       new Demand().observe(
         key,
         async (signal) => {
-          const response = await read(new URL(path, origin), {
+          const base = typeof origin === "function" ? origin() : origin;
+          const response = await read(new URL(path, base), {
             ...init,
             headers: {
               ...headers,

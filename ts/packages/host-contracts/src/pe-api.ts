@@ -2,9 +2,7 @@ import { z } from "zod";
 import { hostDescriptorSchema } from "./host-descriptor.ts";
 import { homesPatchSchema, homesStatusSchema } from "./homes-config.ts";
 import type { HostLocalCatalogEntry } from "./operation-types.ts";
-import { deviceListingSchema, deviceSessionSchema, pairingSchema } from "./remote-device.ts";
 import type { SessionObservation } from "./sdk-contract.ts";
-export * from "./remote-device.ts";
 
 /** An authored scratch Page. Publication needs no document target. */
 export const pagePublicationSchema = z.strictObject({
@@ -719,59 +717,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "caller",
       "pe",
       "caller",
-    ),
-    "share.set": route(
-      "PUT",
-      "/pe/share",
-      z.union([
-        z.strictObject({ on: z.boolean() }),
-        z.strictObject({ allowRemoteAdministration: z.boolean() }),
-      ]),
-      object,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.list": route(
-      "GET",
-      "/pe/share/devices",
-      none,
-      deviceListingSchema,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.pair": route(
-      "POST",
-      "/pe/share/pair",
-      z.strictObject({ audience: z.enum(["browser", "mcp"]) }),
-      pairingSchema,
-      "human",
-      "share",
-      "admin",
-    ),
-    "device.revoke": route("DELETE", "/pe/share/devices/:id", none, ok, "human", "share", "admin"),
-    "device.claim": route(
-      "POST",
-      "/pe/pair",
-      z.strictObject({ code: z.string().min(1).max(80), label: z.string().trim().min(1).max(80) }),
-      z.strictObject({
-        environmentId: z.uuid(),
-        session: deviceSessionSchema,
-        token: z.string().optional(),
-      }),
-      "read",
-      "gateway",
-      "pair",
-    ),
-    "device.environment": route(
-      "GET",
-      "/pe/environment",
-      none,
-      z.strictObject({ environmentId: z.uuid(), paired: z.boolean(), local: z.boolean() }),
-      "read",
-      "gateway",
-      "read",
     ),
     "page.native-view.register": route(
       "POST",

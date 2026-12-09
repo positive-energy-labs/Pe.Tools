@@ -20,12 +20,6 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
     requestIdentityLayer({
       port,
       frontendOrigin: Effect.succeed(undefined),
-      share: {
-        read: async () => {
-          throw Error("No share in this loopback proof");
-        },
-        observe: () => {},
-      },
     }),
   );
   // effect-edge: island, phase 5

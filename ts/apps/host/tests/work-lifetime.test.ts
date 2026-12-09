@@ -416,7 +416,6 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
             undefined,
             undefined,
             undefined,
-            undefined,
             telemetry,
           ).pipe(
             Effect.provide(HostDocumentMarks.none),

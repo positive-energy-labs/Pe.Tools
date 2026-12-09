@@ -4,22 +4,17 @@ import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 /** ADR 0065. Rejected bytes stay on disk, and replay fences stay closed. */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { hostInputs } from "../src/host-program.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { createDevices, devicesKind } from "../src/remote-device.ts";
-import { stateTree } from "@pe/host-contracts/service-identity";
-import { shareIntentFile, shareKind } from "../src/share.ts";
 import { admitBuild } from "../src/receipt-export.ts";
 import { createUpdateReader } from "../src/update-reader.ts";
 import { settle, journalAt } from "./effect-test.ts";
 
 const CORRUPT = "{ this is not JSON";
-/** JSON that no stored kind here accepts: every one is an object or a list of objects. */
-const WRONG_SHAPE = JSON.stringify(["wrong shape"]);
 const HEX = "a".repeat(64);
 
 let root: string;
@@ -33,18 +28,6 @@ const seed = (path: string, bytes: string) => {
   writeFileSync(path, bytes);
   return path;
 };
-const holds = (path: string, bytes: string) =>
-  existsSync(path) && readFileSync(path, "utf8") === bytes;
-/** A discard-class kind: `read` meets the seeded file the way the host does, and must not throw. */
-type Kind = { name: string; place: string; file: () => string; read: (path: string) => unknown };
-const kinds: Kind[] = [
-  {
-    name: "share intent",
-    place: "Sharing",
-    file: () => shareKind.in(stateTree(root)).path,
-    read: () => shareIntentFile(stateTree(root)).load(),
-  },
-];
 const updates = (path: string) =>
   createUpdateReader({
     file: updateFixture(path),
@@ -62,20 +45,6 @@ const captures = () =>
   );
 
 describe("corrupt saved files read as empty", () => {
-  test.each(kinds)("$name", async ({ place, file, read }) => {
-    const path = seed(file(), CORRUPT);
-    await read(path);
-    expect(holds(path, CORRUPT), "the corrupt bytes stay in place").toBe(true);
-    // A second read, and a second start over the same store, post nothing new.
-    await read(path);
-    await read(path);
-    // The same holds for a file that is JSON of the wrong shape: a second, different loss.
-    if (place === "Captures") return; // `unknown` accepts any JSON; a stale reading is refused typed.
-    seed(path, WRONG_SHAPE);
-    await read(path);
-    expect(holds(path, WRONG_SHAPE)).toBe(true);
-  });
-
   test("a pe.db that is not a database stays as it is, refuses the journal, and starts nothing", async () => {
     const path = seed(join(root, "journal", "pe.db"), CORRUPT);
     const journal = journalAt(path, Date.now);
@@ -106,8 +75,7 @@ describe("corrupt saved files read as empty", () => {
   });
 });
 
-test("host start throws 0 times over corrupt devices, a torn journal, a torn update admission and a torn recording", async () => {
-  const devices = seed(devicesKind.in(stateTree(root), "devices").path, CORRUPT);
+test("host start throws 0 times over a torn journal, a torn update admission and a torn recording", async () => {
   const journal = seed(join(root, "journal", "pe.db"), CORRUPT);
   const TORN_UPDATE = '{"requestId":"torn-update-admission';
   const update = seed(join(root, "state", "host-update.json"), TORN_UPDATE);
@@ -135,7 +103,6 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
     async () => void journalAt(journal, Date.now),
     // `app.ts` builds the update reader and the machine reading refreshes it.
     () => updates(update).refresh(false),
-    () => createDevices(devicesKind.in(stateTree(root), "devices")).list(),
   ])
     try {
       await start();
@@ -143,8 +110,6 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
       thrown++;
     }
   expect(thrown).toBe(0);
-  // Pairing credentials remain intact. Unavailable pairings cannot authorize use.
-  expect(readFileSync(devices, "utf8")).toBe(CORRUPT);
   expect(readFileSync(journal, "utf8")).toBe(CORRUPT);
   expect(readFileSync(update, "utf8")).toBe(TORN_UPDATE);
   // A second reader derives the same closed replay policy.

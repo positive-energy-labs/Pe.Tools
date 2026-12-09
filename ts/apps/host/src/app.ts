@@ -1,4 +1,3 @@
-import { requireHostMount } from "./command-registry.ts";
 import {
   builtinFileLayer,
   defaultReadOwner,
@@ -6,36 +5,36 @@ import {
   ReadOwner,
   type ReadOwnerOptions,
 } from "./builtin-inputs.ts";
+import { requireHostMount } from "./command-registry.ts";
 import { HostInputContext } from "./input-context.ts";
-import { historyRoutes } from "./reads/history-routes.ts";
 import { nativeReadRoot } from "./native-read-root.ts";
+import { historyRoutes } from "./reads/history-routes.ts";
 export { readInputRoutes } from "./builtin-inputs.ts";
 export { nativeReadRoot } from "./native-read-root.ts";
 
 import { NodeHttpClient, NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { catalogWorkSpecs } from "@pe/agent-contracts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
+import { RevitBridge } from "@pe/host-internal/bridge";
 import { HostNativeRead } from "@pe/host-internal/native-read";
+import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { createRouteRegistrations } from "@pe/mcps";
 import { type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
-import { Context, Deferred, Effect, Layer, Option } from "effect";
+import { Context, Deferred, Effect, Layer, Option, PubSub } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFileSync } from "node:fs";
-import { closeServerSockets, socketsClosedAfter } from "./server-teardown.ts";
-import { createServer, maxHeaderSize, type Server } from "node:http";
+import { createServer, maxHeaderSize, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 import { hostLoadedFamilies } from "../../../packages/mcps/src/pea/families-admission.ts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { prepareAgentDirectory } from "./agent-directory.ts";
 import { RevitBridgeLive } from "./bridge.ts";
-import { contentHomesFound } from "./content-roots.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute, PictureCaptureStore } from "./captures-route.ts";
-import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { Refused } from "@pe/host-internal/refused";
-
+import { ListenedAt } from "./claim-telemetry.ts";
+import { contentHomesFound } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
-import { deviceRoutes } from "./device-routes.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { FamiliesReader } from "./families-reader.ts";
 import {
@@ -45,38 +44,25 @@ import {
   resolveHostVersion,
   ServiceFileLive,
 } from "./host-lifecycle.ts";
-import { ListenedAt } from "./claim-telemetry.ts";
-import { hostOwnership, hostState } from "./host-ownership.ts";
-import { prepareAgentDirectory } from "./agent-directory.ts";
+import { hostCaptureStoreLayer, hostOwnership } from "./host-ownership.ts";
+import { peRoutesLayer } from "./host-program.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { currentMachine } from "./machine.ts";
 import { mcpRoute } from "./mcp-route.ts";
-import { ChatBrowser } from "./chat-browser.ts";
-import { nativeViews } from "./page-native-view.ts";
-import { chatBrowserRoutes } from "./chat-browser-route.ts";
+import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
+import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
-import { peRoutesLayer } from "./host-program.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
-import { nativeReceiptsRoute } from "./native-receipts-route.ts";
-import { createDevices, devicesKind, type Devices } from "./remote-device.ts";
 import { requestIdentityLayer } from "./request-identity.ts";
-import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { logHttpResponse } from "./request-log.ts";
+import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { SdkDriverLive } from "./sdk-session.ts";
+import { closeServerSockets, socketsClosedAfter } from "./server-teardown.ts";
 import { instancesReadingsRoute } from "./session-route.ts";
-import { settingsSchemaPath } from "@pe/host-contracts/settings-schema";
-import {
-  createShare,
-  shareIntentFile,
-  shareRoute,
-  tailscaleCommand,
-  type ShareOwner,
-} from "./share.ts";
 import { staticSpaLayer } from "./static-spa.ts";
-import { hostCaptureStoreLayer } from "./host-ownership.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
 import { UpdateReader, type UpdateFact } from "./update-reader.ts";
 import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
@@ -139,6 +125,48 @@ export const hostStatusRoute = HttpRouter.add(
     }),
 );
 
+/** Live Revit bridge event stream over WebSocket (`/pe/bridge`). */
+const bridgeWsRoute = HttpRouter.add(
+  ...requireHostMount("GET", "/pe/bridge", "Reading").address,
+  (req) =>
+    Effect.gen(function* () {
+      const bridge = yield* RevitBridge;
+      const socket = yield* req.upgrade;
+      const { pull } = yield* socket.reader;
+      const writer = yield* socket.writer;
+      const sessions = yield* bridge.list;
+      yield* writer.write(JSON.stringify({ type: "bridge.snapshot", sessions }));
+      const sub = yield* PubSub.subscribe(bridge.events);
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.flatMap(PubSub.take(sub), (event) =>
+            writer.write(JSON.stringify({ type: "bridge.event", event })),
+          ),
+        ).pipe(Effect.ignore),
+      );
+      yield* Effect.forever(
+        pull.pipe(
+          Effect.flatMap((chunks) =>
+            Effect.forEach(chunks, (chunk) => {
+              const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+              try {
+                const msg = JSON.parse(text) as { type?: unknown };
+                if (msg?.type === "ping") return writer.write(JSON.stringify({ type: "pong" }));
+              } catch {
+                // Ignore malformed client frames.
+              }
+              return Effect.void;
+            }),
+          ),
+        ),
+      ).pipe(Effect.ignore);
+      return Response.empty();
+    }).pipe(
+      Effect.scoped,
+      Effect.catch(() => Effect.succeed(Response.empty({ status: 400 }))),
+    ),
+);
+
 const noRevitHostStatusRoute = HttpRouter.add(
   ...requireHostMount("GET", hostProcessIdentity.healthPath, "Reading").address,
   () =>
@@ -186,6 +214,7 @@ function makeRevitComposition(
       settingsSchemaRoute,
       hostStatusRoute,
       hostInstallRoute,
+      bridgeWsRoute,
       instancesReadingsRoute(currentMachine),
       Layer.unwrap(
         Effect.gen(function* () {
@@ -209,7 +238,7 @@ const hostInputGraph = <A, E, R, B, F, S>(
   recording: () => Layer.Layer<B, F, S>,
 ): Layer.Layer<A & B, E | F, R | S> => (inputs.lane.kind === "live" ? live() : recording());
 
-const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
+export const RevitBridgeSocket = observedNodeWebSocket("Revit bridge", "127.0.0.1");
 
 /**
  * Both source graphs stop listening and retire browser sockets before the platform's own
@@ -245,17 +274,6 @@ function historicalHttpLive(options: HttpLiveOptions) {
   const identity = requestIdentityLayer({
     port,
     frontendOrigin: Effect.succeed(undefined),
-    // TODO: map this historical wrong-Host denial through typed identity failure; today it becomes a fail-closed defect.
-    share: {
-      read: async () => {
-        throw new Refused({
-          code: "context.missing",
-          door: "historical host",
-          reason: "Historical host admits local transport only",
-        });
-      },
-      observe: () => {},
-    },
   });
   return ServiceFileLive.pipe(
     Layer.provideMerge(
@@ -278,8 +296,8 @@ export interface HttpLiveOptions {
   readonly capabilities: PeaRuntimeCapabilities;
   /** Injected listener for socket lifecycle tests. */
   readonly nodeServer?: Server;
-  readonly share?: ShareOwner;
-  readonly devices?: Devices;
+  /** Delegated auth callback from `T3PluginHost.authenticateRequest` when mounted as a plugin. */
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<boolean>;
   /** Browser origin of the separately owned dev frontend. API requests stay here. */
   readonly webUrl?: Deferred.Deferred<string>;
   /** Boot-scoped shutdown latch + service token, injected by the launch root. */
@@ -305,20 +323,11 @@ export interface HttpLiveOptions {
 }
 
 /**
- * Assemble the full host app + server as one launchable Layer. `port` is a parameter so the
- * boundary test can boot the real composition on an ephemeral port. HttpServer is provided once
- * (via `NodeHttpServer.layer`) and shared by the router and the service-file writer.
+ * Shared Pe Host router + services graph used by BOTH standalone `makeHttpLive` and the single-server
+ * T3 plugin (`plugin.ts`). Returns a route layer with all Pe services provided, ready to feed into
+ * `HttpRouter.serve` OR `HttpRouter.toHttpEffect` + `NodeHttpServer.makeHandler`.
  */
-export function makeHttpLive(options: HttpLiveOptions) {
-  prepareAgentDirectory();
-  return hostInputGraph(
-    options.inputs,
-    () => liveHttpLive(options),
-    () => historicalHttpLive(options),
-  );
-}
-
-function liveHttpLive(options: HttpLiveOptions) {
+export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
   const ReceiptsLive = options.receipts
     ? Layer.succeed(ReceiptExport, options.receipts)
     : ReceiptExport.layer({ host: null, web: null });
@@ -326,15 +335,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     UpdateReader,
     options.updateReader ?? makeInstalledUpdateReader(options.updateFact),
   );
-  const nodeServer = options.nodeServer ?? createServer();
-  // Both lanes wait for explicit reads until completion or disconnect; upload limits stay intact.
-  nodeServer.setTimeout(0);
-  const ServerLive = hostServerLayer(nodeServer, options.port);
-
-  const port = () => {
-    const address = nodeServer.address();
-    return address && typeof address !== "string" ? address.port : options.port;
-  };
   const registrations = [
     ...(options.routeRegistrations ?? createRouteRegistrations)({
       loadedFamilies: (...args) => hostLoadedFamilies(`http://127.0.0.1:${port()}`)(...args),
@@ -342,16 +342,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     // Route-free catalog owners: Work with no Page (ADR 0030 rule 2). Pea's doors list them like any Work.
     ...Object.values(catalogWorkSpecs).map((spec) => ({ spec })),
   ];
-  const share =
-    options.share ??
-    createShare({
-      installed: hostOwnership.lane === "installed",
-      port,
-      run: tailscaleCommand(),
-      ...shareIntentFile(hostState()),
-    });
-  const devices =
-    options.devices ?? createDevices(devicesKind.in(hostState(), hostOwnership.serviceName));
   const webUrl = options.webUrl;
   // The dev frontend's URL settles after the layer is built.
   const frontendOrigin = webUrl
@@ -364,12 +354,11 @@ function liveHttpLive(options: HttpLiveOptions) {
   const identity = Layer.unwrap(
     Effect.map(ReceiptExport, (telemetry) =>
       requestIdentityLayer({
-        devices,
+        authenticateRequest: options.authenticateRequest,
         port,
         telemetry,
         webBuild: hostOwnership.lane === "installed" ? telemetry.stamps.web?.build : undefined,
         frontendOrigin,
-        share,
       }),
     ),
   ).pipe(Layer.provide(peApiErrorsLayer));
@@ -389,16 +378,18 @@ function liveHttpLive(options: HttpLiveOptions) {
       : () => emptyNotFound;
   const revit = options.capabilities.revit;
   const views = nativeViews();
+  const baseUrl = () => `http://127.0.0.1:${port()}`;
   const composition = revit
     ? (options.revitCompositionFactory ?? makeRevitComposition)(
         spa,
-        () => `http://127.0.0.1:${port()}`,
+        baseUrl,
         webUrl ? Deferred.isDone(webUrl) : Effect.succeed(true),
       )
     : {
         provider: RevitBridgeLive,
         routes: Layer.mergeAll(
           noRevitBoundary(),
+          bridgeWsRoute,
           Layer.unwrap(
             Effect.gen(function* () {
               const { work, retainedCall, nativeBody } = yield* ReadOwner;
@@ -406,7 +397,7 @@ function liveHttpLive(options: HttpLiveOptions) {
                 undefined,
                 { workspace: work.workspace, workReads: work.reads },
                 {
-                  origin: () => `http://127.0.0.1:${port()}`,
+                  origin: baseUrl,
                   pointers: work.pointers,
                   retainedRead: retainedCall,
                   nativeBody,
@@ -427,19 +418,16 @@ function liveHttpLive(options: HttpLiveOptions) {
       });
       const work = reads.work;
       const CommonAppLive = Layer.mergeAll(
-        shareRoute(share),
-        deviceRoutes(devices),
-        mcpRoute(() => `http://127.0.0.1:${port()}`),
-        chatBrowserRoutes,
+        mcpRoute(baseUrl),
         capturesRoute,
         ...(revit && options.inputs.lane.kind === "live" ? [revitWindowCaptureRoute] : []),
-        pagesRoute(undefined, undefined, frontendOrigin, views),
+        pagesRoute(undefined, undefined, frontendOrigin, views, baseUrl),
         historyRoutes(reads.history),
         adminShutdownRoute,
         adminWindowRoute,
         ...(revit ? [nativeReceiptsRoute] : []),
         updateRoutes,
-        peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
+        peRoutesLayer(options.routeRegistrations, work, reads.invocation, baseUrl),
         demoRoutes(),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
@@ -459,41 +447,63 @@ function liveHttpLive(options: HttpLiveOptions) {
       );
     }),
   );
+
+  const routes = AppRoutes.pipe(
+    Layer.provide(identity),
+    nativeReadRoot(SdkDriverLive, options.inputs),
+  );
+  const baseServices = Layer.mergeAll(
+    NodeHttpClient.layerUndici,
+    Layer.succeed(HostLifecycle, options.lifecycle),
+    UpdateLive,
+    RunRegistry.layer,
+    hostCaptureStoreLayer(),
+    builtinFileLayer(),
+    PictureCaptureStore.layer(),
+    ReceiptsLive,
+    NodeServices.layer,
+  );
+  const bridgeServices = composition.provider.pipe(Layer.provideMerge(baseServices));
+  const marksServices = HostDocumentMarks.layer.pipe(Layer.provideMerge(bridgeServices));
+  const services = FamiliesReader.layer.pipe(Layer.provideMerge(marksServices));
+  return { routes, services };
+}
+
+/**
+ * Assemble the full host app + server as one launchable Layer. `port` is a parameter so the
+ * boundary test can boot the real composition on an ephemeral port. HttpServer is provided once
+ * (via `NodeHttpServer.layer`) and shared by the router and the service-file writer.
+ */
+export function makeHttpLive(options: HttpLiveOptions) {
+  prepareAgentDirectory();
+  return hostInputGraph(
+    options.inputs,
+    () => liveHttpLive(options),
+    () => historicalHttpLive(options),
+  );
+}
+
+function liveHttpLive(options: HttpLiveOptions) {
+  const nodeServer = options.nodeServer ?? createServer();
+  // Both lanes wait for explicit reads until completion or disconnect; upload limits stay intact.
+  nodeServer.setTimeout(0);
+  const ServerLive = hostServerLayer(nodeServer, options.port);
+
+  const port = () => {
+    const address = nodeServer.address();
+    return address && typeof address !== "string" ? address.port : options.port;
+  };
+  const { routes, services } = makePeAppLayer(options, port);
   // The request handler is installed before publishing the claim. Readers and marks close
   // before the bridge; the composing runtime owns receipts beyond all of these resources.
   return ServiceFileLive.pipe(
     Layer.provideMerge(
-      HttpRouter.serve(
-        AppRoutes.pipe(
-          Layer.provide(identity),
-          nativeReadRoot(SdkDriverLive, options.inputs),
-          socketsClosedAfter(nodeServer),
-        ),
-        // T3 delegated session IDs exceed the router's default 100-character parameter limit.
-        {
-          routerConfig: { maxParamLength: maxHeaderSize },
-          disableLogger: true,
-          middleware: logHttpResponse,
-        },
-      ).pipe(Layer.provideMerge(ServerLive)),
+      HttpRouter.serve(routes.pipe(socketsClosedAfter(nodeServer)), {
+        routerConfig: { maxParamLength: maxHeaderSize },
+        disableLogger: true,
+        middleware: logHttpResponse,
+      }).pipe(Layer.provideMerge(ServerLive)),
     ),
-    Layer.provide(NodeHttpClient.layerUndici),
-    Layer.provide(FamiliesReader.layer),
-    Layer.provide(HostDocumentMarks.layer),
-    Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
-    Layer.provide(UpdateLive),
-    Layer.provide(
-      ChatBrowser.layer(
-        () => [`http://127.0.0.1:${port()}`, share.current().url ?? ""],
-        revit && options.inputs.lane.kind === "live" ? views : undefined,
-      ),
-    ),
-    Layer.provide(composition.provider),
-    Layer.provide(RunRegistry.layer),
-    Layer.provide(hostCaptureStoreLayer()),
-    Layer.provide(builtinFileLayer()),
-    Layer.provide(PictureCaptureStore.layer()),
-    Layer.provide(ReceiptsLive),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(services),
   );
 }

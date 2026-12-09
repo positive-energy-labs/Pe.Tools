@@ -1,36 +1,37 @@
-import { reveal } from "@pe/host-contracts/credential-read";
-import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
-import { createHash } from "node:crypto";
-import { ResourceConnectionOwner } from "./request-services.ts";
-import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
-import { readSessionScope } from "./sdk-session.ts";
-import { Deferred, Effect, Option, Schema } from "effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { NodeHttpServerRequest } from "@effect/platform-node";
+import {
+  receiptReasonCodeSchema,
+  type AdmissionRefusalCode,
+  type Caller,
+  type ReceiptFact,
+} from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
-import { hostOwnership } from "./host-ownership.ts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
+import { Refused } from "@pe/host-internal/refused";
+import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
+import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { T3ContextRequest } from "@pe/mcps/server";
 import {
   T3_CONTEXT_PATH,
   T3_CONTEXT_SECRET_HEADER,
   withInvocationContext,
   type RequestPrincipal,
 } from "@pe/runtime/context";
-import {
-  receiptReasonCodeSchema,
-  type AdmissionRefusalCode,
-  type Caller,
-  type MachineShare,
-  type ReceiptFact,
-} from "@pe/agent-contracts";
-import { matchPeRoute } from "@pe/mcps/product-catalog";
-import { T3ContextRequest } from "@pe/mcps/server";
+import { Deferred, Effect, Option, Schema } from "effect";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { createHash } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { browserFetch } from "./browser-fetch.ts";
 import {
   admitRequest,
-  callerOf,
   browserContextHeaders,
+  callerOf,
   exchangeT3Context,
   mintBrowserContext,
   OPAQUE_ORIGIN,
@@ -39,16 +40,13 @@ import {
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
-import { Refused } from "@pe/host-internal/refused";
+import { HostLifecycle } from "./host-lifecycle.ts";
+import { hostOwnership } from "./host-ownership.ts";
+import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
-import { recordBoundMcpCall } from "./mcp-analytics.ts";
-import { HostLifecycle } from "./host-lifecycle.ts";
-import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
-import { deviceCredential, DEVICE_COOKIE, type Devices } from "./remote-device.ts";
-import type { DeviceTransport } from "@pe/host-contracts/pe-api";
-import { browserProxyMarker } from "./chat-browser-proxy.ts";
-import { browserFetch } from "./browser-fetch.ts";
+import { ResourceConnectionOwner } from "./request-services.ts";
+import { readSessionScope } from "./sdk-session.ts";
 
 export type IdentityResult =
   | {
@@ -57,34 +55,34 @@ export type IdentityResult =
       /** Minted from the transport and `x-pe-context`; never from a body or page header. */
       readonly caller: Caller;
       readonly setCookie?: string;
-      readonly device?: string;
     }
   | { readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string } };
 
 export interface IdentityOptions {
-  readonly devices?: Devices;
+  /** Delegated server authentication from `T3PluginHost.authenticateRequest`, when mounted as a plugin. */
+  readonly authenticateRequest?: (req: IncomingMessage) => Promise<boolean>;
   /** Where refusals are counted; the host's own receipt export when absent. */
   readonly telemetry?: ReceiptExporter;
   readonly webBuild?: string;
   readonly port: () => number;
   /** The recorded checkout frontend origin, if one has settled. */
   readonly frontendOrigin: string | undefined;
-  readonly share: {
-    read(): Promise<MachineShare>;
-    observe(result: IdentityResult, path: string, from: string): void;
-  };
 }
 
-/** Only URL authority normalization is allowed; no credentials, path, or forwarded-host fallback. */
-function authority(value: string): string | undefined {
-  if (!/^[a-z0-9.-]+(?::[0-9]+)?$/i.test(value)) return undefined;
-  try {
-    return new URL(`https://${value}`).host;
-  } catch (error) {
-    console.warn("ts/apps/host/src/request-identity.ts: fallback after failure", error);
-    return undefined;
-  }
-}
+const isLoopbackPeer = (peerAddress: string | undefined) =>
+  peerAddress === undefined || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
+
+const isUnauthenticatedPublicPath = (
+  pathname: string,
+  method: string,
+  serviceAuthorized: boolean,
+) =>
+  (method === "GET" &&
+    (pathname === "/host/status" ||
+      pathname === "/find" ||
+      pathname.startsWith("/assets/") ||
+      pathname.startsWith("/pages/"))) ||
+  (serviceAuthorized && (pathname === "/admin/shutdown" || pathname === "/admin/window"));
 
 export async function readRequestIdentity(
   headers: Readonly<Record<string, string | undefined>>,
@@ -93,11 +91,8 @@ export async function readRequestIdentity(
   method = "GET",
   serviceAuthorized = false,
   peerAddress?: string,
+  rawRequest?: IncomingMessage,
 ): Promise<IdentityResult> {
-  if (headers[browserProxyMarker] !== undefined)
-    return {
-      refusal: { code: "identity.local-only", detail: "Pea’s browser proxy cannot use this host." },
-    };
   const expectedService = headers[HOST_RUNTIME_SERVICE_HEADER];
   let queryServices: string[];
   try {
@@ -169,214 +164,114 @@ export async function readRequestIdentity(
       "runtime.owner-missing",
       "Browser API requests require their original runtime service identity.",
     );
-  const anonymous: Caller = { kind: "anonymous" };
-  // The host listens on loopback only; a tailnet caller arrives through Serve, a local peer.
-  const localPeer =
-    peerAddress === undefined || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
-  if (!localPeer) return refuse("identity.host", "A network peer is never admitted.");
-  let result: IdentityResult;
-  if (host === `127.0.0.1:${options.port()}`) {
-    const proxyIdentity = Object.keys(headers).some((key) => key.startsWith("tailscale-"));
-    result = proxyIdentity
-      ? refuse("identity.forged-proxy", "Proxy identity is not accepted on the local authority.")
-      : origin !== undefined &&
-          origin !== `http://127.0.0.1:${options.port()}` &&
-          origin !== options.frontendOrigin &&
-          !opaqueAdmitted(headers, path, method)
-        ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
-        : { principal: { kind: "local" }, headers: origin ? { origin } : {}, caller: anonymous };
-  } else {
-    const share = await options.share.read();
-    const shared =
-      share.state === "on" && share.desired === "on" && share.url ? new URL(share.url) : undefined;
-    const login = headers["tailscale-user-login"]?.trim();
-    result =
-      !shared || authority(host) !== shared.host
-        ? refuse(
-            "identity.host",
-            "Host is neither canonical loopback nor the verified sharing authority.",
-          )
-        : origin !== undefined && origin !== shared.origin && !opaqueAdmitted(headers, path, method)
-          ? refuse("identity.origin", "Origin is not the verified sharing origin.")
-          : !login
-            ? refuse(
-                "identity.missing-user",
-                "Serve user identity is required; tagged devices and Funnel are not admitted.",
-              )
-            : {
-                principal: { kind: "tailnet", login, authority: shared.host },
-                caller: anonymous,
-                headers: {
-                  host: shared.host,
-                  "tailscale-user-login": login,
-                  ...(headers["tailscale-user-name"]
-                    ? { "tailscale-user-name": headers["tailscale-user-name"] }
-                    : {}),
-                  ...(headers["tailscale-user-profile-pic"]
-                    ? { "tailscale-user-profile-pic": headers["tailscale-user-profile-pic"] }
-                    : {}),
-                  ...(origin !== undefined ? { origin } : {}),
-                },
-              };
-  }
+
+  const localPeer = isLoopbackPeer(peerAddress);
+  const canonicalLoopback = localPeer && host === `127.0.0.1:${options.port()}`;
+
+  // Delegate authentication to T3PluginHost when mounted as a plugin, except for local-only
+  // service-token endpoints and fast public paths (/host/status, /find, static assets).
+  let hostAuthenticated = false;
   if (
-    "principal" in result &&
-    result.principal.kind !== "local" &&
-    (pathname === "/admin/shutdown" ||
-      pathname === "/admin/window" ||
-      pathname === "/pe/share" ||
-      pathname.startsWith("/pe/share/"))
-  )
+    options.authenticateRequest &&
+    rawRequest &&
+    !isUnauthenticatedPublicPath(pathname, method, serviceAuthorized)
+  ) {
+    hostAuthenticated = await options.authenticateRequest(rawRequest);
+    if (!hostAuthenticated)
+      return refuse("identity.host", "Request was not authenticated by the host server.");
+  }
+
+  let result: IdentityResult;
+  if (canonicalLoopback) {
+    result =
+      origin !== undefined &&
+      origin !== `http://127.0.0.1:${options.port()}` &&
+      origin !== options.frontendOrigin &&
+      !opaqueAdmitted(headers, path, method)
+        ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
+        : {
+            principal: { kind: "local" },
+            headers: origin ? { origin } : {},
+            caller: { kind: "anonymous" },
+          };
+  } else if (hostAuthenticated) {
+    result = {
+      principal: { kind: "local" },
+      headers: origin ? { origin } : {},
+      caller: { kind: "anonymous" },
+    };
+  } else {
     result = refuse(
-      "identity.local-only",
-      "The bridge, SDK shutdown, window and share switch are local-only.",
+      "identity.host",
+      localPeer
+        ? "Host is not the canonical loopback authority."
+        : "A network peer is never admitted.",
     );
-  if ("principal" in result) {
-    const credential = deviceCredential(headers);
-    const publicNavigation =
-      navigation &&
-      (pathname === "/" ||
-        /^\/(?:chat|settings|open|machine|design-system|captures)(?:\/|$)/.test(pathname) ||
-        /^\/pages\/[^/]+\/?$/.test(pathname));
-    const publicAsset =
-      (staticResource && (pathname.startsWith("/assets/") || pathname.startsWith("/pages/"))) ||
-      (method === "GET" && /^\/captures\/[0-9a-f]{64}\.png$/.test(pathname));
-    const pairingDoor = pathname === "/pe/pair" || pathname === "/pe/environment";
-    const transport: DeviceTransport = result.principal.kind === "tailnet" ? "tailnet" : "ssh";
-    let device: ReturnType<Devices["authenticate"]> | undefined;
-    if (credential) {
-      try {
-        if (!options.devices)
-          throw new Refused({
-            code: "device.unpaired",
-            door: pathname,
-            reason: "Device pairing is unavailable.",
-          });
-        device = options.devices.authenticate(
-          credential.token,
-          transport,
-          result.principal.kind === "tailnet" ? result.principal.login : undefined,
-        );
-        if (device.audience !== credential.audience)
-          throw new Refused({
-            code: "device.unpaired",
-            door: pathname,
-            reason: "Device credential has the wrong audience.",
-          });
-        if (
-          device.audience === "mcp" &&
-          pathname !== "/mcp" &&
-          headers["x-pe-context"] === undefined
-        )
-          throw new Refused({
-            code: "device.unpaired",
-            door: pathname,
-            reason: "This credential is for the MCP door only.",
-          });
-      } catch (error) {
-        if (!(error instanceof Refused)) throw error;
-        if (!pairingDoor && !publicNavigation && !publicAsset)
-          return refuse(error.refusal.code, error.refusal.reason);
-        device = undefined;
-      }
-    }
-    const isRemote = result.principal.kind !== "local" || !!credential;
-    if (method === "POST" && pathname === T3_CONTEXT_PATH && (isRemote || browser))
-      return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
+  }
+
+  if ("refusal" in result) return result;
+
+  if (!canonicalLoopback) {
     if (
-      isRemote &&
-      (matchPeRoute(method, pathname)?.route.localOnly || pathname.startsWith("/admin/"))
+      pathname === "/admin/shutdown" ||
+      pathname === "/admin/window" ||
+      pathname.startsWith("/admin/") ||
+      (method === "POST" && pathname === T3_CONTEXT_PATH) ||
+      matchPeRoute(method, pathname)?.route.localOnly
     )
       return refuse(
         "identity.local-only",
-        "This control is available only to a human at the host.",
+        "This control is available only on the local loopback authority.",
       );
-    const publicDoor =
-      pathname === "/pe/pair" ||
-      pathname === "/pe/environment" ||
-      pathname === "/mcp" ||
-      publicNavigation ||
-      publicAsset;
-    const minted =
-      serviceAuthorized && result.principal.kind === "local"
-        ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
-        : callerOf(result.principal, headers);
-    const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
-    if (offPage) return refuse("page.use-page-door", offPage);
-    if (
-      device?.audience === "browser" &&
-      headers.origin !== OPAQUE_ORIGIN &&
-      "caller" in minted &&
-      (minted.caller.kind === "anonymous" || minted.caller.kind === "human")
-    )
-      minted.caller = {
-        kind: "human",
-        via: transport,
-        device: device.id,
-        ...(device.login ? { login: device.login } : {}),
-      };
-    result =
-      "refusal" in minted
-        ? refuse(minted.refusal.code, minted.refusal.detail)
-        : {
-            ...result,
-            caller: minted.caller,
-            device: device?.id,
-            headers: {
-              ...result.headers,
-              ...(headers[HOST_CONTEXT_HEADER]
-                ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
-                : {}),
-              ...(device && credential?.audience === "mcp"
-                ? { authorization: `Bearer ${credential.token}` }
-                : {}),
-            },
-          };
-    if ("principal" in result) {
-      try {
-        const share = isRemote ? await options.share.read() : undefined;
-        admitRequest(
-          result.caller,
-          permission,
-          `${method} ${pathname}`,
-          isRemote && !publicDoor
-            ? {
-                paired: !!device || result.caller.kind === "external-mcp",
-                allowAdministration: share?.allowRemoteAdministration === true,
-              }
-            : undefined,
-        );
-      } catch (error) {
-        if (!(error instanceof Refused)) throw error;
-        result = refuse(error.refusal.code, error.refusal.reason);
-      }
-    }
-    if ("principal" in result) {
-      const selected = browserContextHeaders(result.principal, headers);
-      const cookies = [
-        selected.cookie,
-        browser && device && credential?.audience === "browser"
-          ? `${DEVICE_COOKIE}=${credential.token}`
-          : undefined,
-      ].filter((value): value is string => value !== undefined);
-      result = {
-        ...result,
-        headers: {
-          ...result.headers,
-          ...selected,
-          ...(cookies.length ? { cookie: cookies.join("; ") } : {}),
-        },
-      };
-    }
-    // Only this origin's own navigation mints: the page's hidden re-admission frame (same-origin), a
-    // typed or opened address (none), or a client that sends no fetch metadata. Another site's frame
-    // or link reads the page as the anonymous caller it arrived as.
-    const ownNavigation =
-      navigation && ["same-origin", "none", undefined].includes(headers["sec-fetch-site"]);
-    if ("principal" in result && !isRemote && ownNavigation && !pathname.startsWith("/pages"))
-      result = { ...result, setCookie: mintBrowserContext(result.principal, headers) };
+  } else if (method === "POST" && pathname === T3_CONTEXT_PATH && browser) {
+    return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
   }
-  options.share.observe(result, pathname, host);
+
+  const minted =
+    serviceAuthorized && canonicalLoopback
+      ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
+      : callerOf(result.principal, headers);
+  const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
+  if (offPage) return refuse("page.use-page-door", offPage);
+
+  result =
+    "refusal" in minted
+      ? refuse(minted.refusal.code, minted.refusal.detail)
+      : {
+          ...result,
+          caller: minted.caller,
+          headers: {
+            ...result.headers,
+            ...(headers[HOST_CONTEXT_HEADER]
+              ? { [HOST_CONTEXT_HEADER]: headers[HOST_CONTEXT_HEADER] }
+              : {}),
+          },
+        };
+  if ("refusal" in result) return result;
+
+  try {
+    admitRequest(result.caller, permission, `${method} ${pathname}`);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return refuse(error.refusal.code, error.refusal.reason);
+  }
+
+  const selected = browserContextHeaders(result.principal, headers);
+  result = {
+    ...result,
+    headers: {
+      ...result.headers,
+      ...selected,
+      ...(selected.cookie ? { cookie: selected.cookie } : {}),
+    },
+  };
+  // Only this origin's own navigation mints: the page's hidden re-admission frame (same-origin), a
+  // typed or opened address (none), or a client that sends no fetch metadata. Another site's frame
+  // or link reads the page as the anonymous caller it arrived as.
+  const ownNavigation =
+    navigation && ["same-origin", "none", undefined].includes(headers["sec-fetch-site"]);
+  if (canonicalLoopback && ownNavigation && !pathname.startsWith("/pages"))
+    result = { ...result, setCookie: mintBrowserContext(result.principal, headers) };
   return result;
 }
 
@@ -387,7 +282,8 @@ function requestPermission(path: string, method: string): RoutePermission {
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (path === "/mcp" || (method === "POST" && path === T3_CONTEXT_PATH)) return "mcp";
+  if (path === "/mcp" || path === "/pe/mcp" || (method === "POST" && path === T3_CONTEXT_PATH))
+    return "mcp";
   if (path === "/admin/shutdown" || path === "/admin/window") return "service";
   if (method === "POST" && (path === "/host/update" || path === "/host/update/automatic"))
     return "admin";
@@ -415,6 +311,17 @@ export type IdentityLayerOptions = Omit<IdentityOptions, "frontendOrigin"> & {
   readonly frontendOrigin: Effect.Effect<string | undefined>;
 };
 
+const rawNodeRequest = (
+  request: HttpServerRequest.HttpServerRequest,
+): IncomingMessage | undefined => {
+  try {
+    const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+    return incoming && "socket" in incoming ? (incoming as IncomingMessage) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const requestIdentityLayer = (options: IdentityLayerOptions) =>
   HttpRouter.middleware<{
     provides: import("@pe/host-internal/request-contracts").RequestIdentity;
@@ -422,11 +329,6 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
     (handler) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        if (request.headers[browserProxyMarker] !== undefined)
-          return HttpServerResponse.jsonUnsafe(
-            { message: "Pea’s browser proxy cannot use this host." },
-            { status: 403 },
-          );
         // A sandboxed Page's request is cross-origin (ADR 0062); its preflight grants nothing.
         if (
           request.method === "OPTIONS" &&
@@ -453,6 +355,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
             request.method,
             serviceAuthorized,
             Option.getOrUndefined(request.remoteAddress),
+            rawNodeRequest(request),
           ),
         );
         if ("refusal" in identity) {
@@ -527,8 +430,6 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           door === "operation.call" ||
           door === "action.cancel" ||
           door === "blobs.put" ||
-          door === "agent-settings.get" ||
-          door === "agent-settings.act" ||
           door === "actions.read";
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
           Effect.provideService(
@@ -554,7 +455,6 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
                     hostBaseUrl: `http://127.0.0.1:${options.port()}`,
                     principal: identity.principal,
                     caller: identity.caller,
-                    device: identity.device,
                     headers: identity.headers,
                   },
                   // Promise adapters still use the caller headers and principal from this carrier.

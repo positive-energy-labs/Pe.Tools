@@ -84,8 +84,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         try {
             await Task.WhenAll(
                 PublishRuntimeAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken),
-                PublishPeaAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken),
-                RunPayloadBuildAsync(context, rootDirectory, ReadVersionedApp(sourceManifestPath, "t3"), cancellationToken)
+                PublishPeaAsync(context, rootDirectory, sourceManifestPath, signing, unsignedNode, cancellationToken)
             );
         } finally {
             Directory.Delete(Path.GetDirectoryName(unsignedNode)!, recursive: true);

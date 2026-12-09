@@ -7,12 +7,6 @@ import { readRequestIdentity, type IdentityOptions } from "../src/request-identi
 const options: IdentityOptions = {
   port: () => 5180,
   frontendOrigin: undefined,
-  share: {
-    read: async () => {
-      throw new Error("Expected loopback");
-    },
-    observe: () => {},
-  },
 };
 const headers = { host: "127.0.0.1:5180", "x-pe-origin": "human" };
 const target = { kind: "sdk-session", selection: { pid: 4242 } } as const;

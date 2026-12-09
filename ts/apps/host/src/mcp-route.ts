@@ -184,9 +184,8 @@ export const mcpRoute = (base: () => string, telemetry?: ReceiptExporter) =>
         telemetry ?? Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport)),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
-      yield* router.add(
-        ...requireHostMount("*", "/mcp", "Command").address,
-        HttpEffect.fromWebHandler((request) => door.fetch(request)),
-      );
+      const handle = HttpEffect.fromWebHandler((request) => door.fetch(request));
+      yield* router.add(...requireHostMount("*", "/mcp", "Command").address, handle);
+      yield* router.add(...requireHostMount("*", "/pe/mcp", "Command").address, handle);
     }),
   );

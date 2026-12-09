@@ -179,32 +179,20 @@ export function mintT3RunContext(spec: Extract<MintSpec, { kind: "pea" }>, runs:
   return token;
 }
 
-export class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3ContextRefused", {
+class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3ContextRefused", {
   code: Schema.Literals(["context.unknown", "run.none", "run.closed", "t3.disabled"]),
   detail: Schema.String,
 }) {}
 
-type T3ContextExchange = (
-  secret: string,
-  evidence: T3ContextRequest,
-) => Effect.Effect<{ context: Secret }, T3ContextRefused>;
-let t3Exchange: T3ContextExchange | undefined;
-export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
-  t3Exchange = exchange;
-  return () => {
-    if (t3Exchange === exchange) t3Exchange = undefined;
-  };
-};
-export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
-  Effect.suspend(
-    () =>
-      t3Exchange?.(secret, evidence) ??
-      Effect.fail(
-        new T3ContextRefused({
-          code: "t3.disabled",
-          detail: "No T3 context exchange is attached.",
-        }),
-      ),
+export const exchangeT3Context = (
+  _secret: string,
+  _evidence: T3ContextRequest,
+): Effect.Effect<{ context: Secret }, T3ContextRefused> =>
+  Effect.fail(
+    new T3ContextRefused({
+      code: "t3.disabled",
+      detail: "No T3 context exchange is attached.",
+    }),
   );
 
 /** Origin comes only from authenticated transport, never a caller-supplied body. */

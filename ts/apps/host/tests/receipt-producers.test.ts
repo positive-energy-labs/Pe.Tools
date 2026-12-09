@@ -82,12 +82,6 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
             requestIdentityLayer({
               port,
               frontendOrigin: Effect.succeed(undefined),
-              share: {
-                read: async () => {
-                  throw Error("local only");
-                },
-                observe: () => {},
-              },
             }),
             HttpRouter.add("*", "/pe/*", HttpEffect.fromWebHandler(routes.fetch)),
           ),
@@ -234,12 +228,6 @@ test("real HTTP refusals, from admission and from a door, export refusal_count w
               port,
               frontendOrigin: Effect.succeed(undefined),
               telemetry,
-              share: {
-                read: async () => {
-                  throw Error("local only");
-                },
-                observe: () => {},
-              },
             }),
             HttpRouter.add("GET", "/door/grant", door("grant.required")),
             HttpRouter.add("GET", "/door/odd", door("private.made-up")),

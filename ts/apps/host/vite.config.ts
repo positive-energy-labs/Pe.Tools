@@ -101,29 +101,52 @@ const testDefaults = {
 
 // Pack and tests consume the same ignored producer output as source startup.
 export default defineConfig(({ mode }) => ({
-  pack: {
-    entry: ["src/index.ts"],
-    outDir: "dist-installed/bundle",
-    clean: ["dist-installed"],
-    shims: true,
-    define: receiptBuildDefines("release"),
-    plugins: [
-      browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
-      liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-    ],
-    deps: {
-      alwaysBundle: [/./],
-      onlyBundle: false,
-    },
-    loader: {
-      ".wasm": "base64",
-      ".scm": "text",
-    },
-    exe: {
-      fileName: "Pe.Host",
-      outDir: "dist-installed",
-    },
-  },
+  pack:
+    process.env.PE_BUILD_PLUGIN === "1"
+      ? {
+          entry: { "pe-plugin": "src/plugin.ts" },
+          outDir: "dist",
+          clean: ["dist"],
+          format: "esm",
+          platform: "node",
+          shims: true,
+          define: receiptBuildDefines("release"),
+          outputOptions: {
+            codeSplitting: false,
+          },
+          deps: {
+            alwaysBundle: [/./],
+            neverBundle: [/^node:/],
+            onlyBundle: false,
+          },
+          loader: {
+            ".wasm": "base64",
+            ".scm": "text",
+          },
+        }
+      : {
+          entry: ["src/index.ts"],
+          outDir: "dist-installed/bundle",
+          clean: ["dist-installed"],
+          shims: true,
+          define: receiptBuildDefines("release"),
+          plugins: [
+            browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
+            liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
+          ],
+          deps: {
+            alwaysBundle: [/./],
+            onlyBundle: false,
+          },
+          loader: {
+            ".wasm": "base64",
+            ".scm": "text",
+          },
+          exe: {
+            fileName: "Pe.Host",
+            outDir: "dist-installed",
+          },
+        },
   lint: {
     options: {
       typeAware: true,

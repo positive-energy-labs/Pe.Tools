@@ -13,6 +13,7 @@
     "dev:no-revit": "vp exec node scripts/dev-watch.ts --take-over-host --no-revit",
     "attach": "vp exec node --import jiti/register src/dev.ts",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
+    "build:plugin": "node scripts/build-plugin.ts",
     "build:payload": "pnpm run build && pnpm --filter @pe/kit build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
     "test": "vp test",
     "test:browser": "vp test run --mode browser --maxWorkers=1",
@@ -38,7 +39,6 @@
     "@pe/runtime": "workspace:*",
     "@pe/web": "workspace:*",
     "@posthog/mcp": "0.22.3",
-    "@t3tools/contracts": "file:t3/t3tools-contracts-0.1.13.tgz",
     "ajv": "catalog:",
     "effect": "catalog:",
     "jiti": "^2.7.0",
@@ -47,7 +47,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "catalog:",
     "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.242.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",

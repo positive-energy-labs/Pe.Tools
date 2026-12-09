@@ -7,18 +7,6 @@ import { admitRequest, type RoutePermission } from "../src/control.ts";
 const options: IdentityOptions = {
   port: () => 5180,
   frontendOrigin: undefined,
-  share: {
-    observe: () => {},
-    read: async () => ({
-      desired: "off",
-      state: "off",
-      url: null,
-      refusal: null,
-      callers: [],
-      refused: [],
-      allowRemoteAdministration: false,
-    }),
-  },
 };
 const local = { host: "127.0.0.1:5180", ...serviceHeaders() };
 

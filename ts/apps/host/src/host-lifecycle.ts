@@ -366,17 +366,20 @@ function buildHostDescriptor(port: number): ServiceHostDescriptor {
  * A10 discovery is file-based), and on `HostLifecycle` to publish the claim handle for the shutdown
  * route. A source host can wait out another supervisor's startup lease.
  */
-export const ServiceFileLive = Layer.effectDiscard(
+/**
+ * Acquires the SDK service claim for `port` inside the current Scope, writes the exact
+ * `schemaVersion 3` service receipt file, restores env vars on release, starts the installed tray
+ * when configured, and resolves `HostLifecycle.handle`.
+ * Shared verbatim by both standalone `ServiceFileLive` and the T3 server plugin `onListening`.
+ */
+export const acquireHostServiceClaim = (port: number) =>
   Effect.gen(function* () {
-    const server = yield* HttpServer.HttpServer;
     const { handle: handleDeferred, startTray, onBound, onClaimRefused } = yield* HostLifecycle;
     // The bind time is captured when the listener binds, before the routes build. Uptime now is
     // only the fallback for graphs that provide no server layer (standalone unit tests).
     const listenedAt = yield* Effect.serviceOption(ListenedAt);
     const bootToListenMs =
       listenedAt._tag === "Some" ? listenedAt.value.ms : Math.round(process.uptime() * 1000);
-    const address = server.address;
-    const port = address._tag === "UnixPathAddress" ? 0 : address.port;
     const appBase = hostOwnership.rootPath;
     // Both variables describe a host that is RUNNING — a spawned child reads them to call back
     // into this process. They become lies the moment the claim releases, so they are scoped to it
@@ -502,6 +505,15 @@ export const ServiceFileLive = Layer.effectDiscard(
         (dispose) => Effect.promise(dispose),
       );
     yield* Deferred.succeed(handleDeferred, handle);
+    return handle;
+  });
+
+export const ServiceFileLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address;
+    const port = address._tag === "UnixPathAddress" ? 0 : address.port;
+    yield* acquireHostServiceClaim(port);
   }),
 );
 

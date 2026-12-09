@@ -7,7 +7,6 @@ import { NodeHttpServer } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
-import { browserProxyMarker } from "../src/chat-browser-proxy.ts";
 import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { mintContext as registeredMintContext, retireContext } from "../src/control.ts";
@@ -28,12 +27,6 @@ test("the running web build gates browser POSTs and is announced on admitted res
     port: () => 5274,
     frontendOrigin: Effect.succeed(undefined),
     webBuild: "current",
-    share: {
-      read: async () => {
-        throw Error("local requests never read sharing");
-      },
-      observe: () => {},
-    },
   });
   const web = HttpRouter.toWebHandler(
     Layer.mergeAll(
@@ -95,12 +88,6 @@ effectTest("EventSource query ownership carries its minted human into native adm
     const identity = requestIdentityLayer({
       port,
       frontendOrigin: Effect.succeed(undefined),
-      share: {
-        read: async () => {
-          throw Error("local requests never read sharing");
-        },
-        observe: () => {},
-      },
     });
     const routes = Layer.mergeAll(
       HttpRouter.add("GET", "/", () => Effect.succeed(HttpServerResponse.html("mint"))),
@@ -124,28 +111,6 @@ effectTest("EventSource query ownership carries its minted human into native adm
     );
     yield* Effect.promise(async () => {
       const base = `http://127.0.0.1:${port()}`;
-      const proxyNav = await fetch(base, {
-        headers: {
-          [browserProxyMarker]: "1",
-          accept: "text/html",
-          "sec-fetch-mode": "navigate",
-          "sec-fetch-dest": "document",
-        },
-      });
-      expect(proxyNav.status).toBe(403);
-      expect(proxyNav.headers.get("set-cookie")).toBeNull();
-      await proxyNav.body?.cancel();
-      const preflight = await fetch(base, {
-        method: "OPTIONS",
-        headers: {
-          [browserProxyMarker]: "1",
-          origin: "null",
-          "access-control-request-method": "GET",
-        },
-      });
-      expect(preflight.status).toBe(403);
-      expect(preflight.headers.get("set-cookie")).toBeNull();
-      await preflight.body?.cancel();
       const nav = await fetch(base, {
         headers: {
           accept: "text/html",
@@ -211,12 +176,6 @@ effectTest(
       const identity = requestIdentityLayer({
         port,
         frontendOrigin: Effect.succeed(undefined),
-        share: {
-          read: async () => {
-            throw Error("local requests never read sharing");
-          },
-          observe: () => {},
-        },
       });
       const routes = HttpRouter.add("GET", "/", () =>
         Effect.succeed(HttpServerResponse.html("page")),
@@ -292,18 +251,6 @@ effectTest(
         const identity = requestIdentityLayer({
           port,
           frontendOrigin: Effect.succeed(undefined),
-          share: {
-            read: async () => ({
-              allowRemoteAdministration: false,
-              desired: "off",
-              state: "off",
-              url: null,
-              refusal: null,
-              callers: [],
-              refused: [],
-            }),
-            observe: () => {},
-          },
         });
         const route = HttpRouter.add(method, path, (req) =>
           Effect.gen(function* () {

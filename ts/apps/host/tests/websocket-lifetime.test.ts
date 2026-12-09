@@ -9,7 +9,6 @@ import { connectCdp } from "@pe/browser";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
 import { expect, test, vi } from "vite-plus/test";
 import WebSocket, { WebSocketServer } from "ws";
-import { connectT3 } from "../src/engine/rpc.ts";
 import { settle } from "./effect-test.ts";
 
 async function holdHandshake() {
@@ -39,43 +38,6 @@ async function holdHandshake() {
 }
 
 const attempts = [1, 2, 3, 4];
-
-test.each(attempts)(
-  "T3 RPC cancellation %i closes the socket and logs the handshake failure",
-  async () => {
-    const fixture = await holdHandshake();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const close = vi.spyOn(WebSocket.prototype, "close");
-    try {
-      await settle(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* connectT3({
-              origin: fixture.origin,
-              bearer: readCredential("fixture:websocket-lifetime.test:0", () => "fixture-token"),
-            });
-            // Close the owning scope only after the remote endpoint saw an upgrade request.
-            yield* Effect.promise(() => fixture.upgraded);
-          }),
-        ),
-      );
-      await setImmediate();
-      expect(close.mock.contexts).toHaveLength(1);
-      const socket = close.mock.contexts[0];
-      if (!(socket instanceof WebSocket)) throw Error("Expected the RPC socket");
-      expect(warn).toHaveBeenCalledWith("WebSocket connection failed", {
-        socket: "T3 engine RPC",
-        peer: fixture.peer,
-        error: "WebSocket was closed before the connection was established",
-      });
-      expect(await (await fetch(fixture.origin)).text()).toBe("still serving");
-    } finally {
-      close.mockRestore();
-      warn.mockRestore();
-      await fixture.close();
-    }
-  },
-);
 
 test.each(
   ["browser", "page"].flatMap((role) => attempts.map((attempt) => [role, attempt] as const)),
@@ -198,4 +160,3 @@ test("an accepted bridge transport can report an error without a protocol reader
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
-import { readCredential } from "@pe/host-contracts/credential-read";

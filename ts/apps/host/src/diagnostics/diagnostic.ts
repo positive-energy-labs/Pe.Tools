@@ -21,11 +21,10 @@ import {
 const urlDetails = /\bhttps?:\/\/[^\s"'<>]+/gi;
 
 type KeyFingerprint = string & Brand.Brand<"KeyFingerprint">;
-const keyFingerprint = Brand.nominal<KeyFingerprint>();
 type CatalogModel = string & Brand.Brand<"AuditedModel">;
 const catalogModel = Brand.nominal<CatalogModel>();
 export type AuditedModel = CatalogModel | "other";
-export type DiagnosticReason =
+type DiagnosticReason =
   | LaneNeed
   | "active-work"
   | "activity-unknown"
@@ -162,11 +161,8 @@ type DiagnosticEvent =
   | "setup-operation"
   | "sidecar"
   | "page";
-export const safeKeyFingerprint = (value: string | undefined): KeyFingerprint | "unknown" =>
-  value && /^[0-9a-f]{16}$/i.test(value) ? keyFingerprint(value.toLowerCase()) : "unknown";
-
 export const unknownEvidence = { source: "unknown" } as const;
-export type SavedSetupEvidence =
+type SavedSetupEvidence =
   | typeof unknownEvidence
   | {
       source: "saved-settings";
@@ -297,9 +293,6 @@ const validateId = (shape: RegExp, value: unknown, secrets: readonly string[]) =
   typeof value === "string" && shape.test(value) && !secrets.includes(value)
     ? diagnosticId(value)
     : undefined;
-
-export const versionEvidence = (version: string | null | undefined) =>
-  version?.match(/^(?:[\w-]+ )?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?=\s|$)/)?.[1];
 
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const logDiagnostic = (line: ProjectedDiagnostic<"event">) => Effect.logInfo(line);

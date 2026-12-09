@@ -146,12 +146,6 @@ async function setup(mode = "normal") {
   const admission = requestIdentityLayer({
     port: () => 51519,
     frontendOrigin: Effect.succeed(undefined),
-    share: {
-      read: async () => {
-        throw Error("local test never reads sharing");
-      },
-      observe: () => {},
-    },
   });
   const web = HttpRouter.toWebHandler(
     readInputRoutes(inputs, {

@@ -32,9 +32,6 @@ import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { workCallerRefusal } from "./control.ts";
-import { settingsResponse } from "./engine-agent-settings-response.ts";
-import type { SessionEnginePort } from "./engine/background.ts";
-import { sessionDoor } from "./engine/host.ts";
 import type { ShellState } from "./shell-state.ts";
 
 import {
@@ -96,7 +93,6 @@ import {
   requireHostMount,
   requirePeMount,
 } from "./command-registry.ts";
-import { type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readThreadWork, resumeWork, type NavigationSources } from "./navigation.ts";
 import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
@@ -117,7 +113,6 @@ export interface HostWork {
 
 export interface PeRoutesOptions {
   shell?: ShellState;
-  agentSettings?: AgentSettingsDoor["Service"];
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
   journal?: ActionJournal;
@@ -958,7 +953,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
     workspace: work,
     observe,
     fetch: handle,
-    agentSettings: options.agentSettings,
   };
 }
 
@@ -998,8 +992,6 @@ export const addPeHttpRoutes = (
     >
   >,
   inputs?: HostInputContext["Service"],
-  agentSettings?: AgentSettingsDoor["Service"],
-  engine?: SessionEnginePort,
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1024,17 +1016,6 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
-          if (id.startsWith("agent-session.")) return yield* sessionDoor(engine, id);
-          if (id === "agent-settings.get" || id === "agent-settings.act") {
-            const response = yield* settingsResponse(
-              request,
-              id === "agent-settings.get",
-              agentSettings,
-            );
-            return inputs
-              ? HttpServerResponse.setHeader(response, "x-pe-source", JSON.stringify(inputs.source))
-              : response;
-          }
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>
@@ -1100,12 +1081,7 @@ export const peCoreRoutes = (
   inputs?: HostInputContext["Service"],
 ) =>
   HttpRouter.use((router) =>
-    addPeHttpRoutes(
-      router,
-      { pe: peOwnerHandler(routes, invocation) },
-      inputs,
-      routes.agentSettings,
-    ),
+    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }, inputs),
   ).pipe(Layer.provide(httpProblems));
 
 export const recordedPeRoutes = (

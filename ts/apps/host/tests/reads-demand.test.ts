@@ -12,7 +12,7 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { MachineOwner, unavailableShare, type MachineSources } from "../src/machine.ts";
+import { MachineOwner, type MachineSources } from "../src/machine.ts";
 import { buildRuns } from "../src/runs.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
@@ -69,7 +69,6 @@ const sources = (census: { failing: boolean }): PromiseMachineSources => ({
     refresh: async () => update,
     apply: async () => update,
   },
-  share: unavailableShare,
 });
 
 test("a Machine sampling tick moves only the sample; an actionable change moves the revision once", async () => {
@@ -196,7 +195,6 @@ effectTest(
             const { register, machineSpec, shell } = yield* makeHostPeRoutes(
               "http://127.0.0.1:0",
               bridge,
-              undefined,
               undefined,
               undefined,
               undefined,
