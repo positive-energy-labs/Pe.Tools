@@ -1,6 +1,6 @@
 // Stages the built web SPA and the single-server plugin into the host payload (contract with the
 // C# installer: static root = <dir of Pe.Host.exe>/web/client, plugin beside the executable). Run via `pnpm --filter @pe/host build:payload`.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitWebMaps } from "./web-maps.mjs";
@@ -13,6 +13,14 @@ if (!existsSync(src)) {
   console.error(`web build not found at ${src} — run \`pnpm --filter @pe/web build\` first`);
   process.exit(1);
 }
+// light-dark() lowered to a prefers-color-scheme query ignores a saved theme (ground's inline
+// color-scheme): the web and Pages CSS must be built for Chromium (apps/web/vite.config.ts).
+const lowered = (file: string) => {
+  if (readFileSync(file, "utf8").includes("--lightningcss-dark"))
+    throw Error(`${file} lowers light-dark(); build its CSS for Chromium 123+ (cssTarget)`);
+};
+for (const name of readdirSync(join(src, "assets")).filter((n) => n.endsWith(".css")))
+  lowered(join(src, "assets", name));
 // Maps stay private: outside dist-installed (the installer payload), keyed by chunk debug id.
 const maps = join(here, "..", "dist", "web-maps");
 const split = splitWebMaps(src, dest, maps);
@@ -43,6 +51,7 @@ for (const [name, source] of Object.entries(PAGE_LIBRARY_SOURCES)) {
   const to = join(pages, name);
   mkdirSync(dirname(to), { recursive: true });
   // A UI bundle built outside NODE_ENV=production calls jsxDEV, which production React lacks: no control would draw.
+  if (name === "ui/pe-ui.css") lowered(from);
   if (name === "ui/pe-ui.js" && readFileSync(from, "utf8").includes("jsxDEV"))
     throw Error(`${from} is a development build (jsxDEV); rebuild @pe/ui with NODE_ENV=production`);
   cpSync(from, to);

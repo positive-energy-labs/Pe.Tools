@@ -133,7 +133,10 @@ const config = defineConfig(({ mode, command }) => {
       }) as never,
       tanstackStartVite8DevMiddleware() as never,
       react() as never,
-      tailwindcss() as never,
+      // Chromium only (browser policy, 2026-12-09): Tailwind's optimizer targets Chrome 111 and lowers
+      // light-dark() into a prefers-color-scheme query, which ignores ground's inline color-scheme (a
+      // saved theme). Vite minifies the CSS for Chromium 123+ instead, where light-dark() is native.
+      tailwindcss({ optimize: false }) as never,
       devtools({
         injectSource: { enabled: false },
         consolePiping: { enabled: false },
@@ -164,6 +167,7 @@ const config = defineConfig(({ mode, command }) => {
       dedupe: ["react", "react-dom"],
     },
     build: {
+      cssTarget: "chrome123",
       // Private symbolication only: "hidden" emits maps without a sourceMappingURL, the chunk and
       // its map share a debug id, sources are repo-relative, and no source text is embedded.
       // stage-web.ts moves every map out of the served client tree.
