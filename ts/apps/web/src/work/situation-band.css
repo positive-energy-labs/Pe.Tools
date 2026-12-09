@@ -12,6 +12,10 @@
   min-block-size: var(--spacing-row);
   white-space: nowrap;
 }
+/* One row (ADR 0027 rule 3): an outcome's closed "why" sits beside its cut text, never under it. */
+.pe-band-row output {
+  flex-wrap: nowrap;
+}
 /* A narrow band (the tool beside an open dock) gives the Timeline tape its own row; the steps alone
    are a fixed width and keep their place. */
 @container (width < 44rem) {

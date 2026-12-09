@@ -85,7 +85,10 @@ export function WorkRoute({
             context={
               <>
                 {context}
-                {revision !== undefined ? <span data-revision>{`r${revision}`}</span> : null}
+                {/* A Work route reserves its revision before the Work arrives, so no track moves. */}
+                {revision !== undefined || timeline ? (
+                  <span data-revision>{revision === undefined ? "" : `r${revision}`}</span>
+                ) : null}
               </>
             }
             alerts={

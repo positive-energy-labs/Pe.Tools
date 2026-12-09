@@ -240,131 +240,134 @@ function TakeoffsScreen({
         scroll="auto"
         busy={core.loading}
       >
-        <section aria-label="Adopt zoning regions" className="flex flex-col gap-2">
-          {unreadable.map((row, index) => (
-            <OutcomeLine
-              key={index}
-              kind="refused"
-              text={`Unreadable record · ${row.parameter}: ${row.reason}`}
-            />
-          ))}
-          {plans.error ? (
-            <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
-          ) : null}
-          <fieldset>
-            <legend>Plans</legend>
-            {levels.flatMap((level) =>
-              level.views.map((plan) => (
-                <label key={plan.view} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={views.includes(plan.view)}
-                    onChange={(event) => {
-                      const next = event.target.checked
-                        ? [...views, plan.view]
-                        : views.filter((v) => v !== plan.view);
-                      setParams({ views: next.length ? JSON.stringify(next) : null });
-                    }}
-                  />
-                  {level.name} · {plan.name} · {plan.type}
-                </label>
-              )),
-            )}
-          </fieldset>
-          {/* The named button goes last: its outcome slot takes the row's rest. */}
-          <div className="flex items-center gap-2">
-            <Button
-              label="refresh"
-              onPress={() => {
-                core.refresh();
-                plans.refresh();
-                captures.refresh();
-              }}
-            />
-            <ReviewedCommandButton
-              name="--pe.takeoffs.adopt"
-              command={handle("takeoffs.adopt")}
-              label="adopt"
-              target={target}
-              work={work}
-              refusal={
-                readOnly ?? (rows.some((row) => row.checked) ? null : "Select regions to adopt")
-              }
-              prepare={async () => {
-                const request = adoptRequest(rows);
-                if (!request) throw Error("Select regions to adopt");
-                const existing = work.doc?.writeIntent?.["takeoffs.adopt"]?.edit?.value;
-                if (canonicalRouteInput(existing) === canonicalRouteInput(request)) return {};
-                const patches = cellPatches(
-                  ["writeIntent"],
-                  "takeoffs.adopt",
-                  (work.doc?.writeIntent?.["takeoffs.adopt"] ?? {}) as never,
-                  { kind: "set", rung: { value: request as JsonValue } },
-                );
-                const outcome = await work.apply(patches, { label: "Prepare adopt" });
-                if (!outcome.ok) {
-                  setNotice(outcome.error);
-                  throw Error(outcome.error);
+        {/* The plans and regions draw once their first reads answer, so arriving rows move nothing. */}
+        {core.reading.state === "reading" || plans.reading.state === "reading" ? null : (
+          <section aria-label="Adopt zoning regions" className="flex flex-col gap-2">
+            {unreadable.map((row, index) => (
+              <OutcomeLine
+                key={index}
+                kind="refused"
+                text={`Unreadable record · ${row.parameter}: ${row.reason}`}
+              />
+            ))}
+            {plans.error ? (
+              <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
+            ) : null}
+            <fieldset>
+              <legend>Plans</legend>
+              {levels.flatMap((level) =>
+                level.views.map((plan) => (
+                  <label key={plan.view} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={views.includes(plan.view)}
+                      onChange={(event) => {
+                        const next = event.target.checked
+                          ? [...views, plan.view]
+                          : views.filter((v) => v !== plan.view);
+                        setParams({ views: next.length ? JSON.stringify(next) : null });
+                      }}
+                    />
+                    {level.name} · {plan.name} · {plan.type}
+                  </label>
+                )),
+              )}
+            </fieldset>
+            {/* The named button goes last: its outcome slot takes the row's rest. */}
+            <div className="flex items-center gap-2">
+              <Button
+                label="refresh"
+                onPress={() => {
+                  core.refresh();
+                  plans.refresh();
+                  captures.refresh();
+                }}
+              />
+              <ReviewedCommandButton
+                name="--pe.takeoffs.adopt"
+                command={handle("takeoffs.adopt")}
+                label="adopt"
+                target={target}
+                work={work}
+                refusal={
+                  readOnly ?? (rows.some((row) => row.checked) ? null : "Select regions to adopt")
                 }
-                return { work: { key: work.key, revision: outcome.revision } };
-              }}
-              present={(preview) => {
-                const records = evidenceSchema.safeParse(preview.evidence).data;
-                const intent = product.commands["takeoffs.adopt"].authoredInput.safeParse(
-                  preview.authoredIntent,
-                );
-                return {
-                  sentence:
-                    "Record these zoning regions and update their entries in the system registry.",
-                  rows: [
-                    ...(intent.success
-                      ? intent.data.views.flatMap(({ items }) =>
-                          items.map(
-                            (item) =>
-                              `${item.name} (${item.uniqueId})${item.systemTag ? ` ${item.systemTag}` : ""}`,
-                          ),
-                        )
-                      : []),
-                    ...Object.values(records ?? {}).flatMap((record) =>
-                      record ? [`Replacement needed for ${record.owner}: ${record.reason}`] : [],
-                    ),
-                  ],
-                };
-              }}
-              onDone={() => {
-                core.refresh();
-                captures.refresh();
-              }}
+                prepare={async () => {
+                  const request = adoptRequest(rows);
+                  if (!request) throw Error("Select regions to adopt");
+                  const existing = work.doc?.writeIntent?.["takeoffs.adopt"]?.edit?.value;
+                  if (canonicalRouteInput(existing) === canonicalRouteInput(request)) return {};
+                  const patches = cellPatches(
+                    ["writeIntent"],
+                    "takeoffs.adopt",
+                    (work.doc?.writeIntent?.["takeoffs.adopt"] ?? {}) as never,
+                    { kind: "set", rung: { value: request as JsonValue } },
+                  );
+                  const outcome = await work.apply(patches, { label: "Prepare adopt" });
+                  if (!outcome.ok) {
+                    setNotice(outcome.error);
+                    throw Error(outcome.error);
+                  }
+                  return { work: { key: work.key, revision: outcome.revision } };
+                }}
+                present={(preview) => {
+                  const records = evidenceSchema.safeParse(preview.evidence).data;
+                  const intent = product.commands["takeoffs.adopt"].authoredInput.safeParse(
+                    preview.authoredIntent,
+                  );
+                  return {
+                    sentence:
+                      "Record these zoning regions and update their entries in the system registry.",
+                    rows: [
+                      ...(intent.success
+                        ? intent.data.views.flatMap(({ items }) =>
+                            items.map(
+                              (item) =>
+                                `${item.name} (${item.uniqueId})${item.systemTag ? ` ${item.systemTag}` : ""}`,
+                            ),
+                          )
+                        : []),
+                      ...Object.values(records ?? {}).flatMap((record) =>
+                        record ? [`Replacement needed for ${record.owner}: ${record.reason}`] : [],
+                      ),
+                    ],
+                  };
+                }}
+                onDone={() => {
+                  core.refresh();
+                  captures.refresh();
+                }}
+              />
+            </div>
+            <Table
+              of={regions}
+              label="Regions on the chosen plans"
+              columns={columns}
+              search={{ label: "Search regions", placeholder: "name, tag or plan" }}
+              empty={
+                <Empty story="scope" exit="Choose plans that hold designer-drawn regions">
+                  No regions on the chosen plans
+                </Empty>
+              }
             />
-          </div>
-          <Table
-            of={regions}
-            label="Regions on the chosen plans"
-            columns={columns}
-            search={{ label: "Search regions", placeholder: "name, tag or plan" }}
-            empty={
-              <Empty story="scope" exit="Choose plans that hold designer-drawn regions">
-                No regions on the chosen plans
-              </Empty>
-            }
-          />
-          <fieldset>
-            <legend>Saved captures</legend>
-            <select
-              aria-label="Saved capture"
-              value={capture}
-              onChange={(event) => setParams({ capture: event.target.value || null })}
-            >
-              <option value="">Live document</option>
-              {archive?.captures.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.title || row.id} · {row.capturedAt}
-                </option>
-              ))}
-            </select>
-            {archive?.saved ? <SavedZones zones={archive.saved.snapshot.world.zones} /> : null}
-          </fieldset>
-        </section>
+            <fieldset>
+              <legend>Saved captures</legend>
+              <select
+                aria-label="Saved capture"
+                value={capture}
+                onChange={(event) => setParams({ capture: event.target.value || null })}
+              >
+                <option value="">Live document</option>
+                {archive?.captures.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.title || row.id} · {row.capturedAt}
+                  </option>
+                ))}
+              </select>
+              {archive?.saved ? <SavedZones zones={archive.saved.snapshot.world.zones} /> : null}
+            </fieldset>
+          </section>
+        )}
       </Pane>
     </WorkRoute>
   );

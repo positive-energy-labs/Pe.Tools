@@ -63,7 +63,10 @@ export function ProductPaneScope({
   return (
     <ElementIndexContext value={elements}>
       <AttentionScope doc={doc} selected={selectedAtom} members={members}>
-        <NativeObservationScope value={observation}>{children}</NativeObservationScope>
+        <NativeObservationScope value={observation}>
+          {/* The body draws once its first read answers, so arriving data moves nothing. */}
+          {value.state === "reading" ? null : children}
+        </NativeObservationScope>
       </AttentionScope>
     </ElementIndexContext>
   );
