@@ -84,11 +84,6 @@ function InstallGate({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone, version, processId]);
   const id = useId();
-  useEffect(() => {
-    const dialog = document.getElementById(id) as HTMLDialogElement | null;
-    if (blocked && !dialog?.open) dialog?.showModal();
-    if (!blocked) dialog?.close();
-  }, [blocked, id]);
   if (gone && dismissed && expired)
     return (
       <Banners>
@@ -123,6 +118,7 @@ function InstallGate({
       id={id}
       heading={state?.version ? `Updating to ${state.version}` : "Updating"}
       dismiss="none"
+      open={blocked}
     >
       <div role="status" className="flex flex-col gap-2">
         {gone ? (

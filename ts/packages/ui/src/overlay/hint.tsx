@@ -65,19 +65,19 @@ function host(tip: HTMLSpanElement) {
       shown.showPopover({ source: t instanceof HTMLElement ? t : frame });
     }, delay);
   };
-  const under = (n: Element) =>
-    n.closest?.("[data-hint]") ?? (muted?.contains(n) ? muted : shown?.contains(n) ? want : null);
+  // A cut text (`data-cut`: a list title, an outcome line) hints its whole text while it is cut.
+  const under = (n: Element, c = n.closest?.<HTMLElement>("[data-cut]")) => (
+    c && (c.scrollWidth > c.clientWidth ? (c.dataset.hint = c.innerText) : delete c.dataset.hint),
+    n.closest?.("[data-hint]") ?? (muted?.contains(n) ? muted : shown?.contains(n) ? want : null)
+  );
   const on: Record<string, (e: never) => unknown> = {
     pointerdown: () => ((still = true), aim(null)),
     keydown: () => (still = false),
     focusin: (e: FocusEvent) => still || aim(under(el(e))),
     focusout: () => aim(null),
-    pointermove: (e: PointerEvent) => {
-      if (!e.movementX && !e.movementY) return; // layout moved under a still pointer
-      const t = under(el(e));
-      [still, muted] = [false, t === muted ? muted : null];
-      aim(t);
-    },
+    // No movement: the layout moved under a still pointer.
+    pointermove: (e: PointerEvent, t = under(el(e))) =>
+      (e.movementX || e.movementY) && ((still = false), (muted = t === muted ? t : null), aim(t)),
     interest: (e: Sourced) => still && (e.preventDefault(), (muted = e.source)),
     // A press on a hover card's trigger pins it; a second press unpins and closes it.
     command: (e: Sourced) =>
