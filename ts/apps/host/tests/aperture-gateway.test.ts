@@ -1,6 +1,9 @@
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
-import { afterEach, expect, test } from "vite-plus/test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   apertureInstanceId,
   apertureStatus,
@@ -494,13 +497,94 @@ test("clearing the gateway removes all owned Aperture lanes and leaves other ins
   const cleared = await saveApertureGateway({ gateway: null });
   expect(cleared).toEqual({
     gateway: null,
-    from: null,
+    from: "user",
+    firmGateway: null,
     t3: true,
-    reading: { state: "unconfigured" },
+    reading: { state: "off" },
     lanes: [],
   });
   expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
   expect((readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway).toBe(
-    undefined,
+    false,
   );
+});
+
+test("clearing with a firm default stores an explicit user off that survives restart until saved again", async () => {
+  const firmGateway = "https://firm-aperture.example.ts.net";
+  const drive = mkdtempSync(join(tmpdir(), "pe-aperture-firm-"));
+  const firm = join(drive, "04 PE Software Files", "Pe.Tools");
+  mkdirSync(join(firm, "Settings"), { recursive: true });
+  writeFileSync(
+    join(firm, "Settings", "aperture.json"),
+    `${JSON.stringify({ gateway: firmGateway }, null, 2)}\n`,
+  );
+  const userPath = readTier("user", "aperture", null).path;
+  if (userPath) rmSync(userPath, { force: true });
+
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    // Boot provisions from the firm default when the user has made no choice yet.
+    const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+    unbind = bindT3ProviderInstances(t3);
+    await refreshApertureOnStart(() => {});
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(firmGateway, "messages"));
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(firmGateway, "responses"));
+
+    // Explicit clear removes the lanes, records user-tier off, and still reports the firm default.
+    const cleared = await saveApertureGateway({ gateway: null });
+    expect(cleared).toEqual({
+      gateway: null,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "off" },
+      lanes: [],
+    });
+    expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+    expect(
+      (readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway,
+    ).toBe(false);
+
+    // Simulated restart: boot refresh must honor the user's explicit off over the firm default.
+    unbind();
+    const restarted = fakeProviderInstances({ codex: { driver: "codex" } });
+    unbind = bindT3ProviderInstances(restarted);
+    await refreshApertureOnStart(() => {});
+    expect(await restarted.read()).toEqual({ codex: { driver: "codex" } });
+    expect(await apertureStatus(answering(listing))).toEqual({
+      gateway: null,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "off" },
+      lanes: [],
+    });
+
+    // Saving a URL again (even the firm default) turns the lanes back on.
+    const restored = await saveApertureGateway({ gateway: firmGateway }, answering(listing));
+    expect(restored).toMatchObject({
+      gateway: firmGateway,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "reachable" },
+    });
+    if ("refused" in restored) throw new Error(restored.message);
+    expect(restored.lanes.map((lane) => [lane.family, lane.state])).toEqual([
+      ["messages", "current"],
+      ["responses", "current"],
+    ]);
+    expect(Object.keys(await restarted.read())).toContain(
+      apertureInstanceId(firmGateway, "messages"),
+    );
+    expect(Object.keys(await restarted.read())).toContain(
+      apertureInstanceId(firmGateway, "responses"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    vi.unstubAllEnvs();
+    rmSync(drive, { recursive: true, force: true });
+  }
 });
