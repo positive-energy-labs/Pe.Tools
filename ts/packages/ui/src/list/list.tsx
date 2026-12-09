@@ -268,12 +268,9 @@ function Face<T>(p: Base<T> & Partial<ListProps<T> & TableProps<T>>) {
  * Virtual rows are absolute, so the palette takes a fixed 32rem width, capped by the dialog.
  */
 export function Palette<T>(p: ListProps<T> & { id: string }) {
-  // Chrome 159's dialog focus goes to the first focusable area, the scroller; the box takes it.
-  const box = (e: FocusEvent<HTMLElement>) =>
-    e.target.hasAttribute("data-scroll") && still(e.currentTarget.querySelector("input"));
   return (
     <Dialog id={p.id} heading={p.label} dismiss="any">
-      <div className="w-128 max-w-full" onFocus={box}>
+      <div className="w-128 max-w-full">
         <Scroll className="max-h-96">
           <List {...p} search="always" />
         </Scroll>
