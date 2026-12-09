@@ -6,7 +6,7 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
  * readout and pane furniture) is the kernel's; this file mounts no picture.
  */ import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text scope yet.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useContext, useMemo, type ReactNode, type RefObject } from "react";
 

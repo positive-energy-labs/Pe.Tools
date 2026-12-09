@@ -7,7 +7,7 @@ import { mention } from "@pe/web-kernel/attention";
 import { elementKey } from "@pe/web-kernel/element-index";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the surface's subject scope (names, go-to,
 // Revit target) is still kit's context, shared with the unported duct-systems surface.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 
 /** A subject in element text: a native element id, and the connector that tells its places apart. */
 export type ElementPart = string | { id: number; connector?: number };

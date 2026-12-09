@@ -26,7 +26,7 @@ import {
 import type { Scene } from "./scene.ts";
 import { pathOf, SubjectLabels } from "./subject-labels.tsx";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the surface's go-to is kit's subject scope.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useMention } from "@pe/web-kernel/attention";
 import { Footnotes, useFootnotes, type FootnoteProject } from "@pe/web-kernel/scene/footnotes";

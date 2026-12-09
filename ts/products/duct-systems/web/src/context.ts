@@ -3,7 +3,6 @@ import { hostRead } from "@pe/agent-contracts/route";
 import { product } from "@pe/duct-systems-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import type { ProductDrawContext } from "@pe/ducts-web/context";
-import type { CellHandle } from "@pe/kit/lang/cell";
 import { lazyFixtures } from "@pe/ducts-web/registry";
 
 const fixtures = lazyFixtures(() => import("./value-fixtures.ts"));
@@ -40,6 +39,13 @@ type FieldsValue = Omit<RawFieldsValue, "layers" | "picture"> & {
 type PricingData = NonNullable<z.output<typeof pricing.output>["value"]>["data"];
 type RosterData = NonNullable<z.output<typeof roster.output>["value"]>["data"];
 type WorkDoc = z.output<typeof product.work.schema>;
+/** A Work cell as `cells.at` hands it (the app's `workCellAt`): what this screen reads of it. */
+type CellHandle = {
+  readonly value: { readonly edit?: { readonly value?: unknown; readonly by?: "human" | "pea" } };
+  readonly refusal: string | null;
+  stage(value: unknown, history?: { label?: string }): Promise<{ message: string } | null>;
+  clear(history?: { label?: string }): Promise<{ message: string } | null>;
+};
 
 export type DuctsDrawContext = ProductDrawContext<
   FieldsValue,

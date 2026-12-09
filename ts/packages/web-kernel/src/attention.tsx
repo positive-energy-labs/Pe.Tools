@@ -5,19 +5,7 @@
 import * as Atom from "effect/reactivity/Atom";
 import type { AtomRegistry } from "effect/reactivity/AtomRegistry";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { useContext, useEffect, useState, type ReactNode } from "react";
-import { AttentionDocument, citation } from "@pe/kit/lang/attention";
-// Exception to "no re-export layers": kit's own SubjectText, rows and panes write the citation and
-// read the document context, and kit cannot import the kernel, so these two identities stay in kit
-// until `ub-delete-kit` moves their definitions here. Consumers already import them from here.
-export {
-  AttentionDocument,
-  citation,
-  cite,
-  citationOwner,
-  holdCitation,
-  leaveCitation,
-} from "@pe/kit/lang/attention";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /** `<kind>:<id>`; kinds are open. A Revit element's key is its UniqueId SubjectRef (ADR 0035). */
 export type SubjectKey = `${string}:${string}`;
@@ -31,6 +19,9 @@ type Selection = Atom.Atom<ReadonlySet<SubjectKey>>;
 
 const label = (name: string) => Atom.withLabel(`attention/${name}`);
 const cell = <A,>(name: string, value: A) => Atom.make<A>(value).pipe(Atom.keepAlive, label(name));
+type SubjectReference = Ref & { name: string; number: number };
+export type Citation = { owner: string; refs: readonly SubjectReference[]; focus: Ref | null };
+export const citation = cell<Citation | null>("citation", null);
 export const hovered = cell<Ref | null>("hovered", null);
 export const landed = cell<Ref | null>("landed", null);
 /** Every mounted surface's member declarations; the later declaration of a key wins. */
@@ -38,6 +29,17 @@ const declared = Atom.family((doc: string) => cell<readonly Members[]>(`${doc}/m
 /** A reference to the route Page's derived selection, never a second writable selection. */
 const selection = Atom.family((doc: string) => cell<Selection | null>(`${doc}/selection`, null));
 
+export const AttentionDocument = createContext<string | null>(null);
+/** Names and navigation of a surface's element ids, for the words that mention them. */
+export type SubjectTextScope = {
+  doc: string;
+  nameOf: (id: number) => string | null;
+  /** ElementId to UniqueId: attention keys on UniqueIds, so a subject with none is not lit. */
+  uniqueIdOf: (id: number) => string | null;
+  go?: (id: number) => void;
+  refProps?: (id: number) => Record<string, string | undefined>;
+};
+export const SubjectTextContext = createContext<SubjectTextScope | null>(null);
 export const sameRef = (a: Ref | null, b: Ref | null) => a?.doc === b?.doc && a?.key === b?.key;
 export const mention = (ref: Ref) => ({ "data-subject": ref.key, "data-subject-doc": ref.doc });
 export function useMention() {
@@ -46,13 +48,24 @@ export function useMention() {
 }
 export const setHovered = (registry: AtomRegistry, ref: Ref | null) =>
   sameRef(registry.get(hovered), ref) || registry.set(hovered, ref);
-/** Set the hovered subject against the enclosing registry without importing `@effect/atom-react`. */
-export function useSetHovered() {
-  const registry = useContext(RegistryContext);
-  return (ref: Ref | null) => setHovered(registry, ref);
+/** One travel window for a citation's hover and a landing. */
+const GRACE = 700;
+const graceTimers = new WeakMap<AtomRegistry, ReturnType<typeof setTimeout>>();
+export const holdCitation = (registry: AtomRegistry) => clearTimeout(graceTimers.get(registry));
+/** Clear `owner`'s citation once the grace passes, unless a hold or a new citation comes first. */
+export function leaveCitation(registry: AtomRegistry, owner: string) {
+  holdCitation(registry);
+  const clear = () => registry.get(citation)?.owner === owner && registry.set(citation, null);
+  graceTimers.set(registry, setTimeout(clear, GRACE));
+}
+/** A citation is plain data of one shape, so equal text is the same citation and paints nothing. */
+export function cite(registry: AtomRegistry, value: Citation) {
+  holdCitation(registry);
+  if (JSON.stringify(registry.get(citation)) !== JSON.stringify(value))
+    registry.set(citation, value);
 }
 /** Mark a named go-to's arrival until `ms` passes or another landing replaces it. */
-export function land(registry: AtomRegistry, ref: Ref, ms = 700) {
+export function land(registry: AtomRegistry, ref: Ref, ms = GRACE) {
   registry.set(landed, ref);
   setTimeout(() => sameRef(registry.get(landed), ref) && registry.set(landed, null), ms);
 }
@@ -64,8 +77,7 @@ const expand = (members: readonly Members[], keys: Iterable<SubjectKey>) => {
     if (seen.has(key)) return;
     seen.add(key);
     const children = members.findLast((m) => m.has(key))?.get(key);
-    if (children) children.forEach(visit);
-    else found.add(key);
+    return children ? children.forEach(visit) : found.add(key);
   };
   [...keys].forEach(visit);
   return found;

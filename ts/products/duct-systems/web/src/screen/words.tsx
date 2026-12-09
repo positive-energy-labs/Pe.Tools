@@ -3,7 +3,7 @@ import { useContext, useMemo } from "react";
 import { SubjectText, type Mark, type Part } from "@pe/ui/teach";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text
 // scope yet, and the ducts picture furniture this route mounts still reads kit's.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { elementKey } from "@pe/web-kernel/element-index";
 import { revitReferences, type ElementTarget } from "@pe/web-kernel/revit/element-target";
 

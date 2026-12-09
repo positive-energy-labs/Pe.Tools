@@ -8,7 +8,7 @@ import { fansLink } from "@pe/fans-contract/link";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the kernel does not carry the subject-text
 // scope yet, and the ducts picture furniture mounted here reads kit's.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";
 import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";

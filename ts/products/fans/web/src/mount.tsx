@@ -10,7 +10,7 @@ import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 // Dated exception (ADR 0069, closes at ub-delete-kit): the subject scope `ElementText`, go-to and
 // the picture's annotations read is kit's context, shared with the unported duct-systems surface.
-import { SubjectTextContext } from "@pe/kit/lang/attention";
+import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { useMemo } from "react";
 import { calc as sheet, type FansDrawContext } from "./context.ts";
 import { valueOf } from "@pe/ducts-web/context";
