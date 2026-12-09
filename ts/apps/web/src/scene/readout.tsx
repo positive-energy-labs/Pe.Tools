@@ -1,13 +1,13 @@
-import { useCallback, useContext, useEffect, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { PaneOverlay, PictureReadoutContext } from "@pe/kit/lang/pane";
-import { Button } from "@pe/kit/lang/button";
-import "@pe/kit/lang/lang.css";
+import { Docked } from "#/scene/picture/floaters";
+import { Button } from "@pe/ui/write";
 
+/** A notice stands over its line without moving the facts below it. */
 function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: ReactNode }) {
   return (
-    <div className="dl-readout-line" data-pending={notice != null || undefined}>
-      <div aria-hidden={notice != null || undefined}>{children}</div>
+    <div className="grid min-h-row min-w-0 items-center *:col-start-1 *:row-start-1 *:truncate">
+      <div className={notice != null ? "invisible" : undefined}>{children}</div>
       {notice != null ? <span role="status">{notice}</span> : null}
     </div>
   );
@@ -15,7 +15,6 @@ function ReadoutLine({ children, notice }: { children?: ReactNode; notice?: Reac
 
 /** Selection replaces the summary in one dock; clearing it never owns a viewport move. */
 export function PictureReadout({
-  subject,
   title,
   onClear,
   children,
@@ -24,8 +23,6 @@ export function PictureReadout({
   pending,
   retained,
 }: {
-  /** The picture's named subject, retained above an individual selection in the pane crumb. */
-  subject?: ReactNode;
   title?: ReactNode;
   onClear?: () => void;
   children: ReactNode;
@@ -35,8 +32,6 @@ export function PictureReadout({
   pending?: string;
   retained?: string;
 }) {
-  const register = useContext(PictureReadoutContext);
-  useEffect(() => register?.({ subject, title, onClear }), [register, subject, title, onClear]);
   const selected = title != null;
   // Native and non-passive: the picture's wheel listener skips the claimed event.
   const body = useCallback((node: HTMLDivElement | null) => {
@@ -50,22 +45,30 @@ export function PictureReadout({
     return () => at.removeEventListener("wheel", wheel);
   }, []);
   return (
-    <PaneOverlay label="picture readout">
+    <Docked corner="tl" label="picture readout">
       <section
-        className="dl-picture-readout t-small"
+        className="flex max-h-80 w-72 max-w-full min-w-0 flex-col"
         aria-label={selected ? "the selection" : "the picture"}
         data-picture-readout={selected ? "selection" : "picture"}
         aria-busy={pending != null || undefined}
       >
-        <header className={selected ? "hairline-b" : undefined}>
-          <div data-readout-title="">
+        <header
+          className={`flex min-w-0 shrink-0 items-center gap-1 pl-1.5 font-strong ${selected ? "border-b border-line" : ""}`}
+        >
+          <div className="min-w-0 flex-1">
             <ReadoutLine notice={selected ? pending : undefined}>{title}</ReadoutLine>
           </div>
           {selected && onClear ? (
-            <Button label="Clear the selection · Esc" icon={X} onClick={onClear} />
+            <Button
+              kind="quiet"
+              iconOnly
+              label="Clear the selection · Esc"
+              icon={<X aria-hidden className="size-3.5" />}
+              onPress={onClear}
+            />
           ) : null}
         </header>
-        <div ref={body} data-readout-body="">
+        <div ref={body} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1">
           <ReadoutLine
             notice={
               selected ? retained : [pending, retained].filter(Boolean).join(" · ") || undefined
@@ -75,8 +78,8 @@ export function PictureReadout({
           </ReadoutLine>
           {children}
         </div>
-        {foot ? <footer>{foot}</footer> : null}
+        {foot ? <footer className="shrink-0 px-0.5 pb-0.5">{foot}</footer> : null}
       </section>
-    </PaneOverlay>
+    </Docked>
   );
 }

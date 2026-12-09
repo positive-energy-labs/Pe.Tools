@@ -1,6 +1,4 @@
-import { PANE_OBSTACLES } from "@pe/kit/lang/pane";
-import { PictureContext } from "@pe/kit/lang/pane";
-import { Button } from "@pe/kit/lang/button";
+import { Button } from "@pe/ui/write";
 import {
   createContext,
   createElement,
@@ -8,13 +6,11 @@ import {
   memo,
   useContext,
   useEffect,
-  useState,
   useRef,
   useCallback,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ScopeGestures, actionScopeKeys, type ScopeKey } from "@pe/kit/keys";
 import type { PlaneViewport } from "@pe/agent-contracts";
 import type { PictureBounds } from "@pe/web-kernel/scene/framing";
 import { viewportProject, type Project } from "@pe/web-kernel/scene/projection";
@@ -30,7 +26,7 @@ import {
 } from "@pe/web-kernel/scene/orbit";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { Bounds2 } from "@pe/web-kernel/lib/affine-frame";
-import type { usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
+import { DOCKED, FIELD, type usePlaneViewport } from "@pe/web-kernel/scene/use-plane-viewport";
 
 import { STAGE_ACTIONS } from "./stage-teaching";
 
@@ -107,8 +103,6 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
       reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
   };
-  const [body, setBody] = useState<HTMLElement | null>(null);
-  useEffect(() => setBody(document.body), []);
   const poseOf = (target: Bounds | null) => {
     if (options.kind !== "orbit" || !options.bounds) return null;
     const { bounds, host, orbit } = options;
@@ -130,54 +124,43 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
     const pose = poseOf(target);
     if (pose) flyTo(options.orbit, pose, { scene: options.bounds?.scene });
   };
-  const keys = actionScopeKeys([
-    {
-      ...STAGE_ACTIONS.frame,
-      invoke: () => frameOn(options.kind === "orbit" ? options.selectedBounds : null),
-    },
-    ...(options.kind === "orbit"
+  const verb = (a: (typeof STAGE_ACTIONS)[keyof typeof STAGE_ACTIONS], run: () => void) => ({
+    chord: a.chord,
+    label: a.label,
+    says: a.description,
+    run,
+  });
+  const keys = [
+    verb(STAGE_ACTIONS.frame, () =>
+      frameOn(options.kind === "orbit" ? options.selectedBounds : null),
+    ),
+    ...(options.kind === "orbit" && !options.axis
       ? [
-          {
-            ...STAGE_ACTIONS.projection,
-            available: () => !options.axis,
-            invoke: () => setProjection(projection === "parallel" ? "perspective" : "parallel"),
-          },
-          {
-            ...STAGE_ACTIONS.look,
-            available: () => !options.axis,
-            invoke: () => {
-              const now = options.orbit.read();
-              if (now)
-                flyTo(options.orbit, applyLook(now.elev >= 89 ? "iso" : "plan", now), {
-                  scene: options.bounds?.scene,
-                });
-            },
-          },
-          {
-            ...STAGE_ACTIONS.north,
-            available: () => !options.axis,
-            invoke: () => {
-              glideLook(options.orbit);
-            },
-          },
-          {
-            ...STAGE_ACTIONS.wiggle,
-            available: () => !options.axis,
-            invoke: wiggleCamera,
-          },
+          verb(STAGE_ACTIONS.projection, () =>
+            setProjection(projection === "parallel" ? "perspective" : "parallel"),
+          ),
+          verb(STAGE_ACTIONS.look, () => {
+            const now = options.orbit.read();
+            if (now)
+              flyTo(options.orbit, applyLook(now.elev >= 89 ? "iso" : "plan", now), {
+                scene: options.bounds?.scene,
+              });
+          }),
+          verb(STAGE_ACTIONS.north, () => glideLook(options.orbit)),
+          verb(STAGE_ACTIONS.wiggle, wiggleCamera),
         ]
       : []),
-  ]);
-  const escape: ScopeKey = {
-    hotkey: "Escape",
-    label: options.kind === "orbit" && options.axis ? options.axis.label : "clear the selection",
-    callback: () => {
-      if (options.kind === "orbit" && options.axis) options.axis.escape();
-      else options.clearSelection();
+    {
+      chord: "Escape" as const,
+      label: "escape",
+      says: options.kind === "orbit" && options.axis ? options.axis.label : "clear the selection",
+      run: () =>
+        options.kind === "orbit" && options.axis ? options.axis.escape() : options.clearSelection(),
     },
-    options: { conflictBehavior: "allow" },
-  };
-  const gestures = useStageKeys(keys, escape, body, options.kind === "orbit");
+  ];
+  const stage = useRef<HTMLElement | null>(null);
+  stage.current = options.host;
+  const help = useStageKeys(keys, stage, options.kind === "orbit");
   useEffect(() => {
     if (options.kind !== "plane" || !options.host) return;
     const frame = () => frameOn(null);
@@ -190,15 +173,17 @@ function useStageBindings(options: OrbitStage | PlaneStage) {
         ? // One pressed/unpressed button, not a two-word switcher: the cube glyph shows which.
           createElement(Button, {
             label: "parallel",
-            reason: `${projection} projection · O switches projection`,
+            iconOnly: true,
+            hint: `${projection} projection · O switches projection`,
             pressed: projection === "parallel",
             icon: createElement(ProjectionCube, { projection }),
-            onClick: () => setProjection(projection === "parallel" ? "perspective" : "parallel"),
+            onPress: () => setProjection(projection === "parallel" ? "perspective" : "parallel"),
           })
         : null,
     /** Null on an axis picture or a plane stage; the globe hosts it. */
     wiggle: options.kind === "orbit" && !options.axis ? wiggleCamera : null,
-    goTo: createElement(ScopeGestures, { gestures, host: options.host }) as ReactNode,
+    /** The picture pane's help: its gestures and every stage chord, from the bindings themselves. */
+    help,
     frameOn,
     poseOf,
     orbitPivot:
@@ -230,7 +215,12 @@ function ProjectionCube({ projection }: { projection: NonNullable<OrbitViewport[
   );
 }
 
-const StageContext = createContext<ReturnType<typeof useStageBindings> | null>(null);
+type Stage = ReturnType<typeof useStageBindings> & {
+  goTo: ReactNode;
+  /** The selection's client box now, for an overlay `SubjectFrame`; null with nothing selected. */
+  box: () => DOMRect | null;
+};
+const StageContext = createContext<Stage | null>(null);
 
 /** The picture host supplies its state once; every nested part gets the same verbs. */
 export const PictureStage = memo(function PictureStage({
@@ -263,23 +253,15 @@ export const PictureStage = memo(function PictureStage({
       ? projectBounds(p.selectedBounds!, viewportProject(pose, p.bounds.scene, rect), rect)
       : null;
   }, []);
-  const stage = {
+  const stage: Stage = {
     ...bindings,
-    goTo: createElement(
-      Fragment,
-      null,
-      bindings.goTo,
-      typeof goTo === "function" ? goTo(bindings) : goTo,
-    ),
+    goTo: createElement(Fragment, null, typeof goTo === "function" ? goTo(bindings) : goTo),
+    box,
   };
   return createElement(
-    PictureContext,
-    { value: { selected: picture.selectedBounds != null, box } },
-    createElement(
-      StageContext,
-      { value: stage },
-      typeof children === "function" ? children(stage) : children,
-    ),
+    StageContext,
+    { value: stage },
+    typeof children === "function" ? children(stage) : children,
   );
 });
 
@@ -342,11 +324,9 @@ function clearPose(
   picture: Element,
 ): OrbitViewport {
   const at = picture.getBoundingClientRect();
-  const field = picture.closest("[data-slot='pane-field']");
+  const field = picture.closest(FIELD);
   if (!field || !at.width || !at.height) return view;
-  const blocks = [
-    ...field.querySelectorAll(`${PANE_OBSTACLES}, :scope > [data-slot='floater']`),
-  ].map((el) => el.getBoundingClientRect());
+  const blocks = [...field.querySelectorAll(DOCKED)].map((el) => el.getBoundingClientRect());
   if (!blocks.length) return view;
   const projected = projectBounds(target, viewportProject(view, scene, at), at);
   if (!projected) return view;

@@ -1,5 +1,5 @@
 /** The orbit globe with the camera's own verbs: one projection control and wiggle, in one place. */
-import { Button } from "@pe/kit/lang/button";
+import { Button } from "@pe/ui/write";
 import type { LiveOrbit } from "#/scene/live-orbit";
 import { OrbitMinimap } from "#/scene/minimap";
 import { useStage } from "./stage-controller";
@@ -25,11 +25,9 @@ export function StageGlobe({
         <span data-wiggle="">
           <Button
             label="wiggle"
-            reason="Circle the camera briefly for depth, then return to this exact view · W"
-            onClick={stage.wiggle}
-          >
-            wiggle
-          </Button>
+            hint="Circle the camera briefly for depth, then return to this exact view · W"
+            onPress={stage.wiggle}
+          />
         </span>
       )}
     </OrbitMinimap>

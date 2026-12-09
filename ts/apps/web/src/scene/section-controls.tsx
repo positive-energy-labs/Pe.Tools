@@ -1,11 +1,6 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
-import { Button } from "@pe/kit/lang/button";
-import { ButtonGroup } from "@pe/kit/lang/button";
-import { Command, type CommandItem } from "@pe/kit/lang/command";
-import { Input } from "@pe/kit/lang/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
-import { Switcher } from "@pe/kit/lang/switcher";
+import { useRef, type PointerEvent, type ReactNode } from "react";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Button, Input, Switcher } from "@pe/ui/write";
 import type { SceneView, SceneSection } from "@pe/agent-contracts";
 import type { Bounds } from "@pe/web-kernel/scene/types";
 import type { Project } from "@pe/web-kernel/scene/projection";
@@ -33,7 +28,6 @@ export function SectionControls({
   proximity?: { radiusFt: number; onChange: (radius: number) => void };
   onEdit?: () => void;
 }) {
-  const [presetOpen, setPresetOpen] = useState(false);
   const section = view.section;
   const current = PRESETS.find((p) => p.value === view.preset)!;
   const setSection = (next: SceneSection | null) => onChange({ ...view, section: next });
@@ -43,142 +37,91 @@ export function SectionControls({
     keep: section?.kind === "plane" ? section.keep : "below",
     offset: (limitsOf(subject, axis)[0] + limitsOf(subject, axis)[1]) / 2,
   });
+  const presets = useCollection<(typeof PRESETS)[number]>({
+    nodes: PRESETS.map((item) => ({ key: item.value, item })),
+    text: (p) => p.label,
+    selected: new Set([view.preset]),
+    onPick: (key) =>
+      onChange({
+        preset: key as SceneView["preset"],
+        section: key === "nearby-structure" ? fitSection(subject, padding) : section,
+      }),
+  });
   return (
     <div className="flex flex-col items-start gap-1" data-section-controls="">
-      <div className="flex items-center gap-1">
-        <Popover open={presetOpen} onOpenChange={setPresetOpen}>
-          <PopoverTrigger
-            kind="framed"
-            aria-haspopup="listbox"
-            aria-label={`Context preset: ${current.label}`}
-          >
-            <span>{current.label}</span>
-            <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-2" />
-          </PopoverTrigger>
-          <PopoverContent
-            aria-label="Context preset"
-            className="flex w-[min(20rem,var(--available-width))] flex-col overflow-hidden p-1"
-          >
-            <Command<CommandItem & { preset: (typeof PRESETS)[number] }>
-              label="Context preset"
-              searchable={false}
-              autoFocus
-              groups={[
-                {
-                  key: "presets",
-                  label: "",
-                  items: PRESETS.map((p) => ({
-                    value: p.value,
-                    label: p.label,
-                    title: p.title,
-                    selected: p.value === view.preset,
-                    preset: p,
-                  })),
-                },
-              ]}
-              empty="No presets"
-              detail={(item) => item.preset.title}
-              onEscape={() => setPresetOpen(false)}
-              onPick={({ preset }) => {
-                onChange({
-                  preset: preset.value,
-                  section:
-                    preset.value === "nearby-structure" ? fitSection(subject, padding) : section,
-                });
-                setPresetOpen(false);
-              }}
-            />
-          </PopoverContent>
-        </Popover>
-        <ButtonGroup>
-          {onEdit && (
-            <Button label="Edit bent section" onClick={onEdit}>
-              Bent cut
+      <div className="flex flex-wrap items-center gap-1">
+        <Menu
+          of={presets}
+          label="Context preset"
+          row={(p) => ({ title: p.label, sub: p.title })}
+          trigger={(t) => (
+            <Button {...t} label={`Context preset: ${current.label}`} aria-haspopup="listbox">
+              {current.label} ▾
             </Button>
           )}
-          <Button
-            kind="quiet"
-            label="Section to subject"
-            pressed={section?.kind === "box"}
-            onClick={() => setSection(fitSection(subject, padding))}
-          >
-            Section to subject
+        />
+        {onEdit && (
+          <Button label="Edit bent section" onPress={onEdit}>
+            Bent cut
           </Button>
-          <Button
-            kind="quiet"
-            label="Plane cut"
-            pressed={section?.kind === "plane"}
-            onClick={() => setSection(section?.kind === "plane" ? null : plane("z"))}
-          >
-            Plane
+        )}
+        <Button
+          kind="quiet"
+          label="Section to subject"
+          pressed={section?.kind === "box"}
+          onPress={() => setSection(fitSection(subject, padding))}
+        />
+        <Button
+          kind="quiet"
+          label="Plane cut"
+          pressed={section?.kind === "plane"}
+          onPress={() => setSection(section?.kind === "plane" ? null : plane("z"))}
+        >
+          Plane
+        </Button>
+        {section && (
+          <Button kind="quiet" label="Clear section" onPress={() => setSection(null)}>
+            Clear
           </Button>
-          {section && (
-            <Button kind="quiet" label="Clear section" onClick={() => setSection(null)}>
-              Clear
-            </Button>
-          )}
-        </ButtonGroup>
+        )}
       </div>
       {proximity && (
-        <label className="flex items-center gap-1">
+        <span className="flex items-center gap-1">
           Nearby
-          <span className="w-24">
-            <Input
-              key={proximity.radiusFt}
-              type="number"
-              face="mono"
-              aria-label="Nearby radius in feet"
-              defaultValue={proximity.radiusFt}
-              min={0}
-              max={64}
-              step={1}
-              onBlur={(e) => {
-                const radius = e.currentTarget.valueAsNumber;
-                if (Number.isFinite(radius) && radius >= 0 && radius <= 64)
-                  proximity.onChange(radius);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </span>
-          ft
-        </label>
+          <Feet
+            key={proximity.radiusFt}
+            label="Nearby radius in feet"
+            value={proximity.radiusFt}
+            step={1}
+            min={0}
+            max={64}
+            onCommit={proximity.onChange}
+          />
+        </span>
       )}
       {section?.kind === "plane" && (
         <div className="flex items-center gap-1">
           <Switcher
-            ariaLabel="Section plane axis"
+            label="Section plane axis"
             value={section.axis}
             onChange={(axis) => setSection(plane(axis))}
             options={SECTION_AXES.map((value) => ({
               value,
               label: value.toUpperCase(),
-              title: `Cut perpendicular to ${value.toUpperCase()}`,
+              hint: `Cut perpendicular to ${value.toUpperCase()}`,
             }))}
           />
-          <span className="w-24">
-            <Input
-              key={`${section.axis}:${section.offset}`}
-              type="number"
-              face="mono"
-              aria-label="Plane offset in feet"
-              defaultValue={section.offset}
-              step={0.25}
-              onBlur={(e) => {
-                const offset = e.currentTarget.valueAsNumber;
-                if (Number.isFinite(offset)) setSection({ ...section, offset });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </span>
-          <span>ft</span>
+          <Feet
+            key={`${section.axis}:${section.offset}`}
+            label="Plane offset in feet"
+            value={section.offset}
+            step={0.25}
+            onCommit={(offset) => setSection({ ...section, offset })}
+          />
           <Button
             kind="quiet"
             label="Flip kept side"
-            onClick={() =>
+            onPress={() =>
               setSection({ ...section, keep: section.keep === "below" ? "above" : "below" })
             }
           >
@@ -187,6 +130,34 @@ export function SectionControls({
         </div>
       )}
     </div>
+  );
+}
+
+/** A feet field: Enter or blur commits a finite value inside its bounds; anything else is dropped. */
+function Feet(p: {
+  label: string;
+  value: number;
+  step: number;
+  min?: number;
+  max?: number;
+  onCommit: (feet: number) => void;
+}) {
+  return (
+    <span className="flex w-28 items-center gap-1">
+      <Input
+        type="number"
+        className="font-mono"
+        aria-label={p.label}
+        {...{ defaultValue: p.value, step: p.step, min: p.min, max: p.max }}
+        onBlur={(e) => {
+          const feet = e.currentTarget.valueAsNumber;
+          if (Number.isFinite(feet) && feet >= (p.min ?? -Infinity) && feet <= (p.max ?? Infinity))
+            p.onCommit(feet);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
+      ft
+    </span>
   );
 }
 
@@ -313,7 +284,8 @@ export function SectionHandles({
               onPointerUp={(e) => end(e)}
               onPointerCancel={(e) => end(e, true)}
               onLostPointerCapture={(e) => end(e, true)}
-              onKeyDown={(e) => {
+              // Capture: the stage binds Escape on its own element, which a bubbling stop would miss.
+              onKeyDownCapture={(e) => {
                 if (e.altKey || e.ctrlKey || e.metaKey) return;
                 if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp", "Escape"].includes(e.key))
                   return;

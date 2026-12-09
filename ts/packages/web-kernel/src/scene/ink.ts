@@ -1,9 +1,8 @@
 /**
- * Kit tokens as three colours, so the 3D picture is drawn in the page's own palette. Resolved
+ * Ground tokens (`@pe/ui/ground`) as three colours, so the 3D picture is drawn in the page's own palette. Resolved
  * through the browser (light-dark, OKLCH, color-mix) to sRGB at the moment of the call.
  */
 import * as THREE from "three";
-import { tokenRef } from "@pe/kit/lib/token";
 
 let sampler: CanvasRenderingContext2D | null = null;
 const colours = new Map<string, THREE.Color>();
@@ -14,8 +13,8 @@ export function inkOf(
   backdrop?: string,
 ): THREE.Color {
   const probe = document.createElement("span");
-  probe.style.color = tokenRef(role);
-  if (backdrop) probe.style.backgroundColor = tokenRef(backdrop);
+  probe.style.color = `var(--${role})`;
+  if (backdrop) probe.style.backgroundColor = `var(--${backdrop})`;
   within.append(probe);
   const style = getComputedStyle(probe);
   const css = style.color;

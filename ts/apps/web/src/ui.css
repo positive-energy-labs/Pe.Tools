@@ -14,6 +14,9 @@
 @source "./work/sheet.tsx";
 @source "./work/command-button.tsx";
 @source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
+@source "./scene/{minimap,readout,scene3d,section-controls,section-editor,stage-globe}.tsx";
+@source "./scene/picture/{detail,floaters,model,picture}.tsx";
+@source "../../../packages/web-kernel/src/revit/{element-menu,observation}.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
