@@ -9,12 +9,12 @@ import type {
   ReadCost,
 } from "../../agent-contracts/src/native-read-door.ts";
 import type {
-  NativeWriteCapability,
-  ReadingsSubscriptionCapability,
+  Immutable,
+  InvocationBasis,
   JournalCommandHandle,
-} from "../../agent-contracts/src/route-kernel-environment.ts";
-import type { InvocationBasis } from "../../agent-contracts/src/route-kernel-page.ts";
-import type { Immutable } from "../../agent-contracts/src/route-kernel-data.ts";
+} from "../../agent-contracts/src/route-types.ts";
+type NativeWriteCapability = { readonly lifetime: "command" };
+type ReadingsSubscriptionCapability = { readonly lifetime: "subscription" };
 import type { HostSessionScope } from "../../host-contracts/src/operation-types.ts";
 import type { Resolved } from "../../host-contracts/src/sdk-contract.ts";
 import type { NativeOutcome } from "../../agent-contracts/src/work-journal-door.ts";

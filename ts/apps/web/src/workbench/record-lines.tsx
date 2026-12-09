@@ -1,5 +1,5 @@
 import { Link } from "#/route/address-link";
-import { historyOf, captureVisit } from "#/route/address-transport";
+import { historyOf, captureVisit } from "#/route/url";
 /**
  * The transcript's record lines for Pea's route work. No verbs: `open ›` hosts the owning route
  * beside the thread, where the Work's cells and a receipt's read and stop verbs live.
@@ -8,11 +8,16 @@ import type { ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { ActionReceipt } from "@pe/agent-contracts";
 import type { PageRecord } from "@pe/agent-contracts/pea-session";
-import { oneName } from "@pe/web-kernel/route/typed-route";
+import { subjectCode } from "@pe/agent-contracts/subject-ref";
+
+const oneName = (name: string) => ({
+  kind: "ids" as const,
+  ids: [subjectCode({ keyKind: "name", key: [name] })],
+});
 
 import { Button } from "@pe/kit/lang/button";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { previousOf, useReading } from "#/host/resource-state";
+import { previousOf, useReading } from "#/work/host-reading";
 import {
   receiptRoute,
   actionPlace,
@@ -21,7 +26,7 @@ import {
   type ActionCall,
   type ProposedRecord,
 } from "./chat-plugins";
-import { useShellNavigation } from "#/shell/kernel-root";
+import { useShellNavigation } from "#/frame/navigation";
 import { NativeReadingReferences } from "#/revit/reading-references";
 import { Thumbnail } from "./thumbnail";
 
@@ -118,7 +123,7 @@ export function ActionLine({
         ) : (
           // Why there is no `open ›` is the link's hint, not a second toned line under it.
           <TooltipHint content={place && !place.ok ? place.refusal : undefined}>
-            <Link to="/$route" params={{ route: "ops" }} search={{ actionId: call.id }}>
+            <Link to="/ops" search={{ actionId: call.id } as never}>
               Action details ›
             </Link>
           </TooltipHint>

@@ -1,11 +1,11 @@
-import { browserAddress, historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { browserAddress, historyOf, captureVisit, type Visit } from "#/route/url";
 // Pea's composer uses an attachment button,
 // then provider (rightmost, so its changing width moves nothing else) and whose right
 // is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
 // mono status line (each word prefills its command) and the capture strip. "/" opens one menu of
 // the composer's commands and the engine's; each composer command opens its control at its mark.
-import { useDeskDoor } from "#/shell/desk";
-import { useShellNavigation } from "#/shell/kernel-root";
+import { useDeskDoor } from "#/frame/desk";
+import { useShellNavigation } from "#/frame/navigation";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, ArrowUpFromLine, ListEnd, Paperclip, Square } from "lucide-react";
@@ -38,11 +38,9 @@ import {
   useComposerModels,
 } from "./composer-provider";
 import { laneTitle } from "#/host/agent-lanes";
-import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { type ChatReadingHandle } from "./owner-ports";
 import { useMachine } from "#/machine/use-machine";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 import { useFileIntake } from "./use-attachments";
 import { dropMention, withText } from "./use-mentions";
 
@@ -60,7 +58,6 @@ type Opened =
 
 export function ComposerDrawing({
   composer: { view, dispatch },
-  handle,
   session,
   messages,
   remote,
@@ -73,7 +70,6 @@ export function ComposerDrawing({
   openCreated,
 }: {
   composer: ReturnType<typeof useComposer>;
-  handle: ChatReadingHandle;
   session?: SessionView;
   messages?: ChatMessage[];
   remote: boolean;
@@ -215,13 +211,7 @@ export function ComposerDrawing({
       previous && /^\/(\S+)/.exec(next.text.trimStart())?.[1] === previous ? previous : undefined;
     patchDraft(next, slash.skillFor(next.text) ?? kept);
   };
-  const mentions = useComposerMentions(
-    handle,
-    draft,
-    setDraft,
-    area,
-    slash.open || command !== undefined,
-  );
+  const mentions = useComposerMentions(draft, setDraft, area, slash.open || command !== undefined);
   useEffect(() => {
     if (prompt && !editor.text)
       dispatch({ kind: "patch", revision: editor.revision, value: { text: prompt } });
@@ -383,10 +373,6 @@ export function ComposerDrawing({
                   Resume queue
                 </Button>
               ) : null}
-              <DocumentProposalHead
-                documentKey={viewerKey ?? null}
-                subject={viewerTitle ?? "document"}
-              />
               {/* Mentions and staged files stay with this draft. */}
               {draft.mentions.length || editor.attachments.length ? (
                 <div className="flex min-w-0 flex-wrap items-end gap-1.5">

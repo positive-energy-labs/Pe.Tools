@@ -10,7 +10,6 @@ import {
 import { createPortal } from "react-dom";
 import { useRouterState } from "@tanstack/react-router";
 import { routePath } from "./model";
-import { attachLeaseChild } from "#/shell/contributions";
 
 export type RouteControlName = "controls" | "lamp" | "inspector";
 type Slot = {
@@ -32,18 +31,12 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
   const [host] = useState(() => (!browserHasDocument() ? null : document.createElement("div")));
   useLayoutEffect(() => {
     if (!target || !host) return;
-    // Lease gate FIRST: attach the band host as a child of the route's
-    // contribution lease before publishing into the outlet. A bound route
-    // whose lease is not active (retired) publishes nothing.
-    const detach = attachLeaseChild(route, "band", () => host.remove());
-    if (detach === null) return;
     host.className = "contents";
     target.replaceChildren(host);
     return () => {
-      detach?.();
       host.remove();
     };
-  }, [target, host, route]);
+  }, [target, host]);
   return target && host ? createPortal(children, host) : null;
 }
 export function RouteControlsProvider({ children }: { children: ReactNode }) {

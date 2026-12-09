@@ -53,8 +53,20 @@ function loadRouteFolders() {
   const webSrc = join(TS_ROOT, "apps/web/src");
   if (existsSync(webSrc)) {
     for (const entry of readdirSync(webSrc, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === "design-system") continue;
-      if (existsSync(join(webSrc, entry.name, "route.ts"))) routes.add(entry.name);
+      if (
+        !entry.isDirectory() ||
+        entry.name === "design-system" ||
+        entry.name === "scene" ||
+        entry.name === "route"
+      )
+        continue;
+      if (
+        existsSync(join(webSrc, entry.name, "route.ts")) ||
+        existsSync(join(webSrc, entry.name, "host.ts")) ||
+        existsSync(join(webSrc, entry.name, "contract.ts"))
+      ) {
+        routes.add(entry.name);
+      }
       const subRoutes = join(webSrc, entry.name, "routes");
       if (existsSync(subRoutes)) {
         for (const sub of readdirSync(subRoutes, { withFileTypes: true })) {
@@ -70,15 +82,7 @@ function loadRouteFolders() {
     for (const product of readdirSync(productsDir, { withFileTypes: true })) {
       if (!product.isDirectory()) continue;
       const webDir = join(productsDir, product.name, "web");
-      if (existsSync(join(webDir, "route.ts"))) routes.add(`products/${product.name}/web`);
-      const subRoutes = join(webDir, "routes");
-      if (existsSync(subRoutes)) {
-        for (const sub of readdirSync(subRoutes, { withFileTypes: true })) {
-          if (sub.isDirectory() && existsSync(join(subRoutes, sub.name, "route.ts"))) {
-            routes.add(`products/${product.name}/web`);
-          }
-        }
-      }
+      if (existsSync(join(webDir, "package.json"))) routes.add(`products/${product.name}/web`);
     }
   }
   return routes;
@@ -205,9 +209,7 @@ const PRODUCT_PATH_MODULES = new Set([
 const LOWER_PACKAGES = new Set(["host-contracts", "agent-contracts", "runtime", "kit"]);
 
 const HOST_DOOR_INFRASTRUCTURE = new Set([
-  "apps/web/src/host/resource-stream.ts",
   "apps/web/src/host/catalog-client.ts",
-  "apps/web/src/route/host.ts",
   "apps/web/src/host/client.ts",
   "apps/web/src/host/pe-client.ts",
   "apps/web/src/host/install.ts",
@@ -218,19 +220,13 @@ const HOST_DOOR_INFRASTRUCTURE = new Set([
   "apps/web/src/scene/scene-data.ts",
   "apps/web/src/frame/host-call.ts",
   "apps/web/src/work/history.ts",
+  "apps/web/src/work/host-reading.ts",
+  "apps/web/src/work/use-command.ts",
   "packages/web-kernel/src/revit/observation.tsx",
 ]);
 
-const CHROME_NAMES = new Set([
-  "Pane",
-  "PaneSplit",
-  "GraphLayoutView",
-  "GraphLayoutState",
-  "GraphPaneState",
-  "PaneApi",
-]);
+const CHROME_NAMES = new Set(["Pane", "PaneSplit"]);
 const PANE_MODULE = /(^|\/)(lang\/)?pane(\.tsx?)?$/;
-const LAYOUT_MODULE = /(^|\/)graph-layout(\.tsx?)?$/;
 const DUCTS_COMPOSITION_FILES = new Set([
   "products/duct-systems/web/src/screen/screen.tsx",
   "products/duct-systems/web/src/screen/picture.tsx",
@@ -517,17 +513,16 @@ const routeBoundariesRule = {
     const specVisitors = visitModuleSpecifiers(({ node, spec, kind }) => {
       // 1. Route chrome imports (ADR 0035 rule 5)
       if (inRouteFolder && kind === "import") {
-        const layout = LAYOUT_MODULE.test(spec);
         const pane = PANE_MODULE.test(spec);
         const kit = spec === "@pe/kit";
-        if (layout || pane || kit) {
+        if (pane || kit) {
           const taken = (node.specifiers ?? [])
             .map((s) => (s.type === "ImportSpecifier" ? getImportedName(s) : s.local?.name))
-            .filter((name) => name && (layout || CHROME_NAMES.has(name)));
+            .filter((name) => name && CHROME_NAMES.has(name));
           if (taken.length) {
             report(
               node,
-              `Route module cannot import chrome (${taken.join(", ")}) from "${spec}"; return a Body and let the kernel compose panes.`,
+              `Route module cannot import chrome (${taken.join(", ")}) from "${spec}"; return a Body and let the route file compose panes.`,
             );
           }
         }
@@ -540,11 +535,15 @@ const routeBoundariesRule = {
           const targetFolder = folderOfWebFile(to);
           const isOwnRouteFile =
             fromFolder === "routes" && file === `apps/web/src/routes/${targetFolder}.tsx`;
+          const isPeaDock =
+            (file === "apps/web/src/frame/r4.tsx" || file === "apps/web/src/frame/sheets.ts") &&
+            targetFolder === "chat";
           if (
             targetFolder !== fromFolder &&
             // A plain file route (ADR 0067) is its own route folder's mount: `routes/ops.tsx` draws `ops/`.
             targetFolder !== ownRouteFolder &&
             !isOwnRouteFile &&
+            !isPeaDock &&
             targetFolder !== "design-system" &&
             ROUTE_FOLDERS.has(targetFolder)
           ) {
@@ -644,10 +643,10 @@ const routeBoundariesRule = {
             report(node, `Route module cannot call host door "${name}".`);
           }
         }
-        // One AtomRegistry.make( in apps/web/src/shell/owner.ts
+        // One AtomRegistry.make( in apps/web/src/state/atom-registry.ts
         if (
           inWeb &&
-          file !== "apps/web/src/shell/owner.ts" &&
+          file !== "apps/web/src/state/atom-registry.ts" &&
           node.callee.type === "MemberExpression" &&
           !node.callee.computed &&
           node.callee.object.type === "Identifier" &&
@@ -655,7 +654,7 @@ const routeBoundariesRule = {
           node.callee.property.type === "Identifier" &&
           node.callee.property.name === "make"
         ) {
-          report(node, "AtomRegistry.make() belongs only in apps/web/src/shell/owner.ts.");
+          report(node, "AtomRegistry.make() belongs only in apps/web/src/state/atom-registry.ts.");
         }
       },
       Identifier(node) {
@@ -670,9 +669,7 @@ const routeBoundariesRule = {
             return;
           report(node, `Web callers cannot use raw JSON transport "${node.name}".`);
         }
-        // One stream opener: EventSource as a value outside PeReadings in resource-stream.ts.
-        // Exception while both stream clients exist: FeedClient opens the tab's one `/feed` stream
-        // (ADR 0067, Contract 3). Step B deletes resource-stream.ts and leaves FeedClient the only one.
+        // One stream opener: EventSource is allowed ONLY inside class FeedClient in feed-client.ts (ADR 0067, Contract 3).
         if (inWeb && node.name === "EventSource" && !insideType(node)) {
           const parent = node.parent;
           if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed)
@@ -686,27 +683,13 @@ const routeBoundariesRule = {
             return;
           const isNew = parent?.type === "NewExpression" && parent.callee === node;
           const opener =
-            (file === "apps/web/src/host/resource-stream.ts" && insideClass(node, "PeReadings")) ||
-            (file === "apps/web/src/work/feed-client.ts" && insideClass(node, "FeedClient"));
+            file === "apps/web/src/work/feed-client.ts" && insideClass(node, "FeedClient");
           if (!(isNew && opener)) {
             report(
               node,
-              "EventSource may only be instantiated inside class PeReadings in apps/web/src/host/resource-stream.ts or class FeedClient in apps/web/src/work/feed-client.ts.",
+              "EventSource may only be instantiated inside class FeedClient in apps/web/src/work/feed-client.ts.",
             );
           }
-        }
-      },
-      NewExpression(node) {
-        if (
-          inWeb &&
-          file !== "apps/web/src/host/resource-stream.ts" &&
-          node.callee.type === "Identifier" &&
-          node.callee.name === "PeReadings"
-        ) {
-          report(
-            node,
-            "PeReadings may only be instantiated in apps/web/src/host/resource-stream.ts.",
-          );
         }
       },
       MemberExpression(node) {
@@ -726,7 +709,7 @@ const routeBoundariesRule = {
         if (inWeb && node.value === "text/event-stream") {
           report(
             node,
-            'Raw "text/event-stream" is forbidden in web production code; use peReadings.',
+            'Raw "text/event-stream" is forbidden in web production code; use FeedClient (/feed).',
           );
         }
       },

@@ -1,7 +1,12 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type { LayoutNode } from "@pe/agent-contracts";
-import type { GraphFrameAct } from "@pe/kit";
+
+export type GraphFrameAct =
+  | { readonly kind: "size"; readonly split: string; readonly size: number }
+  | { readonly kind: "fold"; readonly leaf: string }
+  | { readonly kind: "expand"; readonly leaf: string }
+  | { readonly kind: "focus"; readonly leaf: string };
 import { useKeepFocus } from "./focus";
 import { useMeasured, useReportFloor } from "./measure";
 import { hardFloor, solveFrame, type Interaction, type Pose, type Rect } from "./solve";

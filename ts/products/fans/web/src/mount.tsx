@@ -10,8 +10,8 @@ import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { SubjectKey } from "@pe/kit/lang/attention";
 import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { useMemo } from "react";
-import { calc as sheet, type FansDrawContext } from "../route.ts";
-import { valueOf } from "@pe/web-kernel/route/typed-route";
+import { calc as sheet, type FansDrawContext } from "./context.ts";
+import { valueOf } from "@pe/ducts-web/context";
 import { issueOf, issueSubject } from "@pe/ducts-web/cell-focus";
 import { ductsLink } from "@pe/ducts-web/identity";
 import { subjectNamer } from "@pe/ducts-web/subject-text";
@@ -69,9 +69,9 @@ export function RosterBody({ ctx }: { ctx: CalcContext }) {
   // This pane's read is the roster; the open sheet is a second reading, and it wins where it is held.
   const opened = ctx.read(sheet),
     held = valueOf(opened) ?? ctx.value.value;
-  const snapshot = calcSnapshot(held.calcSnapshot);
-  const fans = held.fans;
-  const roster = rosterOrder(held.rows ?? fans?.rows ?? []);
+  const snapshot = calcSnapshot(held?.calcSnapshot);
+  const fans = held?.fans;
+  const roster = rosterOrder(held?.rows ?? fans?.rows ?? []);
   const busy = opened.state === "reading" || opened.state === "refreshing";
   const nameOf = useMemo(
     () => ("kind" in snapshot ? (id: number) => String(id) : subjectNamer(snapshot)),

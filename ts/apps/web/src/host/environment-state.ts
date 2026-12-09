@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Reading, ReadingRequest } from "@pe/agent-contracts";
 import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { useReadingSlice } from "./resource-state";
+import { useReadingSlice } from "#/work/host-reading";
 
 export function useEnvironmentAccess() {
   const name = useRouteSearchSlice(fixtureName);

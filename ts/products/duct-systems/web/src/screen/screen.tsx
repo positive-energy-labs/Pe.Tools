@@ -47,9 +47,9 @@ import {
   type ComponentProps,
 } from "react";
 import { z } from "zod";
-import type { DuctsDrawContext, DuctsReads, DuctsSystemsContext } from "../../route.ts";
-import { network as networkSource, pricing as pricingSource } from "../../route.ts";
-import { refusalOf } from "@pe/web-kernel/route/typed-route";
+import type { DuctsDrawContext, DuctsReads, DuctsSystemsContext } from "../context.ts";
+import { network as networkSource, pricing as pricingSource } from "../context.ts";
+import { refusalOf } from "@pe/ducts-web/context";
 import { airflowOptions } from "@pe/ducts-web/airflow";
 import {
   cellFocusOf,
@@ -85,7 +85,7 @@ import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
-import type { PictureOverlayProps } from "@pe/web-kernel/route/slots/picture/overlay";
+import type { PictureOverlayProps } from "@pe/web-kernel/scene/picture/content";
 import { RulesTree, ruleOfIds } from "./rules-pane.tsx";
 import { SystemColours } from "./settings.tsx";
 import { SystemTree } from "./tree-sidebar.tsx";

@@ -28,17 +28,16 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RouteWorkspace } from "@pe/runtime";
-import type { ResourceObserver } from "@pe/runtime/resource-stream";
+import { createRouteRegistrations } from "@pe/mcps";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
 import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
-import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../../src/control.ts";
-import { hostResourceObserver } from "../../src/resource-adapters.ts";
+import { hostResourceObserver, type ResourceObserver } from "../../src/resource-adapters.ts";
 import type { ReadSources } from "../../src/reads/inputs.ts";
 import { Publications } from "../../src/reads/publications.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
@@ -80,13 +79,12 @@ export async function nativeFixture(
   try {
     const saved = new RouteWorkspace({
       publicationActor: () => workActorOf(currentCaller()),
-      registrations: [],
+      registrations: createRouteRegistrations(),
       store: workStoreFixture(join(dir, "work")),
     });
     const context = await settle(
       Layer.buildWithScope(
         Layer.mergeAll(
-          admittedBuiltinsLayer(saved),
           RunRegistry.layer,
           TestSdkBridgeLive.pipe(
             Layer.provide(

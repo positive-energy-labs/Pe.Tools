@@ -18,13 +18,13 @@ import { createComposer } from "#/workbench/composer-controller";
 import { useComposer } from "#/workbench/use-composer";
 import { useAtomValue } from "@effect/atom-react";
 import { sessionAtom } from "#/workbench/session-reading";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 import { SessionRef, type RunRef } from "@pe/agent-contracts/pea-session";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 import { useAction } from "#/actions/use-action";
 
-import { followBeat } from "#/host/resource-stream";
+import { followBeat } from "#/work/host-reading";
 import { peClient } from "#/host/pe-client";
 import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";

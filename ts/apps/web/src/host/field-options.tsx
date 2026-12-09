@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { Command, type CommandItem } from "@pe/kit/lang/command";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/kit/lang/popover";
-import { previousOf, type FieldOptionsData } from "#/host/resource-state";
+import { previousOf, type FieldOptionsData } from "#/work/host-reading";
 import type { Reading } from "@pe/agent-contracts";
 
 export type FieldOption = {

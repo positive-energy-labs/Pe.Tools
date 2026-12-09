@@ -1,4 +1,4 @@
-import { openSeparateWindow } from "#/route/address-transport";
+import { openSeparateWindow } from "#/route/url";
 // A PDF attachment opens in the browser's own viewer, in a new tab; no PDF library.
 
 /** Long enough for the new tab to fetch the blob; the URL is dead after. */

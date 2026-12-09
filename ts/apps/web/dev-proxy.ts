@@ -1,13 +1,11 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import { FEED_PATH, READING_MAX_KEYS } from "@pe/agent-contracts";
+import { FEED_PATH } from "@pe/agent-contracts";
 import { request, type IncomingMessage } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { resolve } from "node:path";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { hostOpSafety } from "@pe/host-contracts/generated";
 import { familyReads, scheduleReads, type ReadingRequest } from "@pe/agent-contracts";
-// Vite config loads this transport subpath with Node's TypeScript stripper.
-import { decodeResourceSubscriptionUpdate } from "@pe/runtime/resource-stream";
 import type { Plugin, ProxyOptions } from "vite-plus";
 import {
   HOST_RUNTIME_SERVICE_HEADER,
@@ -57,31 +55,11 @@ export function readHostRequest(method: string, url: string, body?: unknown): bo
       Object.hasOwn(path === "/family/readings" ? familyReads : scheduleReads, key)
     );
   }
-  if (method === "POST" && path === "/pe/resource-subscriptions") {
-    const decoded = decodeResourceSubscriptionUpdate(
-      typeof body === "string" ? body : (JSON.stringify(body) ?? ""),
-      resourceReadingSchema,
-    );
-    return !("error" in decoded) && readsOnly(decoded.add);
+  if (method === "POST" && path === "/pe/reading") {
+    const parsed = resourceReadingSchema.safeParse(body);
+    return parsed.success && readsOnly([parsed.data]);
   }
   if (method !== "GET") return false;
-  if (path === "/pe/resources") {
-    try {
-      const query = new URL(url, "http://127.0.0.1").searchParams;
-      return (
-        (!query.has("keys") && !!query.get("connection")) ||
-        readsOnly(
-          resourceReadingSchema
-            .array()
-            .min(1)
-            .max(READING_MAX_KEYS)
-            .parse(JSON.parse(query.get("keys") ?? "null")),
-        )
-      );
-    } catch {
-      return false;
-    }
-  }
   return (
     matchPeRoute(method, path)?.route.permission === "read" ||
     [
@@ -187,7 +165,7 @@ async function checkoutMiddleware(
       let body: string | undefined;
       if (
         req.method === "POST" &&
-        ["/call", "/family/readings", "/schedules/readings", "/pe/resource-subscriptions"].includes(
+        ["/call", "/family/readings", "/schedules/readings", "/pe/reading"].includes(
           new URL(req.url!, target).pathname,
         )
       ) {
@@ -202,17 +180,7 @@ async function checkoutMiddleware(
         }
         body = Buffer.concat(chunks).toString("utf8");
       }
-      if (
-        !readHostRequest(
-          req.method ?? "GET",
-          req.url!,
-          new URL(req.url!, target).pathname === "/pe/resource-subscriptions"
-            ? body
-            : body
-              ? JSON.parse(body)
-              : undefined,
-        )
-      ) {
+      if (!readHostRequest(req.method ?? "GET", req.url!, body ? JSON.parse(body) : undefined)) {
         res.statusCode = 403;
         res.setHeader("content-type", "application/json");
         res.end(

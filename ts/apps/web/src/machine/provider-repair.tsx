@@ -1,10 +1,10 @@
-import { useAddressVisit } from "#/route/address-transport";
+import { useAddressVisit } from "#/route/url";
 import { laneNeed } from "#/host/agent-lanes";
 import { useState } from "react";
 import type { AgentSettingsAct } from "@pe/agent-contracts/agent-settings";
 import type { Lane } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { useShellNavigation } from "#/shell/places-navigation";
+import { useShellNavigation } from "#/frame/navigation";
 import { useAgentSettings } from "./agent-settings";
 import { isProviderInstalling, isProviderSigningIn, laneActLabel } from "./provider-model";
 import { ProviderSignInFlow } from "./provider-parts";

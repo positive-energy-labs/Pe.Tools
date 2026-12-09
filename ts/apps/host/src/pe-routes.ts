@@ -13,7 +13,6 @@ import {
   recentRows,
   routeOf,
   routeViewOpenSchema,
-  routeViewSchema,
   routeViewSetSchema,
   sdkSessionSelectionSchema,
   shellRefusalText,
@@ -41,7 +40,9 @@ import {
   appRouteByKey,
   appRouteMount,
   isDoToolRoute,
+  routeAddress,
   routeFacingSchema,
+  viewRoute,
 } from "@pe/agent-contracts";
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
@@ -54,16 +55,16 @@ import { type CapabilityCatalogSource } from "@pe/mcps";
 import { matchPeRoute, servePeRoute } from "@pe/mcps/product-catalog";
 import {
   Demand,
-  observeResources,
-  resourceResponse,
-  resourceSnapshot,
   RouteWorkspace,
-  updateResourceSubscriptions,
-  ViewDeliveryBroker,
-  type ResourceObserver,
   type RouteDocumentStore,
   type RouteWorkspaceRegistration,
 } from "@pe/runtime";
+import {
+  observeResources,
+  readOneShotResource,
+  resourceSnapshot,
+  type ResourceObserver,
+} from "./resource-adapters.ts";
 import { Context, Effect, Layer } from "effect";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
@@ -185,16 +186,7 @@ const historicalPeRefusal = (
   id: string,
 ) => {
   if (inputs?.lane.kind !== "recording") return null;
-  if (
-    ![
-      ...graphRouteIds,
-      "work.get",
-      "work.list",
-      "resources.stream",
-      "resources.subscriptions",
-      "features.get",
-    ].includes(id)
-  )
+  if (![...graphRouteIds, "work.get", "work.list", "reading.get", "features.get"].includes(id))
     return method === "GET"
       ? new InvalidRead({
           message: "Recording does not cover this route owner",
@@ -240,21 +232,18 @@ export function createPeRoutes(options: PeRoutesOptions) {
     show?: { thread: string; facing?: RouteFacing },
   ) {
     if (!shell) return { ok: false as const, status: 503, error: "Shell state unavailable" };
-    const result = await shell.answer(
-      {
-        kind: "open-place",
-        reads: {},
-        ...identity,
-        destination: {
-          route,
-          document,
-          work: null,
-          ...(fields && { fields }),
-          ...(show && { show }),
-        },
+    const result = await shell.answer({
+      kind: "open-place",
+      reads: {},
+      ...identity,
+      destination: {
+        route,
+        document,
+        work: null,
+        ...(fields && { fields }),
+        ...(show && { show }),
       },
-      (route, { thread, facing }, place) => views.opened(route, thread, place, facing),
-    );
+    });
     options.navigationLog?.(
       {
         source,
@@ -269,7 +258,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       ? { ok: true as const, place: result.place, revision: result.bases.Places }
       : { ok: false as const, status: 409, ...placeRefusal(result) };
   }
-  const views = new ViewDeliveryBroker(() => work.admittedRoutes());
   const workReads = new Demand();
   const resources = observeResources(work, (request, publish, after) => {
     if (request.kind === "shell" && shell)
@@ -304,18 +292,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       (result) => publish(resourceSnapshot(key, result)),
     );
   });
-  const observeBase = options.markReadings ? options.markReadings(resources) : resources;
-  const observe: ResourceObserver = (request, publish, after) => {
-    const release = observeBase(request, publish, after);
-    if (request.kind !== "world") return release;
-    const releaseViews = views.subscribe((intent) =>
-      publish({ kind: "event", key: readingKey(request), value: intent }),
-    );
-    return () => {
-      releaseViews();
-      release();
-    };
-  };
+  const observe: ResourceObserver = options.markReadings
+    ? options.markReadings(resources)
+    : resources;
 
   // Read at each use: a composition without a journal fails closed there, not at construction.
   const receiptsNow: TimelineReceipts =
@@ -699,23 +678,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return json({ error: message(error) }, 502);
       }
     }
-    if (method === "POST" && declared.id === "resources.subscriptions")
-      return updateResourceSubscriptions(
-        request,
-        observe,
-        invocation.resourceOwner,
-        resourceReadingSchema,
-      );
-    if (method === "GET" && declared.id === "resources.stream")
-      return resourceResponse(
-        request,
+    if (method === "POST" && declared.id === "reading.get") {
+      const parsed = resourceReadingSchema.safeParse(await body());
+      if (!parsed.success) return json({ ok: false, error: "Invalid reading request" }, 400);
+      const outcome = await readOneShotResource(
         invocation.observe ?? observe,
-        undefined,
-        observe,
-        invocation.closeResources,
-        invocation.resourceOwner,
-        resourceReadingSchema,
+        parsed.data,
+        request.signal,
       );
+      return json(outcome, outcome.ok ? 200 : 502);
+    }
     // Agent feedback (owner ruling 2026-10-14): any admitted caller may file; the host stamps it.
     if (method === "POST" && declared.id === "agent-feedback.submit") {
       const parsed = agentFeedbackSchema.safeParse(await body());
@@ -788,9 +760,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     }
 
-    // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.
-    const { route, instance } = declared.params;
-    if (route && declared.id.startsWith("view.") && views.leasesView(route)) {
+    // One channel for every builtin route that leases a view (`viewRoute`).
+    const { route } = declared.params;
+    const leased = route ? viewRoute(route, null) : null;
+    if (route && declared.id.startsWith("view.") && leased) {
       const conversation = (thread: string | null) =>
         thread === "self" ? callerThread(caller) : thread;
       if (declared.id === "view.open") {
@@ -804,14 +777,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { ok: false, error: "A Pea context may only open a tool for its own conversation" },
             403,
           );
-        // The host opens the Place itself (open-place) and answers with it: no window is needed.
-        const view = views.admission(route);
-        const fields = view && viewOpenFields(view, parsed.data.subject);
-        if (!fields?.ok)
-          return json(
-            { ok: false, error: fields?.error ?? `${route} is not a registered view` },
-            400,
-          );
+        const fields = viewOpenFields(leased, parsed.data.subject);
+        if (!fields.ok) return json({ ok: false, error: fields.error }, 400);
         const document = parsed.data.target
           ? documentKeySchema.safeParse(parsed.data.target).data
           : null;
@@ -832,22 +799,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         }
         return json({ ok: true, place: result.place });
       }
-      if (declared.id === "view.mount") {
-        const parsed = peRoutes["view.mount"].body.safeParse(await body());
-        return parsed.success && parsed.data.route === route
-          ? json(views.mount(parsed.data))
-          : json({ error: `invalid ${route} mount` }, 400);
-      }
-      if (declared.id === "view.publish") {
-        const parsed = routeViewSchema.safeParse(await body());
-        if (!parsed.success || parsed.data.route !== route)
-          return json({ error: `invalid ${route} view` }, 400);
-        const result = views.publish(parsed.data);
-        if ("revision" in result) return json(result);
-        return result.expired
-          ? Response.json(result, { status: 410, headers: { [REFUSAL_HEADER]: "view.expired" } })
-          : json(result, 409);
-      }
       if (declared.id === "view.get") {
         const thread = conversation(url.searchParams.get("thread"));
         if (!thread) return json({ error: "thread required" }, 400);
@@ -856,21 +807,44 @@ export function createPeRoutes(options: PeRoutesOptions) {
             { error: "A Pea context may only read a view for its own conversation" },
             403,
           );
-        const result = views.mounts.select(
-          thread,
-          route,
-          url.searchParams.get("instance") ?? undefined,
-        );
-        if (!result || "ok" in result)
-          return json(result ?? { ok: false, error: "view unavailable" }, 409);
-        const mounted = mountedWorkKeySchema.safeParse(result.context.work);
+        const places = shell?.read().Places.outcome;
+        const openPlaceRow =
+          places?.kind === "success" &&
+          places.value &&
+          typeof places.value === "object" &&
+          "places" in places.value &&
+          Array.isArray((places.value as { places?: unknown }).places)
+            ? (
+                places.value as {
+                  places: {
+                    id: string;
+                    route: string;
+                    document: string | null;
+                    work: string | null;
+                    fields: Record<string, unknown>;
+                  }[];
+                }
+              ).places.find((p) => p.route === route)
+            : undefined;
+        if (!openPlaceRow)
+          return json({ ok: false, error: "view unavailable", instances: [] }, 409);
+        const mounted = mountedWorkKeySchema.safeParse(openPlaceRow.work);
         const mountedWork =
           mounted.success && mounted.data.route === route
             ? await (invocation.work
                 ? work.view(mounted.data, route, invocation.work)
                 : work.viewUncaptured(mounted.data, route))
             : null;
-        return json({ ...result, ...(mountedWork ? { work: mountedWork } : {}) });
+        return json({
+          route,
+          thread,
+          instance: openPlaceRow.id,
+          surface: "route",
+          page: openPlaceRow.fields,
+          context: { document: openPlaceRow.document, work: openPlaceRow.work },
+          facts: {},
+          ...(mountedWork ? { work: mountedWork } : {}),
+        });
       }
       if (declared.id === "view.set") {
         const parsed = routeViewSetSchema.safeParse(await body());
@@ -884,14 +858,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
             403,
           );
         if (!shell) return json({ ok: false, error: "Shell state unavailable" }, 503);
-        const keys = views.settable(route) ?? [];
+        const keys = leased.builtin
+          ? Object.keys(routeAddress(leased.builtin).agent.fields.shape)
+          : [];
         const named = Object.keys(parsed.data.patch);
         if (!named.length || named.some((key) => !keys.includes(key)))
           return json({ ok: false, error: `patch names keys Pea may not set on ${route}` }, 400);
         const place = shell.place(parsed.data.place);
         if (place?.route !== route)
           return json({ ok: false, error: `no open ${route} Place ${parsed.data.place}` }, 409);
-        // Pea's patch is made now, on the document the Place is on (PlaceStore.tla, YouEdit).
         const result = await shell.answer({
           kind: "patch-place",
           reads: {},
@@ -904,10 +879,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return result.kind === "place-saved"
           ? json({ ok: true, place: result.place })
           : json({ ok: false, ...placeRefusal(result) }, 409);
-      }
-      if (declared.id === "view.remove" && instance) {
-        const ok = views.remove(route, instance, url.searchParams.get("mountEpoch"));
-        return json({ ok }, ok ? 200 : 409);
       }
     }
 

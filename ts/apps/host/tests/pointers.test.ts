@@ -3,9 +3,8 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { peDo, buildCapabilities } from "@pe/mcps";
 import { withInvocationContext } from "@pe/runtime/context";
-import { resourceResponse } from "@pe/runtime";
 import { readingKey } from "@pe/agent-contracts";
-import { resourceSnapshot } from "@pe/runtime/resource-stream";
+import { resourceSnapshot } from "../src/resource-adapters.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
@@ -38,37 +37,19 @@ test("Pea points at a families type through the action door and the next pointer
     const door = native.actions({}, undefined, { pointers: threads });
     const base = "http://point.test";
     const act = canonicalDo(base);
-    const stream = resourceResponse(
-      new Request(
-        `http://host/pe/resources?keys=${encodeURIComponent(
-          JSON.stringify([{ kind: "thread-pointers", thread: id }]),
-        )}`,
-        { signal: abort.signal },
-      ),
-      (request, publish) =>
-        request.kind === "thread-pointers"
-          ? threads.observe(request.thread, (value) =>
-              publish(resourceSnapshot(readingKey(request), value)),
-            )
-          : () => {},
-    );
-    const reader = stream.body!.getReader();
-    let buffer = "";
-    const next = async (): Promise<unknown> => {
-      for (;;) {
-        const end = buffer.indexOf("\n\n");
-        if (end >= 0) {
-          const block = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          const data = /^data: (.*)$/m.exec(block)?.[1];
-          if (data) return JSON.parse(data);
-          continue;
-        }
-        const chunk = await reader.read();
-        if (chunk.done) throw Error("Pointer stream ended");
-        buffer += new TextDecoder().decode(chunk.value);
-      }
-    };
+    const frames: unknown[] = [];
+    const waiters: ((value: unknown) => void)[] = [];
+    const stopPointers = threads.observe(id, (value) => {
+      const frame = resourceSnapshot(readingKey({ kind: "thread-pointers", thread: id }), value);
+      const waiter = waiters.shift();
+      if (waiter) waiter(frame);
+      else frames.push(frame);
+    });
+    abort.signal.addEventListener("abort", stopPointers);
+    const next = (): Promise<unknown> =>
+      frames.length
+        ? Promise.resolve(frames.shift())
+        : new Promise((resolve) => waiters.push(resolve));
     expect(await next()).toMatchObject({ value: { pointers: [] } });
     const requests: { path: string; status: number }[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {

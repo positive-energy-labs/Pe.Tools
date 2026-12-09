@@ -120,10 +120,9 @@ test("Vite owns HMR, proxies the claimed backend, and restarts without replacing
     });
     expect([200, 503]).toContain(settings.status);
     expect(await settings.json()).toHaveProperty(settings.ok ? "spec" : "error");
-    const world = encodeURIComponent(JSON.stringify([{ kind: "world" }]));
-    const events = await fetch(`${browser}/pe/resources?keys=${world}`);
+    const events = await fetch(`${browser}/feed`);
     const reader = events.body!.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"kind":"gap"');
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("event: ping");
     await reader.cancel();
     await fetch(`${browser}/main.js`);
     await fetch(`${browser}/style.css`);

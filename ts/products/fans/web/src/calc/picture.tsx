@@ -12,7 +12,7 @@ import {
   type PictureOverlayFrame,
   type PictureStrand,
 } from "@pe/web-kernel/scene/picture/content";
-import type { PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
+import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import type { PicturePage } from "@pe/agent-contracts";
 import { snapshotById } from "@pe/ducts-domain/readiness";

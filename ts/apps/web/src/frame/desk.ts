@@ -1,9 +1,9 @@
-import { historyOf, captureVisit } from "#/route/address-transport";
+import { historyOf, captureVisit } from "#/route/url";
 import { createContext, useContext } from "react";
 import { routeFacingSchema, type RouteFacing } from "@pe/agent-contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { rawQuery } from "#/route/url";
-import { useShellNavigation } from "#/shell/places-navigation";
+import { useShellNavigation } from "#/frame/navigation";
 
 /** What the front surface shows. `tool` is the window key's absence (`?facing=`, one of
  *  agent-contracts `windowKeys`): a face is the window's, never a Place's, so a Place switch or

@@ -24,15 +24,15 @@ import { snapshotById } from "@pe/ducts-domain/readiness";
 import { scopeOf, systemScope } from "@pe/ducts-domain/system-scope";
 import { SubjectTextContext } from "@pe/kit/lang/attention";
 import { SubjectText } from "@pe/kit/lang/revit-target";
-import type { PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
+import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/duct-systems-domain/equivalent-length";
 import type { Priced } from "@pe/ducts-web/priced";
 import { fanFacts } from "./fan-sections.tsx";
-import type { DuctsDrawContext } from "../../route.ts";
-import { network } from "../../route.ts";
+import type { DuctsDrawContext } from "../context.ts";
+import { network } from "../context.ts";
 import type { Ruling } from "@pe/ducts-web/annotations";
 import { elementNamer } from "@pe/ducts-web/element-names";
 import { coloursOf } from "@pe/ducts-web/colours";

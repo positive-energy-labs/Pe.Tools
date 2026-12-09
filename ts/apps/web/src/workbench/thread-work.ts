@@ -8,7 +8,7 @@ import {
 } from "@pe/agent-contracts";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 
 /** The one swap point: the `thread-work` Reading's last good snapshot, checked at the boundary.
  *  Nothing yet (or a malformed payload) is null, and rows keep their conversation titles. */
@@ -65,14 +65,6 @@ export function workHint(work: ThreadWork, title: string): string {
  *  Address Work answers its durable `url` even closed; unknown or unreadable Work answers `url:
  *  null` and a truthful `reason`. A refusal (404 for an unknown id) is that reason too, so the
  *  row stays pressable and says why in its hint. */
-/** A pressed Work whose document is closed: what the tool shows while it waits to reconnect. */
-export type ClosedWork = {
-  documentId: string | null;
-  document: string | null;
-  intent: string;
-  unfinished: number;
-};
-
 export type Resumed = Pick<WorkResume, "url" | "reason"> & {
   key: WorkResume["key"] | null;
 };

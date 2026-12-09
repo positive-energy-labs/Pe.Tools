@@ -22,17 +22,15 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RouteWorkspace } from "@pe/runtime";
-import type { ResourceObserver } from "@pe/runtime/resource-stream";
-
+import { createRouteRegistrations } from "@pe/mcps";
 import { settle } from "../effect-test.ts";
 
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
 
-import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl } from "../../src/control.ts";
-import { hostResourceObserver } from "../../src/resource-adapters.ts";
+import { hostResourceObserver, type ResourceObserver } from "../../src/resource-adapters.ts";
 import type { ReadSources } from "../../src/reads/inputs.ts";
 import { Publications } from "../../src/reads/publications.ts";
 import { graphRoute } from "../../src/reads/routes.ts";
@@ -54,12 +52,10 @@ export async function nativeFixture(
   const scope = Scope.makeUnsafe();
   const dir = await mkdtemp(join(tmpdir(), "fans-recorded-"));
   const saved = new RouteWorkspace({
-    registrations: [],
+    registrations: createRouteRegistrations(),
     store: workStoreFixture(join(dir, "work")),
   });
-  const context = await settle(
-    Layer.buildWithScope(Layer.mergeAll(admittedBuiltinsLayer(saved), RunRegistry.layer), scope),
-  );
+  const context = await settle(Layer.buildWithScope(RunRegistry.layer, scope));
   const clock =
     clockMode === "test"
       ? await settle(Layer.buildWithScope(TestClock.layer(), scope))

@@ -1,14 +1,10 @@
 import { expect, test } from "vite-plus/test";
-import { routeDirectory } from "./generated/route-directory.ts";
+import { routeDirectory } from "./route-directory.ts";
 import { routeManifest } from "./route-manifest.ts";
 
-// Until Step B deletes the route declarations, the manifest must say what they generate.
-test("the manifest carries every route's generated directory row, word for word", () => {
-  const stated = routeManifest.map(({ key, kind: _, needs: __, panes: ___, ...row }) => {
-    const { product, ...directory } = { product: undefined, ...row };
-    return { key, ...(product ? { product } : {}), directory };
-  });
-  expect(stated).toEqual(routeDirectory);
+test("routeDirectory derives every row from routeManifest", () => {
+  expect(routeDirectory).toHaveLength(routeManifest.length);
+  expect(routeDirectory.map((row) => row.key)).toEqual(routeManifest.map((row) => row.key));
 });
 
 test("route keys and addresses are unique, and every route teaches at least one pane", () => {

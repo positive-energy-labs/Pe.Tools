@@ -1,12 +1,121 @@
 import { useCallback, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  actionReceiptSchema,
+  documentKeySchema,
+  familyReadingRoute,
+  savedFamilyRead,
+  scheduleReadingRoute,
+  workHandleSchema,
   writePreviewSchema,
   type ActionReceipt,
   type DetachedAction,
   type ExecutionTarget,
 } from "@pe/agent-contracts";
+import { commandTable } from "@pe/agent-contracts/command-axes";
+import { handle, type CommandHandle } from "@pe/agent-contracts/handle";
+import { httpRoutes } from "@pe/agent-contracts/pe-api";
+import type { ActionAdmission } from "@pe/agent-contracts/semantic-actions";
+import { isReadEffect } from "@pe/host-contracts/contracts";
+import {
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+} from "@pe/host-contracts/operation-types";
 import { submitAction } from "@pe/mcps/actions";
+import { hostFetch } from "@pe/web-kernel/host/runtime";
+import { opResponseSchema } from "#/host/catalog-client";
+
+const isCommandKey = (key: string): key is keyof typeof commandTable =>
+  Object.hasOwn(commandTable, key);
+
+/** Send a command over whichever transport its contract handle declares (journal or direct read/control). */
+export async function submitCommand(
+  admission: ActionAdmission,
+): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
+  if (!isCommandKey(admission.key)) throw Error(`Unknown command: ${admission.key}`);
+  return sendCommand(handle(admission.key), admission);
+}
+
+async function sendCommand(
+  command: CommandHandle,
+  admission: ActionAdmission,
+): Promise<ActionReceipt | DetachedAction | DirectAnswer> {
+  if (command.key !== admission.key) throw Error("Handle and admission command differ");
+  if (command.via === "command") return submitAction(admission);
+  const route = command.via.route;
+  let path: string;
+  let method = "POST";
+  let body: unknown = admission.input;
+  let nativeKey: string | undefined;
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (route === "actions.read") {
+    path = "/actions?id=" + encodeURIComponent(String(admission.input.id));
+    method = "GET";
+  } else if (route.startsWith("action.")) {
+    path = "/actions/" + route.slice("action.".length);
+  } else if (route === "operation.call") {
+    const op = z.object({ key: z.string(), effect: z.string() }).parse(admission.input.op);
+    if (!isReadEffect(op.effect)) throw Error(`${command.key} requires a native Read`);
+    nativeKey = op.key;
+    path = "/call";
+    body = { key: op.key, request: admission.input.request };
+    if (admission.target.kind === "document") {
+      if (!admission.target.key) throw Error("A native document read requires a document key");
+      headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(admission.target.key);
+    } else if (admission.target.kind === "session")
+      headers[HOST_RPC_BRIDGE_SESSION_HEADER] = admission.target.session;
+  } else if (route === familyReadingRoute || route === scheduleReadingRoute) {
+    path = httpRoutes[route].path;
+    const { work, ...input } = admission.input;
+    const scope =
+      route === familyReadingRoute && command.key !== savedFamilyRead
+        ? workHandleSchema.parse(work).key
+        : undefined;
+    body = {
+      key: command.key,
+      input,
+      target: admission.target.kind === "document" ? admission.target.key : undefined,
+      ...(scope ? { scope } : {}),
+    };
+  } else throw Error(`Unsupported command transport: ${route}`);
+  const started = performance.now();
+  const response = await hostFetch(path, {
+    method,
+    headers,
+    signal: AbortSignal.timeout(30_000),
+    ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw Error(
+      typeof result?.error === "string"
+        ? result.error
+        : (result?.error?.message ?? `Command refused (${response.status})`),
+    );
+  if (route.startsWith("action") && route !== "actions.read")
+    return { state: "answered", result: actionReceiptSchema.parse(result) };
+  if (route === "actions.read") {
+    const row = actionReceiptSchema
+      .array()
+      .parse(result)
+      .find((item) => item.id === admission.input.id);
+    if (!row) throw Error("Original action not found");
+    return { state: "answered", result: row };
+  }
+  if (nativeKey === undefined) return { state: "answered", result };
+  const resolvedKey = response.headers.get("x-pe-resolved-document-key");
+  return {
+    state: "answered",
+    result: {
+      kind: "value",
+      value: (await opResponseSchema(nativeKey)).parse(result),
+      elapsedMs: Math.round(performance.now() - started),
+      op: nativeKey,
+      request: admission.input.request,
+      document: resolvedKey ? documentKeySchema.parse(decodeURIComponent(resolvedKey)) : null,
+    },
+  };
+}
 
 /** The part of a command handle this hook reads. A command with a `plan` is reviewed before it applies. */
 export interface CommandRef {

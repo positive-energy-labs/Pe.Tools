@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Codec } from "./page-keys.ts";
-import type { Immutable } from "./route-kernel-data.ts";
+import type { Immutable } from "./route-types.ts";
 
 /** Literal keywords and explicitly chosen equalities. Unknown versions/operators remain visible
  * so a restored address can refuse the search instead of silently broadening its results. */

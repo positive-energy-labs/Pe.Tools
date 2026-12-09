@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { lazy } from "react";
 import type { ReadingState } from "@pe/agent-contracts";
 import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
-import type { DuctLossContext } from "@pe/ducts-web/duct-loss/route";
+import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
 import { useHostValue } from "#/route/host-value";
 import { DrawingBoundary, PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
@@ -26,13 +26,10 @@ function DuctLoss() {
       : reading.error
         ? { state: "stale", value: reading.value, reason: reading.error }
         : { state: reading.loading ? "refreshing" : "ready", value: reading.value };
-  // The panes are the ducts product's and still take the Route Kernel's draw context. They read
-  // three of its members (the page, the two field moves, the value); the file route supplies those
-  // from its plain hooks. Exception to no casts: the rest of that context does not exist here.
-  const ctx = {
+  const ctx: DuctLossContext = {
     page: { read: () => page, pose: set, query: set },
     value,
-  } as unknown as DuctLossContext;
+  };
   const pane = (node: React.ReactNode) => ({
     busy: reading.loading,
     node: <DrawingBoundary>{node}</DrawingBoundary>,

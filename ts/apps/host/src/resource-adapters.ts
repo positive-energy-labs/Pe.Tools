@@ -21,11 +21,96 @@ import {
 import { commandTool } from "@pe/mcps/product-actions";
 import {
   Demand,
-  resourceSnapshot,
-  type ResourceObserver,
   type DemandValue,
+  type RouteWorkspace,
   type WorkCarriage,
+  type WorkReadContext,
 } from "@pe/runtime";
+
+export type ResourceObserver = (
+  request: ReadingRequest,
+  publish: (frame: ReadingFrame, carriage?: WorkCarriage) => void,
+  after?: number,
+  httpRequest?: Request,
+) => () => void;
+
+export const resourceSnapshot = (key: string, result: DemandValue<unknown>): ReadingFrame =>
+  "error" in result
+    ? { kind: "failure", key, error: result.error }
+    : { kind: "snapshot", key, value: result.value };
+
+export function observeResources(
+  workspace: RouteWorkspace,
+  fallback?: ResourceObserver,
+  work?: WorkReadContext,
+): ResourceObserver {
+  return (request, publish, after, httpRequest) => {
+    const key = readingKey(request);
+    const accept = (value: DemandValue<unknown>, carriage?: WorkCarriage) =>
+      publish(resourceSnapshot(key, value), carriage);
+    if (request.kind === "work")
+      return workspace.observe(request, request.route, accept, false, false, work);
+    if (request.kind === "work-acks")
+      return workspace.observeAccepted(
+        request.work,
+        (ack) => publish({ kind: "event", key, value: ack }),
+        (error) =>
+          publish({
+            kind: "failure",
+            key,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      );
+    if (fallback) return fallback(request, publish, after, httpRequest);
+    publish({ kind: "failure", key, error: `Resource '${request.kind}' is unavailable` });
+    return () => {};
+  };
+}
+
+/** One-shot JSON read over a ResourceObserver: grabs the first snapshot/failure and releases immediately. */
+export function readOneShotResource(
+  observe: ResourceObserver,
+  request: ReadingRequest,
+  signal?: AbortSignal,
+  timeoutMs = 30_000,
+): Promise<{ ok: true; value: unknown; changed?: boolean } | { ok: false; error: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let release = () => {};
+    const finish = (
+      result: { ok: true; value: unknown; changed?: boolean } | { ok: false; error: string },
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        release();
+      } catch {
+        // Ignore cleanup errors after settlement.
+      }
+      resolve(result);
+    };
+    const onAbort = () => finish({ ok: false, error: "Reading aborted" });
+    const timer = setTimeout(() => finish({ ok: false, error: "Reading timed out" }), timeoutMs);
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      release = observe(request, (frame) => {
+        if (frame.kind === "snapshot")
+          finish({
+            ok: true,
+            value: frame.value,
+            ...(frame.changed === undefined ? {} : { changed: frame.changed }),
+          });
+        else if (frame.kind === "failure") finish({ ok: false, error: frame.error });
+      });
+      if (settled) release();
+    } catch (error) {
+      finish({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+}
 import type { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { ActionJournal } from "./action-journal.ts";

@@ -8,7 +8,7 @@ import type { DocumentKey, ExecutionTarget } from "@pe/agent-contracts";
 
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { CodeEditor, jsonTextProblems, type JsonProblem } from "@pe/kit/lang/editor";
-import { useFieldOptionsReading, previousOf } from "#/host/resource-state";
+import { useFieldOptionsReading, previousOf } from "#/work/host-reading";
 
 export { seedJson } from "@pe/kit/lang/editor";
 

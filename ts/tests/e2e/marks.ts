@@ -18,7 +18,7 @@ export type Marks = {
 };
 
 /** Runs in Chrome; self-contained. A hidden Place is inert, so nothing inside it counts. */
-export function readMarks(layer: string): Marks {
+function readMarks(layer: string): Marks {
   const shown = ":not([inert] *)";
   return {
     busy: !!document.querySelector(`[aria-busy="true"]${shown}`),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { useAddressVisit } from "#/route/address-transport";
+import { useAddressVisit } from "#/route/url";
 import {
   resolveLaneChoice,
   type LaneChoice,
@@ -18,7 +18,7 @@ import { Button } from "@pe/kit/lang/button";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 import { settingsDestination } from "#/machine/model";
 import { useDestination } from "#/navigation/state";
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { bindWork, writeSettingTier, type Machine, type Reading } from "@pe/agent-contracts";
+import { hostRead } from "@pe/agent-contracts/route";
 import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/settings-sections.ts";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import { Button } from "@pe/kit/lang/button";
@@ -11,7 +12,8 @@ import { Pane, PaneSplit } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { SettingsBody } from "#/machine/body";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { loaded, settingsSheet } from "#/settings/route";
+import { machine } from "#/settings/contract";
+import { settingsSheet } from "#/settings/sheet";
 import { useHostRead } from "#/work/host-read";
 import { useRouteSearchParams } from "#/work/search-params";
 import { Sheet } from "#/work/sheet";
@@ -19,6 +21,7 @@ import { useCommand } from "#/work/use-command";
 import { useWorkTimeline } from "#/work/use-timeline";
 import { WorkRoute } from "#/work/work-route";
 
+const loaded = hostRead(machine);
 type SettingsData = NonNullable<z.output<typeof loaded.output>["value"]>["data"];
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 

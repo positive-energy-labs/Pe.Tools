@@ -426,68 +426,45 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
           yield* Layer.build(MachineOwner.layer(machineSpec.sources, machineSpec.options));
           yield* Effect.gen(function* () {
             yield* Effect.promise(async () => {
-              const response = await asHuman(host)(
+              const written = await asHuman(host)(
+                new Request(path.replace("?", "/apply?"), {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    expectedRevision: 0,
+                    press: crypto.randomUUID(),
+                    patches: [{ path: ["count"], value: 7 }],
+                  }),
+                }),
+              );
+              expect(await written.json()).toMatchObject({ ok: true });
+              sessions = [
+                { ...sessions[0], state: { ...sessions[0]!.state, openDocuments: [] } },
+              ] as unknown as BridgeSessionView[];
+              const emit = () => {
+                for (const listener of listeners)
+                  listener({ kind: "state-sync", sessionId: "session" });
+              };
+              emit();
+              sessions = [
+                {
+                  ...sessions[0],
+                  state: { ...sessions[0]!.state, openDocuments: [{ openId: "replacement" }] },
+                },
+              ] as unknown as BridgeSessionView[];
+              emit();
+              const read = await asHuman(host)(new Request(path));
+              expect(await read.json()).toMatchObject({ revision: 1, doc: { count: 7 } });
+              const replacement = await asHuman(host)(
                 new Request(
-                  `http://host/pe/resources?keys=${encodeURIComponent(JSON.stringify([{ kind: "world" }]))}`,
+                  path.replace(
+                    encodeURIComponent(open.target),
+                    encodeURIComponent(fixtureDocumentKey("project:unsaved:replacement")),
+                  ),
                 ),
               );
-              expect(response.status).toBe(200);
-              const reader = response.body!.getReader();
-              const collecting = (async () => {
-                for (;;) {
-                  const frame = await reader.read();
-                  if (frame.done) return;
-                  for (const data of new TextDecoder().decode(frame.value).split("\n\n"))
-                    if (data.startsWith("data: ")) frames.push(JSON.parse(data.slice(6)));
-                }
-              })();
-              try {
-                const written = await asHuman(host)(
-                  new Request(path.replace("?", "/apply?"), {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({
-                      expectedRevision: 0,
-                      press: crypto.randomUUID(),
-                      patches: [{ path: ["count"], value: 7 }],
-                    }),
-                  }),
-                );
-                expect(await written.json()).toMatchObject({ ok: true });
-                sessions = [
-                  { ...sessions[0], state: { ...sessions[0]!.state, openDocuments: [] } },
-                ] as unknown as BridgeSessionView[];
-                const emit = () => {
-                  for (const listener of listeners)
-                    listener({ kind: "state-sync", sessionId: "session" });
-                };
-                emit();
-                const closes = () => frames.filter((frame) => frame.value?.kind === "state-sync");
-                await expect.poll(() => closes().length).toBe(1);
-                sessions = [
-                  {
-                    ...sessions[0],
-                    state: { ...sessions[0]!.state, openDocuments: [{ openId: "replacement" }] },
-                  },
-                ] as unknown as BridgeSessionView[];
-                emit();
-                await expect.poll(() => closes().length).toBe(2);
-                const read = await asHuman(host)(new Request(path));
-                expect(await read.json()).toMatchObject({ revision: 1, doc: { count: 7 } });
-                const replacement = await asHuman(host)(
-                  new Request(
-                    path.replace(
-                      encodeURIComponent(open.target),
-                      encodeURIComponent(fixtureDocumentKey("project:unsaved:replacement")),
-                    ),
-                  ),
-                );
-                expect(await replacement.json()).toMatchObject({ revision: 0, doc: { count: 0 } });
-                expect(frames.filter((frame) => frame.value?.action === "discard")).toEqual([]);
-              } finally {
-                await reader.cancel();
-                await collecting;
-              }
+              expect(await replacement.json()).toMatchObject({ revision: 0, doc: { count: 0 } });
+              expect(frames).toEqual([]);
             });
           });
         }),

@@ -1,7 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { resourceReadingSchema } from "../src/pea/product-contracts.generated.ts";
-import { decodeResourceSubscriptionUpdate } from "@pe/runtime/resource-stream";
 import { linkedCatalog, matchPeRoute, peRoutes } from "../src/pea/product-catalog.generated.ts";
 
 const catalogEntries = [...linkedCatalog().entries.values()];
@@ -13,7 +12,7 @@ test("the former catalogs endpoint is discovered through the Value door", () => 
   );
 });
 
-test("product reading requests enter through the assembled stream schema", () => {
+test("product reading requests enter through the assembled reading schema", () => {
   expect(linkedCatalog().entries.get("ducts.snapshot.walk")?.call).toEqual({
     canonicalSession: true,
     reading: "walk",
@@ -23,16 +22,10 @@ test("product reading requests enter through the assembled stream schema", () =>
     target: "doc",
     selector: { kind: "roster" },
   };
-  const request = JSON.stringify({ add: [reading], remove: [] });
-  expect(decodeResourceSubscriptionUpdate(request)).toEqual({ error: "Invalid resource keys" });
-  expect(decodeResourceSubscriptionUpdate(request, resourceReadingSchema)).toEqual({
-    add: [reading],
-    remove: [],
-  });
-  const bad = JSON.stringify({ add: [{ ...reading, slots: { unsupported: "slot" } }], remove: [] });
-  expect(decodeResourceSubscriptionUpdate(bad, resourceReadingSchema)).toEqual({
-    error: "Invalid resource keys",
-  });
+  expect(resourceReadingSchema.safeParse(reading).success).toBe(true);
+  expect(
+    resourceReadingSchema.safeParse({ ...reading, slots: { unsupported: "slot" } }).success,
+  ).toBe(false);
 });
 test("the shipped write leaves split preview from commit", () => {
   const byKey = new Map(catalogEntries.map((row) => [row.key, row]));

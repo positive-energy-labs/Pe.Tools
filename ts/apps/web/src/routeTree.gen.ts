@@ -10,7 +10,6 @@
 
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
-import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
 import { Route as DesignSystemRouteImport } from "./routes/design-system";
 import { Route as DuctLossRouteImport } from "./routes/duct-loss";
@@ -31,11 +30,6 @@ import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.r
 const IndexRoute = IndexRouteImport.update({
   id: "/",
   path: "/",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const RouteRoute = RouteRouteImport.update({
-  id: "/$route",
-  path: "/$route",
   getParentRoute: () => rootRouteImport,
 } as any);
 const ChangePictureRoute = ChangePictureRouteImport.update({
@@ -121,7 +115,6 @@ const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
-  "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
@@ -141,7 +134,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
-  "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
@@ -162,7 +154,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
-  "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
@@ -184,7 +175,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
   fullPaths:
     | "/"
-    | "/$route"
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
@@ -204,7 +194,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/"
-    | "/$route"
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
@@ -224,7 +213,6 @@ export interface FileRouteTypes {
   id:
     | "__root__"
     | "/"
-    | "/$route"
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
@@ -245,7 +233,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
-  RouteRoute: typeof RouteRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
   DesignSystemRoute: typeof DesignSystemRoute;
   DuctLossRoute: typeof DuctLossRoute;
@@ -271,13 +258,6 @@ declare module "@tanstack/react-router" {
       path: "/";
       fullPath: "/";
       preLoaderRoute: typeof IndexRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/$route": {
-      id: "/$route";
-      path: "/$route";
-      fullPath: "/$route";
-      preLoaderRoute: typeof RouteRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/change-picture": {
@@ -397,7 +377,6 @@ declare module "@tanstack/react-router" {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  RouteRoute: RouteRoute,
   ChangePictureRoute: ChangePictureRoute,
   DesignSystemRoute: DesignSystemRoute,
   DuctLossRoute: DuctLossRoute,

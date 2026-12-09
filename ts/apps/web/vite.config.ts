@@ -1,4 +1,3 @@
-import { cachedRuntimeRoutes, routeModuleHash } from "./route-module-hash.ts";
 import { isBuiltin } from "node:module";
 import { fileURLToPath } from "node:url";
 import path, { dirname, resolve } from "node:path";
@@ -68,9 +67,6 @@ const config = defineConfig(({ mode, command }) => {
             this.error(`Browser import reaches Node builtin ${id} from ${importer}`);
         },
       },
-      routeModuleHash(
-        mode === "test" && process.env.VITEST === "true" ? cachedRuntimeRoutes : undefined,
-      ),
       devIcons(),
       // proto: with a saved ducts fixture and no host, answer the shell's one
       // required host call so /ducts opens in a plain browser. Throwaway.

@@ -1,5 +1,4 @@
-import { browserAddress } from "#/route/address-transport";
-import { useSelectionPage } from "#/shell/selection-page";
+import { browserAddress } from "#/route/url";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Popover } from "@base-ui/react/popover";
@@ -40,7 +39,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
   const capture = useRef(0);
   const [picking, setPicking] = useState(false);
   const [hover, setHover] = useState<Rect | null>(null);
-  const [picked, setPicked] = useSelectionPage<Picked | null>("feedback", null);
+  const [captured, setCaptured] = useState<Picked | null>(null);
   const [note, setNote] = useState("");
   const [kept, setKept] = useState<FeedbackReceipt | null>(null);
   const [cancelHost, setCancelHost] = useState<HTMLElement | null>(null);
@@ -56,7 +55,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
     capture.current++;
     setPicking(false);
     setHover(null);
-    setPicked(null);
+    setCaptured(null);
     setNote("");
     setKept(null);
   };
@@ -83,7 +82,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
     });
   }, settle);
   const deliver = useAction(deliverFeedback, settle);
-  const submit = () => picked && note.trim() && !kept && !send.isPending && send.mutate(picked);
+  const submit = () => captured && note.trim() && !kept && !send.isPending && send.mutate(captured);
 
   useEffect(() => {
     const start = (event: Event) => {
@@ -97,7 +96,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
           grab.current = g;
           const context = await g.getElementContext(element);
           if (attempt === capture.current && element.isConnected)
-            setPicked({ element, rect: g.getElementBounds(element), context });
+            setCaptured({ element, rect: g.getElementBounds(element), context });
         })
         .catch((error) => {
           console.warn(
@@ -124,11 +123,11 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
         says: "stop picking without sending a note",
       },
     ],
-    picking && !picked ? undefined : null,
+    picking && !captured ? undefined : null,
   );
 
   useEffect(() => {
-    if (!picking || picked) return;
+    if (!picking || captured) return;
     let live = true;
     void import("react-grab/primitives").then((g) => live && (grab.current = g));
     const chrome = (target: EventTarget | null) =>
@@ -151,7 +150,7 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
       // ponytail: no freeze() — it halts every React update, including this popover.
       void g
         .getElementContext(el)
-        .then((context) => setPicked({ element: el, rect: g.getElementBounds(el), context }));
+        .then((context) => setCaptured({ element: el, rect: g.getElementBounds(el), context }));
     };
     const swallow = (e: Event) => !chrome(e.target) && e.preventDefault();
     window.addEventListener("pointermove", move, true);
@@ -163,9 +162,9 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
       window.removeEventListener("click", click, true);
       window.removeEventListener("pointerdown", swallow, true);
     };
-  }, [picking, picked]);
+  }, [picking, captured]);
 
-  const box = picked?.rect ?? hover;
+  const box = captured?.rect ?? hover;
   return (
     <>
       {box && (
@@ -211,19 +210,19 @@ export function FeedbackPicker({ hideTrigger = false }: { hideTrigger?: boolean 
         </div>
       ) : null}
       <Popover.Root
-        open={!!picked}
+        open={!!captured}
         // Only cancel and Esc drop a note; a stray outside click must not lose typed text.
         onOpenChange={(open, details) => !open && details.reason !== "outside-press" && close()}
       >
-        {picked && (
+        {captured && (
           <PopoverContent
-            anchor={picked.element}
+            anchor={captured.element}
             aria-label={NOTE_LABEL}
             className="flex w-auto flex-col overflow-hidden p-1"
           >
             <div {...{ [CHROME]: "" }} className="flex w-80 flex-col gap-2 px-2 py-1">
               <span className="t-small face-mono text-ink-2">
-                {picked.context.componentName ?? picked.element.tagName.toLowerCase()}
+                {captured.context.componentName ?? captured.element.tagName.toLowerCase()}
               </span>
               <Textarea
                 autoFocus

@@ -1,11 +1,7 @@
-import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress } from "#/route/address-transport";
-import { registerBuiltinContributions } from "../shell/builtin-contributions";
-
-registerBuiltinContributions();
+import { browserAddress } from "#/route/url";
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/open-controls";
-import { ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
+import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/pane";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
@@ -24,8 +20,7 @@ import {
 import { RegistryContext } from "@effect/atom-react";
 import { lazy, Suspense } from "react";
 
-import { inspectAtomRegistry } from "../state/atom-inspect";
-import { appAtomRegistry, routeSearch } from "#/shell/owner";
+import { appAtomRegistry } from "#/state/atom-registry";
 import { AppUtilities } from "../route/app-chrome";
 import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
@@ -46,13 +41,27 @@ import { startupWatch } from "#/route/startup-watch";
 
 import appCss from "../styles.css?url";
 
-declare global {
-  interface Window {
-    __PE_INSPECT__?: ReturnType<typeof inspectAtomRegistry>;
-  }
+interface RootSearch {
+  thread?: string;
+  target?: string;
+  work?: string;
+  fixture?: string;
+  at?: string;
+  atInstance?: string;
+  compare?: string;
+  shell?: "tray" | "card";
 }
-if (import.meta.env.DEV && browserHasDocument())
-  window.__PE_INSPECT__ = inspectAtomRegistry(appAtomRegistry);
+
+const routeSearch = (search: Record<string, unknown>): RootSearch => ({
+  ...(typeof search.thread === "string" ? { thread: search.thread } : {}),
+  ...(typeof search.target === "string" ? { target: search.target } : {}),
+  ...(typeof search.work === "string" ? { work: search.work } : {}),
+  ...(typeof search.fixture === "string" ? { fixture: search.fixture } : {}),
+  ...(typeof search.at === "string" ? { at: search.at } : {}),
+  ...(typeof search.atInstance === "string" ? { atInstance: search.atInstance } : {}),
+  ...(typeof search.compare === "string" ? { compare: search.compare } : {}),
+  ...(search.shell === "tray" || search.shell === "card" ? { shell: search.shell } : {}),
+});
 
 const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater")) : null;
 
@@ -108,7 +117,7 @@ export function RootComponent() {
   if (find) return <Outlet />;
   return (
     <>
-      <ShellNavigation>
+      <ShellNavigationProvider>
         <RouteControlsProvider>
           <SettingsProvider>
             <R4Frame renderRoute={renderSurfaceRoute}>
@@ -117,7 +126,7 @@ export function RootComponent() {
             <ElementMenu />
           </SettingsProvider>
         </RouteControlsProvider>
-      </ShellNavigation>
+      </ShellNavigationProvider>
     </>
   );
 }
@@ -179,30 +188,28 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 {bare ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
-                  <ShellKernelRoot>
-                    <SurfaceHostProvider>
-                      <OpenControlsFactory value={OpenControls}>
-                        <TooltipProvider>
-                          <TeachTarget value={pathname}>
-                            <TeachReference value={reference}>
-                              <RemoteDeviceGate
-                                name="Positive Energy Tools"
-                                guidance={
-                                  <TutorialWorld
-                                    facts={reference}
-                                    pathname={hydrated ? pathname : undefined}
-                                  />
-                                }
-                              >
-                                {children}
-                                <AppUtilities />
-                              </RemoteDeviceGate>
-                            </TeachReference>
-                          </TeachTarget>
-                        </TooltipProvider>
-                      </OpenControlsFactory>
-                    </SurfaceHostProvider>
-                  </ShellKernelRoot>
+                  <SurfaceHostProvider>
+                    <OpenControlsFactory value={OpenControls}>
+                      <TooltipProvider>
+                        <TeachTarget value={pathname}>
+                          <TeachReference value={reference}>
+                            <RemoteDeviceGate
+                              name="Positive Energy Tools"
+                              guidance={
+                                <TutorialWorld
+                                  facts={reference}
+                                  pathname={hydrated ? pathname : undefined}
+                                />
+                              }
+                            >
+                              {children}
+                              <AppUtilities />
+                            </RemoteDeviceGate>
+                          </TeachReference>
+                        </TeachTarget>
+                      </TooltipProvider>
+                    </OpenControlsFactory>
+                  </SurfaceHostProvider>
                 )}
               </WorkOwner>
             </ElementActionSubmission>

@@ -8,7 +8,7 @@ import {
 } from "@pe/agent-contracts";
 import { useRouteActivity } from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { commitAddress, historyOf, rawQuery, useAddressVisit } from "#/route/address-transport";
+import { commitAddress, historyOf, rawQuery, useAddressVisit } from "#/route/url";
 import { parseTarget } from "#/route/target-codec";
 import type { HistoryAddressPort } from "./history-rail";
 import type { WorkBinding } from "./use-work";

@@ -11,6 +11,7 @@ import {
   type RouteStatePatch,
 } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
+import { hostRead } from "@pe/agent-contracts/route";
 import { Button, ButtonGroup } from "@pe/kit/lang/button";
 import { useCellCollection } from "@pe/kit/lang/cell";
 import { Command, type CommandItem } from "@pe/kit/lang/command";
@@ -21,7 +22,7 @@ import { useMeasuredParse } from "#/host/measured-parse";
 import { refuse } from "#/route/refusal";
 import { joinRows } from "#/families/families-matrix";
 import { TypeGrid } from "#/families/pivot-grid";
-import { view } from "#/families/route";
+import { view as viewContract } from "#/families/contract";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
@@ -32,6 +33,7 @@ import { useWorkTimeline } from "#/work/use-timeline";
 import { useWork } from "#/work/use-work";
 import { WorkRoute } from "#/work/work-route";
 
+const view = hostRead(viewContract);
 type FamiliesViewData = NonNullable<z.output<typeof view.output>["value"]>["data"];
 
 const FAMILIES_TEACHING: TeachingLayout = {

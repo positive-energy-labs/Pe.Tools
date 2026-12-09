@@ -19,7 +19,7 @@ import { Button } from "@pe/kit/lang/button";
 import { StateCell } from "@pe/kit/lang/cell";
 import { FieldOptionSelect, pickerOptions } from "#/host/field-options";
 import { peClient } from "#/host/pe-client";
-import type { FieldOptionsData } from "#/host/resource-state";
+import type { FieldOptionsData } from "#/work/host-reading";
 import { useReading } from "./use-reading";
 import { useCommand } from "./use-command";
 import { workCellAt, type WorkDoor } from "./cell-handle";

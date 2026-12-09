@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./duct-loss/route": "./routes/duct-loss/route.ts",
+    "./context": "./src/context.ts",
     "./duct-loss/panes": "./src/duct-loss/panes.tsx",
     "./registry": "./src/fixture-registry.ts",
     "./network-fixtures": "./src/network-fixtures.ts",
@@ -51,9 +51,7 @@
     "./subject-text": "./src/subject-text.ts",
     "./work": "./src/work.ts",
     "./fixtures/fan-sheet.json": "./src/fixtures/fan-sheet.json",
-    "./calcs.test-support": "./src/calcs.test-support.ts",
-    "./admission.test-support": "./src/admission.test-support.ts",
-    "./work-owner.test-support": "./src/work-owner.test-support.ts"
+    "./calcs.test-support": "./src/calcs.test-support.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

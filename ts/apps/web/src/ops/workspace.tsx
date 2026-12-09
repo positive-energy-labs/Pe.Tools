@@ -7,8 +7,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { documentKeySchema, type ExecutionTarget } from "@pe/agent-contracts";
 import { z } from "zod";
-import { useCommand } from "#/work/use-command";
-import { browserWorkPorts } from "#/shell/work-feed-client";
+import { submitCommand, useCommand } from "#/work/use-command";
 import { OpForm, requestOf, seedJson } from "./form";
 import { isMutation, type HostOperationCatalogEntry } from "./manifest";
 import { outputRenderers } from "./renderers";
@@ -40,7 +39,7 @@ export function Operation({
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
   // `ops.read` is a native read, not a journaled command: the send door picks its transport from the handle.
-  const read = useCommand(browserWorkPorts.submit);
+  const read = useCommand(submitCommand);
   const selected = (catalog.operations ?? []).find((entry) => entry.key === op);
   const note = catalog.bridgeCatalogError;
 

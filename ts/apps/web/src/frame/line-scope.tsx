@@ -1,4 +1,4 @@
-import { browserAddress, historyOf, captureVisit } from "#/route/address-transport";
+import { browserAddress, historyOf, captureVisit } from "#/route/url";
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -16,16 +16,15 @@ import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { move } from "@pe/kit/lang/pane";
 import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
+import { inventoryOf, previousOf, useInventory } from "#/work/host-reading";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
-import { currentRegister, isUnseen } from "#/navigation/notice-feed";
+import { currentRegister, isUnseen, useShellCut } from "#/navigation/notice-feed";
 import { rawQuery } from "#/route/url";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
-import { linkOf, useShellNavigation, type Landing } from "#/shell/places-navigation";
+import { linkOf, useShellNavigation, type Landing } from "#/frame/navigation";
 import { stagesOf, tabTitle } from "#/shell/places";
-import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 
@@ -65,7 +64,7 @@ export function ShellLineScope({ compact, children }: { compact: boolean; childr
 function useLineValue(compact: boolean) {
   const [state, send] = useReducer(line, LINE_START);
   const nav = useShellNavigation();
-  const cut = useKernelFrame()?.snapshot.cut ?? null;
+  const cut = useShellCut();
   const threads = cut?.Threads.outcome;
   const threadState =
     threads?.kind === "success" && typeof threads.value === "object" ? threads.value : null;

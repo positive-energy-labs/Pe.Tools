@@ -1,5 +1,5 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { historyOf, captureVisit, type Visit } from "#/route/url";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
@@ -11,13 +11,11 @@ import {
 import { Button } from "@pe/kit/lang/button";
 import { Work } from "@pe/kit/lang/pane";
 import { RunMark, runState } from "@pe/kit/lang/outcome";
-import { PaneActions } from "#/shell/contributions";
-import { previousOf } from "#/host/resource-state";
+import { previousOf } from "#/work/host-reading";
 import { sessionMessages } from "#/workbench/transcript";
 import { Lens } from "#/workbench/lens/view";
 import { sessionAtom, useSession } from "#/workbench/session-reading";
 import { createComposer, type DraftKey } from "#/workbench/composer-controller";
-import type { ChatReadingHandle } from "./owner-ports";
 import { forkSession, sessionPorts } from "#/workbench/session-ports";
 import { ComposerDrawing } from "./composer";
 import { useComposer } from "#/workbench/use-composer";
@@ -45,7 +43,7 @@ function sessionStorageForTab() {
   }
 }
 
-export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
+export function ChatDrawing() {
   const { ref, open, openFrom, prompt, turn, composing, missing, replaceMissing } =
     useSessionAddress();
   const router = useRouter();
@@ -144,7 +142,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
       className="flex min-h-0 min-w-0 flex-1 flex-col font-sans text-ink"
     >
       <div data-chat-column="" className="chat-column min-h-0 min-w-0 flex-1">
-        <PaneActions pane="chat">
+        <div className="hairline-b flex min-w-0 items-center justify-between gap-2 px-3 py-1.5">
           <span data-slot="pane-subject" className="min-w-0 truncate">
             {session && parent ? (
               <span
@@ -159,37 +157,38 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
                 <span className="truncate">{session.title}</span>
               </span>
             ) : (
-              // An unsent draft is no thread yet, so it has no title.
               (session?.title ?? (ref ? "Reading thread" : null))
             )}
           </span>
-          {phase ? (
-            <span role="status" className="inline-flex">
-              <RunMark state={runState(phase)} />
-            </span>
-          ) : null}
-          {reading.state === "stale" ? (
-            <span role="status">Session reading disconnected</span>
-          ) : null}
-          {ref ? (
-            <Button
-              label="Fork"
-              kind="quiet"
-              refusal={
-                !remote
-                  ? "Fixture: nothing here reaches a host"
-                  : reading.state !== "ready"
-                    ? "Waiting for the session reading"
-                    : session?.delivery.busy
-                      ? "Fork after the running turn ends"
-                      : undefined
-              }
-              onClick={() => void fork(captureVisit(historyOf(router)))}
-            >
-              Fork
-            </Button>
-          ) : null}
-        </PaneActions>
+          <span className="flex shrink-0 items-center gap-1">
+            {phase ? (
+              <span role="status" className="inline-flex">
+                <RunMark state={runState(phase)} />
+              </span>
+            ) : null}
+            {reading.state === "stale" ? (
+              <span role="status">Session reading disconnected</span>
+            ) : null}
+            {ref ? (
+              <Button
+                label="Fork"
+                kind="quiet"
+                refusal={
+                  !remote
+                    ? "Fixture: nothing here reaches a host"
+                    : reading.state !== "ready"
+                      ? "Waiting for the session reading"
+                      : session?.delivery.busy
+                        ? "Fork after the running turn ends"
+                        : undefined
+                }
+                onClick={() => void fork(captureVisit(historyOf(router)))}
+              >
+                Fork
+              </Button>
+            ) : null}
+          </span>
+        </div>
         <div
           data-chat-transcript=""
           data-switching={switching ? "" : undefined}
@@ -244,7 +243,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
           <ComposerDrawing
             key={ref ? `session:${ref}` : "local:new"}
             composer={composer}
-            handle={ctx}
             session={session}
             messages={switching ? undefined : messages}
             remote={remote}

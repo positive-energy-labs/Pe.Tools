@@ -1,4 +1,4 @@
-import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/address-transport";
+import { useAddressVisit, historyOf, captureVisit, type Visit } from "#/route/url";
 import type { RegisterRow } from "@pe/agent-contracts";
 import { Copy, RotateCcw } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";

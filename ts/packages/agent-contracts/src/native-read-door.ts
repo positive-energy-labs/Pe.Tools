@@ -1,10 +1,5 @@
 import type { DocumentActTarget } from "./document-key.ts";
-import type {
-  GeometryOutcome,
-  GeometryRequest,
-  SceneContextRepresentation,
-} from "./route-kernel-environment.ts";
-import type { ScopeToken } from "./route-kernel-page.ts";
+import type { ScopeToken } from "./route-types.ts";
 import type { Observation } from "./work-journal-door.ts";
 
 /** Host-owned data, not D's nominal authority. D mints its ResolvedGeometryRead FROM
@@ -47,7 +42,7 @@ interface NativeReadFailure {
   readonly message: string;
 }
 
-export type NativeReadRefusal = {
+type NativeReadRefusal = {
   readonly kind: "refused";
   readonly failure: NativeReadFailure;
 };
@@ -83,8 +78,3 @@ export interface NativeReadDoor<Request, A> {
    * lands, clients must treat release as best-effort, never native-stop evidence. */
   join(descriptor: ResolvedReadDescriptor): Observation<NativeReadResult<A>>;
 }
-
-export type GeometryReadDoor<
-  T,
-  R extends SceneContextRepresentation = SceneContextRepresentation,
-> = NativeReadDoor<GeometryRequest<R>, GeometryOutcome<T>>;

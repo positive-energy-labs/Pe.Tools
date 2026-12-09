@@ -1,6 +1,5 @@
 import { startFeedback } from "#/components/feedback-picker";
 import { SettingsHelpTrigger } from "#/machine/navigation";
-import { useSelectionPage } from "#/shell/selection-page";
 import { Button } from "@pe/kit/lang/button";
 import { GestureKey } from "@pe/kit/lang/key-hint";
 import { KeyHint } from "@pe/kit/lang/key-hint";
@@ -106,9 +105,9 @@ function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
   const regions = facts.flatMap((fact) =>
     fact.kind === "region" ? [{ ...fact, key: fact.id }] : [],
   );
-  const [picked, setPicked] = useSelectionPage<string | undefined>("tutorial", undefined);
+  const [choice, setChoice] = useState<string | undefined>(undefined);
   const selected =
-    regions.find((region) => region.key === picked) ??
+    regions.find((region) => region.key === choice) ??
     regions.find((region) => region.visibility === "visible") ??
     regions[0];
   const map = {
@@ -200,7 +199,7 @@ function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
                 const region =
                   regions.find((region) => region.key === key) ??
                   regions.find((region) => region.rail?.id === key);
-                if (region) setPicked(region.key);
+                if (region) setChoice(region.key);
               }}
             />
             <div className="flex flex-col gap-3" aria-label="Region index">
@@ -216,7 +215,7 @@ function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
                       kind="quiet"
                       label={`Read ${r.label} controls`}
                       pressed={selected.key === r.key}
-                      onClick={() => setPicked(r.key)}
+                      onClick={() => setChoice(r.key)}
                     >
                       {i + 1} {r.label}
                     </Button>

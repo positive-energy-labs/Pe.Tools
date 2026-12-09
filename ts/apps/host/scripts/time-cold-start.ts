@@ -12,17 +12,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { routeStartupReceiptPath } from "@pe/web/route-startup";
 
 const { values } = parseArgs({
   options: {
     runs: { type: "string", default: "3" },
-    "cold-receipt": { type: "boolean", default: false },
     "max-healthy-ms": { type: "string" },
   },
 });
 const hostDir = join(import.meta.dirname, "..");
-const checkout = join(hostDir, "..", "..", "..");
 const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 async function run() {
@@ -47,7 +44,6 @@ async function run() {
     delete env[key];
   await mkdir(env.LOCALAPPDATA!, { recursive: true });
   await mkdir(env.APPDATA!, { recursive: true });
-  if (values["cold-receipt"]) await rm(routeStartupReceiptPath(checkout), { force: true });
 
   const started = performance.now();
   const at = () => Math.round(performance.now() - started);
@@ -111,7 +107,7 @@ const median = (name: string) => {
   return sorted[Math.floor(sorted.length / 2)]!;
 };
 // Marks are cumulative; a phase's own cost is its mark minus the previous one.
-const order = ["entry", "projection", "hostGraph", "serviceFile", "healthy", "frontend"];
+const order = ["entry", "hostGraph", "serviceFile", "healthy", "frontend"];
 console.log("phase         at(ms)  own(ms)   (median of " + runs.length + ")");
 for (const [i, name] of order.entries())
   console.log(

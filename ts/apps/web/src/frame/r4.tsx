@@ -1,7 +1,6 @@
-import { historyOf } from "#/route/address-transport";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { GraduationCap, Settings2 } from "lucide-react";
-import { useRouter, useRouterState } from "@tanstack/react-router";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { GraduationCap, Plus, Settings2 } from "lucide-react";
+import { useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { EmptyState } from "@pe/kit/lang/empty";
@@ -11,14 +10,12 @@ import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { Pane, PaneFloorBoundary, PaneSplit, piece } from "@pe/kit/lang/pane";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
-import { TypedShell } from "#/shell/typed-shell";
-import { leasedRoute } from "#/shell/builtin-contributions";
-import { admittedRouterAddress } from "#/shell/typed-address";
-import { RetainedRoutes, useShellNavigation } from "#/shell/kernel-root";
+import { ChatDrawing, ThreadsDrawing } from "#/chat/chat-drawing";
+import { newThreadAddress } from "#/chat/session-address";
+import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
-import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -26,6 +23,7 @@ import { SHELL_REGIONS } from "#/route/teaching";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
 import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
 import { useScopeKeys } from "@pe/kit/keys";
+import { useAddressPress } from "#/route/url";
 import { DeskDoors, useDeskDoor, useFace } from "./desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
@@ -78,19 +76,9 @@ export function R4Frame(props: FrameProps) {
                 {failure && (
                   <div className="px-3 py-1">
                     <p role="alert" className="m-0">
-                      {navigation?.retry ? failure : "This tool didn’t open."}
+                      This tool didn’t open.
                     </p>
-                    {!navigation?.retry && <OutcomeDetails detail={failure} />}
-                    {navigation?.retry && (
-                      <Button
-                        kind="nav"
-                        direction="forward"
-                        label={navigation.retryLabel ?? "Try again"}
-                        onPress={navigation.retry}
-                      >
-                        {navigation.retryLabel ?? "Try again"}
-                      </Button>
-                    )}
+                    <OutcomeDetails detail={failure} />
                   </div>
                 )}
                 <Page {...props} />
@@ -219,20 +207,45 @@ function Page(props: FrameProps) {
   );
 }
 
+function ChatDock() {
+  const press = useAddressPress();
+  return (
+    <PaneSplit
+      id="pea-dock"
+      axis="horizontal"
+      grow
+      resize={{ target: "start", defaultSize: 260, minSize: 180 }}
+      start={
+        <Pane
+          id="threads"
+          title="Threads"
+          help="Your conversations with Pea."
+          scroll="clip"
+          flush
+          actions={
+            <Button
+              kind="quiet"
+              icon={Plus}
+              label="New chat"
+              onClick={() => void press(newThreadAddress)}
+            />
+          }
+        >
+          <ThreadsDrawing />
+        </Pane>
+      }
+      end={
+        <Pane id="chat" title="Chat" help="Talk to Pea." scroll="clip" flush>
+          <ChatDrawing />
+        </Pane>
+      }
+    />
+  );
+}
+
 function useDockParts({ children, renderRoute }: FrameProps) {
   const tabs = useShellNavigation();
   if (!tabs) throw Error("The dock requires the shell root");
-  const router = useRouter();
-  const chatAddress = useMemo(
-    () =>
-      dockChatAddress(
-        admittedRouterAddress(historyOf(router)),
-        () => historyOf(router).location.pathname !== routeAddress("chat").path,
-      ),
-    [router],
-  );
-  const chat = leasedRoute("chat");
-  if (!chat) throw Error("The dock requires the registered chat route");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);
   const { pea, standalone } = useRouterState({
@@ -241,19 +254,16 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       standalone: fixtureName(state.location.search) !== null || state.location.search.at != null,
     }),
   });
-  // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
-  // the source row's remembered Work still finds that document closed. It follows the Place the
-  // press opened, whatever conversation is selected.
   const { allDocuments } = useShellLine();
   const desk = useDeskDoor();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
     closed &&
-    closed.place !== undefined &&
-    closed.place === tabs.active?.id &&
-    works.of.get(closed.thread)?.documents.find((doc) => doc.id === closed.documentId)
-      ?.availability !== "open"
+    [...works.of.values()].some(
+      (entry) =>
+        entry.documents.find((doc) => doc.id === closed.documentId)?.availability !== "open",
+    )
       ? closed
       : null;
   const needs = tabs.route ? manifestByKey.get(tabs.route)?.needs : undefined;
@@ -272,7 +282,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       tabs.route || pea ? (
         <PaneFloorBoundary>
           <BandDestination value={{ node: peaHead }}>
-            <TypedShell module={chat.module} fingerprint={chat.fingerprint} address={chatAddress} />
+            <ChatDock />
           </BandDestination>
         </PaneFloorBoundary>
       ) : (
@@ -291,9 +301,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
           </div>
         )}
         <div className={missingDocument ? "hidden" : "contents"} inert={missingDocument}>
-          <BandDestination value={{ node: toolHead }}>
-            <RetainedRoutes {...tabs} renderRoute={renderRoute} />
-          </BandDestination>
+          <BandDestination value={{ node: toolHead }}>{renderRoute(children)}</BandDestination>
         </div>
       </>
     ),

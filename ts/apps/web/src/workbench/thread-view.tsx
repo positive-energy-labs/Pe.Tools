@@ -1,13 +1,10 @@
 import { z } from "zod";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { createRouteOwner, useRouteOwner } from "#/shell/owner";
 import type { LensScrollIntent } from "./model";
 
 type Setter<A> = A | ((previous: A) => A);
-/** Where the lens stood in a thread, for a reload in this tab. `fromUrl` is the `?turn=` it
- *  landed under: a different deep link than that one wins over the stored position. */
 type StoredIntent = { intent: LensScrollIntent; fromUrl: number | null };
 const intentKey = (thread: string) => `pe.lens-intent.${thread}`;
 
@@ -36,23 +33,16 @@ function createCurrentThreadView(deps: {
   thread: string;
   turn?: number;
 }) {
-  const core = createRouteOwner("chat/thread", deps.registry);
   const urlTurn = deps.turn ?? null;
-  // The one call opened in the transcript (`tool:<id>`), or none.
-  const openCallKey = core.owned("page/open-call-key", Atom.make<string | null>(null));
-  const lensIntent = core.owned(
-    "widget/lens-intent",
-    Atom.make<LensScrollIntent>(
-      storedIntent(deps.thread, urlTurn) ??
-        (deps.turn ? { kind: "turn", turn: deps.turn } : { kind: "tail" }),
-    ),
+  const openCallKey = Atom.make<string | null>(null);
+  const lensIntent = Atom.make<LensScrollIntent>(
+    storedIntent(deps.thread, urlTurn) ??
+      (deps.turn ? { kind: "turn", turn: deps.turn } : { kind: "tail" }),
   );
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
-  const set = <A,>(verb: string, atom: Atom.Writable<A>, next: Setter<A>) =>
-    core.write(verb, atom.label?.[0] ?? "page", () =>
-      deps.registry.update(atom, (previous) =>
-        typeof next === "function" ? (next as (value: A) => A)(previous) : next,
-      ),
+  const set = <A,>(atom: Atom.Writable<A>, next: Setter<A>) =>
+    deps.registry.update(atom, (previous) =>
+      typeof next === "function" ? (next as (value: A) => A)(previous) : next,
     );
   const setLensIntent = (next: LensScrollIntent) => {
     const previous = deps.registry.get(lensIntent);
@@ -62,9 +52,7 @@ function createCurrentThreadView(deps: {
         : previous.kind === "turn" && previous.turn === next.turn
     )
       return;
-    set("set-lens-intent", lensIntent, next);
-    // The URL is input; a scroll position is session state. A scroll never touches the URL: the
-    // router wraps history.replaceState too, and any URL write re-renders every route subscriber.
+    set(lensIntent, next);
     if (turnTimer) clearTimeout(turnTimer);
     turnTimer = setTimeout(() => {
       const stored: StoredIntent = { intent: next, fromUrl: urlTurn };
@@ -81,13 +69,11 @@ function createCurrentThreadView(deps: {
     registry: deps.registry,
     atoms: { openCallKey, lensIntent },
     actions: {
-      setOpenCallKey: (value: Setter<string | null>) =>
-        set("set-open-call-key", openCallKey, value),
+      setOpenCallKey: (value: Setter<string | null>) => set(openCallKey, value),
       setLensIntent,
     },
     dispose() {
       if (turnTimer) clearTimeout(turnTimer);
-      core.dispose();
     },
   };
 }
@@ -101,16 +87,16 @@ export function CurrentThreadViewOwner({
   turn,
   children,
 }: {
-  /** Current selection identity. It resets transient view atoms without remounting persistent children. */
   threadKey: string;
   registry: AtomRegistry.AtomRegistry;
   turn?: number;
   children: ReactNode;
 }) {
-  const view = useRouteOwner(
+  const view = useMemo(
     () => createCurrentThreadView({ registry, thread: threadKey, turn }),
-    threadKey,
+    [registry, threadKey],
   );
+  useEffect(() => () => view.dispose(), [view]);
   return <ThreadViewContext.Provider value={view}>{children}</ThreadViewContext.Provider>;
 }
 

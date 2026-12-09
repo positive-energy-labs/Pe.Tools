@@ -9,7 +9,7 @@ const ROOT = resolve(import.meta.dirname, "../../..");
 const repo = join(ROOT, "..");
 const adapters = new Set([
   "ts/packages/web-kernel/src/shell/browser-address.ts",
-  "ts/apps/web/src/route/address-transport.ts",
+  "ts/apps/web/src/route/url.ts",
   "ts/apps/web/src/route/address-link.tsx",
 ]);
 const directRouterImports = new Set(["Link", "useNavigate", "useLinkProps", "createLink"]);

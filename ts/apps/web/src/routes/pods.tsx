@@ -18,6 +18,7 @@ import {
   type ScheduleCaptureResult,
 } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
+import { hostRead } from "@pe/agent-contracts/route";
 import type { Closer, Goal } from "@pe/agent-contracts/slots";
 import { Button } from "@pe/kit/lang/button";
 import { StateCell } from "@pe/kit/lang/cell";
@@ -35,7 +36,7 @@ import {
   podMemberKind,
 } from "#/pods/actions";
 import { fieldsEmpty, fieldsNote, memberFields } from "#/pods/fields";
-import { inventory, loaded, podsViewSchema, type PodsView } from "#/pods/route";
+import { author, roster } from "#/pods/contract";
 import { runRow } from "#/pods/run-row";
 import { workCellAt } from "#/work/cell-handle";
 import { CommandButton, useReviewedCommand } from "#/work/command-button";
@@ -47,6 +48,10 @@ import { useWorkTimeline } from "#/work/use-timeline";
 import { useWork } from "#/work/use-work";
 import { WorkRoute } from "#/work/work-route";
 
+const loaded = hostRead(author);
+const inventory = hostRead(roster);
+const podsViewSchema = z.enum(["all", "schedules", "schedule-capture", "families"]);
+type PodsView = z.infer<typeof podsViewSchema>;
 type PodsAuthorData = NonNullable<z.output<typeof loaded.output>["value"]>["data"];
 type PodsRosterData = NonNullable<z.output<typeof inventory.output>["value"]>["data"];
 

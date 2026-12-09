@@ -239,9 +239,6 @@ importers:
       '@pe/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@pe/web':
-        specifier: workspace:*
-        version: link:../web
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -406,9 +403,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
-      jiti:
-        specifier: ^2.7.0
-        version: 2.7.0
       lucide-react:
         specifier: 1.21.0
         version: 1.21.0(@types/react@19.2.17)(react@19.2.7)
@@ -1451,44 +1445,10 @@ importers:
         version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
 
   products/rooms/web:
-    dependencies:
-      '@pe/agent-contracts':
-        specifier: workspace:*
-        version: link:../../../packages/agent-contracts
-      '@pe/kit':
-        specifier: workspace:*
-        version: link:../../../packages/kit
-      '@pe/rooms-contract':
-        specifier: workspace:*
-        version: link:../contract
-      '@pe/web-kernel':
-        specifier: workspace:*
-        version: link:../../../packages/web-kernel
-      react:
-        specifier: ^19.2.0
-        version: 19.2.7
-      zod:
-        specifier: 4.3.6
-        version: 4.3.6
     devDependencies:
-      '@pe/host-internal':
-        specifier: workspace:*
-        version: link:../../../packages/host-internal
-      '@testing-library/react':
-        specifier: ^16.3.0
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
-      '@types/react':
-        specifier: ^19.2.7
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: ^19.2.3
-        version: 19.2.3(@types/react@19.2.17)
-      jsdom:
-        specifier: ^28.1.0
-        version: 28.1.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -1498,117 +1458,20 @@ importers:
 
   tests/e2e:
     devDependencies:
-      '@effect/atom-react':
-        specifier: 'catalog:'
-        version: 4.2.0(@types/react@19.2.17)(effect@4.2.0)(react@19.2.7)(scheduler@0.27.0)
-      '@pe/agent-contracts':
-        specifier: workspace:*
-        version: link:../../packages/agent-contracts
-      '@pe/duct-systems-web':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/web
-      '@pe/ducts-domain':
-        specifier: workspace:*
-        version: link:../../products/ducts/domain
-      '@pe/ducts-web':
-        specifier: workspace:*
-        version: link:../../products/ducts/web
-      '@pe/fans-web':
-        specifier: workspace:*
-        version: link:../../products/fans/web
-      '@pe/kit':
-        specifier: workspace:*
-        version: link:../../packages/kit
       '@pe/web':
         specifier: workspace:*
         version: link:../../apps/web
-      '@pe/web-kernel':
-        specifier: workspace:*
-        version: link:../../packages/web-kernel
-      '@testing-library/react':
-        specifier: ^16.3.0
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2
-      '@types/react':
-        specifier: ^19.2.7
-        version: 19.2.17
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0
-      jsdom:
-        specifier: ^28.1.0
-        version: 28.1.0
-      react:
-        specifier: ^19.2.0
-        version: 19.2.7
-      react-dom:
-        specifier: ^19.2.0
-        version: 19.2.7(@types/react@19.2.17)(react@19.2.7)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
-      zod:
-        specifier: 4.3.6
-        version: 4.3.6
 
-  tests/journey-fixtures:
-    devDependencies:
-      '@pe/agent-contracts':
-        specifier: workspace:*
-        version: link:../../packages/agent-contracts
-      '@pe/duct-systems-domain':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/domain
-      '@pe/duct-systems-web':
-        specifier: workspace:*
-        version: link:../../products/duct-systems/web
-      '@pe/ducts-domain':
-        specifier: workspace:*
-        version: link:../../products/ducts/domain
-      '@pe/ducts-web':
-        specifier: workspace:*
-        version: link:../../products/ducts/web
-      '@pe/fans-domain':
-        specifier: workspace:*
-        version: link:../../products/fans/domain
-      '@pe/fans-host':
-        specifier: workspace:*
-        version: link:../../products/fans/host
-      '@pe/fans-web':
-        specifier: workspace:*
-        version: link:../../products/fans/web
-      '@pe/host-contracts':
-        specifier: workspace:*
-        version: link:../../packages/host-contracts
-      '@pe/host-internal':
-        specifier: workspace:*
-        version: link:../../packages/host-internal
-      '@tanstack/react-router':
-        specifier: 1.170.31
-        version: 1.170.31(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
-      '@testing-library/react':
-        specifier: ^16.3.0
-        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)
-      '@types/react':
-        specifier: ^19.2.7
-        version: 19.2.17
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.0
-      react:
-        specifier: ^19.2.0
-        version: 19.2.7
-      react-dom:
-        specifier: ^19.2.0
-        version: 19.2.7(@types/react@19.2.17)(react@19.2.7)
-      vite-plus:
-        specifier: 'catalog:'
-        version: 0.2.1(patch_hash=ec4550f35894920e3b7936089232d1d01a00fdf491b57911927884cde8bc5a09)(@opentelemetry/api@1.9.1)(@types/node@25.9.2)(bufferutil@4.1.0)(esbuild@0.28.1)(jiti@2.7.0)(jsdom@28.1.0)(tsx@4.23.0)(typescript@6.0.3)(vite@8.0.16(@types/node@25.9.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.1))(yaml@2.9.1)
+  tests/journey-fixtures: {}
 
   tests/repo-guards:
     dependencies:
@@ -1622,9 +1485,6 @@ importers:
       '@pe/mcps':
         specifier: workspace:*
         version: link:../../packages/mcps
-      '@pe/web':
-        specifier: workspace:*
-        version: link:../../apps/web
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.2

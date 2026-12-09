@@ -1,10 +1,4 @@
-import {
-  historyOf,
-  captureVisit,
-  currentVisit,
-  navigateAddress,
-  type Visit,
-} from "#/route/address-transport";
+import { historyOf, captureVisit, currentVisit, navigateAddress, type Visit } from "#/route/url";
 import { useRouter, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 import { useCallback, useMemo } from "react";
@@ -39,7 +33,9 @@ export function useSessionAddress() {
   const history = historyOf(router);
   const location = useRouterState({ select: (state) => state.location });
   const entryVisit = useMemo(() => currentVisit(history), [history, location]);
-  const search = useRouterState({ select: (state) => state.location.search });
+  const search = useRouterState({
+    select: (state) => state.location.search as Record<string, unknown>,
+  });
   const composing = useRouterState({ select: (state) => state.location.state.peaCompose === true });
   const missing = useRouterState({
     select: (state) => state.location.state.peaMissingChat === true,
@@ -66,7 +62,7 @@ export function useSessionAddress() {
     composing,
     missing,
     replaceMissing,
-    prompt: search.prompt,
-    turn: search.turn,
+    prompt: typeof search.prompt === "string" ? search.prompt : undefined,
+    turn: typeof search.turn === "number" ? search.turn : undefined,
   };
 }

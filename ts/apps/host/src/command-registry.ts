@@ -1,7 +1,7 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
-import { FEED_PATH, type HostRouteModule } from "@pe/agent-contracts";
+import { FEED_PATH } from "@pe/agent-contracts";
 import {
   browserAgentPath,
   browserHandbackPath,
@@ -66,10 +66,7 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "work.apply": "Act",
   "work.history": "Act",
   "view.open": "Act",
-  "view.mount": "Act",
-  "view.publish": "Act",
   "view.set": "Act",
-  "view.remove": "Act",
   "notices.presence": "Act",
   "work.list": "Reading",
   "work.get": "Reading",
@@ -198,18 +195,26 @@ export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration"
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
+interface HostReadDefinition {
+  readonly name: string;
+  readonly input: import("zod").ZodType;
+  readonly output: import("zod").ZodType;
+  readonly run: (context: any, args: any) => unknown;
+  readonly contract?: import("@pe/agent-contracts/handle").AnyReadHandle;
+}
+export interface HostReadModule {
+  readonly reads?: Readonly<Record<string, HostReadDefinition>>;
+  readonly leaves?: Readonly<Record<string, (raw: any, port: any) => unknown>>;
+}
 export interface HostReadRegistry {
-  readonly reads: Map<string, NonNullable<HostRouteModule["reads"]>[string]>;
-  readonly leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]>;
-  register(definitions?: HostRouteModule["reads"], inputs?: HostRouteModule["leaves"]): () => void;
+  readonly reads: Map<string, HostReadDefinition>;
+  readonly leaves: Record<string, (raw: any, port: any) => unknown>;
+  register(definitions?: HostReadModule["reads"], inputs?: HostReadModule["leaves"]): () => void;
 }
 /** Trusted host modules extend the graph without an endpoint or port branch. */
-export function readRegistry(
-  modules: readonly Pick<HostRouteModule, "reads" | "leaves">[],
-): HostReadRegistry {
+export function readRegistry(modules: readonly HostReadModule[]): HostReadRegistry {
   const reads: HostReadRegistry["reads"] = new Map();
-  const leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]> =
-    Object.create(null);
+  const leaves: Record<string, (raw: any, port: any) => unknown> = Object.create(null);
   const serviceInputs = new Set([
     "native",
     "resource",
@@ -219,8 +224,8 @@ export function readRegistry(
     "document-mark",
   ]);
   const register = (
-    definitions: HostRouteModule["reads"] = {},
-    inputs: HostRouteModule["leaves"] = {},
+    definitions: HostReadModule["reads"] = {},
+    inputs: HostReadModule["leaves"] = {},
   ) => {
     const incoming = Object.values(definitions),
       names = new Set<string>();

@@ -194,9 +194,6 @@ export type PeApiSchemas = Record<
   | "workStepRequestSchema"
   | "valueReadRequest"
   | "valueReadResponse"
-  | "routeViewMountSchema"
-  | "routeViewSnapshotSchema"
-  | "routeViewSchema"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
   | "documentKeySchema"
@@ -230,7 +227,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "pe",
     "read",
   );
-  const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const documentKeySchema = schema("documentKeySchema");
   const feedbackSchema = z.strictObject({
@@ -623,16 +619,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "human",
     ),
-    "resources.stream": route("GET", "/pe/resources", none, object, "read", "pe", "read", "stream"),
-    "resources.subscriptions": route(
-      "POST",
-      "/pe/resource-subscriptions",
-      object,
-      object,
-      "read",
-      "pe",
-      "read",
-    ),
+    "reading.get": route("POST", "/pe/reading", object, object, "read", "pe", "read"),
     "work.list": route("GET", "/pe/route-state", none, z.array(object), "read", "pe", "read"),
     "work.get": route("GET", "/pe/route-state/:route", none, object, "read", "pe", "read"),
     "work.apply": route(
@@ -684,38 +671,11 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
-    "view.mount": route(
-      "POST",
-      "/pe/route-view/:route",
-      schema("routeViewMountSchema"),
-      schema("routeViewSnapshotSchema"),
-      "caller",
-      "pe",
-      "caller",
-    ),
-    "view.publish": route(
-      "PUT",
-      "/pe/route-view/:route",
-      routeViewSchema,
-      schema("routeViewSnapshotSchema"),
-      "caller",
-      "pe",
-      "caller",
-    ),
     "view.set": route(
       "POST",
       "/pe/route-view/:route/set",
       routeViewSetSchema,
       object,
-      "caller",
-      "pe",
-      "caller",
-    ),
-    "view.remove": route(
-      "DELETE",
-      "/pe/route-view/:route/:instance",
-      none,
-      ok,
       "caller",
       "pe",
       "caller",

@@ -16,8 +16,7 @@ import { useHostValue } from "#/route/host-value";
 import { PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
 import { useRouteSubject } from "#/route/route-subject";
-import { useCommand } from "#/work/use-command";
-import { browserWorkPorts } from "#/shell/work-feed-client";
+import { submitCommand, useCommand } from "#/work/use-command";
 import * as contracts from "./contract";
 import { Operation } from "./workspace";
 import { outputRenderers } from "./renderers";
@@ -100,7 +99,7 @@ function OpsBody({
 }) {
   const [failure, setFailure] = useState<string | null>(null);
   // Receipt controls are not journaled commands: the send door picks their transport from the handle.
-  const control = useCommand(browserWorkPorts.submit);
+  const control = useCommand(submitCommand);
   const list = useList({
     items: actionStatusSchema.array().parse(data.receipts),
     keyOf: (row) => row.id,

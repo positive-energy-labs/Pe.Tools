@@ -36,7 +36,6 @@
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-host": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "@pe/web": "workspace:*",
     "@posthog/mcp": "0.22.3",
     "@t3tools/contracts": "file:t3/t3tools-contracts-0.1.13.tgz",
     "ajv": "catalog:",

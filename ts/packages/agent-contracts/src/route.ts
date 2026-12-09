@@ -5,10 +5,10 @@ import { hostRead, type HostRead } from "./host-read.ts";
 import type { ReadHandle } from "./handle.ts";
 import type { DocumentKey } from "./document-key.ts";
 import type { Publication } from "./value.ts";
-import { subjectSchema } from "./route-kernel-codecs.ts";
+import { subjectSchema } from "./route-types.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 export { hostRead, type HostRead } from "./host-read.ts";
-export { subjectSchema } from "./route-kernel-codecs.ts";
+export { subjectSchema } from "./route-types.ts";
 export type * from "./reading-source.ts";
 
 export type FieldRole = "pose" | "query" | "subject" | "stage";

@@ -1,4 +1,4 @@
-import { browserAddress, useAddressVisit } from "#/route/address-transport";
+import { browserAddress, useAddressVisit } from "#/route/url";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@pe/kit/lang/button";
@@ -11,7 +11,6 @@ import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "./desk";
 import { useShellLine, type ShellLine } from "./line-scope";
-import { usePlaceVerbs } from "./kernel-scope";
 import { groupedRuns, runTitle } from "./register";
 import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
 import { RowState, useOpenRegisterRow } from "./register-rows";
@@ -30,7 +29,6 @@ export function RegisterFind() {
 
 function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> }) {
   const line = useShellLine();
-  const verbs = usePlaceVerbs(line.route);
   const [query, setQuery] = useState(request.text);
   const [select, setSelect] = useState(0);
   useEffect(() => {
@@ -66,17 +64,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   );
   const document = documents.find((doc) => doc.key === line.document?.key);
   const options: FindRow[] = [
-    ...verbs.map(
-      (verb): FindRow => ({
-        key: `verb:${verb.id}`,
-        group: "Actions",
-        title: verb.label,
-        words: "verb",
-        near: 2,
-        refusal: verb.refusal,
-        open: () => opening(verb.open),
-      }),
-    ),
     ...(line.subject?.options.map(
       (option): FindRow => ({
         key: `subject:${option.id}`,

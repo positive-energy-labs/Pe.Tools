@@ -16,7 +16,7 @@ import { Scroll } from "@pe/kit/lang/scroll";
 import { reachOf, useDeskAddress, type Reach } from "../desk";
 import { chordOf } from "../line";
 import { useShellLine } from "../line-scope";
-import { useShellNavigation } from "#/shell/places-navigation";
+import { useShellNavigation } from "#/frame/navigation";
 import { useFold } from "../pose";
 import { DESK, deskRoom } from "../solve";
 import { useDeskPlaces, type DeskDoc, type DeskPlace } from "./model";

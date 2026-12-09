@@ -18,7 +18,7 @@ import type {
   SubscriptionCapability,
   WorkSubscriptionCapability,
 } from "./request-contracts.d.ts";
-import type { InvocationBasis } from "../../agent-contracts/src/route-kernel-page.ts";
+import type { InvocationBasis } from "../../agent-contracts/src/route-types.ts";
 import type { NativeOutcome as JournalNativeOutcome } from "../../agent-contracts/src/work-journal-door.ts";
 
 type Assert<T extends true> = T;

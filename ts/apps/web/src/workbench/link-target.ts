@@ -1,6 +1,11 @@
 import { appRouteByPath, pageKeyOf, routeAddress } from "@pe/agent-contracts";
-import { oneName } from "@pe/web-kernel/route/typed-route";
-import { addressHref } from "#/route/address-transport";
+import { subjectCode } from "@pe/agent-contracts/subject-ref";
+import { addressHref } from "#/route/url";
+
+const oneName = (name: string) => ({
+  kind: "ids" as const,
+  ids: [subjectCode({ keyKind: "name", key: [name] })],
+});
 
 /**
  * What a link in model-written prose may do, decided before anything is drawn. Model text is

@@ -59,14 +59,7 @@ if (!fast) steps.push(...fullChecks());
 
 function fullChecks(): Step[] {
   const compiler = fileURLToPath(new URL(tsrs.bin.tsrs, import.meta.resolve("tsrs/package.json")));
-  const checks: Step[] = [
-    // The host compiler imports the ignored closure files on a fresh checkout.
-    [
-      "source closures",
-      resolve(root, "apps/web"),
-      [process.execPath, "scripts/route-graphs.ts", "--builtin-closure-only"],
-    ],
-  ];
+  const checks: Step[] = [];
   for (const folder of ["apps", "packages", "tests"])
     for (const name of readdirSync(resolve(root, folder)).sort()) {
       const cwd = resolve(root, folder, name);
@@ -80,11 +73,11 @@ function fullChecks(): Step[] {
         ]);
     }
   checks.push(
-    // Every route projection, PeRoutes.generated.cs (route-links-cs.ts) included.
+    // PeRoutes.generated.cs derives from the route manifest.
     [
-      "route projections",
-      resolve(root, "apps/web"),
-      [process.execPath, "scripts/route-graphs.ts", "--check"],
+      "route links C#",
+      resolve(root, "packages/agent-contracts"),
+      [process.execPath, "scripts/route-links-cs.ts", "--check"],
     ],
     [
       "Page projection",

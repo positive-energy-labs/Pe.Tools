@@ -82,18 +82,15 @@ import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/re
 import { createRouteRegistrations } from "@pe/mcps";
 import {
   Demand,
-  observeResources,
-  resourceSnapshot,
   RouteWorkspace,
   WorkCarriage,
   type ClockStamp,
   type DemandValue,
-  type ResourceObserver,
   type WorkReadContext,
 } from "@pe/runtime";
+import { observeResources, resourceSnapshot, type ResourceObserver } from "./resource-adapters.ts";
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { admittedBuiltinsLayer, constructorWorkRegistrations } from "./admitted-builtins.ts";
 import { RevitBridge, rosterRow } from "@pe/host-internal/bridge";
 import { replayOperationCall, nativeReadResolveRoute, retainedNativeRead } from "./call-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
@@ -213,7 +210,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const registrations = options.registrations ?? createRouteRegistrations();
   const workspace = new RouteWorkspace({
     publicationActor: () => workActorOf(currentCaller()),
-    registrations: constructorWorkRegistrations(registrations),
+    registrations,
     ...(recorded
       ? { recorded: recordedWorkSource(lane.recordingStore) }
       : {
@@ -226,7 +223,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     },
   });
   yield* Effect.promise(() => workspace.ready);
-  yield* Layer.build(admittedBuiltinsLayer(workspace, undefined, registrations));
   if (!recorded && options.initialize) yield* Effect.promise(() => options.initialize!(workspace));
   const owner = recorded ? new RetainedReadings() : live!.owner;
   const files = Context.get(services, HomeFiles),
@@ -445,9 +441,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         : undefined;
     const url = new URL(web.url),
       declared = matchPeRoute(web.method, url.pathname)!;
-    if (declared.id === "resources.subscriptions") return { resourceOwner: connectionOwner };
-    if (![...graphRouteIds, "work.get", "resources.stream"].includes(declared.id)) return {};
-    const stream = declared.id === "resources.stream";
+    if (![...graphRouteIds, "work.get", "reading.get"].includes(declared.id)) return {};
+    const stream = declared.id === "reading.get";
     const input = declared.route.input.parse({
       params: declared.params,
       query: Object.fromEntries(url.searchParams),

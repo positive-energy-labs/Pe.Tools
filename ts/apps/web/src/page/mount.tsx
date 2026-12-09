@@ -1,4 +1,4 @@
-import { historyOf, captureVisit } from "#/route/address-transport";
+import { historyOf, captureVisit } from "#/route/url";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { paneIntentSchema, panePresentationSchema } from "@pe/agent-contracts/browser";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
@@ -10,7 +10,7 @@ import { PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
 import { useRouteSubject } from "#/route/route-subject";
 import * as contracts from "./contract";
-import { useShellNavigation } from "#/shell/places-navigation";
+import { useShellNavigation } from "#/frame/navigation";
 import { reportPageSeen as reportSeen } from "#/host/page-seen";
 import { useRouter } from "@tanstack/react-router";
 

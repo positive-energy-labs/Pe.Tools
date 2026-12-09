@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { z } from "zod";
 import { documentRows, readingRequestSchema, recentRows, type Machine } from "@pe/agent-contracts";
-import type { ResourceObserver } from "@pe/runtime";
+import type { ResourceObserver } from "../src/resource-adapters.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import {
   buildCapabilities,

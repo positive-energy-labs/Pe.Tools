@@ -221,8 +221,5 @@ const diagnostics = new Diagnostics();
 export const reportFault = (fact: DiagnosticFact, error?: unknown) =>
   diagnostics.report(fact, error);
 
-export const reportNavigation = (navigation: NavigationReceipt) =>
-  diagnostics.report({ code: "navigation", navigation });
-
 export const useDiagnostics = (owner: Diagnostics = diagnostics): DiagnosticsState =>
   useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);

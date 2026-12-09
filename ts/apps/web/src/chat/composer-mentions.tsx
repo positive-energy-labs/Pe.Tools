@@ -7,10 +7,9 @@ import { Command, type CommandGroup, type CommandItem } from "@pe/kit/lang/comma
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Popover, PopoverContent } from "@pe/kit/lang/popover";
 import { useMemo, type Dispatch, type SetStateAction } from "react";
-import { previousOf } from "#/host/resource-state";
+import { previousOf, useReading } from "#/work/host-reading";
 import { MENTION_KINDS } from "#/workbench/mention-kind";
 import type { ChatDraft } from "#/workbench/prompt";
-import { chatReading, type ChatReadingHandle } from "./owner-ports";
 import { useMachine } from "#/machine/use-machine";
 import { liveCatalog, MENTION_GROUP_CAP, mentionFace, useMentions } from "./use-mentions";
 
@@ -25,7 +24,6 @@ function parseCatalog(raw: unknown): CapabilityCatalog | undefined {
 }
 
 export function useComposerMentions(
-  handle: ChatReadingHandle,
   draft: ChatDraft,
   setDraft: Dispatch<SetStateAction<ChatDraft>>,
   area: HTMLTextAreaElement | null,
@@ -34,7 +32,7 @@ export function useComposerMentions(
   const census = useMachine().reading;
   const machine = previousOf(census);
   const fresh = census.state === "ready";
-  const capReading = chatReading(handle, "capabilities");
+  const capReading = useReading({ kind: "capabilities" });
   const read = parseCatalog(previousOf(capReading));
   const catalog = useMemo(() => read && liveCatalog(read, machine, fresh), [read, machine, fresh]);
   const mentions = useMentions(draft, setDraft, catalog, area, blocked, !fresh);

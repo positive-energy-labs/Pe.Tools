@@ -8,8 +8,8 @@ import { Button } from "@pe/kit/lang/button";
 import { signOutBrowser } from "#/shell/browser";
 import { decodeLaneReading, LANES_REQUEST, useLaneReading } from "#/host/agent-lanes";
 import { peClient } from "#/host/pe-client";
-import { previousOf } from "#/host/resource-state";
-import { peReadings } from "#/host/resource-stream";
+import { previousOf, subscribeReading } from "#/work/host-reading";
+import { feed } from "#/work/feed-client";
 import { ProviderSettings } from "./provider-settings";
 import { needsAgentSettingsPolling } from "./provider-model";
 
@@ -155,22 +155,19 @@ function onWindowFocus() {
 function attachSharedTransport() {
   if (!unsubscribeLanes) {
     let seenFirst = false;
-    unsubscribeLanes = peReadings.subscribe(LANES_REQUEST, (frame) => {
-      if (
-        frame.kind === "failure" ||
-        frame.kind === "gap" ||
-        frame.kind === "stale" ||
-        (frame.kind === "snapshot" && frame.stale)
-      ) {
+    unsubscribeLanes = subscribeReading(LANES_REQUEST, (reading) => {
+      if (reading.state === "failed" || reading.state === "stale") {
         if (!current.stale) {
           current = { ...current, stale: true };
           emit();
         }
         return;
       }
-      if (frame.kind !== "snapshot") return;
+      if (reading.state !== "ready") return;
       checkingEngines =
-        decodeLaneReading(frame.value)?.lanes.some(({ state }) => state.is === "checking") ?? false;
+        decodeLaneReading(reading.observation)?.lanes.some(
+          ({ state }) => state.is === "checking",
+        ) ?? false;
       // The initial mount reads directly. Lane changes and recovery after staleness refresh it.
       if (!seenFirst && !current.stale) {
         seenFirst = true;
@@ -182,8 +179,10 @@ function attachSharedTransport() {
     });
   }
   if (!unsubscribeResync) {
-    unsubscribeResync = peReadings.onResync(() => {
-      void fetchAgentSettings();
+    unsubscribeResync = feed.subscribe({
+      gap() {
+        void fetchAgentSettings();
+      },
     });
   }
   if (!listeningFocus && browserHasDocument()) {

@@ -1,6 +1,5 @@
 // Browser services exposed directly to the web UI. The address adapter owns the Window itself.
 const windowMembers = new Set([
-  "__PE_INSPECT__",
   "addEventListener",
   "chrome",
   "clearTimeout",

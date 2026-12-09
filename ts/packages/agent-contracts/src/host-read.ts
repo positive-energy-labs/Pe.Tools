@@ -1,4 +1,4 @@
-import type { EntryContract } from "./route-kernel-bodies.ts";
+import type { EntryContract } from "./route-types.ts";
 import type { UseSource } from "./reading-source.ts";
 import { z } from "zod";
 import type { ExecutionTarget } from "./target.ts";

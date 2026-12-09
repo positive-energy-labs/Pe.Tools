@@ -5,7 +5,7 @@ import {
   type MachineSession,
 } from "@pe/agent-contracts";
 import type { DocumentInfo, SessionShape } from "@pe/host-contracts/pe-revit-contract";
-import type { ResourceObserver } from "@pe/runtime";
+import type { ResourceObserver } from "../src/resource-adapters.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { read } from "@pe/host-internal/reads/evaluator";
@@ -202,14 +202,19 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
     },
   });
   const subscription = "open-years";
-  const url = new URL("http://host/pe/resources");
-  url.searchParams.set(
-    "keys",
-    JSON.stringify([{ kind: "publication", subscription, generation: 0 }]),
+  const events: Array<{ state: string; version: number; retry?: number }> = [];
+  const waiters: Array<() => void> = [];
+  const stop = host.reads.publications.observe(
+    canonicalRouteInput([who, subscription]),
+    (event, retry) => {
+      events.push({
+        state: event.state,
+        version: event.version,
+        ...(retry === undefined ? {} : { retry }),
+      });
+      for (const wake of waiters.splice(0)) wake();
+    },
   );
-  const response = await host.request(new Request(url));
-  const stream = response.body!.getReader();
-  await stream.read();
   return {
     async read(recipe = "open.documents") {
       const response = await host.request(
@@ -234,20 +239,9 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       beforeRecents = change;
     },
     async nextEvent(state: string, { version, retry }: { version?: number; retry?: number } = {}) {
-      const decoder = new TextDecoder();
-      const metadata = z.object({
-        value: z.object({ state: z.string(), version: z.number(), retry: z.number().optional() }),
-      });
-      let text = "";
       for (;;) {
-        const chunk = await stream.read();
-        if (chunk.done) throw Error(`Publication stream closed before ${state}`);
-        text += decoder.decode(chunk.value, { stream: true });
-        const lines = text.split("\n");
-        text = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          const frame = metadata.parse(JSON.parse(line.slice(6))).value;
+        while (events.length) {
+          const frame = events.shift()!;
           if (
             frame.state === state &&
             frame.retry === retry &&
@@ -255,6 +249,7 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
           )
             return frame;
         }
+        await new Promise<void>((resolve) => waiters.push(resolve));
       }
     },
     pass(
@@ -278,7 +273,7 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
       for (const stamped of clocks) stamped(clock);
     },
     async close() {
-      await stream.cancel();
+      stop();
       await host.close();
       expect(listeners.size).toBe(0);
     },

@@ -1,5 +1,5 @@
 import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
-import { browserAddress } from "#/route/address-transport";
+import { browserAddress } from "#/route/url";
 import { sceneMemory, type SceneMemoryLease } from "./scene-memory";
 import type { PaintOf, SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { SceneRenderer } from "./renderer";

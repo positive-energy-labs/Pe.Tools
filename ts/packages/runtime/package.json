@@ -29,9 +29,7 @@
       "browser": "./src/invocation-context.browser.ts",
       "default": "./src/invocation-context.ts"
     },
-    "./route-scope-gate": "./src/route-scope-gate.ts",
     "./work-journal": "./src/work-journal.ts",
-    "./resource-stream": "./src/resource-stream.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
     "./node-websocket": "./src/node-websocket.ts",
     "./node-child-streams": "./src/node-child-streams.ts"

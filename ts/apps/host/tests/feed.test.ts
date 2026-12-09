@@ -331,7 +331,8 @@ test("the booted host serves /feed and work.get seq over real HTTP", async () =>
       }),
     });
     expect(await applied.json()).toMatchObject({ ok: true, revision: 1 });
-    const fact = await feed.fact();
+    let fact = await feed.fact();
+    while (fact.event.kind !== "work") fact = await feed.fact();
     expect(fact.event).toEqual({
       kind: "work",
       key: workKey(bindWork("duct-systems", null, "feed")),
