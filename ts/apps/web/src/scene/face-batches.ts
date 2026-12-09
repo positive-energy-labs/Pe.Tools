@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { PreparedGeometry } from "./prepare-geometry";
 import type { Paint, SceneInstance, SceneMeshes } from "@pe/web-kernel/scene/types";
-import type { SceneGpuMemory } from "./scene-gpu";
+import type { SceneResourceCache } from "./scene-cache";
 import { center } from "@pe/web-kernel/scene/orbit";
 import { primitiveKey, primitiveMatrix, primitiveTemplate } from "@pe/web-kernel/scene/primitives";
 
@@ -110,7 +110,7 @@ export async function prepareFaceBatches(
   material: THREE.Material,
   prior: FaceBatches | undefined,
   check: () => void,
-  memory?: SceneGpuMemory,
+  memory?: SceneResourceCache,
 ) {
   const depth: number[] = [],
     translucent: number[] = [];
@@ -156,7 +156,7 @@ export async function prepareFaceBatches(
       0,
       material,
     );
-    const allocation = memory?.own(mesh, "staging");
+    const allocation = memory?.ownGpu(mesh);
     mesh.position.fromArray(center(next.bounds));
     const part = facePart(
       mesh,
