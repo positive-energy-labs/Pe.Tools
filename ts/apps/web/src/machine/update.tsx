@@ -141,7 +141,10 @@ export function UpdateResultLine({
         }
         text={installation}
       />
-      {evidence.reason && evidence.reason !== installation ? <p>{evidence.reason}</p> : null}
+      {/* The host's reason may come unpunctuated; every line here is a sentence. */}
+      {evidence.reason && evidence.reason !== installation ? (
+        <p>{/[.!?]$/.test(evidence.reason) ? evidence.reason : `${evidence.reason}.`}</p>
+      ) : null}
       {recovery ? (
         <>
           <p>{revitStart}</p>

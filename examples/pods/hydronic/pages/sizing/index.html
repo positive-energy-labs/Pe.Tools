@@ -47,7 +47,8 @@ function Worksheet({ state }) {
   const reading = state.reading;
   const result = reading ? size(reading.pipes, reading.catalogs, state.limits, state.chosen, reading.rooted) : null;
   const fire = event => act(() => k.fire(event));
-  return h('article', null,
+  // One control per row, a gutter apart, each at its own width.
+  return h('article', { style: { display: 'grid', justifyItems: 'start', gap: 'var(--spacing-gutter)' } },
     h('h1', null, 'Hydronic pipe sizing'),
     h('p', null, 'Water at 60 °C, commercial steel. Limits are local; firm Settings/hydronic.json is not loaded.'),
     h(Button, { label: 'Read system', busy, onPress: () => act(() => read(reading?.system)) }),
