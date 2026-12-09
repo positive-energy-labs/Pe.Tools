@@ -16,6 +16,7 @@
     "build:plugin": "node scripts/build-plugin.ts",
     "build:payload": "pnpm run build && pnpm run build:plugin && pnpm --filter @pe/kit build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
     "t3-pe": "node scripts/run-t3-pe.ts",
+    "pretest": "node scripts/build-plugin.ts",
     "test": "vp test",
     "test:browser": "vp test run --mode browser --maxWorkers=1",
     "check": "vp check"

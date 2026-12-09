@@ -45,14 +45,11 @@
     "packages/browser": {
       "entry": ["src/keeper.ts", "tests/fixtures/*.ts"]
     },
-    "tests/e2e": {
-      "entry": ["product-journeys.config.ts"]
-    },
     "products/fans/web": {
-      "entry": ["journeys/*.ts", "src/tests/*.typecheck.ts", "vite.test.config.ts"]
+      "entry": ["journeys/*.ts", "src/tests/*.typecheck.ts"]
     },
     "products/rooms/web": {
-      "entry": ["journeys/j-shell-rooms-stage.ts", "vite.test.config.ts"]
+      "entry": ["journeys/j-shell-rooms-stage.ts"]
     },
     "products/duct-systems/web": {
       "entry": ["journeys/*.{ts,tsx}"]
