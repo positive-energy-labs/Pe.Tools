@@ -26,11 +26,12 @@ test(
     const claimPath = join(root, "state/service/host.json");
     const serverLog = join(root, "started");
     const windowLog = join(root, "opened");
+    const jobLog = join(root, "job.log");
     const ready = join(root, "publish-receipt");
     const launches = [];
     const open = async (option) => {
       const child = spawn(host, [option], {
-        env: { ...process.env, PE_FIXTURE_WINDOW_LOG: windowLog },
+        env: { ...process.env, PE_FIXTURE_WINDOW_LOG: windowLog, PE_FIXTURE_JOB_LOG: jobLog },
         detached: true,
         stdio: "inherit",
         timeout: 15_000,
@@ -127,6 +128,30 @@ test(
       assert.equal(await open("--open"), 0);
       assert.deepEqual((await readFile(windowLog, "utf8")).trim().split("\n"), [url, url, url]);
       assert.deepEqual(await serverPids(), [pid], "warm --open must reuse the live Node");
+      const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
+      assert.equal(recordedJobs[0], "Pe.Host.exe:True", "Host must enable explicit breakaway only");
+      assert.equal(recordedJobs[1], `bind:${pid}`, "Host must bind the Node server PID to its job");
+      const probe = JSON.parse(
+        execFileSync(host, ["--probe-launcher-flags"], { encoding: "utf8" }),
+      );
+      assert.equal(
+        probe.hostJobFlags,
+        0x2000 | 0x0800,
+        "Host job must set KILL_ON_JOB_CLOSE | BREAKAWAY_OK (no SILENT_BREAKAWAY_OK)",
+      );
+      assert.equal(
+        probe.peaJobFlags,
+        0x2000,
+        "Pea job must set KILL_ON_JOB_CLOSE without breakaway",
+      );
+      assert.equal(probe.breakawayCreationFlags, 0x01000000 | 0x08000000 | 0x00000200);
+      assert.equal(
+        probe.breakawayCommandLine,
+        '"C:\\Program Files\\pe-revit.exe" "update" "apply" "a\\"b" "C:\\dir with space\\\\"',
+      );
+      const badBreakaway = spawn(host, ["--breakaway"], { stdio: ["ignore", "pipe", "pipe"] });
+      const [badCode] = await once(badBreakaway, "exit");
+      assert.equal(badCode, 1, "--breakaway without an executable must exit 1");
       assert.equal((await fetch(url)).ok, true);
     } finally {
       for (const { pid } of launches) {
@@ -138,6 +163,83 @@ test(
         }
       }
       await Promise.allSettled(coldOpens);
+      rmSync(root, { force: true, recursive: true });
+    }
+  },
+);
+
+test(
+  "pea shim binds ChildLifetime without breakaway and waits for child cleanup on SIGINT",
+  {
+    skip: process.platform !== "linux",
+    timeout: 60_000,
+  },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "Pe Pea Fixture "));
+    const peaDir = join(root, "bin/pea");
+    const pea = join(peaDir, "pea.exe");
+    const node = join(root, "bin/runtime/node.exe");
+    const mainScript = join(peaDir, "main.mjs");
+    const jobLog = join(root, "job.log");
+    let child;
+    try {
+      const build = join(root, "build");
+      execFileSync(
+        "dotnet",
+        [
+          "build",
+          join(import.meta.dirname, "launcher-fixture/LauncherFixture.csproj"),
+          "-c",
+          "Release",
+          "-o",
+          build,
+        ],
+        { cwd: repo },
+      );
+      cpSync(build, peaDir, { recursive: true });
+      copyFileSync(join(peaDir, "LauncherFixture"), pea);
+      mkdirSync(dirname(node), { recursive: true });
+      copyFileSync(process.execPath, node);
+      writeFileSync(jobLog, "");
+      writeFileSync(
+        mainScript,
+        `
+        process.on("SIGINT", () => {
+          setTimeout(() => {
+            console.log("CLEANED_UP");
+            process.exit(42);
+          }, 150);
+        });
+        console.log("READY");
+        setTimeout(() => process.exit(99), 10000);
+        `,
+      );
+      child = spawn(pea, [], {
+        env: { ...process.env, PE_FIXTURE_JOB_LOG: jobLog },
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const lines = createInterface({ input: child.stdout });
+      const [readyLine] = await once(lines, "line");
+      assert.equal(readyLine, "READY");
+      // Send SIGINT to the process group (both shim and Node child), matching Windows Ctrl+C.
+      process.kill(-child.pid, "SIGINT");
+      const [exitCode, signal] = await once(child, "exit");
+      assert.equal(signal, null, "pea shim must not die on SIGINT before child cleans up");
+      assert.equal(exitCode, 42, "pea shim must return child's post-cleanup exit code");
+      const recordedJobs = (await readFile(jobLog, "utf8")).trim().split("\n").filter(Boolean);
+      assert.equal(
+        recordedJobs[0],
+        "pea.exe:False",
+        "pea shim must bind ChildLifetime without breakaway",
+      );
+      assert.match(recordedJobs[1] ?? "", /^bind:\d+$/);
+    } finally {
+      if (child?.pid && child.exitCode === null && child.signalCode === null) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      }
       rmSync(root, { force: true, recursive: true });
     }
   },
@@ -285,5 +387,80 @@ test(
     );
     assert.deepEqual(await exited, [0, null]);
     assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
+
+    // P34 Windows straggler witness: force-killing Pe.Host.exe kills Node and any normal grandchild
+    // (provider CLI, MCP, PTY shell, resource-monitor) while an explicit --breakaway child survives.
+    artifact(
+      "bin/t3/dist/bin.mjs",
+      `
+      import { spawn } from "node:child_process";
+      let input = "";
+      for await (const chunk of process.stdin) input += chunk;
+      JSON.parse(input);
+      const sleeper = "setInterval(() => {}, 60000)";
+      const normalGrandchild = spawn(process.execPath, ["-e", sleeper], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      const escaped = spawn(
+        ${JSON.stringify(host)},
+        ["--breakaway", process.execPath, "-e", "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true }); console.log(c.pid); c.unref(); process.exit(0);"],
+        { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
+      );
+      let escapedOut = "";
+      for await (const chunk of escaped.stdout) escapedOut += chunk;
+      const escapedPid = Number(escapedOut.trim());
+      console.log(JSON.stringify({ serverPid: process.pid, grandchildPid: normalGrandchild.pid, escapedPid }));
+      setInterval(() => {}, 60000);
+      `,
+    );
+    const killChild = spawn(host, { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+    const killExited = once(killChild, "exit");
+    let escapedPid;
+    try {
+      const killLines = createInterface({ input: killChild.stdout });
+      const [pidsLine] = await Promise.race([
+        once(killLines, "line"),
+        killExited.then(([code]) => {
+          throw Error(`Straggler fixture host exited early (${code})`);
+        }),
+      ]);
+      const { serverPid, grandchildPid, escapedPid: detachedPid } = JSON.parse(pidsLine);
+      escapedPid = detachedPid;
+      assert.doesNotThrow(() => process.kill(grandchildPid, 0));
+      assert.doesNotThrow(() => process.kill(escapedPid, 0));
+      killChild.kill();
+      await killExited;
+      const deadline = Date.now() + 5000;
+      const alive = (pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if (error.code === "ESRCH") return false;
+          throw error;
+        }
+      };
+      while (Date.now() < deadline && (alive(serverPid) || alive(grandchildPid))) await pause(50);
+      assert.equal(alive(serverPid), false, "force-killing Pe.Host.exe must terminate node.exe");
+      assert.equal(
+        alive(grandchildPid),
+        false,
+        "force-killing Pe.Host.exe must leave zero grandchild stragglers",
+      );
+      assert.equal(
+        alive(escapedPid),
+        true,
+        "explicit --breakaway child must survive Pe.Host.exe exit",
+      );
+    } finally {
+      if (killChild.exitCode === null && killChild.signalCode === null) killChild.kill();
+      await killExited;
+      if (escapedPid) {
+        try {
+          process.kill(escapedPid);
+        } catch {}
+      }
+    }
   },
 );

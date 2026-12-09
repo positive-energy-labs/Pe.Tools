@@ -137,7 +137,9 @@
       "type": "LooseFiles",
       "name": "t3",
       "source": ".artifacts/publish/installer/t3",
-      "target": "bin/t3"
+      "target": "bin/t3",
+      "archive": null,
+      "sha256": null
     },
     {
       "type": "VersionedApp",

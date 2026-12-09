@@ -102,6 +102,8 @@ jobs:
 
       - name: Pack the release artifacts
         env:
+          # Default T3 archive URL + SHA-256 live in git (product.payloads.json payloads[name=t3]).
+          # Repository variables override that pin only when explicitly set.
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: |

@@ -17,7 +17,11 @@ internal static class Host {
             using var tray = Launcher.Start(TrayCommand(args[0]));
             return Launcher.WaitForExit(tray);
         }
-        if (args.Length != 0) throw new InvalidOperationException("Expected --show-tray or --open.");
+        if (args.Length >= 1 && args[0] == "--breakaway") {
+            if (args.Length < 2) throw new InvalidOperationException("Expected an executable after --breakaway.");
+            return Launcher.RunBreakaway(args[1], args.Skip(2).ToArray());
+        }
+        if (args.Length != 0) throw new InvalidOperationException("Expected --show-tray, --open, or --breakaway.");
 
         var root = Path.GetFullPath(Path.Combine(Launcher.Bin, ".."));
         using var sha = SHA256.Create();
@@ -37,7 +41,7 @@ internal static class Host {
 
     private static int Serve(string root) {
         var port = HostPort(root);
-        using var lifetime = new ChildLifetime();
+        using var lifetime = new ChildLifetime(allowBreakaway: true);
         using var node = Launcher.Start(ServerCommand(Launcher.Bin, Launcher.AppDirectory, root, port));
         lifetime.Bind(node);
         using (var stdin = node.StandardInput) WriteBootstrap(stdin, port);

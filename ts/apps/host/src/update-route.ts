@@ -19,21 +19,55 @@ import {
   type UpdateRunner,
 } from "./update-reader.ts";
 
-/** Detached apply must outlive this host's libuv kill-on-close job. */
+/**
+ * Resolve how the SDK updater is spawned. On Windows installed hosts, Node's child_process
+ * (libuv uv_spawn) never sets CREATE_BREAKAWAY_FROM_JOB, so detached update handoff routes
+ * through Pe.Host.exe --breakaway to escape the host's kill-on-close Job Object.
+ */
+export function resolveUpdateSpawn(
+  launch: { readonly cmd: string; readonly args: readonly string[] },
+  verbArgs: readonly string[],
+  detached: boolean,
+  env: {
+    readonly platform: NodeJS.Platform;
+    readonly lane: "dev" | "installed";
+    readonly executablePath: string;
+  } = {
+    platform: process.platform,
+    lane: hostOwnership.lane,
+    executablePath: hostOwnership.executablePath,
+  },
+): { readonly command: string; readonly args: string[]; readonly detached: boolean } {
+  if (detached && env.platform === "win32" && env.lane === "installed") {
+    return {
+      command: env.executablePath,
+      args: ["--breakaway", launch.cmd, ...launch.args, ...verbArgs],
+      detached: false,
+    };
+  }
+  return {
+    command: launch.cmd,
+    args: [...launch.args, ...verbArgs],
+    detached,
+  };
+}
+
+/** Detached apply must outlive this host's kill-on-close job. */
 export const updateVerb: UpdateRunner = (verbArgs, detached = false) => {
   return new Promise((resolve, reject) => {
     let launch: ReturnType<typeof peRevitLauncher>;
     let child: ReturnType<typeof spawnHostChild>;
     try {
       launch = peRevitLauncher();
+      const target = resolveUpdateSpawn(launch, verbArgs, detached);
       child = spawnHostChild(
         "Revit SDK updater",
-        launch.cmd,
-        [...launch.args, ...verbArgs],
+        target.command,
+        target.args,
         {
           cwd: launch.cwd,
           env: launch.env,
-          detached,
+          detached: target.detached,
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],
         },

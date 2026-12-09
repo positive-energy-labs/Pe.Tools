@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../../../../dotnet/Pe.Host.Launcher/Host.cs" Link="Host.cs" />
     <Compile Include="../../../../../dotnet/Pe.Host.Launcher/Launcher.cs" Link="Launcher.cs" />
+    <Compile Include="../../../../../dotnet/Pe.Host.Launcher/Pea.cs" Link="Pea.cs" />
     <Compile Include="../../../../../dotnet/Pe.Host.Tray/InstalledTray.cs" Link="InstalledTray.cs" />
     <Compile Include="../../../../../dotnet/Pe.Host.Tray/TrayLaunch.cs" Link="TrayLaunch.cs" />
     <Compile Include="../../../../../dotnet/Pe.Host.Tray/TraySingleton.cs" Link="TraySingleton.cs" />

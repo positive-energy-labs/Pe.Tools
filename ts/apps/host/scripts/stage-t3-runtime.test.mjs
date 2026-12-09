@@ -69,3 +69,137 @@ test("the checkout and its hash-pinned archive stage the same complete tree", as
   );
   assert.deepEqual(files(fromArchive), files(fromCheckout));
 });
+
+test("stageT3Runtime defaults to product.payloads.json archive pin and treats env as explicit override", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-pin-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const payload = join(root, "seed");
+  for (const [rel, content] of [
+    ["dist/bin.mjs", "server"],
+    ["dist/client/index.html", "client"],
+    ["resource-monitor/t3-resource-monitor.exe", "monitor"],
+    ["node_modules/node-pty/package.json", "{}"],
+    ["node_modules/node-pty/prebuilds/win32-x64/conpty.node", "native"],
+  ]) {
+    const file = join(payload, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
+  const archive = join(root, "pinned.tar.gz");
+  execFileSync("tar", ["-czf", archive, "dist", "node_modules", "resource-monitor"], {
+    cwd: payload,
+  });
+  const sha256 = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  const manifest = join(root, "product.payloads.json");
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      payloads: [
+        { type: "LooseFiles", name: "t3", source: "x", target: "bin/t3", archive, sha256 },
+      ],
+    }),
+  );
+  const out = join(root, "out-pinned");
+  await stageT3Runtime(out, { manifest });
+  assert.equal(readFileSync(join(out, "dist/bin.mjs"), "utf8"), "server");
+
+  // Explicit archive override without an explicit SHA must not silently reuse the manifest SHA.
+  await assert.rejects(stageT3Runtime(join(root, "out-mixed"), { manifest, archive }), /SHA-?256/i);
+  // Explicit manifest with null pin fails clearly when no override is set.
+  const unpinned = join(root, "unpinned.json");
+  writeFileSync(
+    unpinned,
+    JSON.stringify({
+      payloads: [
+        {
+          type: "LooseFiles",
+          name: "t3",
+          source: "x",
+          target: "bin/t3",
+          archive: null,
+          sha256: null,
+        },
+      ],
+    }),
+  );
+  await assert.rejects(
+    stageT3Runtime(join(root, "out-none"), { manifest: unpinned }),
+    /product\.payloads\.json|T3CODE_PE_ARCHIVE/i,
+  );
+});
+
+test("stageT3Runtime rejects tar archives with .., absolute paths, or link entries before extracting", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pe-stage-t3-tar-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+
+  const makeTar = (name, entrySpec) => {
+    const archive = join(root, name);
+    execFileSync(
+      "python3",
+      [
+        "-c",
+        `
+import io, json, sys, tarfile
+archive, spec = sys.argv[1], json.loads(sys.argv[2])
+with tarfile.open(archive, "w:gz") as tf:
+    for item in spec:
+        ti = tarfile.TarInfo(item["name"])
+        kind = item.get("kind", "file")
+        if kind == "symlink":
+            ti.type = tarfile.SYMTYPE
+            ti.linkname = item["target"]
+            tf.addfile(ti)
+        elif kind == "hardlink":
+            ti.type = tarfile.LNKTYPE
+            ti.linkname = item["target"]
+            tf.addfile(ti)
+        else:
+            data = item.get("data", "x").encode()
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+`,
+        archive,
+        JSON.stringify(entrySpec),
+      ],
+      { stdio: "inherit" },
+    );
+    const sha256 = createHash("sha256").update(readFileSync(archive)).digest("hex");
+    return { archive, sha256 };
+  };
+
+  for (const [label, spec, pattern] of [
+    ["parent traversal", [{ name: "../escaped.txt", data: "evil" }], /unsafe|traversal|\.\./i],
+    [
+      "nested traversal",
+      [{ name: "dist/../../escaped.txt", data: "evil" }],
+      /unsafe|traversal|\.\./i,
+    ],
+    ["windows traversal", [{ name: "..\\escaped.txt", data: "evil" }], /unsafe|traversal|\.\./i],
+    ["absolute unix path", [{ name: "/tmp/abs-evil.txt", data: "evil" }], /unsafe|absolute/i],
+    ["absolute drive path", [{ name: "C:/evil.txt", data: "evil" }], /unsafe|absolute/i],
+    [
+      "symlink entry",
+      [
+        { name: "dist/bin.mjs", data: "ok" },
+        { name: "dist/link.mjs", kind: "symlink", target: "/etc/passwd" },
+      ],
+      /unsafe|link|regular file/i,
+    ],
+    [
+      "hardlink entry",
+      [
+        { name: "dist/bin.mjs", data: "ok" },
+        { name: "dist/hard.mjs", kind: "hardlink", target: "dist/bin.mjs" },
+      ],
+      /unsafe|link|regular file/i,
+    ],
+  ]) {
+    const { archive, sha256 } = makeTar(`${label.replaceAll(" ", "-")}.tar.gz`, spec);
+    const dest = join(root, `out-${label.replaceAll(" ", "-")}`);
+    await assert.rejects(
+      stageT3Runtime(dest, { archive, sha256 }),
+      pattern,
+      `expected ${label} archive to be rejected before extraction`,
+    );
+  }
+});

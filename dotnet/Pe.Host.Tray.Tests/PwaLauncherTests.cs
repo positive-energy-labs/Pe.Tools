@@ -54,4 +54,11 @@ public class PwaLauncherTests {
         var start=PwaLauncher.Install("msedge.exe","http://127.0.0.1:5175",@"C:\profile");
         Assert.That(start.ArgumentList,Is.EqualTo(new[]{@"--user-data-dir=C:\profile","--profile-directory=Default","http://127.0.0.1:5175/settings?section=host"}));
     }
+    [Test]
+    public void BreakawayCommandLineUsesCrtQuotingAndExplicitBreakawayFlag() {
+        var start=PwaLauncher.Install(@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe","http://127.0.0.1:5180",@"C:\Edge Profile\");
+        var cmd=PwaLauncher.BuildCommandLine(start);
+        Assert.That(PwaLauncher.CreateBreakawayFromJob,Is.EqualTo(0x01000000u));
+        Assert.That(cmd,Is.EqualTo("\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe\" \"--user-data-dir=C:\\Edge Profile\\\\\" \"--profile-directory=Default\" \"http://127.0.0.1:5180/settings?section=host\""));
+    }
 }
