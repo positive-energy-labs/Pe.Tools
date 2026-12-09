@@ -971,7 +971,6 @@ function callRoutes(
                   { key: body.key, input: body.input, target },
                   observations(),
                   bridge,
-                  actionDeps,
                 ),
               );
             },

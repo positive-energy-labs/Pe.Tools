@@ -16,10 +16,13 @@ import { bindCommandRuntime } from "../src/command-registry.ts";
 import { Effect } from "effect";
 import { crossingOf } from "./callers.ts";
 import { replay } from "./sdk-replay.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
 import { detachedBridge, captureStore, machineOwner, journalAt, testOffer } from "./effect-test.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 const folders: string[] = [];
+const cleanups: (() => void)[] = [];
 afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });
 async function folder() {
@@ -211,13 +214,13 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
       result: { document: { path: args[2], ...cloudAct }, requestId: requestIdOf(args) },
     });
   };
+  cleanups.push(await installFakeSdkCli(sdk));
   const bridge = detachedBridge();
   bindCommandRuntime(
     owner,
     bridge,
     testOffer(captureStore(join(dir, "captures"))),
     {
-      sdk,
       peaWork,
       downloadVersion: (source, version, to) =>
         downloadCloudVersion(source, version, to, {

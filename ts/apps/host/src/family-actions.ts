@@ -111,7 +111,6 @@ import { nativeInputSchema } from "./native-input.ts";
 export type FamilyActionDependencies = PodDependencies & {
   workspace?: import("@pe/runtime").RouteWorkspace;
   workReads?: import("./command-executor.ts").CommandResources["workReads"];
-  sdk?: import("./native-receipts.ts").SdkReceiptReader;
   marks?: DocumentMarks;
   files?: import("@pe/host-internal/home-files").HomeFiles["Service"];
   pictures?: import("./captures-route.ts").PictureCaptureStore["Service"];
@@ -1119,7 +1118,6 @@ export function familyExecutors(
             bridge,
             selection.kind === "document" && "fence" in selection ? selection : target,
             "project",
-            deps,
           );
           const document = session.state?.openDocuments.find((d) => d.key === target);
           const handle = ctx.admission.input.work;
@@ -1299,9 +1297,7 @@ export const projectReader = Effect.fn("Families.projectReader")(function* (
   deps: FamilyActionDependencies,
 ) {
   const target = typeof selection === "string" ? selection : selection.key;
-  const { session: original, process } = yield* io(() =>
-    lifetime(bridge, selection, "project", deps),
-  );
+  const { session: original, process } = yield* io(() => lifetime(bridge, selection, "project"));
   // The exact open lifetime this reader started on; every fence below holds the document to it.
   const opened =
     typeof selection === "string" ? openAct(original.state?.openDocuments, target) : selection;

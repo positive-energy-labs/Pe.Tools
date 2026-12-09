@@ -30,6 +30,7 @@ const mintContext = (...args: Parameters<typeof registeredMintContext>) =>
 import { HOST_CONTEXT_HEADER, HOST_ENGINE_CALL_HEADER } from "@pe/host-contracts/contracts";
 import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
+import { installFakeSdkCli, type FakeSdkCliHandler } from "./sdk-cli-fixture.ts";
 import { join } from "node:path";
 import { nativeRecordings } from "./native-recordings.ts";
 import { peApiErrorsLayer } from "../src/pe-routes.ts";
@@ -119,6 +120,7 @@ export async function fixtureNative(
   const calls: { key: string; input: unknown; action: string | null | undefined }[] = [];
   const tokens = new Map<string, string>();
   const handlers: Promise<{ close(): Promise<void> }>[] = [];
+  const cleanups: (() => void)[] = [];
   return {
     bridge,
     journal,
@@ -205,49 +207,62 @@ export async function fixtureNative(
       transport = makeTransport();
     },
     actions(
-      deps: Parameters<typeof makeCallRoute>[1] = {},
+      deps: Parameters<typeof makeCallRoute>[1] & { sdk?: FakeSdkCliHandler } = {},
       captures?: Parameters<typeof makeCallRoute>[0],
       composition: Parameters<typeof makeCallRoute>[2] = {},
       routes: Layer.Layer<never, any, any> = Layer.empty,
       admittedCaller?: Caller,
     ) {
-      const readSdk = deps.sdk ?? sdkSessions;
-      const dependencies = {
-        ...deps,
-        sdk: async (args: readonly string[]) => {
-          if (args[0] === "op" && args[1] === "result") opResultReads++;
-          const reply =
-            args[0] === "op" && args[1] === "result" ? recoveryReplies.get(args[2]!) : undefined;
-          if (!reply) return readSdk(args);
-          const step = (await journal.list())
-            .flatMap((row) => row.steps)
-            .find((step) => step.id === reply.requestId);
-          if (!step?.process) throw Error("No admitted native process for recovery");
-          // The retained DTO stays unchanged. Explicit scenario evidence supplies the current
-          // OpReceiptResponse frame; production decoders and exact receipt matching still decide.
-          const envelope = JSON.parse(replay("op-result"));
-          envelope.result.requestId = reply.requestId;
-          Object.assign(envelope.result.receipt, {
-            requestId: reply.requestId,
-            key: reply.operation,
-            pid: step.process.pid,
-            processStartUtc: step.process.processStartUtc,
-          });
-          envelope.result.response = { payload: reply.value, touched: reply.touched };
-          return JSON.stringify(envelope);
-        },
+      const { sdk: customSdk, ...callDeps } = deps;
+      const readSdk: FakeSdkCliHandler = customSdk ?? sdkSessions;
+      const sdkHandler = async (args: readonly string[]) => {
+        if (args[0] === "op" && args[1] === "result") opResultReads++;
+        const reply =
+          args[0] === "op" && args[1] === "result" ? recoveryReplies.get(args[2]!) : undefined;
+        if (!reply) return readSdk(args);
+        const step = (await journal.list())
+          .flatMap((row) => row.steps)
+          .find((step) => step.id === reply.requestId);
+        if (!step?.process) throw Error("No admitted native process for recovery");
+        // The retained DTO stays unchanged. Explicit scenario evidence supplies the current
+        // OpReceiptResponse frame; production decoders and exact receipt matching still decide.
+        const envelope = JSON.parse(replay("op-result"));
+        envelope.result.requestId = reply.requestId;
+        Object.assign(envelope.result.receipt, {
+          requestId: reply.requestId,
+          key: reply.operation,
+          pid: step.process.pid,
+          processStartUtc: step.process.processStartUtc,
+        });
+        envelope.result.response = { payload: reply.value, touched: reply.touched };
+        return JSON.stringify(envelope);
       };
+      const fakeCliReady = installFakeSdkCli(sdkHandler).then((release) => {
+        cleanups.push(release);
+        return release;
+      });
       const t3 = fakeT3RunSource();
-      const web = serveRoutes(
-        Layer.mergeAll(routes, callRouteOver(journal, captures, dependencies, composition)).pipe(
-          Layer.provide(peApiErrorsLayer),
-          Layer.provide(Layer.mergeAll(HomeFiles.layer(hostState().home), HostDocumentMarks.layer)),
-          Layer.provideMerge(PictureCaptureStore.layer(stateFixture(join(directory, "pictures")))),
+      const web = fakeCliReady.then(() =>
+        serveRoutes(
+          Layer.mergeAll(routes, callRouteOver(journal, captures, callDeps, composition)).pipe(
+            Layer.provide(peApiErrorsLayer),
+            Layer.provide(
+              Layer.mergeAll(HomeFiles.layer(hostState().home), HostDocumentMarks.layer),
+            ),
+            Layer.provideMerge(
+              PictureCaptureStore.layer(stateFixture(join(directory, "pictures"))),
+            ),
+          ),
+          bridge,
+          Layer.succeed(SdkDriver, (args) =>
+            Effect.promise(async () => {
+              const out = await sdkHandler(args);
+              return typeof out === "string" ? out : out.stdout;
+            }),
+          ),
+          admittedCaller,
+          t3.resolve,
         ),
-        bridge,
-        Layer.succeed(SdkDriver, (args) => Effect.promise(() => dependencies.sdk(args))),
-        admittedCaller,
-        t3.resolve,
       );
       handlers.push(web);
       const request = async (req: Request, caller: Caller = { kind: "human", via: "local" }) => {
@@ -464,6 +479,7 @@ export async function fixtureNative(
     close: async () => {
       // A corrupt journal can reject startup; still retire contexts and close the owning scope.
       const stopped = await Promise.allSettled(handlers.map(async (web) => (await web).close()));
+      for (const cleanup of cleanups.splice(0).reverse()) cleanup();
       for (const header of tokens.values()) {
         const token = findCredential(header);
         if (token) retireContext(token);

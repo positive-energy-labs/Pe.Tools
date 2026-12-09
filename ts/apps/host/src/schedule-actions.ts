@@ -19,7 +19,6 @@ import {
 import { readBridge } from "./bridge.ts";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
-import { type SdkReceiptReader } from "./native-receipts.ts";
 
 const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
   `schedule:${createHash("sha256")
@@ -30,7 +29,6 @@ export async function readSchedule(
   raw: { key: string; input?: unknown; target?: DocumentActTarget & { session?: string } },
   captures: CacheReadings,
   bridge: RevitBridge["Service"],
-  deps: { sdk?: SdkReceiptReader } = {},
 ) {
   if (!Object.hasOwn(scheduleReads, raw.key)) throw refused("Unknown schedule read");
   const key = raw.key as ScheduleReadKey;
@@ -43,7 +41,7 @@ export async function readSchedule(
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
   const target = raw.target;
   const document = target.key;
-  const { process } = await lifetime(bridge, target, "project", deps);
+  const { process } = await lifetime(bridge, target, "project");
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
     const catalog = await runSdkBoundary(

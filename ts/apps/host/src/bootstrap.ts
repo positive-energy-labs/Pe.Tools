@@ -14,14 +14,11 @@ import {
 import type { ActionJournal } from "./action-journal.ts";
 import { command, refused } from "@pe/host-internal/command-executor";
 import { requireHuman } from "./control.ts";
-import type { SdkReceiptReader } from "./native-receipts.ts";
-import { readSdk, runSdk, sdkEnvelope } from "./sdk-dispatch.ts";
-
-const readBootstrapSdk: SdkReceiptReader = (args) => readSdk(args, "2 minutes");
+import { runSdk, sdkEnvelope } from "./sdk-dispatch.ts";
 
 /** The SDK owns its installation directory; never reproduce its filenames or infer a destination. */
-export async function readBootstrapInstallation(year: string, read = readBootstrapSdk) {
-  const observed = await sdkEnvelope<BootstrapResult>(bootstrapVerifyArgv({ year }), read);
+export async function readBootstrapInstallation(year: string) {
+  const observed = await sdkEnvelope<BootstrapResult>(bootstrapVerifyArgv({ year }), "2 minutes");
   if (observed.binary.informationalVersion?.split("+")[0] !== GENERATED_FROM)
     throw refused(
       `The answering SDK is not this host's pinned ${GENERATED_FROM}; installation refused.`,
@@ -64,8 +61,8 @@ export async function readBootstrapInstallation(year: string, read = readBootstr
   });
 }
 
-export async function readBootstrapIdle(read = readBootstrapSdk): Promise<true> {
-  const census = await sdkEnvelope<SessionListResult>(sessionListArgv({ all: true }), read);
+export async function readBootstrapIdle(): Promise<true> {
+  const census = await sdkEnvelope<SessionListResult>(sessionListArgv({ all: true }), "2 minutes");
   if (
     census.exitCode !== 0 ||
     census.diagnostics.length ||
@@ -84,7 +81,7 @@ const preparedBootstrap = z.strictObject({
   installation: sdkInstallationSchema,
 });
 /** The engine re-reads both typed probes at the final checkpoint; the domain does not compare them. */
-export const bootstrapExecutor = (read = readBootstrapSdk) =>
+export const bootstrapExecutor = () =>
   command(
     {
       says: "Align Revit add-ins with this build",
@@ -101,8 +98,8 @@ export const bootstrapExecutor = (read = readBootstrapSdk) =>
           throw refused(
             `Confirm this host's pinned SDK ${GENERATED_FROM}, not ${input.confirmedVersion}.`,
           );
-        const installation = await readBootstrapInstallation(input.year, read);
-        await readBootstrapIdle(read);
+        const installation = await readBootstrapInstallation(input.year);
+        await readBootstrapIdle();
         const consumes: Consumed[] = [
           { kind: "sdk-installation", probe: { year: input.year }, expected: installation },
           { kind: "sdk-idle", probe: {}, expected: true },
@@ -120,13 +117,15 @@ export const bootstrapExecutor = (read = readBootstrapSdk) =>
             execution,
             "machine.bootstrap.install",
             { argv: bootstrapInstallArgv({ year }) },
-            read,
+            undefined,
+            false,
+            undefined,
+            "2 minutes",
           );
           const verified = yield* runSdk(
             execution,
             "machine.bootstrap.verify",
             { argv: bootstrapVerifyArgv({ year }) },
-            read,
             {
               check: (envelope) => {
                 const result = (envelope as { result: BootstrapResult }).result;
@@ -141,6 +140,9 @@ export const bootstrapExecutor = (read = readBootstrapSdk) =>
                   throw refused("Bootstrap verification failed; inspect the SDK envelope.");
               },
             },
+            false,
+            undefined,
+            "2 minutes",
           );
           return { year, sdkVersion, installed, verified };
         }),

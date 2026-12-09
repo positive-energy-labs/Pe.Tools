@@ -18,6 +18,8 @@ import {
   dispatchRefusal,
   markDispatched,
   recordDecodedTerminal,
+  recordNativeEnded,
+  recordNativeReconciling,
   type BridgeLateOutcome,
 } from "./action-dispatch.ts";
 import {
@@ -268,6 +270,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
             } = yield* followSdkOp(endpoint, requestId, operationKey, body, available, (frame) =>
               Effect.gen(function* () {
                 reconciling = true;
+                recordNativeReconciling(requestId);
                 const message = frame.detail ?? "The SDK still owes the final native outcome";
                 const observation = decodeSdkTerminal(frame);
                 if (observation)
@@ -394,6 +397,7 @@ export const attachSdkBridge = Effect.fn("RevitBridge.attachSdkBridge")(function
                   Deferred.succeed(available, sent ? "uncertain" : "not-sent"),
                   Effect.sync(() => {
                     ready.delete(requestId);
+                    recordNativeEnded(requestId);
                   }),
                 ),
               ),

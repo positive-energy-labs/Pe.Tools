@@ -4,7 +4,6 @@ import { type DocumentMarks } from "./document-marks.ts";
 import { openAct } from "./read-fences.ts";
 import { lifetime } from "./document-lifetime.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
-import type { SdkReceiptReader } from "./native-receipts.ts";
 import { z } from "zod";
 import {
   canonicalRouteInput,
@@ -129,7 +128,6 @@ async function deriveFromWork(
   hooks: WorkIntentBinding,
   specOf: (handle: WorkHandle) => WorkSpec,
   bridge: RevitBridge["Service"],
-  deps: { sdk?: SdkReceiptReader },
 ) {
   const { work, readWorks } = workAdmissionSchema.parse(
     definition.input.parse(ctx.admission.input),
@@ -138,7 +136,7 @@ async function deriveFromWork(
   if (selected.kind !== "document") throw refused("Exact document required");
   const target = selected.key;
   const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
-  const observed = await lifetime(bridge, "fence" in selected ? selected : target, false, deps);
+  const observed = await lifetime(bridge, "fence" in selected ? selected : target, false);
   const act = admitted ?? openAct(observed.session.state?.openDocuments, target);
   if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
   // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
@@ -167,7 +165,7 @@ const intentPrepared = z.object({ input: z.record(z.string(), z.unknown()), valu
 export function workIntentBoundary(
   executor: CommandExecutor,
   bridge: RevitBridge["Service"],
-  deps: { sdk?: SdkReceiptReader; marks?: DocumentMarks } = {},
+  _deps: { marks?: DocumentMarks } = {},
 ): CommandExecutor {
   const definition = executor.definition as import("@pe/agent-contracts").Command & {
     workIntent: WorkIntentBinding;
@@ -181,7 +179,7 @@ export function workIntentBoundary(
     boundary: "work",
     prepared: intentPrepared,
     bind: async (ctx) => {
-      const { input } = await deriveFromWork(ctx, definition, hooks, () => spec, bridge, deps);
+      const { input } = await deriveFromWork(ctx, definition, hooks, () => spec, bridge);
       const bound = await executor.bind(withInput(ctx, input));
       return {
         ...bound,
@@ -224,7 +222,7 @@ const retireWith = (
 export function workWriteBoundary(
   executor: CommandExecutor,
   bridge: RevitBridge["Service"],
-  deps: { sdk?: SdkReceiptReader; marks?: DocumentMarks; workspace?: Workspace } = {},
+  deps: { marks?: DocumentMarks; workspace?: Workspace } = {},
   registeredWork?: import("@pe/agent-contracts").RouteStateSpec<z.ZodType>,
   /** The preview entry has its own executor (a native plan leaf); otherwise it is synthesized. */
   ownsPreview = false,
@@ -260,7 +258,6 @@ export function workWriteBoundary(
         hooks,
         specOf,
         bridge,
-        deps,
       );
       const previews = ctx.read
         .receipts()

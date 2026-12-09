@@ -10,10 +10,10 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import {
-  actionStepSchema,
   persistedActionReceiptSchema,
   persistedReceiptSchema,
   type ActionStep,
+  type Touched,
 } from "@pe/agent-contracts";
 import { command, refused, type CommandExecutor } from "@pe/host-internal/command-executor";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
@@ -22,11 +22,12 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
 import { fixtureNative } from "./fixture-native.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
+import { installFakeSdkCli, withFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 // K1b: a reply settles a step forever. Rows are synthetic, shaped like field record 0cde3cc0.
 const human = { kind: "human" as const, via: "cli" as const };
 const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const wrote = { kind: "wrote", transactions: [], added: 0, modified: 1, deleted: 0 };
+const wrote: Touched = { kind: "wrote", transactions: [], added: 0, modified: 1, deleted: 0 };
 // The completion fact an attempt records once its own retirement ran.
 const retired = {
   id: "s2",
@@ -85,52 +86,58 @@ const recoveryProcess = {
   executable: "C:/Revit.exe",
 };
 
+type SimulatedWireReply =
+  | { readonly verdict: "ok"; readonly payload: unknown; readonly touched: Touched }
+  | {
+      readonly verdict: "failed";
+      readonly error: string;
+      readonly statusCode: number;
+      readonly touched: Touched;
+    };
+
 /**
- * Decode a simulated `pe-revit op result` wire reply through production `readNativeReceipt` so
- * recovery mocks supply real wire-minted `VerifiedNativeEvidence` (P29-CONTRACT.md C5).
+ * Decode a simulated `pe-revit op result` wire reply through production `readNativeReceipt` via
+ * the fake `pe-revit` CLI executable and return its decoded `{ step, evidence, wireEvidence }`
+ * verbatim (P29-CONTRACT.md C5, V3-D: no test mock may substitute its own `step`).
  */
-async function recoverViaWire(asked: ActionStep, next: ActionStep) {
-  if (
-    next.kind !== "native" ||
-    (next.state !== "succeeded" && next.state !== "failed" && next.state !== "cancelled")
-  )
-    return undefined;
+async function recoverFromWire(asked: ActionStep, reply: SimulatedWireReply) {
   const proc = asked.process ?? recoveryProcess;
-  const verdict = next.state === "succeeded" ? "ok" : next.state;
-  const touched =
-    next.transport === "bridge"
-      ? (next.touched ?? wrote)
-      : "touched" in next
-        ? next.touched
-        : wrote;
   const envelope = JSON.parse(replay("op-result")) as { result: Record<string, unknown> };
   envelope.result = {
     requestId: asked.id,
-    state: verdict,
+    state: reply.verdict,
     receipt: {
       requestId: asked.id,
       key: asked.key,
       pid: proc.pid,
       processStartUtc: proc.processStartUtc,
-      verdict,
+      verdict: reply.verdict,
     },
     response:
-      next.state === "succeeded"
-        ? { payload: next.result ?? null, touched }
+      reply.verdict === "ok"
+        ? { payload: reply.payload, touched: reply.touched }
         : {
-            error: next.error,
-            statusCode: next.status,
-            touched,
+            error: reply.error,
+            statusCode: reply.statusCode,
+            touched: reply.touched,
           },
   };
-  const decoded = await readNativeReceipt(asked, proc, async () => JSON.stringify(envelope));
-  return decoded.wireEvidence;
+  const stdout = JSON.stringify(envelope);
+  const decoded = await withFakeSdkCli(
+    () => stdout,
+    () => readNativeReceipt(asked, proc),
+  );
+  return {
+    step: decoded.step,
+    evidence: decoded.evidence,
+    wireEvidence: decoded.wireEvidence,
+  };
 }
 
 /** A journal over one stored row; `dir` reopens an earlier one, which is one host boot. */
 async function journalWith(
   value: object,
-  answer: (step: ActionStep) => object,
+  answer: (step: ActionStep) => SimulatedWireReply,
   options: { dir?: string; executor?: CommandExecutor } = {},
 ) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "pe-reply-settles-")));
@@ -159,15 +166,8 @@ async function journalWith(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),
     ActionJournalService,
   );
-  // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
-  const recover = vi.fn(async (asked: ActionStep) => {
-    const next = actionStepSchema.parse(answer(asked));
-    return {
-      step: next,
-      evidence: { sdk: "op result" },
-      wireEvidence: await recoverViaWire(asked, next),
-    };
-  });
+  // P29-CONTRACT.md C5 / V3-D: return production `readNativeReceipt`'s decoded step and wireEvidence directly.
+  const recover = vi.fn(async (asked: ActionStep) => recoverFromWire(asked, answer(asked)));
   const target = vi.fn(async () => {});
   const ran: string[] = [];
   let definitions = 0;
@@ -219,18 +219,11 @@ async function journalWith(
     },
   };
 }
-const succeeded = (asked: ActionStep) => {
-  const intent: Record<string, unknown> = { ...asked };
-  delete intent.error;
-  delete intent.status;
-  return {
-    ...intent,
-    state: "succeeded",
-    result: { ok: true },
-    bridgeReply: "touched",
-    touched: wrote,
-  };
-};
+const succeeded = (_asked: ActionStep): SimulatedWireReply => ({
+  verdict: "ok",
+  payload: { ok: true },
+  touched: wrote,
+});
 
 test("A: a failed step with a touched reply is never re-asked, by a resend or by recover", async () => {
   const f = await journalWith(fieldIncomplete, succeeded);
@@ -263,12 +256,10 @@ test.each([
 ])(
   "B: a dispatched step with %s is asked exactly once and settles from the answer",
   async (_name, reply) => {
-    const f = await journalWith(lost(reply), (asked) => ({
-      ...asked,
-      state: "failed",
+    const f = await journalWith(lost(reply), () => ({
+      verdict: "failed",
       error: "RuntimeFailed",
-      status: 500,
-      bridgeReply: "touched",
+      statusCode: 500,
       touched: wrote,
     }));
     try {
@@ -325,15 +316,8 @@ test("P0-15: a restored fenced human write never re-enters, so it is never refus
   } as const;
   const executor = command(definition, z.unknown(), {
     bind: async () => ({ effects: [] }),
-    // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
-    recover: async (asked: ActionStep) => {
-      const next = actionStepSchema.parse(succeeded(asked));
-      return {
-        step: next,
-        evidence: { sdk: "op result" },
-        wireEvidence: await recoverViaWire(asked, next),
-      };
-    },
+    // P29-CONTRACT.md C5 / V3-D: return production `readNativeReceipt`'s decoded step directly.
+    recover: async (asked: ActionStep) => recoverFromWire(asked, succeeded(asked)),
     // The act is asked for before any step, as an executor that builds its native target does.
     run: (ctx, execution) =>
       Effect.suspend(() => {
@@ -465,9 +449,9 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
     undefined as never,
     undefined as never,
     undefined as never,
-    sdk,
   );
   const f = await journalWith(script, succeeded, { executor });
+  const releaseFakeCli = await installFakeSdkCli(sdk);
   try {
     const recovered = await f.journal.recover("a1");
     expect(recovered.steps[0], JSON.stringify(recovered.steps[0])).toMatchObject({
@@ -484,6 +468,7 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
     expect(reads).toHaveLength(1);
     expect(await f.bytes()).toBe(settledBytes);
   } finally {
+    releaseFakeCli();
     await f.dispose();
   }
 });
@@ -496,12 +481,10 @@ test("reconnect recovers a lost receipt after its document leaves the roster", a
   };
   const f = await journalWith(
     { ...lost({ process }), target: { kind: "document", ...selectedAct } },
-    (asked) => ({
-      ...asked,
-      state: "failed",
-      status: 409,
+    () => ({
+      verdict: "failed",
+      statusCode: 409,
       error: "Document closed",
-      bridgeReply: "touched",
       touched: { kind: "none" },
     }),
   );
@@ -583,15 +566,8 @@ const answeredEveryStep =
   "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
 test("I: a step answered at boot whose session never returns settles incomplete, once, without a re-run", async () => {
   // b3b3c878: the boot read answered "wrote", the session then ended, so the re-entry cannot run.
-  // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
-  const reads = vi.fn(async (asked: ActionStep) => {
-    const next = actionStepSchema.parse(succeeded(asked));
-    return {
-      step: next,
-      evidence: {},
-      wireEvidence: await recoverViaWire(asked, next),
-    };
-  });
+  // P29-CONTRACT.md C5 / V3-D: return production `readNativeReceipt`'s decoded step directly.
+  const reads = vi.fn(async (asked: ActionStep) => recoverFromWire(asked, succeeded(asked)));
   const executor: CommandExecutor = {
     ...command(
       {
@@ -677,17 +653,36 @@ test("K: a row the live path left unknown for unproven native reads keeps unknow
 });
 
 test("J: two concurrent recovers of one row make one SDK read", async () => {
-  const f = await journalWith(lost(), (asked) => ({
-    ...asked,
-    state: "failed",
+  const f = await journalWith(lost(), () => ({
+    verdict: "failed",
     error: "RuntimeFailed",
-    status: 500,
-    bridgeReply: "touched",
+    statusCode: 500,
     touched: wrote,
   }));
   try {
     await Promise.all([f.journal.recover("a1"), f.journal.recover("a1")]);
     expect(f.recover).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("V3-D: journalWith recovery uses readNativeReceipt's decoded step verbatim (mutating wire reply changes settled step)", async () => {
+  const wirePayload = { mutatedWirePayload: true, marker: "from-wire-only" };
+  const wireTouched: Touched = { kind: "none" };
+  const f = await journalWith(lost(), () => ({
+    verdict: "ok",
+    payload: wirePayload,
+    touched: wireTouched,
+  }));
+  try {
+    const recovered = await f.journal.recover("a1");
+    expect(recovered.steps[0]).toMatchObject({
+      state: "succeeded",
+      result: wirePayload,
+      bridgeReply: "touched",
+      touched: wireTouched,
+    });
   } finally {
     await f.dispose();
   }

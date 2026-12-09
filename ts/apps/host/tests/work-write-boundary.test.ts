@@ -7,7 +7,7 @@ import {
 } from "@pe/agent-contracts";
 import { commands, tools } from "@pe/mcps/product-actions";
 import { Effect } from "effect";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { bindingStep, type CommandContext } from "@pe/host-internal/command-executor";
@@ -19,6 +19,15 @@ const runOwned = (run: Effect.Effect<unknown, unknown, unknown>) =>
   settle(run as Effect.Effect<unknown, unknown>);
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
+
+let releaseFakeSdk: (() => void) | undefined;
+beforeAll(async () => {
+  releaseFakeSdk = await installFakeSdkCli(sdkSessions);
+});
+afterAll(() => {
+  releaseFakeSdk?.();
+});
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -103,7 +112,7 @@ async function fixture() {
         run,
       },
       bridge,
-      { sdk: sdkSessions, marks },
+      { marks },
     );
   const executors = {
     preview: make(commands["families.apply.preview"]),

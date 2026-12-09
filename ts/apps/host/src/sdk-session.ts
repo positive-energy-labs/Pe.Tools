@@ -30,7 +30,6 @@ import {
 } from "@pe/host-internal/bridge";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
-import type { SdkReceiptReader } from "./native-receipts.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 
@@ -39,13 +38,6 @@ export function runSdkBoundary<A, E>(effect: Effect.Effect<A, E>, options?: Effe
   // effect-edge: island, phase 5
   return Effect.runPromise(effect, options);
 }
-
-/** Transitional: phase 5 I deletes readSdk with its remaining consumers. Do not add imports. */
-export const readSdk: SdkReceiptReader = (args, signal) =>
-  runSdkBoundary(
-    runPeRevitCli(args).pipe(Effect.provide(NodeServices.layer), Effect.timeout("30 seconds")),
-    { signal },
-  );
 const refusal = (message: string, result?: unknown) =>
   new BridgeError(message, 409, { notDispatched: true, result });
 const refuse = (message: string, result?: unknown) => Effect.fail(refusal(message, result));
@@ -290,15 +282,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
 // spawn `pe-revit doc list` twice per action. A hit is still checked against the live bridge
 // socket (same session, pid and start) and the process, so a restarted or gone Revit never answers from it.
 const sharedResolutions: ResolutionCache = new Map();
-const resolveSdk = (
-  bridge: Pick<RevitBridge["Service"], "list">,
-  scope: HostSessionScope = {},
-  read: SdkReceiptReader = readSdk,
-) =>
+const resolveSdk = (bridge: Pick<RevitBridge["Service"], "list">, scope: HostSessionScope = {}) =>
   resolveSdkCore(
     bridge,
     scope,
-    (args) => Effect.tryPromise({ try: () => read(args), catch: (error) => error }),
+    (args) =>
+      runPeRevitCli(args).pipe(Effect.provide(NodeServices.layer), Effect.timeout("30 seconds")),
     sharedResolutions,
   ).pipe(
     Effect.tap(() =>

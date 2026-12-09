@@ -11,6 +11,7 @@ import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { replay } from "./sdk-replay.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 test("the public session header decodes exact identity without a private broker id", () => {
   const exact = { session: "sdk-session", processIncarnation: { pid: 42, startedAt: 1000 } };
@@ -55,26 +56,34 @@ effectTest("exact SDK preparation refuses duplicate keys within the named sessio
         }),
       ]),
     };
-    const result = yield* sdkSession(
-      bridge,
-      { documentKey, documentFence, bridgeSessionId: "attachment" },
-      async () =>
-        replay("doc-list", {
-          result: { documents: [] },
-          resolved: {
-            payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
-            sourceRoot: hostOwnership.sourceRoot,
-            installedRoot: hostOwnership.installedRoot,
-            pid: process.pid,
-            processStartUtc: new Date(startedAt).toISOString(),
-            id: null,
-            how: null,
-            buildStamp: null,
-            observedAtUtc: new Date(startedAt).toISOString(),
-            origin: null,
-          },
-        }),
-    ).pipe(Effect.result);
+    const release = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        installFakeSdkCli(() =>
+          replay("doc-list", {
+            result: { documents: [] },
+            resolved: {
+              payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+              sourceRoot: hostOwnership.sourceRoot,
+              installedRoot: hostOwnership.installedRoot,
+              pid: process.pid,
+              processStartUtc: new Date(startedAt).toISOString(),
+              id: null,
+              how: null,
+              buildStamp: null,
+              observedAtUtc: new Date(startedAt).toISOString(),
+              origin: null,
+            },
+          }),
+        ),
+      ),
+      (fn) => Effect.sync(fn),
+    );
+    void release;
+    const result = yield* sdkSession(bridge, {
+      documentKey,
+      documentFence,
+      bridgeSessionId: "attachment",
+    }).pipe(Effect.result);
     expect(result).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });
   }),
 );
@@ -94,10 +103,16 @@ effectTest("a caller that names no Revit is refused even when exactly one is att
       ]),
     };
     const asked: (readonly string[])[] = [];
-    const result = yield* sdkSession(bridge, {}, async (argv) => {
-      asked.push(argv);
-      throw Error("the SDK default ladder must not run");
-    }).pipe(Effect.result);
+    yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        installFakeSdkCli((argv) => {
+          asked.push(argv);
+          throw Error("the SDK default ladder must not run");
+        }),
+      ),
+      (fn) => Effect.sync(fn),
+    );
+    const result = yield* sdkSession(bridge, {}).pipe(Effect.result);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { problem: "session-required", status: 409, nativeOutcome: "never-dispatched" },

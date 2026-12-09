@@ -23,6 +23,7 @@ import { hostOwnership } from "../src/host-ownership.ts";
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { settle } from "./effect-test.ts";
 import { sdkEnvelope } from "./native-receipt-fixture.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 const caller = { kind: "human", via: "local" } as const;
 const token = "sdk-test-session-token";
@@ -491,19 +492,21 @@ test("SDK HTTP receipts, cancellation, lost replies, and SSE incarnation reset",
         headers: { "x-pe-revit-token": token },
       })
     ).json();
-    const recovered = await readNativeReceipt(abandoned, nativeProcess, async () =>
-      sdkEnvelope({
-        requestId: abandonedId,
-        observation: {
-          read: "observed",
+    const recovered = await withFakeSdkCli(
+      () =>
+        sdkEnvelope({
           requestId: abandonedId,
-          key: abandoned.key,
-          door: "pe-revit/op-run",
-          originalProcess: nativeProcess,
-          terminal: "recorded",
-          response: { state: "decoded", value: settled },
-        },
-      }),
+          observation: {
+            read: "observed",
+            requestId: abandonedId,
+            key: abandoned.key,
+            door: "pe-revit/op-run",
+            originalProcess: nativeProcess,
+            terminal: "recorded",
+            response: { state: "decoded", value: settled },
+          },
+        }),
+      () => readNativeReceipt(abandoned, nativeProcess),
     );
     expect(recovered.step).toMatchObject({
       state: "succeeded",

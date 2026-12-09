@@ -9,7 +9,7 @@ import {
 } from "@pe/agent-contracts";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
-import { verifiedEvidenceSha } from "./native-evidence-seal.ts";
+import { verifiedEvidenceSha } from "./native-wire.ts";
 import {
   peDbSchema,
   type OpAttemptState,

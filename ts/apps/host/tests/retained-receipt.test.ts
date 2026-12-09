@@ -14,6 +14,7 @@ import { journalRows } from "../src/journal-rows.ts";
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { peDbFixture, seedJournal } from "./storage.ts";
 import { replay } from "./sdk-replay.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 import {
   actionAdmissionSchema,
   actionReceiptSchema,
@@ -82,8 +83,10 @@ for (const touched of [
                   touched,
                 },
               };
-              const decoded = await readNativeReceipt(step, process, async () =>
-                JSON.stringify(wireEnvelope),
+              const stdout = JSON.stringify(wireEnvelope);
+              const decoded = await withFakeSdkCli(
+                () => stdout,
+                () => readNativeReceipt(step, process),
               );
               return {
                 step: decoded.step,
@@ -399,8 +402,10 @@ test("historical unknown recovery queries only original native evidence and cann
           receipt: sdkProof.opReceipt,
           response: { payload: { confirmed: true }, touched: sdkProof.touched },
         };
-        const decoded = await readNativeReceipt(step, process, async () =>
-          JSON.stringify(wireEnvelope),
+        const stdout = JSON.stringify(wireEnvelope);
+        const decoded = await withFakeSdkCli(
+          () => stdout,
+          () => readNativeReceipt(step, process),
         );
         return {
           step: decoded.step,

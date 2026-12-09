@@ -35,6 +35,7 @@ import { TestSdkBridge, TestSdkBridgeLive } from "../sdk-test-bridge.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { recordBridgeWireReply } from "../bridge-wire-fixture.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
+import { installFakeSdkCli } from "../sdk-cli-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
 import { RunRegistry } from "../../src/run-registry.ts";
 import { bindControl, currentCaller, workActorOf } from "../../src/control.ts";
@@ -130,12 +131,13 @@ export async function nativeFixture(
     const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
     const rootReads: { native?: HostNativeRead["Service"]; shared?: NativeReads["Service"] } = {};
     const sdkInput = { read: sdkSessions };
+    const releaseFakeCli = await installFakeSdkCli((args) => sdkInput.read(args));
     const web = HttpRouter.toWebHandler(
       Layer.mergeAll(
         callRouteOver(
           journal,
           Context.get(context, CaptureStore),
-          { sdk: sdkSessions, workspace: saved, ...options.deps },
+          { workspace: saved, ...options.deps },
           {},
         ),
         (options.routes ?? Layer.empty).pipe(
@@ -446,6 +448,7 @@ export async function nativeFixture(
         );
         await journal.close();
         await web.dispose();
+        releaseFakeCli();
         await settle(Scope.close(scope, Exit.void));
         bindControl({ runs: undefined });
         await rm(dir, { recursive: true, force: true });

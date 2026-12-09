@@ -1,5 +1,5 @@
 import { get } from "./action-blobs.ts";
-import { readSdk, SdkSession } from "./sdk-session.ts";
+import { SdkSession } from "./sdk-session.ts";
 import { Effect } from "effect";
 import type { CommandResources } from "./command-executor.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
@@ -172,9 +172,9 @@ export function commandResources(
             },
           );
         case "sdk-installation":
-          return readBootstrapInstallation(dependency.probe.year, deps.sdk);
+          return readBootstrapInstallation(dependency.probe.year);
         case "sdk-idle":
-          return readBootstrapIdle(deps.sdk);
+          return readBootstrapIdle();
         case "member": {
           // One gate pass captures a Pod once, scoped to its members plus every manifest identity (D22). A gate runs at
           // every async boundary, and a member read was a discovery of every Pod in the home: per
@@ -215,7 +215,7 @@ export function commandResources(
             readOriginalProcess(
               dependency.probe.process.pid,
               dependency.probe.process.processStartUtc,
-              signal ? (args) => (deps.sdk ?? readSdk)(args, signal) : deps.sdk,
+              signal,
             );
           const actual = sdkProof
             ? await (target.kind === "sdk-session"

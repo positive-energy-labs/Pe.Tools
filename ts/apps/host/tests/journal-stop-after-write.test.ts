@@ -18,6 +18,7 @@ import { markDispatched } from "../src/action-dispatch.ts";
 import { recordBridgeWireReply } from "./bridge-wire-fixture.ts";
 import { runSdk, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { replay } from "./sdk-replay.ts";
+import { installFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 // K3: a Stop that lands after Revit has replied `wrote`, before the attempt settles its row.
 // Only the bridge is mocked: it answers op.cancel as the SDK bridge does for a request no longer
@@ -76,6 +77,36 @@ async function fixture(shape: Shape) {
   const replied: string[] = [];
   const rawWires = new Map<string, string>();
   const ran: string[] = [];
+  const releaseFakeCli =
+    shape.sdk && !shape.unattested
+      ? await installFakeSdkCli(async (args) => {
+          const reqId = args[args.indexOf("--request-id") + 1]!;
+          replied.push(reqId);
+          await releaseSdk.promise;
+          const reportedId = shape.sdkRequestId === "mismatch" ? "wrong-request-id" : reqId;
+          if (shape.native === "cancelled") {
+            const raw = replay("doc-save", {
+              result: { state: "cancelled", requestId: reportedId },
+              exitCode: 3,
+              diagnostics: [
+                {
+                  code: "op.cancelled",
+                  data: null,
+                  detail: "Revit cancelled the request",
+                  fix: null,
+                },
+              ],
+            });
+            rawWires.set(reqId, raw);
+            return raw;
+          }
+          const raw = replay("doc-save", {
+            result: { state: "ok", requestId: reportedId },
+          });
+          rawWires.set(reqId, raw);
+          return raw;
+        })
+      : undefined;
   journal.bindCommands({
     probe: async () => null,
     readOwnership:
@@ -121,39 +152,9 @@ async function fixture(shape: Shape) {
                 yield* Deferred.await(before);
               }
               if (shape.sdk && !shape.unattested) {
-                yield* runSdk(
-                  execution,
-                  "test.write",
-                  { argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"] },
-                  async (args) => {
-                    const reqId = args[args.indexOf("--request-id") + 1]!;
-                    replied.push(reqId);
-                    await releaseSdk.promise;
-                    const reportedId =
-                      shape.sdkRequestId === "mismatch" ? "wrong-request-id" : reqId;
-                    if (shape.native === "cancelled") {
-                      const raw = replay("doc-save", {
-                        result: { state: "cancelled", requestId: reportedId },
-                        exitCode: 3,
-                        diagnostics: [
-                          {
-                            code: "op.cancelled",
-                            data: null,
-                            detail: "Revit cancelled the request",
-                            fix: null,
-                          },
-                        ],
-                      });
-                      rawWires.set(reqId, raw);
-                      return raw;
-                    }
-                    const raw = replay("doc-save", {
-                      result: { state: "ok", requestId: reportedId },
-                    });
-                    rawWires.set(reqId, raw);
-                    return raw;
-                  },
-                );
+                yield* runSdk(execution, "test.write", {
+                  argv: ["doc", "save", "--request-id", SDK_REQUEST_ID, "--json"],
+                });
                 return null;
               }
               yield* execution.step("native", "test.write", {}, (id) =>
@@ -225,6 +226,7 @@ async function fixture(shape: Shape) {
       releaseSdk.resolve();
       Deferred.doneUnsafe(before, Effect.void);
       await settle(Scope.close(host, Exit.void));
+      releaseFakeCli?.();
       await rm(dir, { recursive: true, force: true });
     },
   };

@@ -12,6 +12,7 @@ import {
   readOriginalProcess,
 } from "../src/native-receipts.ts";
 import { originalProcess, sdkEnvelope, sdkSessions } from "./native-receipt-fixture.ts";
+import { withFakeSdkCli } from "./sdk-cli-fixture.ts";
 
 const step: ActionStep = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -25,8 +26,9 @@ const step: ActionStep = {
 };
 
 test("a timed-out result without a receipt records an unknown verdict", async () => {
-  const recovered = await readNativeReceipt(step, originalProcess, async () =>
-    sdkEnvelope({ requestId: step.id, state: "timed-out" }),
+  const recovered = await withFakeSdkCli(
+    () => sdkEnvelope({ requestId: step.id, state: "timed-out" }),
+    () => readNativeReceipt(step, originalProcess),
   );
   expect(recovered.observation.verdict).toBe("unknown");
 });
@@ -41,30 +43,35 @@ test("process-exit recovery marks only a dispatched bridge request uncertain", a
       fix: null,
     },
   ];
-  const read = async () => JSON.stringify(envelope);
-  const bridge = await readNativeReceipt(
-    { ...step, transport: "bridge", dispatchedAt: "2026-11-13T00:00:00Z" },
-    originalProcess,
-    read,
-  );
-  expect(bridge.step).toMatchObject({
-    state: "failed",
-    transport: "bridge",
-    touched: { kind: "unknown", reason: "process-exit" },
+  const read = () => JSON.stringify(envelope);
+  await withFakeSdkCli(read, async () => {
+    const bridge = await readNativeReceipt(
+      { ...step, transport: "bridge", dispatchedAt: "2026-11-13T00:00:00Z" },
+      originalProcess,
+    );
+    expect(bridge.step).toMatchObject({
+      state: "failed",
+      transport: "bridge",
+      touched: { kind: "unknown", reason: "process-exit" },
+    });
+    const sdk = await readNativeReceipt(
+      { ...step, transport: "sdk", dispatchedAt: "2026-11-13T00:00:00Z" },
+      originalProcess,
+    );
+    expect(sdk.step).not.toHaveProperty("touched");
   });
-  const sdk = await readNativeReceipt(
-    { ...step, transport: "sdk", dispatchedAt: "2026-11-13T00:00:00Z" },
-    originalProcess,
-    read,
-  );
-  expect(sdk.step).not.toHaveProperty("touched");
 });
 test("original process freeze requires one exact bridge incarnation before native dispatch", async () => {
   const args = sessionListArgv({ pid: 42 });
-  expect(await readOriginalProcess(42, 1000, sdkSessions)).toEqual(originalProcess);
-  await expect(readOriginalProcess(42, 1001, () => sdkSessions(args))).rejects.toThrow(
-    /Cannot prove/,
+  expect(await withFakeSdkCli(sdkSessions, () => readOriginalProcess(42, 1000))).toEqual(
+    originalProcess,
   );
+  await expect(
+    withFakeSdkCli(
+      () => sdkSessions(args),
+      () => readOriginalProcess(42, 1001),
+    ),
+  ).rejects.toThrow(/Cannot prove/);
   const census = JSON.parse(await sdkSessions(args));
   const row = census.result.sessions[0];
   const nearMatch = {
@@ -73,7 +80,10 @@ test("original process freeze requires one exact bridge incarnation before nativ
   };
   census.result.sessions = [nearMatch];
   await expect(
-    readOriginalProcess(42, originalProcess.processStartUtc, async () => JSON.stringify(census)),
+    withFakeSdkCli(
+      () => JSON.stringify(census),
+      () => readOriginalProcess(42, originalProcess.processStartUtc),
+    ),
   ).rejects.toThrow(/Cannot prove/);
   for (const rows of [
     [],
@@ -84,9 +94,12 @@ test("original process freeze requires one exact bridge incarnation before nativ
     [row, nearMatch],
   ]) {
     census.result.sessions = rows;
-    await expect(readOriginalProcess(42, 1000, async () => JSON.stringify(census))).rejects.toThrow(
-      /Cannot prove/,
-    );
+    await expect(
+      withFakeSdkCli(
+        () => JSON.stringify(census),
+        () => readOriginalProcess(42, 1000),
+      ),
+    ).rejects.toThrow(/Cannot prove/);
   }
 });
 test("production SDK reader uses exact generated selector; mismatched or unresolved saved receipts never authorize replay", async () => {
@@ -123,148 +136,150 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
     return readFile(file, "utf8");
   };
   try {
-    expect(nativeReceiptArgs(step.id, originalProcess, step.key)).toContain(
-      String(originalProcess.pid),
-    );
-    await writeFile(file, sdkEnvelope(result));
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toMatchObject({
-      id: step.id,
-      transport: "sdk",
-      state: "succeeded",
-      result: { written: true },
-      touched: result.response.touched,
-      opReceipt: { requestId: step.id, key: step.key, verdict: "ok" },
-    });
-    for (const altered of [
-      { ...result, requestId: "another-request" },
-      ...[
-        { requestId: "another-request" },
-        { key: "surveys.adopt" },
-        { pid: 43 },
-        { processStartUtc: "1970-01-01T00:00:01.0000001Z" },
-      ].map((patch) => ({ ...result, receipt: { ...receipt, ...patch } })),
-      // `running`, a refusal, a failed read and a dead or superseded incarnation never settle.
-      ...["running", "refused", "failed", "abandoned"].map((state) => ({
-        ...result,
-        state,
-      })),
-    ]) {
-      await writeFile(file, sdkEnvelope(altered));
-      expect((await readNativeReceipt(step, originalProcess, read)).step).toEqual(step);
-    }
-    await writeFile(
-      file,
-      sdkEnvelope({
-        ...result,
-        state: "failed",
-        receipt: { ...receipt, verdict: "failed" },
-        response: { error: "central unreachable", statusCode: 409, touched: { kind: "none" } },
-      }),
-    );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toEqual({
-      id: step.id,
-      key: step.key,
-      kind: step.kind,
-      input: step.input,
-      state: "failed",
-      error: "central unreachable",
-      status: 409,
-      transport: "sdk",
-      opReceipt: {
-        requestId: step.id,
+    await withFakeSdkCli(read, async () => {
+      expect(nativeReceiptArgs(step.id, originalProcess, step.key)).toContain(
+        String(originalProcess.pid),
+      );
+      await writeFile(file, sdkEnvelope(result));
+      expect((await readNativeReceipt(step, originalProcess)).step).toMatchObject({
+        id: step.id,
+        transport: "sdk",
+        state: "succeeded",
+        result: { written: true },
+        touched: result.response.touched,
+        opReceipt: { requestId: step.id, key: step.key, verdict: "ok" },
+      });
+      for (const altered of [
+        { ...result, requestId: "another-request" },
+        ...[
+          { requestId: "another-request" },
+          { key: "surveys.adopt" },
+          { pid: 43 },
+          { processStartUtc: "1970-01-01T00:00:01.0000001Z" },
+        ].map((patch) => ({ ...result, receipt: { ...receipt, ...patch } })),
+        // `running`, a refusal, a failed read and a dead or superseded incarnation never settle.
+        ...["running", "refused", "failed", "abandoned"].map((state) => ({
+          ...result,
+          state,
+        })),
+      ]) {
+        await writeFile(file, sdkEnvelope(altered));
+        expect((await readNativeReceipt(step, originalProcess)).step).toEqual(step);
+      }
+      await writeFile(
+        file,
+        sdkEnvelope({
+          ...result,
+          state: "failed",
+          receipt: { ...receipt, verdict: "failed" },
+          response: { error: "central unreachable", statusCode: 409, touched: { kind: "none" } },
+        }),
+      );
+      expect((await readNativeReceipt(step, originalProcess)).step).toEqual({
+        id: step.id,
         key: step.key,
-        pid: originalProcess.pid,
-        processStartUtc: originalProcess.processStartUtc,
-        verdict: "failed",
-      },
-      touched: { kind: "none" },
-    });
-    await writeFile(
-      file,
-      sdkEnvelope({
-        ...result,
-        state: "refused",
-        receipt: { ...receipt, verdict: "refused" },
-        response: {
-          error: "queue refusal",
-          statusCode: 423,
-          outcome: BridgeWireCodes.QueueUnresponsive,
-          touched: { kind: "none" },
+        kind: step.kind,
+        input: step.input,
+        state: "failed",
+        error: "central unreachable",
+        status: 409,
+        transport: "sdk",
+        opReceipt: {
+          requestId: step.id,
+          key: step.key,
+          pid: originalProcess.pid,
+          processStartUtc: originalProcess.processStartUtc,
+          verdict: "failed",
         },
-      }),
-    );
-    const refused = await readNativeReceipt(step, originalProcess, read);
-    expect(refused.observation.verdict).toBe("refused");
-    expect(refused.step).toMatchObject({
-      id: step.id,
-      state: "failed",
-      notDispatched: true,
-    });
-    await writeFile(
-      file,
-      sdkEnvelope({
-        ...result,
-        state: "cancelled",
-        receipt: { ...receipt, verdict: "cancelled" },
-        response: {
-          error: "stopped at checkpoint",
-          statusCode: 499,
-          touched: { kind: "rolledBack" },
-        },
-      }),
-    );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toMatchObject({
-      id: step.id,
-      state: "cancelled",
-      error: "stopped at checkpoint",
-      status: 499,
-    });
-    for (const altered of [
-      {
-        ...result,
-        state: "cancelled",
-        receipt: { ...receipt, verdict: "cancelled" },
-        response: undefined,
-      },
-      {
-        ...result,
-        state: "cancelled",
-        receipt: { ...receipt, verdict: "cancelled" },
-        response: { error: "not cancellation", statusCode: 500 },
-      },
-      {
-        ...result,
-        state: "cancelled",
-        receipt: { ...receipt, verdict: "cancelled", key: "surveys.adopt" },
-        response: { error: "stopped", statusCode: 499 },
-      },
-    ]) {
-      await writeFile(file, sdkEnvelope(altered));
-      expect((await readNativeReceipt(step, originalProcess, read)).step).toEqual(step);
-    }
-    await writeFile(
-      file,
-      JSON.stringify({
-        ...JSON.parse(sdkEnvelope(result)),
-        result: {
+        touched: { kind: "none" },
+      });
+      await writeFile(
+        file,
+        sdkEnvelope({
+          ...result,
+          state: "refused",
+          receipt: { ...receipt, verdict: "refused" },
+          response: {
+            error: "queue refusal",
+            statusCode: 423,
+            outcome: BridgeWireCodes.QueueUnresponsive,
+            touched: { kind: "none" },
+          },
+        }),
+      );
+      const refused = await readNativeReceipt(step, originalProcess);
+      expect(refused.observation.verdict).toBe("refused");
+      expect(refused.step).toMatchObject({
+        id: step.id,
+        state: "failed",
+        notDispatched: true,
+      });
+      await writeFile(
+        file,
+        sdkEnvelope({
           ...result,
           state: "cancelled",
           receipt: { ...receipt, verdict: "cancelled" },
+          response: {
+            error: "stopped at checkpoint",
+            statusCode: 499,
+            touched: { kind: "rolledBack" },
+          },
+        }),
+      );
+      expect((await readNativeReceipt(step, originalProcess)).step).toMatchObject({
+        id: step.id,
+        state: "cancelled",
+        error: "stopped at checkpoint",
+        status: 499,
+      });
+      for (const altered of [
+        {
+          ...result,
+          state: "cancelled",
+          receipt: { ...receipt, verdict: "cancelled" },
+          response: undefined,
+        },
+        {
+          ...result,
+          state: "cancelled",
+          receipt: { ...receipt, verdict: "cancelled" },
+          response: { error: "not cancellation", statusCode: 500 },
+        },
+        {
+          ...result,
+          state: "cancelled",
+          receipt: { ...receipt, verdict: "cancelled", key: "surveys.adopt" },
           response: { error: "stopped", statusCode: 499 },
         },
-        diagnostics: [
-          { code: "session.ambiguous", data: null, detail: "ambiguous evidence", fix: null },
-        ],
-      }),
-    );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toEqual(step);
-    await writeFile(
-      file,
-      sdkEnvelope({ ...result, response: { payload: null, touched: { kind: "none" } } }),
-    );
-    expect((await readNativeReceipt(step, originalProcess, read)).step).toMatchObject({
-      state: "succeeded",
-      result: null,
+      ]) {
+        await writeFile(file, sdkEnvelope(altered));
+        expect((await readNativeReceipt(step, originalProcess)).step).toEqual(step);
+      }
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...JSON.parse(sdkEnvelope(result)),
+          result: {
+            ...result,
+            state: "cancelled",
+            receipt: { ...receipt, verdict: "cancelled" },
+            response: { error: "stopped", statusCode: 499 },
+          },
+          diagnostics: [
+            { code: "session.ambiguous", data: null, detail: "ambiguous evidence", fix: null },
+          ],
+        }),
+      );
+      expect((await readNativeReceipt(step, originalProcess)).step).toEqual(step);
+      await writeFile(
+        file,
+        sdkEnvelope({ ...result, response: { payload: null, touched: { kind: "none" } } }),
+      );
+      expect((await readNativeReceipt(step, originalProcess)).step).toMatchObject({
+        state: "succeeded",
+        result: null,
+      });
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -313,7 +328,9 @@ test("the original process reader excludes a foreign row with a document fence",
     return JSON.stringify(census);
   };
   await expect(
-    readOriginalProcess(process.pid, Date.parse(process.processStartUtc), read),
+    withFakeSdkCli(read, () =>
+      readOriginalProcess(process.pid, Date.parse(process.processStartUtc)),
+    ),
   ).resolves.toEqual(process);
   expect(calls).toEqual([sessionListArgv({ pid: process.pid })]);
 });
@@ -322,8 +339,9 @@ test("the original process reader accepts the target row with a document fence",
   const { census, row } = recordedCensus();
   census.result.sessions = [row];
   await expect(
-    readOriginalProcess(row.process.pid, Date.parse(row.process.processStartUtc), async () =>
-      JSON.stringify(census),
+    withFakeSdkCli(
+      () => JSON.stringify(census),
+      () => readOriginalProcess(row.process.pid, Date.parse(row.process.processStartUtc)),
     ),
   ).resolves.toEqual(row.process);
 });
@@ -335,10 +353,9 @@ test("the original process reader refuses SDK diagnostics before decoding eviden
     { code: "session.row-unreadable", data: null, detail: "read failed", fix: null },
   ];
   await expect(
-    readOriginalProcess(
-      selected.process.pid,
-      Date.parse(selected.process.processStartUtc),
-      async () => JSON.stringify(valid),
+    withFakeSdkCli(
+      () => JSON.stringify(valid),
+      () => readOriginalProcess(selected.process.pid, Date.parse(selected.process.processStartUtc)),
     ),
   ).rejects.toThrow("SDK process identity read reported diagnostics");
 });
