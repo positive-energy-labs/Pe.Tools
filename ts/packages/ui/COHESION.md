@@ -64,9 +64,9 @@ Read with each family's `SPEC.md`. Where a spec and this file disagree, this fil
 - **Not honored by overlay, carried to the loss audit:** L150 floater docking order; L98 final Tab exits and closes.
 - **F6 `focusgroup` on a popover root is allowed** (overlay B10 refuted the spec's prohibition).
 
-## Owner question F
+## Owner question F (ruled by default, 2026-12-09)
 
-F. When a dialog opened from a popover closes, where does focus go: back to the popover's own trigger (recommended; the dialog closed the popover, so the trigger is the nearest surviving ancestor), or stay on the body?
+F. When a dialog opened from a popover closes, focus returns to the nearest surviving trigger up the chain (the popover's own trigger), never the body. Taken as the reversible default; the owner may reverse on the swatch.
 
 ## Ground loss audit, applied (2026-12-09, `audit-ground.md`)
 
@@ -81,3 +81,10 @@ F. When a dialog opened from a popover closes, where does focus go: back to the 
 G. An open menu or select trigger (`aria-expanded="true"`) looked pressed in kit. Keep that fill (1 ground line, recommended) or leave open state to the popover alone?
 H. The tray's compact type scale had an owner verdict (S2, 2026-10-14) but no ledger line and conflicts with L611's one scale. Recommended: drop it; the tray uses the one ladder.
 I. `data-surface="sheet"` (a page with a float lift) maps to `artifact` in ground, changing its colour and lift at `ts/apps/web/src/frame/desk/desk.tsx`. Recommended: accept; a sheet is an artifact plane.
+
+## Overlay loss audit, applied (2026-12-09, `audit-overlay.md`)
+
+- **Fix round at the 250 ceiling:** F (focus to the nearest surviving trigger, ~5 lines); `Popover` takes an optional `id` so code can open and close it by id like `Dialog` (10 consumer files drive popovers today; L204 close-after-choice); a popover taller than the viewport scrolls inside (`max-block-size` + `overflow: auto`, drive row); a dialog caps at 32rem; the floater grip draws a glyph; an SVG mark hint sets `aria-description` on the mark. Paid for by deleting `Dialog.open` (callers use `getElementById(id)?.showModal()`, rule 9: dialogs open by id) and the hint `pointerout` handler.
+- **Ruling: hints do not count as open overlays.** `overlayOpen()` ignores hints, so the frame's Escape never waits on a stray hint. Kit never counted tooltips.
+- **Moved to other families:** L150 floater docking order → pane (bands replace kit's obstacle list); L199/L185 picker width (18–20rem, viewport-capped) → list's Menu face; L114 a popover about the picture selection renders inside the picture's `SubjectFrame`.
+- **Conscious drops:** L98 "final Tab exits and closes" (click popovers close on Escape or outside press); L104 status text in floaters; the dialog close ✕; the two deleted kit guards; closed popover bodies stay mounted (spec's choice, L48/L670), the cell mounts its picker only on edit.
