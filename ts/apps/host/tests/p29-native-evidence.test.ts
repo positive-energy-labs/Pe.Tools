@@ -22,6 +22,7 @@ import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { markDispatched, recordDecodedTerminal } from "../src/action-dispatch.ts";
 import { ActionJournal } from "../src/action-journal.ts";
 import { journalRows, writeJournal } from "../src/journal-rows.ts";
+import { verifiedEvidenceSha } from "../src/native-evidence-seal.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import {
   followSdkOp,
@@ -1085,4 +1086,191 @@ test("C7: historical pre-slice pe.db opens cleanly, journalRows/list never re-ju
     await settle(Scope.close(scope, Exit.void));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("P58: pre-slice open attempt with restored-0003 legacy digest cannot settle to a new terminal without a wire token", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "p29-p58-legacy-open-"));
+  const dbPath = join(dir, "pe.db");
+  const preEpoch = "pre-slice-p58-epoch";
+  const expectedLegacyDigest = "954e69e2a056d6e992c1d8642b44f7f765dc5e6d0925d3260afecbee068b0ffb";
+  const openStepBase = {
+    id: "legacy-open-step",
+    key: "fans.apply",
+    kind: "native" as const,
+    transport: "bridge" as const,
+    bridgeReply: "touched" as const,
+    touched: { kind: "wrote" as const, transactions: ["apply"], added: 1, modified: 0, deleted: 0 },
+    input: {},
+    dispatchedAt: "2026-12-08T12:00:05Z",
+  };
+  const openStep = {
+    ...openStepBase,
+    state: "unknown" as const,
+    error: "host crashed mid-step",
+    status: 503,
+  };
+  const initialStored = persistedReceiptSchema.parse({
+    schema: 1,
+    id: uuid(801),
+    revision: 1,
+    at: "2026-12-08T12:00:05Z",
+    stamp: null,
+    join: { actionId: uuid(801), requestId: uuid(801) },
+    body: {
+      kind: "action",
+      value: {
+        id: "legacy-open-cmd",
+        key: "fans.apply",
+        state: "unknown",
+        error: "host crashed mid-step",
+        status: 503,
+        caller: human,
+        basis: null,
+        effects: [],
+        consumes: [],
+        claims: [],
+        target: { kind: "host" },
+        input: {},
+        steps: [openStep],
+        prepared: { state: "ready", value: null },
+        recovery: [],
+        retirements: "none",
+        startedAt: "2026-12-08T12:00:05Z",
+      },
+    },
+  });
+
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const raw = new DatabaseSync(dbPath);
+  raw.exec(`
+    CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
+    INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
+  `);
+  raw.exec(preSliceDdl);
+  raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run(preEpoch);
+  writeFileSync(`${dbPath}.epoch`, JSON.stringify({ version: 1, epoch: preEpoch }));
+  raw
+    .prepare(
+      `INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
+       VALUES (?, ?, 1, 'fans.apply', ?, 'unknown', 1005, ?, 1, 1000, 1000)`,
+    )
+    .run("legacy-open-cmd", uuid(801), "e".repeat(64), JSON.stringify(initialStored));
+  raw
+    .prepare(
+      `INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
+       VALUES ('legacy-open-cmd', 'legacy-open-step', 0, 'native', 'fans.apply', 'pre-slice-incarnation', 'open', 1005, ?)`,
+    )
+    .run("1".repeat(64));
+  raw.close();
+
+  const db = openPeDb(dbPath);
+  try {
+    expect(db.admission()).toEqual({ open: true });
+    // Restored 0003 recomputes the legacy receipt-JSON digest onto this open attempt.
+    expect(
+      db.db
+        .select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
+        .from(opAttempt)
+        .where(
+          and(eq(opAttempt.commandId, "legacy-open-cmd"), eq(opAttempt.id, "legacy-open-step")),
+        )
+        .get(),
+    ).toEqual({ state: "open", evidenceSha: expectedLegacyDigest });
+
+    for (const terminalState of ["succeeded", "failed"] as const) {
+      const terminalReceipt = {
+        schema: 1 as const,
+        id: uuid(terminalState === "succeeded" ? 802 : 803),
+        revision: 2,
+        at: "2026-12-09T00:00:00Z",
+        stamp: null,
+        join: { actionId: uuid(801), requestId: uuid(801) },
+        body: {
+          kind: "action" as const,
+          value: {
+            id: "legacy-open-cmd",
+            key: "fans.apply",
+            ...(terminalState === "succeeded"
+              ? { state: "succeeded" as const, result: { applied: true } }
+              : { state: "failed" as const, error: "forged fail", status: 502 }),
+            caller: human,
+            basis: null,
+            effects: [],
+            consumes: [],
+            claims: [],
+            target: { kind: "host" as const },
+            input: {},
+            steps: [
+              terminalState === "succeeded"
+                ? {
+                    ...openStepBase,
+                    state: "succeeded" as const,
+                    result: { applied: true },
+                  }
+                : {
+                    ...openStepBase,
+                    state: "failed" as const,
+                    error: "forged fail",
+                    status: 502,
+                  },
+            ],
+            prepared: { state: "ready" as const, value: null },
+            recovery: [],
+            retirements: "none" as const,
+            startedAt: "2026-12-08T12:00:05Z",
+          },
+        },
+      } satisfies Receipt;
+
+      await expect(
+        writeJournal(db, {
+          mappings: [],
+          receipts: [{ receipt: terminalReceipt, stored: terminalReceipt }],
+          incarnation: db.incarnation,
+          now: Date.now(),
+        }),
+        terminalState,
+      ).rejects.toThrow(
+        /op_attempt_native_evidence|CHECK constraint failed:.*evidence_sha IS NOT NULL/,
+      );
+
+      // Both op_attempt and command remain unchanged after the aborted transition.
+      expect(
+        db.db
+          .select({ state: opAttempt.state, evidenceSha: opAttempt.evidenceSha })
+          .from(opAttempt)
+          .where(
+            and(eq(opAttempt.commandId, "legacy-open-cmd"), eq(opAttempt.id, "legacy-open-step")),
+          )
+          .get(),
+        terminalState,
+      ).toEqual({ state: "open", evidenceSha: expectedLegacyDigest });
+      expect(
+        db.db
+          .select({ state: commandTable.state })
+          .from(commandTable)
+          .where(eq(commandTable.id, "legacy-open-cmd"))
+          .get(),
+        terminalState,
+      ).toEqual({ state: "unknown" });
+    }
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("P58: verifiedEvidenceSha returns null for a raw 64-hex string instead of a registry token", () => {
+  const rawHex = "3184370e8e8abd6521f84e9bd3f59e6eedb7a358a36b4dc34a657f3fb696f4c7";
+  expect(Reflect.apply(verifiedEvidenceSha, undefined, ["step-1", rawHex])).toBeNull();
+  expect(Reflect.apply(verifiedEvidenceSha, undefined, ["step-1", rawHex, "bridge"])).toBeNull();
+  expect(
+    Reflect.apply(verifiedEvidenceSha, undefined, ["step-1", "a".repeat(64), "sdk"]),
+  ).toBeNull();
+  expect(
+    Reflect.apply(verifiedEvidenceSha, undefined, [
+      "step-1",
+      { stepId: "step-1", transport: "bridge", sha256: rawHex },
+    ]),
+  ).toBeNull();
 });
