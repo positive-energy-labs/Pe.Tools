@@ -15,6 +15,7 @@ import {
   useCollection,
   type Collection,
   type CollectionInput,
+  type RowParts,
 } from "../src/list/index.tsx";
 
 type Item = { id: string; name: string; kind: string; level: string };
@@ -39,13 +40,17 @@ const COLUMNS = [
 ];
 
 let of!: Collection<Item>;
-type HarnessProps = Partial<CollectionInput<Item>> & { table?: boolean; search?: boolean };
-function Harness({ table, search, ...input }: HarnessProps) {
+type HarnessProps = Partial<CollectionInput<Item>> & {
+  table?: boolean;
+  search?: boolean;
+  row?: (i: Item) => RowParts;
+};
+function Harness({ table, search, row = (i) => ({ title: i.name }), ...input }: HarnessProps) {
   of = useCollection<Item>({ nodes: NODES, text, fields: FIELDS, onPick: () => {}, ...input });
   return table ? (
     <Table of={of} label="Things" columns={COLUMNS} />
   ) : (
-    <List of={of} label="Things" row={(i) => ({ title: i.name })} search={search} />
+    <List of={of} label="Things" row={row} search={search} />
   );
 }
 
@@ -180,7 +185,7 @@ describe("list falsifiers", () => {
     expect(of.cursor).toBe("r1");
   });
 
-  it("6: typing publishes once after 250 ms idle; a clear publishes now; given pills filter by equality", () => {
+  it("6: typing publishes once after 250 ms idle; a clear publishes now and keeps v; pills filter by equality", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); // RTL's async wrapper needs a real setTimeout
     const onQuery = vi.fn();
     const { rerender } = render(<Harness search onQuery={onQuery} />);
@@ -189,14 +194,23 @@ describe("list falsifiers", () => {
     act(() => void vi.advanceTimersByTime(249));
     expect(onQuery).not.toHaveBeenCalled();
     act(() => void vi.advanceTimersByTime(1));
-    expect(onQuery.mock.calls).toEqual([[{ keywords: "row", pills: [] }, "idle"]]);
+    expect(onQuery.mock.calls).toEqual([[{ v: 1, keywords: "row", pills: [] }, "idle"]]);
     fireEvent.keyDown(box(), { key: "Escape" });
-    expect(onQuery.mock.calls.at(-1)).toEqual([{ keywords: "", pills: [] }, "now"]);
-    const pill = (op: string) => ({ keywords: "", pills: [{ field: "kind", op, value: "duct" }] });
+    expect(onQuery.mock.calls.at(-1)).toEqual([{ v: 1, keywords: "", pills: [] }, "now"]);
+    const pill = (op: string, field = "kind") => ({
+      v: 1,
+      keywords: "",
+      pills: [{ field, op, value: "duct" }],
+    });
     rerender(<Harness search query={pill("=")} />);
     expect(of.shown).toBe(14);
     rerender(<Harness search query={pill("~")} />); // an operator ui does not know never broadens
     expect(of.shown).toBe(0);
+    rerender(<Harness search query={pill("=", "room")} />); // an undeclared field's pill is ignored
+    expect(of.shown).toBe(40);
+    rerender(<Harness search query={{ v: 7, keywords: "zzz", pills: [] }} onQuery={onQuery} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(onQuery.mock.calls.at(-1)).toEqual([{ v: 7, keywords: "", pills: [] }, "now"]);
   });
 
   it("8: table sort marks only the sorted head", async () => {
@@ -221,5 +235,77 @@ describe("list falsifiers", () => {
     rerender(<Harness table nodes={[...NODES]} />);
     expect(body().style.height).toBe(`${40 * 24}px`);
     expect(screen.getAllByRole("row")[2]!.style.transform).toBe("translateY(24px)");
+  });
+
+  it("10: a head with a subject picks on Enter and is found by its own label; a bare head folds", () => {
+    const onPick = vi.fn();
+    const run = (id: string, name: string) => ({ id, name, kind: "run", level: "L1" });
+    const tree = [
+      { key: "fc17", item: run("fc17", "FC-17"), children: nodesOf(make(3, "Seg")) },
+      {
+        key: "grp",
+        item: run("grp", "Group"),
+        children: nodesOf(make(2, "Leaf")).map((n) => ({ ...n, key: `g${n.key}` })),
+      },
+    ];
+    const subject = (i: Item) => (i.kind === "run" && i.id !== "grp" ? i.id : "");
+    render(<Harness search nodes={tree} subject={subject} onPick={onPick} />);
+    act(() => rows().focus());
+    fireEvent.keyDown(rows(), { key: "ArrowDown" });
+    fireEvent.keyDown(rows(), { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith("fc17");
+    expect(screen.getByText("FC-17").closest("[data-subject]")!.getAttribute("data-subject")).toBe(
+      "fc17",
+    );
+    act(() => of.setCursor("grp"));
+    fireEvent.keyDown(rows(), { key: "Enter" });
+    expect([onPick.mock.calls.length, of.open.has("grp")]).toEqual([1, false]);
+    act(() => of.setQuery({ v: 1, keywords: "fc-17", pills: [] }, "now"));
+    expect(of.view.map((e) => e.node.key)).toEqual(["fc17"]);
+  });
+
+  it("11: Enter on a control inside a row presses the control, not the row", () => {
+    const onPick = vi.fn();
+    const press = vi.fn();
+    const row = (i: Item) => ({
+      title: i.name,
+      trail: (
+        <button type="button" onClick={press}>
+          Act {i.id}
+        </button>
+      ),
+    });
+    render(<Harness row={row} onPick={onPick} />);
+    const button = screen.getByRole("button", { name: "Act r0" });
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    button.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false); // the browser's own Enter-to-click proceeds
+    fireEvent.click(button);
+    expect([press.mock.calls.length, onPick.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it("12: a table header sorts only a declared field", () => {
+    function Undeclared() {
+      of = useCollection<Item>({ nodes: NODES, text, fields: FIELDS, onPick: () => {} });
+      return (
+        <Table
+          of={of}
+          label="Things"
+          columns={[...COLUMNS, { field: "name", cell: (i: Item) => i.name }]}
+        />
+      );
+    }
+    render(<Undeclared />);
+    const name = screen.getByRole("button", { name: "name" });
+    expect(name).toHaveProperty("disabled", true);
+    fireEvent.click(name);
+    expect(of.sort).toBeNull();
+  });
+
+  it("13: a row draws its sub line and marks a failed title", () => {
+    render(<Harness row={(i) => ({ title: i.name, sub: `sub ${i.id}`, failed: i.id === "r1" })} />);
+    expect(screen.getByText("sub r0").closest(".pe-title")!.textContent).toBe("Row 0sub r0");
+    expect(screen.getByText("Row 1").closest("[data-failed]")).not.toBeNull();
+    expect(screen.getByText("Row 0").closest("[data-failed]")).toBeNull();
   });
 });

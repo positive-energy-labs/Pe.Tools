@@ -8,9 +8,14 @@ import type { RefObject } from "react";
 /** A binding returns `false` to let the key through (native default, propagation); otherwise it is consumed. */
 export type Bindings = Record<string, (e: KeyboardEvent) => unknown>;
 
+/** A control a row may embed; its own Enter and Space press it, never the row. */
+export const CONTROL = "button, a[href], input, select, textarea";
+
 export function useKeys(target: RefObject<HTMLElement | null>, map: Bindings) {
   const callback = (run: Bindings[string]) => (e: KeyboardEvent) => {
-    if (e.isComposing || run(e) === false) return; // IME confirmation never acts (L154)
+    const t = e.target as Element; // IME confirmation never acts (L154)
+    const pressed = t !== target.current && /^(Enter| )$/.test(e.key) && t.matches(CONTROL);
+    if (e.isComposing || pressed || run(e) === false) return;
     e.preventDefault();
     e.stopPropagation();
   };
