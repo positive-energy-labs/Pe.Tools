@@ -78,7 +78,8 @@ const ledgerSchema = z.object({
 async function shippedPodsRoot(
   options: TransferOptions & { ledger?: ReturnType<typeof ledgerKind.in> },
 ): Promise<string> {
-  if (hostOwnership.lane === "installed") return join(dirname(process.execPath), "pods");
+  if (hostOwnership.lane === "installed")
+    return join(dirname(hostOwnership.executablePath), "pods");
   const examples = join(hostOwnership.sourceRoot!, "examples", "pods");
   await readdir(examples);
   const listing = await listPackages({ podsRoots: examples });
@@ -235,7 +236,7 @@ async function run(
       place: "Shipped examples",
       path:
         shippedRoot ??
-        join(hostOwnership.sourceRoot ?? dirname(process.execPath), "examples", "pods"),
+        join(hostOwnership.sourceRoot ?? dirname(hostOwnership.executablePath), "examples", "pods"),
 
       reason: `Examples unavailable: ${String(error)}`,
     });

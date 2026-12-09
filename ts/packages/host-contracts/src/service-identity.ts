@@ -3,7 +3,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { filesystemPath, productPath } from "./windows-path.ts";
-import { isSea } from "node:sea";
 import {
   hostProcessIdentity,
   productIdentity,
@@ -229,25 +228,15 @@ export const productScratchPath = (root: string): string => productPath(root).jo
 export const hostContextTokenPath = (root: string, serviceName: string): string =>
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
 
-/**
- * An installed executable's root is the install its SDK manifest names: strip the manifest's own
- * relative entry path from the executable and require `product.payloads.json` for this product there.
- */
-export function installedRuntimeRoot(
-  app: "host" | "pea",
-  executablePath = process.execPath,
-  bundled = isSea(),
-): string {
-  const { join, resolve } = productPath(executablePath);
-  const entry = productInstallLayout[`VersionedApp:${app}`];
-  const root = resolve(executablePath, ...entry.split("/").map(() => ".."));
-  const manifest = join(root, "product.payloads.json");
-  if (
-    !bundled ||
-    normalizeSourceRoot(join(root, entry)) !== normalizeSourceRoot(executablePath) ||
-    !existsSync(manifest)
-  )
-    throw Error(`Installed ${app} must execute from an SDK install ('${manifest}' is missing).`);
+/** An installed app runs on the shared, manifest-declared Node image. */
+export function installedNodeRoot(executablePath = process.execPath): string | null {
+  const path = productPath(executablePath);
+  const node = `${productInstallLayout["LooseFiles:runtime"]}/node.exe`;
+  const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
+  if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
+    return null;
+  const manifest = path.join(root, "product.payloads.json");
+  if (!existsSync(manifest)) throw Error(`Installed Node has no SDK install manifest: ${manifest}`);
   const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
   if (
     typeof decoded !== "object" ||
@@ -257,8 +246,33 @@ export function installedRuntimeRoot(
     !("vendor" in decoded) ||
     decoded.vendor !== productIdentity.vendorName
   )
-    throw Error(`Installed ${app} manifest '${manifest}' names another product.`);
+    throw Error(`Installed Node manifest '${manifest}' names another product.`);
   return insideTestRoot(root);
+}
+
+/** Both launchers use one Node image. The entry script selects the app and its adjacent assets. */
+export function installedNodeApp() {
+  const root = installedNodeRoot();
+  if (!root) return null;
+  const path = productPath(root);
+  const host = path.dirname(path.join(root, productInstallLayout["VersionedApp:host"]));
+  const pea = path.dirname(path.join(root, productInstallLayout["VersionedApp:pea"]));
+  const t3 = path.join(root, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  const script = normalizeSourceRoot(process.argv[1] ?? "");
+  const plugin = process.env.T3CODE_PLUGIN_ENTRY?.trim();
+  if (
+    plugin &&
+    normalizeSourceRoot(plugin) === normalizeSourceRoot(path.join(host, "pe-plugin.mjs")) &&
+    [t3, path.join(host, "worker-entry.mjs")].some((entry) => script === normalizeSourceRoot(entry))
+  )
+    return { root, app: "host" as const, directory: host };
+  if (
+    ["main.mjs", "worker-entry.mjs"].some(
+      (name) => script === normalizeSourceRoot(path.join(pea, name)),
+    )
+  )
+    return { root, app: "pea" as const, directory: pea };
+  throw Error("Installed Node must execute an app from its SDK install.");
 }
 
 /** Worktree-scoped dev-host name for a checkout root (SDK hash — byte-stable across languages). */

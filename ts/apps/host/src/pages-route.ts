@@ -117,7 +117,7 @@ const assetPath = (name: string) => {
   const source = Object.entries(PAGE_LIBRARY_SOURCES).find(([file]) => file === name)?.[1];
   if (!source) throw Error(`Unknown Page library ${name}`);
   return hostOwnership.lane === "installed"
-    ? join(dirname(process.execPath), "pages", name)
+    ? join(dirname(hostOwnership.executablePath), "pages", name)
     : fileURLToPath(new URL(source, import.meta.url));
 };
 

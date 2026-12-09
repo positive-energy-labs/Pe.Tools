@@ -158,7 +158,7 @@ The default feed is `%USERPROFILE%\source\feeds\pe-revit-sdk`, with each release
 
 The root [mise.toml](../mise.toml) `[tools] node` entry is the one Node version, exact `26.14.0`; mise owns Node on every machine. `mise run setup` installs it and `mise run doctor` blocks on any other version. CI reads the same entry through `actions/setup-node` `node-version-file: mise.toml` (v7.1+), and the offload and `main-check` Linux workflows run `mise install` directly. No workflow, `package.json`, or `.node-version` file carries a second Node version.
 
-Installers ship this Node: the `pack` verb builds `pea.exe` and `Pe.Host.exe` as Node SEAs from the `node` first on PATH, and `CreateInstallerModule` refuses to pack when that Node differs from the pin. The real floor is the SEA build: tsdown's `exe` option refuses Node below 25.7.0, and the installer rebuild calls Node's own `--build-sea`. Moving the pin changes what installers ship, so it gets a non-author review.
+Installer packaging copies the Windows x64 `node.exe` selected by `mise.toml` to `bin/runtime/`. It checks the version and Authenticode signature and keeps the vendor bytes. Both launchers use that one image. Moving the pin changes what installers ship, so it gets a non-author review.
 
 Known Node 26 hazard: from 26.12.0 (26.8.0 is clean), a CommonJS require cycle loaded under an async `module.register()` load hook aborts the process in V8 (`Check failed: module_status == kLinked ...`). `jiti/register` 2.7.0 installs that hook, so `json-schema-to-typescript` crashes under it; `host-typegen.ts` therefore runs on Node's built-in type stripping. Prefer plain `node` for erasable-only scripts until jiti moves to `module.registerHooks()` (unjs/jiti#481).
 
@@ -372,33 +372,11 @@ An unpublished candidate cannot pass the GitHub-only predecessor check. Publishi
 No Revit or Autodesk login is permitted in this Sandbox lane.
 
 `CreateBundleModule` owns the Pe.App year staging used by both transports.
-`CreateInstallerModule` owns the host/Pea SEA payload builds plus the product release-signing
-boundary. The MSI also lays Desktop and Start Menu shortcuts to `Pe.Host.exe --show-tray` (named "Pe.Tools Tray") from the host
-payload's `shortcut` block in `product.payloads.json` (SDK beta.178 `pe-revit msi`); a bare launch of
-the SEA with no `PE_LANE` is the installed lane and claims the ordinary `host` service, so a Revit
-started afterwards joins it. SDK `pe-revit install package`
-copies the manifest-declared sources into the portable zip and writes its release receipt;
-`pe-revit msi` consumes the same checked manifest and emits the MSI. Pe.Tools then signs that final
-MSI and refreshes only the receipt's MSI SHA-256 so the receipt describes the bytes that will be
-published. Pe.Tools does not rewrite a transport manifest or build zip topology.
+`CreateInstallerModule` packs the Host plugin and Pea CLI as JavaScript bundles and publishes their .NET Framework launchers. `Pe.Host.exe` uses the Windows GUI subsystem. It starts the shared Node without a console and sends the desktop bootstrap envelope over stdin. The Desktop and Start Menu shortcut passes `--show-tray` to relay a show request to the running server's Tray. `pea.exe` forwards arguments, standard streams, and exit status to `bin/pea/main.mjs`.
 
-The SDK bundle target publishes the Revit year matrix once into the installer manifest's source
-root; the desktop bundle and installer transports consume those same bytes. The SDK builds the
-independent year configurations in parallel. Installer packaging likewise builds Host and Pea
-concurrently, then composes the install zip and MSI concurrently from their immutable payload
-sources. The temporary SEA input bundles are removed after executable signing because they are
-build inputs, not installed runtime files.
+`pack` needs a T3 runtime archive with `dist/`, `node_modules/`, and `resource-monitor/` at its root. Set `T3CODE_PE_ARCHIVE` to its HTTPS URL or local tarball and `T3CODE_PE_ARCHIVE_SHA256` to the exact digest. The installer candidate workflow reads those values from repository variables. For a local build, set `T3CODE_PE_DIR` to the Windows x64 fork checkout after `vp run --filter t3 build` and `vp run build:resource-monitor`. The staging script copies the fork's built client and server, the resource monitor and the locked dependency closure selected by the fork's bundler.
 
-On Windows, installer packaging rebuilds each Vite+ bundle with Node's direct SEA builder using a
-temporary Node copy whose existing Authenticode signature has been removed. It then signs and
-verifies the final host and Pea executables. Injecting into the signed Node executable produces a
-malformed signature table and makes SignTool fail with `0x800700C1`.
-
-After that rebuild and before signing, `CreateInstallerModule.MakeGuiSubsystem` flips the host
-executable's PE subsystem from console to windowed: Node's apphost is a console image, and a host
-started from the login Run value or the Start Menu shortcut would otherwise own a console window
-whose close kills the host and its tray. Node black-holes stdout without a console; the installed
-lane tees its console to `logs/host.log.txt` under the product root and keeps three numbered segments beside it. Each segment is capped at 5 MiB.
+The SDK bundle target publishes the Revit year matrix once for both transports. `pe-revit install package` and `pe-revit msi` consume the checked manifest and the same staged bytes. Pe.Tools signs the MSI and refreshes the MSI hash in the SDK receipt.
 
 Installer packaging rejects `--configuration` and requires a publish root for every desktop Revit
 year declared in `product.payloads.json`. Those years must come from the repo matrix in
@@ -453,7 +431,7 @@ That boundary is deliberately narrower than Revit orchestration:
 
 A checkout's native acceptance round runs through `tools/acceptance.py` (setup a copied home and own host, a controlled session on model copies, `sdk` envelopes, census with the owner-root diff, teardown of only what it recorded). The acceptance bar is the field drive in `Pe.Revit.Sdk/RUNTIME_ACCEPTANCE.md` — one operator, released artifacts, a real Revit, cold start through stop. There is no second rig. Per-run records are disposable (the surviving pin decision is in `docs/features/host/LEDGER.md`).
 
-Strict execution belongs to one runtime owner. Source host, Pea/MCP and Revit use the actual checkout containing their modules or SDK payload descriptor. `PE_TOOLS_SOURCE_ROOT` must agree with that checkout. Installed host and Pea require a Node SEA at the exact manifest-declared executable under the canonical product root; a copied executable cannot claim installation ownership. Bridge registration and SDK resolution must match lane, checkout or installation root, service name and process incarnation before dispatch. An explicit id, pid, URL or path cannot waive these checks. Read-only diagnostics can show every runtime without selecting one for execution.
+Strict execution belongs to one runtime owner. Source host, Pea/MCP and Revit use the actual checkout containing their modules or SDK payload descriptor. `PE_TOOLS_SOURCE_ROOT` must agree with that checkout. Installed Host and Pea require the shared Node image and their app modules under the same SDK install root. The Host service receipt names the launch entry for SDK reuse and carries the serving Node process ID for lifecycle checks. Bridge registration and SDK resolution must match lane, checkout or installation root, service name and process incarnation before dispatch. An explicit id, pid, URL or path cannot waive these checks. Read-only diagnostics can show every runtime without selecting one for execution.
 
 SDK invocation must also preserve that owner. Checkout execution uses `dotnet tool run pe-revit --` with the owning checkout as its working directory. Installed execution uses that installation's SDK entrypoint and manifest. Ambient command overrides, global-tool fallback and another checkout's launcher are not execution authority. The checkout pins beta.193 and copies its canonical clients; compilation and deterministic consumer checks do not substitute for native or installed acceptance.
 
@@ -504,11 +482,13 @@ Installed Pea ships at a fixed path; the installer lays it and MSI replaces it i
 %LOCALAPPDATA%\Positive Energy\Pe.Tools\
   shims\pea.exe                       # the PATH-visible launcher (dev when pea.dev.txt present)
   bin\pea\
-    pea.exe                           # the Node SEA (entry)
-    bundle\                           # the SEA bundle sources
+    pea.exe                           # the CLI launcher
+    main.mjs                          # bundled Pea CLI
+    liteparse.win32-x64-msvc.node
+    pdfium.dll
 ```
 
-The payload is a Node SEA executable produced by Vite+/tsdown from `ts/apps/pea/src/main.ts`. Host and Pea application code remain bundled into their SEAs. The two locked ACP adapters (`@agentclientprotocol/claude-agent-acp`, `codex-acp`) are bundled into the Host SEA, which runs one as its own child through `Pe.Host.exe --adapter claude|codex` (`ts/apps/host/src/index.ts`); no second Node ships. The adapters drive the user's own CLI: `adapterCli` resolves the official installer path (`%USERPROFILE%\.local\bin\claude.exe`, `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`), else the first `<cli>.exe` on PATH, and passes it as `CLAUDE_CODE_EXECUTABLE` / `CODEX_PATH`; with none found the installed host refuses the harness as not installed, and readiness offers the vendor's one-line installer. The Pea MCP uses the sibling installed Pea SEA. PROVEN[artifact, packed `Pe.Host.exe` 2026-10-08: both adapters answer ACP initialize and session/new driving the user's claude.exe and codex.exe]. Build machines need Vite+ with Node 25.7.0+ and the `ts` dependency store; end-user machines run no package installation and need no global Node or npm; a subscription harness needs its vendor CLI installed and signed in by the user. The shim resolves the installed target by fixed path; `pea --installed` forces it; a `pea.dev.txt` (written by `pe-revit dev link`) routes to the checkout instead.
+Installed Host runs the fork's `bin/t3/dist/bin.mjs` and loads `bin/host/pe-plugin.mjs` in that process. T3 owns provider setup and launches the user's signed-in provider CLI. A `pea.dev.txt` marker from `pe-revit dev link` routes the SDK CLI shim to the checkout. `pea --installed` selects the Pea payload at its fixed path.
 
 Private `ts` packages are source-exported for development. Their Vite+ package configs use explicit `pack.entry` values so `vp pack` can still produce artifacts without mutating package exports back to `dist`; keep installed payload bundling as the artifact boundary instead of adding parallel `main` / `main-installed` source entrypoints.
 
@@ -552,7 +532,7 @@ Source-linked web dev is one command, one checkout, and one browser origin. The 
 - Node runs `scripts/dev-watch.ts` and `scripts/dev-web.ts` with native type stripping. The Host source graph still runs through `jiti` because it contains TypeScript syntax that requires transformation; do not install that loader in the Vite child, where its default-only ESM wrapper hides named exports from Vite's config bundle.
 - Optimizer caches belong to individual frontend launches. This prevents concurrent or retiring launchers from deleting each other's bundles, at the cost of cold optimization after a backend restart. Normal frontend HMR and configuration reloads reuse the launch's cache.
 
-On a user computer, `TsHostLauncher.EnsureInstalled` asks the SDK to start or share the manifest's `Pe.Host.exe`. That executable bundles the runtime and serves `web/client` beside itself, including APIs and the Revit bridge on one backend port. No checkout, Vite server, source watcher, or package installation is needed. The Revit bridge supervisor can reconnect or ensure a replacement Host after a disconnect; that is product recovery, not a dev watcher resurrecting. The source dev entrypoint is not installed-lane proof.
+On a user computer, `TsHostLauncher.EnsureInstalled` asks the SDK to start or share the manifest's `Pe.Host.exe`. That launcher starts the shared Node server, which loads the Pe plugin and serves `web/client`, API routes and the Revit bridge on one backend port. No checkout, Vite server, source watcher, or package installation is needed. The Revit bridge supervisor can reconnect or ensure a replacement Host after a disconnect; that is product recovery, not a dev watcher resurrecting. The source dev entrypoint is not installed-lane proof.
 
 Useful dev-lane refresh commands:
 

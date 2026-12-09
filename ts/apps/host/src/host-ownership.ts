@@ -1,4 +1,4 @@
-import { productPathNames } from "@pe/host-contracts/contracts";
+import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { toldHome } from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
@@ -86,7 +86,11 @@ function resolveHostOwnership(): HostOwnership {
     noRevit: !hostCapabilities.revit,
   });
   return {
-    executablePath: process.execPath,
+    // SDK service reuse compares the receipt to the manifest's launch entry. The PID
+    // remains the serving Node process, whose lifetime is proven by the SDK owner lock.
+    executablePath: owner.installedRoot
+      ? join(owner.installedRoot, productInstallLayout["VersionedApp:host"])
+      : process.execPath,
     processId: process.pid,
     ...owner,
   };

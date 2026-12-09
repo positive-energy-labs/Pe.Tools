@@ -1,4 +1,4 @@
-import { defineConfig } from "vite-plus";
+import { defineConfig, type ViteUserConfig } from "vite-plus";
 import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
@@ -18,54 +18,42 @@ const testDefaults = {
   setupFiles: ["../../tests/isolated-home/setup.ts"],
 };
 
-// Pack and tests consume the same ignored producer output as source startup.
-export default defineConfig(({ mode }) => ({
-  pack:
-    process.env.PE_BUILD_PLUGIN === "1"
-      ? {
-          entry: { "pe-plugin": "src/plugin.ts" },
-          outDir: "dist",
-          clean: ["dist"],
-          format: "esm",
-          platform: "node",
-          shims: true,
-          define: receiptBuildDefines("release"),
-          outputOptions: {
-            codeSplitting: false,
-          },
-          deps: {
-            alwaysBundle: [/./],
-            neverBundle: [/^node:/],
-            onlyBundle: false,
-          },
-          loader: {
-            ".wasm": "base64",
-            ".scm": "text",
-          },
-        }
-      : {
-          entry: ["src/index.ts"],
-          outDir: "dist-installed/bundle",
-          clean: ["dist-installed"],
-          shims: true,
-          define: receiptBuildDefines("release"),
-          plugins: [
+type Pack = Extract<ViteUserConfig["pack"], unknown[]>[number];
+const bundle: Pack = {
+  format: "esm",
+  platform: "node",
+  shims: true,
+  outputOptions: { codeSplitting: false },
+  deps: { alwaysBundle: [/./], neverBundle: [/^node:/], onlyBundle: false },
+  loader: { ".wasm": "base64", ".scm": "text" },
+};
+
+// Keep one module per entry. Splitting folds Undici into a CJS-default chunk and loses its named exports.
+const pack: Pack[] = [
+  {
+    ...bundle,
+    entry: { "pe-plugin": "src/plugin.ts" },
+    outDir: "dist",
+    clean: process.env.PE_STAGE_HOST_PAYLOAD === "1" ? ["dist", "dist-installed"] : ["dist"],
+    define: receiptBuildDefines("release"),
+    plugins:
+      process.env.PE_STAGE_HOST_PAYLOAD === "1"
+        ? [
             browserGuardianPlugin(join(import.meta.dirname, "dist-installed")),
             liteParseNativePlugin(join(import.meta.dirname, "dist-installed")),
-          ],
-          deps: {
-            alwaysBundle: [/./],
-            onlyBundle: false,
-          },
-          loader: {
-            ".wasm": "base64",
-            ".scm": "text",
-          },
-          exe: {
-            fileName: "Pe.Host",
-            outDir: "dist-installed",
-          },
-        },
+          ]
+        : [],
+  },
+  {
+    ...bundle,
+    entry: { "worker-entry": "../../packages/browser/src/worker-entry.ts" },
+    outDir: "dist",
+    clean: false,
+  },
+];
+
+export default defineConfig(({ mode }) => ({
+  pack,
   lint: {
     options: {
       typeAware: true,

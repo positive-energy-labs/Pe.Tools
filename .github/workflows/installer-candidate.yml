@@ -39,7 +39,7 @@ jobs:
         with:
           package_json_file: ts/package.json
 
-      - uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml; the SEAs embed this Node.
+      - uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml; this Node ships byte-for-byte.
         with:
           node-version-file: mise.toml
 
@@ -101,6 +101,9 @@ jobs:
         run: node scripts/windows-tests.ts
 
       - name: Pack the release artifacts
+        env:
+          T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
+          T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: |
           $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
           dotnet run --project build --no-restore -- pack

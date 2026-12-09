@@ -221,28 +221,7 @@ public sealed record PackageSigningResult(
         VerifySignedFile(path, timestamp);
     }
 
-    public void RemoveSignature(string path) {
-        if (string.IsNullOrWhiteSpace(SignToolPath) || !File.Exists(SignToolPath))
-            throw new InvalidOperationException($"PeSignToolPath must identify signtool.exe: '{SignToolPath}'.");
-        var startInfo = new ProcessStartInfo(SignToolPath) {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        startInfo.ArgumentList.Add("remove");
-        startInfo.ArgumentList.Add("/s");
-        startInfo.ArgumentList.Add(path);
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Failed to start signtool for '{path}'.");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(
-                $"Authenticode removal failed for '{path}' ({process.ExitCode}): {error.Trim()} {output.Trim()}"
-            );
-    }
+    public void VerifyVendorFile(string path) => VerifySignedFile(path, requireTimestamp: true, productCertificate: false);
 
     public void VerifyTimestampedFile(string path) => VerifySignedFile(path, requireTimestamp: true);
 
@@ -321,7 +300,7 @@ public sealed record PackageSigningResult(
                || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PeCodeSignPfx"));
     }
 
-    private void VerifySignedFile(string path, bool requireTimestamp = false) {
+    private void VerifySignedFile(string path, bool requireTimestamp = false, bool productCertificate = true) {
         if (string.IsNullOrWhiteSpace(SignToolPath) || !File.Exists(SignToolPath))
             throw new InvalidOperationException(
                 $"PeSignToolPath must identify signtool.exe before packaged signatures can be verified: '{SignToolPath}'."
@@ -365,7 +344,7 @@ public sealed record PackageSigningResult(
                 throw new InvalidOperationException(
                     $"Distribution payload '{path}' is signed by the SDK development certificate."
                 );
-            if (!string.IsNullOrWhiteSpace(Thumbprint)
+            if (productCertificate && !string.IsNullOrWhiteSpace(Thumbprint)
                 && !string.Equals(certificate.Thumbprint, Thumbprint, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
                     $"Packaged Revit binary '{path}' was signed by '{certificate.Thumbprint}', expected '{Thumbprint}'."

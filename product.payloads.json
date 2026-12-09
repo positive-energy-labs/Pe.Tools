@@ -2,7 +2,7 @@
   "product": "Pe.Tools",
   "vendor": "Positive Energy",
   "releases": "positive-energy-labs/Pe.Tools",
-  "version": "0.7.41",
+  "version": "0.7.42",
   "sdk": {
     "feed": null,
     "tsPackage": "ts/packages/host-contracts/package.json",
@@ -20,6 +20,7 @@
     "smokeService": "host",
     "smokePaths": [
       "app/bin/host/Pe.Host.exe",
+      "app/bin/host/pe-plugin.mjs",
       "app/bin/host/tray/Pe.Host.Tray.exe",
       "app/bin/host/liteparse.win32-x64-msvc.node",
       "app/bin/host/pdfium.dll",
@@ -28,8 +29,13 @@
       "app/bin/host/src/Pe.Tools.slnx",
       "app/bin/host/src-manifest.json",
       "app/bin/pea/pea.exe",
+      "app/bin/pea/main.mjs",
       "app/bin/pea/liteparse.win32-x64-msvc.node",
-      "app/bin/pea/pdfium.dll"
+      "app/bin/pea/pdfium.dll",
+      "app/bin/runtime/node.exe",
+      "app/bin/t3/dist/bin.mjs",
+      "app/bin/t3/dist/client/index.html",
+      "app/bin/t3/resource-monitor/t3-resource-monitor.exe"
     ]
   },
   "years": ["2023", "2024", "2025", "2026"],
@@ -37,6 +43,8 @@
   "legacy": [
     "app:bin/host",
     "app:bin/pea",
+    "app:bin/runtime",
+    "app:bin/t3",
     "app:bin/peco",
     "app:bin/pe-dev",
     "app:dev",
@@ -103,7 +111,7 @@
         "name": "Pe.Tools Tray",
         "arguments": "--show-tray",
         "icon": "web/client/favicon.ico",
-        "description": "Start or show the Pe.Tools tray; Revit joins this host when it starts"
+        "description": "Show the tray for the running Pe.Tools host"
       },
       "dev": "vp run @pe/host#attach",
       "build": "pnpm --dir ts --filter @pe/host build:payload",
@@ -118,6 +126,18 @@
     {
       "type": "Cli",
       "name": "pe-revit"
+    },
+    {
+      "type": "LooseFiles",
+      "name": "runtime",
+      "source": ".artifacts/publish/installer/runtime",
+      "target": "bin/runtime"
+    },
+    {
+      "type": "LooseFiles",
+      "name": "t3",
+      "source": ".artifacts/publish/installer/t3",
+      "target": "bin/t3"
     },
     {
       "type": "VersionedApp",

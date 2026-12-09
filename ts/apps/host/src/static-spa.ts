@@ -21,9 +21,10 @@ import { requireHostMount } from "./command-registry.ts";
  *   unset and static serving is skipped).
  */
 export function resolveWebRoot(): string | null {
-  const bundled = join(dirname(process.execPath), "web", "client");
-  if (hostOwnership.lane === "installed" || existsSync(bundled)) return bundled;
-  return process.env.PE_TOOLS_WEB_DIST?.trim() || null;
+  const bundled = join(dirname(hostOwnership.executablePath), "web", "client");
+  return (
+    process.env.PE_TOOLS_WEB_DIST?.trim() || (hostOwnership.lane === "installed" ? bundled : null)
+  );
 }
 
 /**

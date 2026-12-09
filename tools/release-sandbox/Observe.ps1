@@ -8,8 +8,10 @@ if ($hostPayload.Count -ne 1) { throw 'One host payload required.' }
 $claim = Get-Content -LiteralPath (Join-Path $InstallRoot 'state\service\host.json') -Raw | ConvertFrom-Json
 $exe = Join-Path $InstallRoot ('bin\host\' + $hostPayload[0].entry)
 $process = Get-Process -Id $claim.pid -ErrorAction Stop
+$runtime = @($manifest.payloads | Where-Object {$_.name -eq 'runtime' -and $_.type -eq 'LooseFiles'})
+$server = if ($runtime.Count -eq 1) { Join-Path $InstallRoot ($runtime[0].target.Replace('/','\') + '\node.exe') } else { $exe }
 $drift = [math]::Abs(($process.StartTime.ToUniversalTime() - [datetime]::Parse($claim.processStartUtc).ToUniversalTime()).TotalMilliseconds)
-if ($claim.lane -ne 'installed' -or $claim.executablePath -ne $exe -or $process.Path -ne $exe -or $drift -gt 2000 -or $claim.version -ne $manifest.version) { throw 'Service claim and executable identity disagree.' }
+if ($claim.lane -ne 'installed' -or $claim.executablePath -ne $exe -or $process.Path -ne $server -or $drift -gt 2000 -or $claim.version -ne $manifest.version) { throw 'Service claim and executable identity disagree.' }
 $uri = 'http://127.0.0.1:' + $claim.port + $hostPayload[0].service.health
 $health = Invoke-RestMethod $uri -TimeoutSec 5
 if ($health.processId -ne $process.Id) { throw 'Responsive host identity disagrees with service claim.' }

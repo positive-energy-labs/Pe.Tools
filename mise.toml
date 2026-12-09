@@ -1,7 +1,7 @@
 # Cross-OS tool pins and setup tasks for Windows, Linux, WSL, macOS, and CI.
 # Personal CLI tools and machine preferences live outside this repo; repo pins win inside the checkout.
 [tools]
-node = "26.14.0"   # the one Node pin (docs/BUILD.md "Node pin"); CI and installer SEAs read it
+node = "26.14.0"   # the one Node pin (docs/BUILD.md "Node pin"); CI and the shared runtime use it
 pnpm = "11.13.1"   # ts/package.json packageManager
 java = "temurin-21"
 python = "3.13"

@@ -3,7 +3,6 @@ import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-co
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { Context, Effect, Layer } from "effect";
 import { randomUUID } from "node:crypto";
-import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
@@ -774,7 +773,7 @@ export function admittedReceiptStamps() {
       "host",
       typeof __PE_HOST_RECEIPT_BUILD__ !== "undefined"
         ? __PE_HOST_RECEIPT_BUILD__
-        : hostOwnership.lane === "dev" && !isSea()
+        : hostOwnership.lane === "dev"
           ? receiptBuildStamp("dev")
           : null,
       install,

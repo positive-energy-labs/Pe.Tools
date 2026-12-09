@@ -5,7 +5,7 @@ import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { BrowserError, errnoCode } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
-import { isSea } from "node:sea";
+import { installedNodeApp } from "@pe/host-contracts/service-identity";
 import { Readable, Writable } from "node:stream";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
 import type { PipeEndpoint } from "./cdp.ts";
@@ -47,7 +47,7 @@ export async function chromeExecutable(explicit?: string): Promise<string> {
             "/usr/bin/google-chrome",
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
-            ...(process.platform === "linux" && !isSea() ? [checkoutChromium()] : []),
+            ...(process.platform === "linux" ? [checkoutChromium()] : []),
           ];
   for (const candidate of candidates) {
     try {
@@ -169,7 +169,7 @@ async function linuxProfileInUse(profile: string): Promise<boolean> {
 }
 
 export async function assertProfileAvailable(profile: string): Promise<void> {
-  if (isSea() && process.platform === "win32") {
+  if (process.platform === "win32" && installedNodeApp()) {
     await assertPackagedProfileAvailable(profile);
     return;
   }

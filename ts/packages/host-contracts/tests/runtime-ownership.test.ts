@@ -17,7 +17,7 @@ import {
   type HomeTier,
 } from "../src/product-paths.ts";
 import {
-  installedRuntimeRoot,
+  installedNodeRoot,
   productRoot,
   stateRoot,
   stateTree,
@@ -190,27 +190,23 @@ const writeManifest = (at: string, product = "Pe.Tools") => {
   );
 };
 
-test("an installed executable's root is the install its manifest names, not LOCALAPPDATA", () => {
-  // The SDK install sits under a different spelling than the env var: the executable's install wins.
+test("shared Node derives the SDK install from its own image path", () => {
   const sdkRoot = join(root, "Profile", "Positive Energy", "Pe.Tools");
   writeManifest(sdkRoot);
-  const host = join(sdkRoot, productInstallLayout["VersionedApp:host"]);
-  expect(installedRuntimeRoot("host", host, true)).toBe(sdkRoot);
+  expect(
+    installedNodeRoot(join(sdkRoot, productInstallLayout["LooseFiles:runtime"], "node.exe")),
+  ).toBe(sdkRoot);
   expect(productRoot({ lane: "installed", sourceRoot: null, installedRoot: sdkRoot })).toBe(
     sdkRoot,
   );
 });
 
-test("an installed executable without its SDK manifest, or outside the bundle, refuses", () => {
-  const host = join(installed, productInstallLayout["VersionedApp:host"]);
-  expect(() => installedRuntimeRoot("host", host, true)).toThrow("SDK install");
+test("shared Node requires the Pe.Tools SDK manifest", () => {
+  const node = join(installed, productInstallLayout["LooseFiles:runtime"], "node.exe");
+  expect(() => installedNodeRoot(node)).toThrow("SDK install");
   writeManifest(installed, "Other.Product");
-  expect(() => installedRuntimeRoot("host", host, true)).toThrow("another product");
-  writeManifest(installed);
-  expect(() => installedRuntimeRoot("host", host, false)).toThrow("Installed host");
-  expect(() => installedRuntimeRoot("host", join(dirname(host), "copy.exe"), true)).toThrow(
-    "SDK install",
-  );
+  expect(() => installedNodeRoot(node)).toThrow("another product");
+  expect(installedNodeRoot(join(installed, "bin", "someone", "node.exe"))).toBeNull();
 });
 
 test("an installed runtime still refuses a product home override (v0.7.30 behaviour)", () => {
