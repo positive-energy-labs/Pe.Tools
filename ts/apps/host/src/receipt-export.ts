@@ -9,17 +9,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { maskSerializedSecrets } from "@pe/agent-contracts/diagnostic-redaction";
 import { PostHog } from "posthog-node";
 import { z } from "zod";
-import {
-  read as readStoredFile,
-  updateState,
-  appendLine,
-  appendStateLine,
-  readLines,
-  readState,
-  stateKind,
-  stateLog,
-  type StateDirectory,
-} from "@pe/host-contracts/kinds";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
+import { sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
+import { join as joinPath } from "node:path";
 import {
   receiptSchema,
   receiptStampSchema,
@@ -362,14 +354,11 @@ function stamped(
 export type AgentReportContext = { turnId: string | null; provider: string; model: string | null };
 
 const feedbackSchema = peRoutes["feedback.submit"].body;
-const savedFeedbackKind = stateKind({
-  schema: z.object({ feedback: feedbackSchema }),
-  place: (_id: string) => "Saved feedback",
-  segments: (id: string) => ["feedback", `${id}.json`],
-});
+/** Saved feedback is a `pe.db` `kv` row (ns `feedback`); its receipt names it by this ref. */
+const feedbackRef = (id: string) => `pe.db#feedback/${id}`;
 const diagnosticsSchema = peRoutes["diagnostics.submit"].body;
 const agentFeedbackSchema = peRoutes["agent-feedback.submit"].body;
-/** One kept agent-feedback JSONL row: the report plus the host's stamps and local joins. */
+/** One kept agent-feedback row: the report plus the host's stamps and local joins. */
 const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   feedbackId: z.uuid(),
   at: z.iso.datetime(),
@@ -383,16 +372,6 @@ const agentFeedbackRowSchema = agentFeedbackSchema.extend({
   harnessModel: z.string().nullable(),
 });
 type AgentFeedbackRow = z.infer<typeof agentFeedbackRowSchema>;
-const agentFeedbackKind = stateLog({
-  schema: agentFeedbackRowSchema,
-  place: () => "Agent feedback",
-  segments: () => ["agent-feedback.jsonl"],
-});
-const deliveryKind = stateKind({
-  schema: z.unknown(),
-  place: () => "Agent feedback delivery",
-  segments: () => ["agent-feedback.delivered"],
-});
 type ProducerStamps = { host: ReceiptStamp | null; web: ReceiptStamp | null };
 
 const DEADLINE_MS = 2000;
@@ -437,6 +416,12 @@ export function createReceiptExport(options: {
   deadlineMs?: number;
 }) {
   const { journal, stamps } = options;
+  // Opened on each use, so a `pe.db` that cannot open fails that use and the next retries.
+  const db = (): PeDb => sharedPeDb(joinPath(options.root.path, "pe.db"));
+  const putKv = (ns: string, key: string, value: unknown, label: string) =>
+    db().transaction(label, (raw) =>
+      raw.prepare("INSERT INTO kv (ns, key, value) VALUES (?, ?, ?)").run(ns, key, JSON.stringify(value)),
+    );
   const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
   const webStamp = (build: string | null | undefined) =>
     stamps.web && build === stamps.web.build ? stamps.web : null;
@@ -542,12 +527,13 @@ export function createReceiptExport(options: {
     if (!r || r.body.kind !== "feedback") return null;
     let event: ExportEvent | null;
     try {
-      const file = savedFeedbackKind.in(options.root, id);
-      if (file.path !== r.body.localRef.path)
+      if (feedbackRef(id) !== r.body.localRef.path)
         throw Error("Saved feedback identity does not match its address");
-      const saved = readStoredFile(file);
-      if (saved.kind !== "ok") throw Error("The saved feedback is missing");
-      const { component: ui_component, ...content } = saved.value.feedback;
+      const saved = db()
+        .raw.prepare("SELECT value FROM kv WHERE ns = 'feedback' AND key = ?")
+        .get(id) as { readonly value: string } | undefined;
+      if (!saved) throw Error("The saved feedback is missing");
+      const { component: ui_component, ...content } = feedbackSchema.parse(JSON.parse(saved.value));
       event = projectReceipt(r, { ...content, ui_component });
       if (!event || !send)
         throw Error("Telemetry export is not configured with verified web identity");
@@ -585,11 +571,9 @@ export function createReceiptExport(options: {
     stamp: ReceiptStamp | null = stamps.host,
     source?: { id: string; at: string },
   ) => journal.recordFact(body, join, stamp, source);
-  // Agent feedback is kept in its JSONL first; a delivered id is appended beside it only after
-  // PostHog took the event. Every undelivered row is replayed at the next start under its
-  // feedbackId as the event uuid, so a resend is the same event.
-  const agentFeedbackLog = agentFeedbackKind.in(options.root);
-  const deliveredLog = deliveryKind.in(options.root).path;
+  // Agent feedback is kept in pe.db first (ns `agent-feedback`); its id is marked delivered
+  // (ns `agent-feedback.delivered`) only after PostHog took the event. Every undelivered row is
+  // replayed at the next start under its feedbackId as the event uuid, so a resend is the same event.
   const exportAgentFeedback = (row: AgentFeedbackRow) => {
     const host = stamps.host;
     if (!host || !send) return;
@@ -617,30 +601,27 @@ export function createReceiptExport(options: {
           host,
         );
         enqueue({ ...event, uuid: row.feedbackId }, () =>
-          appendStateLine(deliveredLog, row.feedbackId),
+          putKv("agent-feedback.delivered", row.feedbackId, new Date().toISOString(), "feedback.delivered"),
         );
       })(),
     );
   };
   if (stamps.host && send) {
-    const delivered = readState(deliveredLog, (bytes) => {
-      const ids = new Set<string>();
-      const id = z.uuid();
-      let invalid = false;
-      for (const line of bytes.toString("utf8").split("\n")) {
-        if (!line.trim()) continue;
-        const decoded = id.safeParse(line.trim());
-        if (decoded.success) ids.add(decoded.data);
-        else invalid = true;
-      }
-      if (invalid && !ids.size) throw Error("No current-format feedback delivery records");
-      return ids;
-    });
-    const feedback = readLines(agentFeedbackLog);
-    if (feedback.kind === "ok" && delivered.kind !== "unavailable")
-      for (const row of feedback.values)
-        if (!(delivered.kind === "ok" && delivered.value.has(row.feedbackId)))
-          exportAgentFeedback(row);
+    let undelivered: { readonly value: string }[] = [];
+    try {
+      undelivered = db()
+        .raw.prepare(
+          `SELECT value FROM kv WHERE ns = 'agent-feedback' AND key NOT IN
+             (SELECT key FROM kv WHERE ns = 'agent-feedback.delivered') ORDER BY key`,
+        )
+        .all() as unknown as { readonly value: string }[];
+    } catch (error) {
+      local(error);
+    }
+    for (const { value } of undelivered) {
+      const row = agentFeedbackRowSchema.safeParse(JSON.parse(value));
+      if (row.success) exportAgentFeedback(row.data);
+    }
   }
   return {
     journal,
@@ -650,14 +631,13 @@ export function createReceiptExport(options: {
     record,
     async submitFeedback(feedback: z.infer<typeof feedbackSchema>, browserBuild?: string | null) {
       const id = randomUUID();
-      const file = savedFeedbackKind.in(options.root, id);
-      const { path } = file;
-      updateState(file, (current) => {
-        if (current) throw Error("Feedback ID is already in use");
-        return { feedback };
-      });
+      putKv("feedback", id, feedback, "feedback.save");
       await record(
-        { kind: "feedback", explicitHumanSubmit: true, localRef: { feedbackId: id, path } },
+        {
+          kind: "feedback",
+          explicitHumanSubmit: true,
+          localRef: { feedbackId: id, path: feedbackRef(id) },
+        },
         undefined,
         webStamp(browserBuild),
       );
@@ -689,7 +669,7 @@ export function createReceiptExport(options: {
         harnessProvider: context?.provider ?? null,
         harnessModel: context?.model ?? null,
       };
-      appendLine(agentFeedbackLog, row);
+      putKv("agent-feedback", feedbackId, row, "agent-feedback.save");
       exportAgentFeedback(row);
       return { feedbackId };
     },

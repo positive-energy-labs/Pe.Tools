@@ -1,7 +1,6 @@
 import { requireHostMount } from "./command-registry.ts";
 import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
-import { stateScope } from "@pe/host-contracts/service-identity";
 import { currentCaller, workActorOf } from "./control.ts";
 import {
   contentHomes,
