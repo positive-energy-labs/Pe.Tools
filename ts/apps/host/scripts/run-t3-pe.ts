@@ -5,10 +5,12 @@
  *   node apps/host/scripts/run-t3-pe.ts --t3-dir <t3code-pe checkout> [--port <n>] [--base-dir <dir>] [--dev <url>]
  *
  * It builds nothing and guesses nothing: each missing input is named with the command that makes
- * it. Everything else in the environment (`PE_TOOLS_PRODUCT_HOME`, `PE_HOST_LANE`, ...) passes
+ * it. The server runs in desktop mode: a fresh secret goes to it on stdin (never argv, env, disk
+ * or logs), so this machine's own browser is signed in through Pe's sign-in door with no pairing. Everything else in the environment (`PE_TOOLS_PRODUCT_HOME`, `PE_HOST_LANE`, ...) passes
  * through untouched.
  */
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,7 +28,7 @@ const { values } = parseArgs({
 const usage = `Usage: node apps/host/scripts/run-t3-pe.ts --t3-dir <path> [--port <n>] [--base-dir <dir>] [--dev <url>]
 
   --t3-dir <path>    The t3code-pe checkout (or set T3CODE_PE_DIR). Its server must be built.
-  --port <n>         Port for the one listener; T3's default when omitted.
+  --port <n>         Port for the one listener; T3's default (3773) when omitted.
   --base-dir <dir>   T3's own state directory (threads, auth); T3's default when omitted.
   --dev <url>        T3's web dev server (Vite), for hot reload under /_t3/. Start it yourself in
                      the T3 checkout; this only tells the server where it is.`;
@@ -54,6 +56,10 @@ const inputs = {
   server: {
     path: join(resolve(t3Dir!), "apps", "server", "dist", "bin.mjs"),
     make: "build the server in the T3 checkout",
+  },
+  t3Web: {
+    path: join(resolve(t3Dir!), "apps", "web", "dist", "index.html"),
+    make: "T3CODE_WEB_BASE=/_t3/ vp build in the T3 checkout's apps/web",
   },
   plugin: {
     path: join(hostDir, "dist", "pe-plugin.mjs"),
@@ -84,11 +90,20 @@ if (built !== service)
     `the web build at ${inputs.web.path} is for host ${JSON.stringify(built ?? "unknown")}, not this checkout's ${JSON.stringify(service)} (${inputs.web.make}).`,
   );
 
+// T3 under the plugin lives at /_t3/; a web build for / would load blank (T3 refuses it too).
+if (!readFileSync(inputs.t3Web.path, "utf8").includes('src="/_t3/assets/'))
+  fail(`${inputs.t3Web.path} is not built for /_t3/ (${inputs.t3Web.make}).`);
+
+const listen = port ?? 3773;
+const baseDir = values["base-dir"] ? resolve(values["base-dir"]) : undefined;
 const args = [
   inputs.server.path,
   "serve",
-  ...(port === undefined ? [] : ["--port", String(port)]),
-  ...(values["base-dir"] ? ["--base-dir", resolve(values["base-dir"])] : []),
+  "--port",
+  String(listen),
+  ...(baseDir ? ["--base-dir", baseDir] : []),
+  "--bootstrap-fd",
+  "0",
 ];
 const env = {
   ...process.env,
@@ -112,7 +127,22 @@ console.log(
   ].join("\n"),
 );
 
-const child = spawn(process.execPath, args, { env, stdio: "inherit" });
+const child = spawn(process.execPath, args, { env, stdio: ["pipe", "inherit", "inherit"] });
+// T3's desktop envelope (DesktopBackendBootstrap). It reads fd 0 once and closes it; T3 derives
+// the rotating owner token from the secret, and only Pe's loopback sign-in door asks for one.
+child.stdin!.end(
+  JSON.stringify({
+    mode: "desktop",
+    noBrowser: true,
+    port: listen,
+    host: "127.0.0.1",
+    ...(baseDir ? { t3Home: baseDir } : {}),
+    desktopBootstrapToken: "derived-from-secret",
+    desktopBootstrapSecret: randomBytes(32).toString("base64url"),
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+  }) + "\n",
+);
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
 child.on("error", (error) => fail(`the T3 server did not start: ${error.message}`));
 child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
