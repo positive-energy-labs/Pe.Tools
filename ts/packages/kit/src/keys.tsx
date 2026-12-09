@@ -23,7 +23,6 @@ import {
   type RefObject,
 } from "react";
 import { formatForDisplay, useHotkeys, type UseHotkeyDefinition } from "@tanstack/react-hotkeys";
-import { flushSync } from "react-dom";
 import { TeachLive, useTeach } from "./components/lang/use-teach";
 /** A chord as this platform spells it (Ctrl+K on Windows, ⌘ K on macOS); `Kbd` prints it. */
 export { formatForDisplay as chordLabel };
@@ -106,8 +105,14 @@ export function KeyScopeHost({
   children: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const portalRef = useRef<HTMLElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const element = useMemo(() => (portal ? { current: portal } : host), [portal]);
+  const syncPortal = (next: HTMLElement | null) => {
+    if (portalRef.current === next) return;
+    portalRef.current = next;
+    setPortal(next);
+  };
   return (
     <KeyScope id={id} hidden={hidden} element={element}>
       <div
@@ -117,10 +122,9 @@ export function KeyScopeHost({
           const target = event.currentTarget.contains(event.target)
             ? null
             : (event.target as HTMLElement);
-          // Focus and the next key may occur in one turn; portal bindings must already exist.
-          flushSync(() => setPortal(target));
+          syncPortal(target);
         }}
-        onBlurCapture={() => flushSync(() => setPortal(null))}
+        onBlurCapture={() => syncPortal(null)}
       >
         {children}
       </div>

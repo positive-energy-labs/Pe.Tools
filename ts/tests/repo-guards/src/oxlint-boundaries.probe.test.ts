@@ -58,6 +58,11 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     `import { x } from "@pe/runtime/basis";\nexport { x };\n`,
     "import-boundaries",
   ],
+  "host-contracts-root-imports-agent": [
+    "packages/host-contracts/src/bad-agent-ref.ts",
+    `import { x } from "./agent/pe-api";\nexport { x };\n`,
+    "import-boundaries",
+  ],
   "host-imports-mcp-invocation-context": [
     "apps/host/src/bad-ctx.ts",
     `import { InvocationContext } from "@pe/mcps/shared";\nexport { InvocationContext };\n`,

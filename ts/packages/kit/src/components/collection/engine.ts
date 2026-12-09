@@ -148,7 +148,7 @@ export interface TableSelection {
 }
 
 export const resolveStateProps = (raw: StateCellProps | HandleCellProps): StateCellProps =>
-  "cell" in raw && raw.cell != null ? handleCellProps(raw) : raw;
+  "cell" in raw && raw.cell != null ? handleCellProps(raw) : (raw as StateCellProps);
 
 const nonBlank = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v : null);
 

@@ -20,6 +20,7 @@ import {
   usePopoverSide,
 } from "../src/components/lang/popover";
 import { SvgTip, TooltipHint, TooltipProvider } from "../src/components/lang/tooltip";
+import { writeTheme } from "../src/theme";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,14 +50,14 @@ function installDomMocks() {
       },
     });
     const origMatches = Element.prototype.matches;
-    Element.prototype.matches = function (selector: string) {
+    Element.prototype.matches = function (this: Element, selector: string) {
       if (selector === ":popover-open") return this.hasAttribute("data-jsdom-popover-open");
       try {
         return origMatches.call(this, selector);
       } catch {
         return false;
       }
-    };
+    } as typeof Element.prototype.matches;
   }
   if (!("showModal" in HTMLDialogElement.prototype)) {
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -351,5 +352,65 @@ describe("Floater", () => {
     expect(region.getAttribute("data-corner")).toBe("tr");
     expect(region.querySelector('[data-slot="floater-grip"]')).toBeTruthy();
     expect(region.querySelector('[data-slot="floater-resize"]')).toBeTruthy();
+  });
+
+  it("shifts clear of an obstacle without synchronous self-recursion", () => {
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    const rect = (top: number, bottom: number, left = 0, right = 120): DOMRect =>
+      ({
+        top,
+        bottom,
+        left,
+        right,
+        width: right - left,
+        height: bottom - top,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    mount(
+      <div data-slot="pane-field">
+        <div data-slot="pane-legend">Legend</div>
+        <Floater
+          spec={{
+            key: "readout",
+            kind: "legend",
+            label: "Readout",
+            place: "tr",
+            open: true,
+            render: () => <span>Body</span>,
+          }}
+        />
+      </div>,
+    );
+    const field = host.querySelector<HTMLElement>('[data-slot="pane-field"]')!;
+    const obstacle = host.querySelector<HTMLElement>('[data-slot="pane-legend"]')!;
+    const floater = host.querySelector<HTMLElement>('[data-slot="floater"]')!;
+    vi.spyOn(field, "getBoundingClientRect").mockReturnValue(rect(0, 400, 0, 400));
+    vi.spyOn(obstacle, "getBoundingClientRect").mockReturnValue(rect(10, 60, 200, 380));
+    vi.spyOn(floater, "getBoundingClientRect").mockReturnValue(rect(20, 80, 220, 380));
+    act(() => {
+      field.dispatchEvent(new CustomEvent("pe:floater-moved"));
+    });
+    expect(floater.style.transform).toMatch(/^translateY\(\d+px\)$/);
+    raf.mockRestore();
+  });
+});
+
+describe("Theme", () => {
+  it("clears inline color-scheme so meta color-scheme governs live switches", () => {
+    document.documentElement.style.colorScheme = "light";
+    writeTheme("dark");
+    expect(document.documentElement.style.colorScheme).toBe("");
+    expect(document.head.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe(
+      "dark",
+    );
+    writeTheme("auto");
+    expect(document.head.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe(
+      "light dark",
+    );
   });
 });

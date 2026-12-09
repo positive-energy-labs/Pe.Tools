@@ -8,7 +8,7 @@ import {
   pickListPill,
   type ListSearch,
 } from "@pe/host-contracts/agent";
-import { useTable, type ColumnDef } from "@tanstack/react-table";
+import { useTable, type ColumnDef, type RowData } from "@tanstack/react-table";
 import { ArrowDownWideNarrow, ChevronRight, Filter } from "lucide-react";
 import {
   useCallback,
@@ -158,6 +158,9 @@ export interface ListController<T, Sort extends string = string> {
   shown: number;
   sections: readonly ListSection<T>[];
   flat: readonly ListItem<T>[];
+  rows: readonly ListItem<T>[];
+  target: HTMLElement | null;
+  setTarget: (el: HTMLElement | null) => void;
   cursor: string | null;
   tree: boolean;
   select: "none" | "single" | "multi";
@@ -217,6 +220,7 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     : base;
 
   const [cursor, setCursor] = useState<string | null>(null);
+  const [target, setTarget] = useState<HTMLElement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAnchor = useRef<string | null>(null);
   const revealImpl = useRef<((key: string) => void) | null>(null);
@@ -252,11 +256,11 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
   }, [items, input.tree?.childrenOf, input.keyOf, facets]);
 
   const sortFn = state.sort && input.sorts ? input.sorts[state.sort] : undefined;
-  const columns = useMemo<ColumnDef<typeof COLLECTION_FEATURES, T, unknown>[]>(
+  const columns = useMemo<ColumnDef<typeof COLLECTION_FEATURES, RowData, unknown>[]>(
     () => [
       {
         id: "item",
-        accessorFn: (row) => (sortFn ? sortFn(row) : input.keyOf(row)),
+        accessorFn: (row) => (sortFn ? sortFn(row as T) : input.keyOf(row as T)),
         sortFn: (a, b) => compareValues(a.getValue("item"), b.getValue("item")),
       },
     ],
@@ -265,20 +269,22 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
 
   const table = useTable({
     features: COLLECTION_FEATURES,
-    data: items as T[],
+    data: items as unknown as RowData[],
     columns,
-    getRowId: (row) => input.keyOf(row),
-    getSubRows: input.tree ? (row) => input.tree!.childrenOf(row) as T[] : undefined,
+    getRowId: (row) => input.keyOf(row as T),
+    getSubRows: input.tree
+      ? (row) => input.tree!.childrenOf(row as T) as unknown as RowData[]
+      : undefined,
     filterFromLeafRows: Boolean(input.tree),
     globalFilterFn: (row) =>
       !searchRefusal &&
       matchesSearchable(
-        input.search(row.original),
+        input.search(row.original as T),
         state.search.keywords,
         state.search.pills,
         (f) => {
           const facet = facets.find((x) => x.key === f);
-          return facet ? readFacet(facet, row.original) : [];
+          return facet ? readFacet(facet, row.original as T) : [];
         },
       ),
     state: {
@@ -296,7 +302,7 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
   const closedSet = new Set(state.closed);
   const byGroup = new Map<string, { items: ListItem<T>[]; edits: number }>();
   for (const r of table.getRowModel().rows) {
-    const item = r.original;
+    const item = r.original as T;
     const key = input.keyOf(item);
     const g = input.groups ? input.groups.of(item) : "";
     const stage = input.stageOf?.(item) ?? "clean";
@@ -477,6 +483,9 @@ export function useList<T, Sort extends string = string, Data = readonly T[]>(
     shown: flat.length,
     sections,
     flat,
+    rows: flat,
+    target,
+    setTarget,
     cursor,
     tree: Boolean(input.tree),
     select,
@@ -541,6 +550,11 @@ function ListBody<T, Sort extends string>(p: ListViewProps<T, Sort> & { plain: b
     enabled: virtualize,
     scrollPaddingStart: barHeight,
   });
+
+  useEffect(() => {
+    list.setTarget(rootRef.current);
+    return () => list.setTarget(null);
+  }, [list.setTarget]);
 
   useEffect(() => {
     list.bindReveal((key) =>

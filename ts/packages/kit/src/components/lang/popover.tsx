@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -314,13 +315,15 @@ export function PopoverContent({
       data-facing={facing ? "" : undefined}
       data-side={side}
       aria-labelledby={ctx?.hasTitle ? ctx.titleId : undefined}
-      style={{
-        ...anchorStyle(side, align, offset),
-        "--available-width": bound
-          ? `${Math.max(120, Math.round(bound - 16))}px`
-          : "calc(100vw - 16px)",
-        ...style,
-      }}
+      style={
+        {
+          ...anchorStyle(side, align, offset),
+          "--available-width": bound
+            ? `${Math.max(120, Math.round(bound - 16))}px`
+            : "calc(100vw - 16px)",
+          ...style,
+        } as CSSProperties
+      }
       className={cn(
         "float-surface z-popup max-h-[calc(100dvh-16px)] max-w-(--available-width) overflow-y-auto overscroll-contain p-2 text-ink t-prose",
         className,

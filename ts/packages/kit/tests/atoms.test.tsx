@@ -30,6 +30,7 @@ globalThis.ResizeObserver ??= class {
 globalThis.IntersectionObserver ??= class {
   root = null;
   rootMargin = "";
+  scrollMargin = "";
   thresholds = [];
   observe() {}
   unobserve() {}
@@ -37,7 +38,7 @@ globalThis.IntersectionObserver ??= class {
   takeRecords() {
     return [];
   }
-};
+} as unknown as typeof IntersectionObserver;
 
 describe("kit generic atoms", () => {
   let host: HTMLDivElement;

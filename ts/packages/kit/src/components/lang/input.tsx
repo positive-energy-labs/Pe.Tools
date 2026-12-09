@@ -6,22 +6,19 @@ import { tv, type VariantProps } from "../../lib/tv";
 export const inputRecipe = tv({
   base: "w-full min-w-0 px-(--control-pad-x) py-0.5 t-small file:inline-flex file:h-6 file:border-0 file:bg-transparent file:font-semibold file:text-ink placeholder:text-ink-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
   variants: {
-    kind: {
-      field: "",
-      check: "size-4 w-auto shrink-0 p-0 accent-ink",
-    },
     surface: {
       field:
         "min-h-(--control-h) rounded-control border border-line bg-line/20 transition-colors aria-invalid:border-caution disabled:bg-transparent",
       embedded: "flex-1 bg-transparent disabled:opacity-100",
     },
+    kind: {
+      field: "",
+      check: "min-h-0 size-4 w-auto shrink-0 rounded-none border-0 bg-transparent p-0 accent-ink",
+    },
     face: {
       mono: "face-mono",
     },
   },
-  compoundVariants: [
-    { kind: "check", surface: "field", class: "min-h-0 rounded-none border-0 bg-transparent" },
-  ],
   defaultVariants: { kind: "field", surface: "field" },
 });
 

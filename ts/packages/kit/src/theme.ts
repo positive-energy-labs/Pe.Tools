@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+declare global {
+  interface PeBrowserChrome {}
+  interface Window {
+    chrome?: PeBrowserChrome;
+  }
+}
+
 export type ThemeMode = "light" | "dark" | "auto";
 const KEY = "theme";
 const listeners = new Set<() => void>();
@@ -9,7 +16,11 @@ const decode = (v: string | null): ThemeMode =>
 
 export function followsRevit(): boolean {
   try {
-    return Boolean(window.chrome?.webview) && !new URL(document.URL).searchParams.has("shell");
+    return (
+      typeof Element !== "undefined" &&
+      Boolean(window.chrome && "webview" in window.chrome && window.chrome.webview) &&
+      !new URL(document.URL).searchParams.has("shell")
+    );
   } catch {
     return false;
   }
@@ -34,6 +45,7 @@ function applyTheme(next: ThemeMode): void {
       meta.name = "color-scheme";
     }
     if (meta) meta.content = next === "auto" ? "light dark" : next;
+    root.style.removeProperty("color-scheme");
     const dark =
       next === "dark" ||
       (next === "auto" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches));

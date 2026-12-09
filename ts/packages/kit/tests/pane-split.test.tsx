@@ -19,7 +19,7 @@ globalThis.ResizeObserver = class {
   }
   unobserve() {}
   disconnect() {}
-};
+} as unknown as typeof ResizeObserver;
 
 function emitResize(target: Element, width: number, height: number) {
   for (const inst of observerInstances) {

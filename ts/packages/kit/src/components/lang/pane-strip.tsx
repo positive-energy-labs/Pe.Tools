@@ -91,7 +91,7 @@ function ToggleGroup({
                 >
                   <span className="flex flex-1 items-center justify-between gap-2">
                     <span>{item.label}</span>
-                    {item.chord ? <KeyHint chord={item.chord} /> : null}
+                    {item.chord ? <KeyHint hotkey={item.chord} /> : null}
                   </span>
                 </Button>
               ))}

@@ -127,14 +127,26 @@ export function Floater({
   useEffect(() => {
     const el = rootRef.current;
     if (!el || !field) return;
+    let frame: number | null = null;
+    const notify = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        field.dispatchEvent(new CustomEvent(MOVED, { detail: el }));
+      });
+    };
     const recompute = () => {
       setFolded(getComputedStyle(el).getPropertyValue("--floater-folded").trim() === "1");
       const next = clearShift(el, field, userSlide.current, dyRef.current);
       if (next !== dyRef.current) {
         dyRef.current = next;
         setDy(next);
-        field.dispatchEvent(new CustomEvent(MOVED));
+        notify();
       }
+    };
+    const onMoved = (e: Event) => {
+      if (e instanceof CustomEvent && e.detail === el) return;
+      recompute();
     };
     const ro = new ResizeObserver(recompute);
     ro.observe(field);
@@ -146,12 +158,13 @@ export function Floater({
       .forEach((s) => s !== el && ro.observe(s));
     const mo = new MutationObserver(recompute);
     mo.observe(field, { childList: true });
-    field.addEventListener(MOVED, recompute);
+    field.addEventListener(MOVED, onMoved);
     recompute();
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       ro.disconnect();
       mo.disconnect();
-      field.removeEventListener(MOVED, recompute);
+      field.removeEventListener(MOVED, onMoved);
     };
   }, [field, size]);
 
@@ -183,7 +196,7 @@ export function Floater({
       el.removeEventListener("pointerup", end);
       el.removeEventListener("pointercancel", end);
       onDone?.();
-      field.dispatchEvent(new CustomEvent(MOVED));
+      field.dispatchEvent(new CustomEvent(MOVED, { detail: el }));
     };
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", end);

@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
-  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref as ReactRef,
   type RefObject,
@@ -123,8 +123,8 @@ export function SearchBox(p: {
   return (
     <div data-list-search="" data-control-frame="" className={cn(SEARCH_CLS, p.className)}>
       <Search aria-hidden="true" className="size-3 shrink-0 text-ink-mute" />
-      {p.pills?.map((pill) => (
-        <NarrowChip key={pill.key} {...pill} />
+      {p.pills?.map(({ key, ...pill }) => (
+        <NarrowChip key={key} {...pill} />
       ))}
       <input
         ref={elRef}
@@ -181,7 +181,7 @@ export function CollectionFeedback(p: {
             {spec.message}
           </EmptyState>
         ) : (
-          p.empty
+          (p.empty as ReactNode)
         )}
       </div>
     );
@@ -303,7 +303,7 @@ export function scrollDom(
 
 export interface RowState {
   stage?: "clean" | "edit" | "proposed";
-  editBy?: "pea" | "human" | "unknown";
+  author?: "user" | "pea" | "unknown";
   cursor?: boolean;
   selected?: boolean;
   active?: boolean;
@@ -332,6 +332,7 @@ export interface RowDivProps
   sub?: ReactNode;
   lines?: 1 | 2 | 3;
   meta?: ReactNode;
+  metaFill?: boolean;
   actions?: ReactNode;
   persistentActions?: boolean;
   band?: ReactNode;
@@ -355,7 +356,7 @@ const joinTip = (...parts: (string | null | undefined)[]) =>
 const ROW_OWN = new Set([
   "as",
   "stage",
-  "editBy",
+  "author",
   "cursor",
   "selected",
   "active",
@@ -377,6 +378,7 @@ const ROW_OWN = new Set([
   "sub",
   "lines",
   "meta",
+  "metaFill",
   "actions",
   "persistentActions",
   "band",
@@ -414,7 +416,7 @@ export function Row(p: RowProps) {
     ...(p.subject ? mention(p.subject) : p.uniqueIds?.[0] ? mark(elementKey(p.uniqueIds[0])) : {}),
     ...target,
     "data-stage": p.stage && p.stage !== "clean" ? p.stage : undefined,
-    "data-edit-by": p.editBy,
+    "data-edit-by": p.stage && p.stage !== "clean" ? (p.author ?? "unknown") : undefined,
     "data-cursor": flag(p.cursor),
     "data-selected": flag(p.selected),
     "data-active": flag(p.active),
@@ -450,10 +452,10 @@ export function Row(p: RowProps) {
   const vDepth = Math.min(4, Math.max(0, depth));
   const rowStyle = (vDepth > 0 ? { ...p.style, "--row-depth": vDepth } : p.style) as CSSProperties;
   const hooks = shared as {
-    onPointerEnter?: (e: MouseEvent<HTMLDivElement>) => void;
+    onPointerEnter?: (e: ReactPointerEvent<HTMLDivElement>) => void;
     onFocus?: (e: FocusEvent<HTMLDivElement>) => void;
   };
-  const onEnter = (e: MouseEvent<HTMLDivElement>) => {
+  const onEnter = (e: ReactPointerEvent<HTMLDivElement>) => {
     checkCut();
     hooks.onPointerEnter?.(e);
     p.onPointerEnter?.(e);
@@ -469,6 +471,7 @@ export function Row(p: RowProps) {
       {...domRest(p)}
       {...shared}
       data-slot="row"
+      data-meta-fill={flag(p.metaFill)}
       data-note={flag(note)}
       data-depth={depth > 0 ? vDepth : undefined}
       style={rowStyle}
@@ -507,7 +510,10 @@ export function Row(p: RowProps) {
           {p.lead}
         </span>
       )}
-      <div data-slot="row-label" className="flex min-w-0 flex-1 flex-col">
+      <div
+        data-slot="row-label"
+        className={cn("flex min-w-0 flex-col", p.metaFill ? "shrink-0" : "flex-1")}
+      >
         {lines === 3 && p.eyebrow != null && (
           <span data-slot="row-eyebrow" className="truncate t-small text-ink-mute">
             {p.eyebrow}
@@ -546,7 +552,10 @@ export function Row(p: RowProps) {
       {p.meta != null && (
         <div
           data-slot="row-meta"
-          className="ml-auto inline-flex min-w-0 shrink-0 items-center gap-1.5"
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1.5",
+            p.metaFill ? "flex-1" : "ml-auto shrink-0",
+          )}
         >
           {p.meta}
         </div>

@@ -229,12 +229,20 @@ export function TooltipContent({
 type TooltipHintProps =
   | {
       content: ReactNode;
-      children: ReactElement<Record<string, unknown>>;
+      children: ReactNode;
       side?: Side;
       align?: Align;
       keep?: boolean;
+      label?: never;
     }
-  | { content?: never; children: ReactNode; side?: Side; align?: Align; label?: string };
+  | {
+      content?: undefined;
+      children: ReactNode;
+      side?: Side;
+      align?: Align;
+      label?: string;
+      keep?: never;
+    };
 
 /** With `content`: a hover/focus tip on the child, no wrapper DOM. Without: a `?` toggletip. */
 export function TooltipHint(props: TooltipHintProps) {
@@ -244,11 +252,14 @@ export function TooltipHint(props: TooltipHintProps) {
         {props.children}
       </Toggletip>
     );
-  const { content, children, side, align, keep } = props;
+  const { content, children, side, align, keep } = props as Extract<
+    TooltipHintProps,
+    { content: ReactNode }
+  >;
   const empty = content == null || content === "" || content === false;
-  if (empty && !keep) return children;
+  if ((empty && !keep) || !isValidElement<Record<string, unknown>>(children)) return children;
   const described =
-    typeof content === "string" && isValidElement<Record<string, unknown>>(children)
+    typeof content === "string"
       ? cloneElement(children, {
           "aria-description": children.props["aria-description"] ?? content,
         })

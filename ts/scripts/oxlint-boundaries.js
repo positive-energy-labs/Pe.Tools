@@ -374,6 +374,23 @@ const importBoundariesRule = {
       ) {
         report(node, "@pe/host-contracts/agent cannot import @pe/ducts-domain.");
       }
+      if (
+        file.startsWith("packages/host-contracts/src/") &&
+        !file.startsWith("packages/host-contracts/src/agent/")
+      ) {
+        const normalized = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : spec;
+        if (
+          spec === "@pe/host-contracts/agent" ||
+          spec.startsWith("@pe/host-contracts/agent/") ||
+          normalized === "packages/host-contracts/src/agent" ||
+          normalized.startsWith("packages/host-contracts/src/agent/")
+        ) {
+          report(
+            node,
+            `Root host-contracts module cannot import agent contract "${spec}" (dependency is agent -> host-contracts only).`,
+          );
+        }
+      }
 
       // 10. Host obtains invocation scope and runtime capabilities below MCP
       if (inHostSrc && (/^@pe\/mcps(?:\/|$)/.test(spec) || spec.includes("packages/mcps/"))) {

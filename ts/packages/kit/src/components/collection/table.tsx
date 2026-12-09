@@ -238,7 +238,7 @@ function buildColumnDefs<Row extends RowData>(
       else {
         const next: ColDef = { id: gId, header: groups[i]!, columns: [] };
         level.push(next);
-        level = (next as { columns: ColDef[] }).columns;
+        level = (next as unknown as { columns: ColDef[] }).columns;
       }
     }
     level.push(leaf);
