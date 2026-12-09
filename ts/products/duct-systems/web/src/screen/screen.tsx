@@ -327,38 +327,36 @@ export function SystemsPane({ ctx }: { ctx: DuctsSystemsContext }) {
   );
   const systemsPane = (
     <>
-      <Scroll className="min-h-0 flex-1">
-        <SystemsList
-          header={
-            <div className="flex flex-wrap items-center justify-between gap-2 p-1">
-              <span className="text-small">
-                {systemRows.length} systems /{" "}
-                {data.fanScope ? "fan repair scope open" : `${systems.length} open`}
-              </span>
-              <Popover
-                label="Duct settings"
-                trigger={(t) => (
-                  <Button {...t} label="Duct settings" icon={<Settings size={14} />} iconOnly />
-                )}
-              >
-                <div className="flex w-80 flex-col gap-2 p-2">
-                  <a href={fansLink([], search)}>Fan inputs</a>
-                  <SystemColours work={work} />
-                </div>
-              </Popover>
-            </div>
-          }
-          systems={systemRows}
-          all={page.system.kind === "all"}
-          fansOf={fansOf}
-          nameOf={nameOf}
-          notes={notes}
-          drawn={drawn}
-          page={systemKeys}
-          onQuery={(systemSearch) => ctx.page.query({ systemSearch })}
-          coverage={coverage}
-        />
-      </Scroll>
+      <SystemsList
+        header={
+          <div className="flex flex-wrap items-center justify-between gap-2 p-1">
+            <span className="text-small">
+              {systemRows.length} systems /{" "}
+              {data.fanScope ? "fan repair scope open" : `${systems.length} open`}
+            </span>
+            <Popover
+              label="Duct settings"
+              trigger={(t) => (
+                <Button {...t} label="Duct settings" icon={<Settings size={14} />} iconOnly />
+              )}
+            >
+              <div className="flex w-80 flex-col gap-2 p-2">
+                <a href={fansLink([], search)}>Fan inputs</a>
+                <SystemColours work={work} />
+              </div>
+            </Popover>
+          </div>
+        }
+        systems={systemRows}
+        all={page.system.kind === "all"}
+        fansOf={fansOf}
+        nameOf={nameOf}
+        notes={notes}
+        drawn={drawn}
+        page={systemKeys}
+        onQuery={(systemSearch) => ctx.page.query({ systemSearch })}
+        coverage={coverage}
+      />
       <ReadCoverage coverage={coverage} />
     </>
   );
@@ -802,26 +800,28 @@ const SystemsList = memo(function SystemsList({
           Clear
         </Button>
       </div>
-      <List
-        of={of}
-        label="systems"
-        search="always"
-        row={(system) => {
-          const fans = fansOf(system);
-          return systemRowParts(
-            system,
-            () => openSystem(system.key),
-            notes[system.key],
-            fans.map((f) => `${nameOf(f.unit)} ${f.role}: ${f.says}`),
-            () => <FanFacts facts={fans} nameOf={nameOf} />,
-          );
-        }}
-        empty={
-          <Empty story="scope" exit={empty.exit}>
-            {empty.message}
-          </Empty>
-        }
-      />
+      <Scroll className="min-h-0 flex-1">
+        <List
+          of={of}
+          label="systems"
+          search="always"
+          row={(system) => {
+            const fans = fansOf(system);
+            return systemRowParts(
+              system,
+              () => openSystem(system.key),
+              notes[system.key],
+              fans.map((f) => `${nameOf(f.unit)} ${f.role}: ${f.says}`),
+              () => <FanFacts facts={fans} nameOf={nameOf} />,
+            );
+          }}
+          empty={
+            <Empty story="scope" exit={empty.exit}>
+              {empty.message}
+            </Empty>
+          }
+        />
+      </Scroll>
     </>
   );
 });
@@ -908,9 +908,10 @@ function KindMenu({
     refused: (o) => o.refusal,
   });
   return (
-    <div className="w-72">
+    // Its own scroller: inside a popover the List would otherwise virtualize against the pane's.
+    <Scroll className="max-h-64 w-72">
       <List of={of} label="Unit kinds" row={(o) => ({ title: o.kind, sub: o.meaning })} />
-    </div>
+    </Scroll>
   );
 }
 function useTreeProjection(

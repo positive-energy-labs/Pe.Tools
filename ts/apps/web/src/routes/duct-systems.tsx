@@ -124,8 +124,14 @@ function DuctSystemsScreen({
     }
   }, [fanParam]);
 
+  // The contract maps the Page's open set to the read's input (system keys); the raw open set fails it.
   const scopeArgs = useMemo(
-    () => ({ system: systemSubject.value, fan: fanScope }),
+    () =>
+      pricingRead.args({
+        // The door writes subject codes (`systemCode`), so the open set's ids are codes.
+        system: systemSubject.value as Parameters<typeof pricingRead.args>[0]["system"],
+        fan: fanScope,
+      }),
     [systemSubject.value, fanScope],
   );
 

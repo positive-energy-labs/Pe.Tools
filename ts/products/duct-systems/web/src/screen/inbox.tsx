@@ -211,9 +211,9 @@ export function Inbox({
         ),
         title: item.title,
         lead: item.kind === "suggestion" ? <span data-tone="pea">pea</span> : undefined,
-        // The closed row gives the label the width: the status in its compact words.
+        // The closed row keeps the status in its compact words; damage words it when it blocks.
         damage,
-        meta: damage ? undefined : status,
+        meta: damage ?? status,
         actions: () => verbsOf(item, false),
         detail: () => (
           <>

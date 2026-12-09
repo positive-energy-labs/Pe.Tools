@@ -499,7 +499,10 @@ function BreakdownList({ split, scale, barW }: { split: Split; scale: number; ba
           }
           items={rows.map((row) => ({ key: row.key, at: row.at, dashed: row.key === "other" }))}
         >
-          <Table of={of} label="Loss groups and pricing rules" columns={columns} />
+          {/* Its own scroller: in the bar's popover the table would virtualize against the list's. */}
+          <Scroll className="max-h-96">
+            <Table of={of} label="Loss groups and pricing rules" columns={columns} />
+          </Scroll>
         </LeaderDiagram>
         {expanded && small.length > 1 ? (
           <Button
