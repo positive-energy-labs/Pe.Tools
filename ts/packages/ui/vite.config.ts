@@ -8,5 +8,8 @@ export default defineConfig(({ mode }) => ({
   test: {
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     environment: "jsdom",
+    // The editor tests read host-contracts' catalog, so the run takes the repo's isolated home.
+    setupFiles: ["../../tests/isolated-home/setup.ts"],
+    globalSetup: ["../../tests/isolated-home/global-setup.ts"],
   },
 }));
