@@ -4,7 +4,7 @@ import { AttentionDocument } from "@pe/web-kernel/attention";
 // Dated exception (ADR 0069, closes at ub-routes): the seven unported routes still declare their
 // panes as a kit layout. The manual reads `data-teach` from the DOM, so nothing here reads it.
 import type { TeachingLayout } from "@pe/kit/lang/teach";
-import { OutcomeDetails, useKeys } from "@pe/ui/write";
+import { OutcomeLine, press, useKeys } from "@pe/ui/write";
 import { RouteVisibility } from "@pe/web-kernel/shell/activity";
 import { SubjectDoor, type AdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { RouteBand } from "#/navigation/route-controls";
@@ -13,10 +13,9 @@ import { HistoryControls, ShellTimelineBand } from "./shell-timeline";
 
 /**
  * Shared chrome shell for every plain migrated Work route (ADR 0067, Contract 3).
- * Renders inside `R4Frame` using plain `<PaneSplit>` children (ZERO `GraphLayoutView`,
- * ZERO `TypedMount`, ZERO `TypedShell`), wiring:
- * - `SituationBand` (revision `r{N}`, status/alerts, route verbs, shared undo/redo + timeline)
- * - `Mod+Z` / `Mod+Shift+Z` / `Mod+Y` undo/redo hotkeys, scoped to the shown route
+ * Renders inside `R4Frame` around the route's panes, wiring:
+ * - `SituationBand` (revision `r{N}`, the status line, route verbs, shared undo/redo + timeline)
+ * - `Mod+Z` / `Mod+Shift+Z` / `Mod+Y` press the band's named undo/redo, scoped to the shown route
  * - `AttentionDocument` and optional `SubjectDoor` for One Find & sentence line
  */
 export function WorkRoute({
@@ -51,7 +50,8 @@ export function WorkRoute({
 }) {
   const visible = useContext(RouteVisibility);
   const scope = useRef<HTMLDivElement>(null);
-  const step = (direction: "undo" | "redo") => () => void timeline?.stepTimeline(direction);
+  // The key presses the band's command, so it shows the same busy and outcome as the button.
+  const step = (direction: "undo" | "redo") => () => void press(`--pe.work.${direction}`, "human");
   useKeys(
     [
       { chord: "Mod+Z", label: "undo", run: step("undo") },
@@ -72,10 +72,10 @@ export function WorkRoute({
           recorded={recorded}
         />
       ) : (
-        <>
+        <span className="flex items-center gap-1 justify-self-end">
+          <HistoryControls recorded={recorded} />
           <TimelineButtons owner={timeline} />
-          <HistoryControls owner={timeline} document={null} recorded={recorded} />
-        </>
+        </span>
       )
     ) : null;
 
@@ -86,32 +86,31 @@ export function WorkRoute({
           <span hidden aria-label="Route readiness" data-readiness={status?.readiness ?? "ready"} />
         )}
         <RouteBand route={route}>
-          <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
-            <SituationBand
-              context={
-                <>
-                  {context}
-                  {revision !== undefined ? <span>{`r${revision}`}</span> : null}
-                </>
-              }
-              alerts={
-                status?.says ? (
-                  <div className="min-w-0 whitespace-normal wrap-anywhere">
-                    <span
-                      role={status.blocked ? "alert" : "status"}
-                      aria-label="Route readiness"
-                      data-readiness={status.readiness ?? (status.blocked ? "blocked" : "ready")}
-                    >
-                      {status.says}
-                    </span>
-                    <OutcomeDetails detail={status.detail ?? null} />
-                  </div>
-                ) : null
-              }
-              verbs={verbs}
-              timeline={timelineNode}
-            />
-          </div>
+          <SituationBand
+            context={
+              <>
+                {context}
+                {revision !== undefined ? <span data-revision>{`r${revision}`}</span> : null}
+              </>
+            }
+            alerts={
+              status?.says ? (
+                <span
+                  aria-label="Route readiness"
+                  data-readiness={status.readiness ?? (status.blocked ? "blocked" : "ready")}
+                  className="flex min-w-0 flex-1"
+                >
+                  <OutcomeLine
+                    kind={status.blocked ? "error" : "advisory"}
+                    text={status.says}
+                    detail={status.detail ?? undefined}
+                  />
+                </span>
+              ) : null
+            }
+            verbs={verbs}
+            timeline={timelineNode}
+          />
         </RouteBand>
         <div className="flex size-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </div>

@@ -11,17 +11,16 @@ import {
 } from "@pe/agent-contracts";
 import type { HostRead } from "@pe/agent-contracts/route";
 import { type Members, type SubjectKey, AttentionScope } from "@pe/web-kernel/attention";
-import { ValueScope } from "@pe/kit/lang/list";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/ui/write";
 import { ElementIndexContext, elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
-import type { PlanHandle } from "@pe/kit/lang/write-action";
+import "#/ui.css";
 import { workCellAt, type WorkDoor } from "./cell-handle";
 import type { HostReadResult } from "./host-read";
 import type { WorkOutcome } from "./use-work";
 
 /**
- * Provides `ValueScope`, `AttentionScope` and `NativeObservationScope` for a plain migrated
+ * Provides `AttentionScope` and `NativeObservationScope` for a plain migrated
  * product pane (`duct-systems`, `fans`) so 3D hover/selection and Revit element context menus
  * work identically without Route-Kernel `TypedPane`.
  */
@@ -63,13 +62,11 @@ export function ProductPaneScope({
     references,
   };
   return (
-    <ValueScope value={value}>
-      <ElementIndexContext value={elements}>
-        <AttentionScope doc={doc} selected={selectedAtom} members={members}>
-          <NativeObservationScope value={observation}>{children}</NativeObservationScope>
-        </AttentionScope>
-      </ElementIndexContext>
-    </ValueScope>
+    <ElementIndexContext value={elements}>
+      <AttentionScope doc={doc} selected={selectedAtom} members={members}>
+        <NativeObservationScope value={observation}>{children}</NativeObservationScope>
+      </AttentionScope>
+    </ElementIndexContext>
   );
 }
 
@@ -111,18 +108,8 @@ export function buildProductDrawContext<
   readonly work: WorkDoor & { readonly doc: TWork | undefined };
   readonly editPatches?: (edit: TEdit) => readonly RouteStatePatch[];
   readonly describeEdit?: (meta: unknown) => { readonly label?: string };
-  readonly verbs: Readonly<
-    Record<
-      string,
-      | PlanHandle
-      | {
-          readonly run: (input?: unknown) => Promise<unknown>;
-          readonly pending?: boolean;
-          readonly refusal?: string | null;
-          readonly failure?: string | null;
-        }
-    >
-  >;
+  /** The product's verb handles by id; the product's draw context types them. */
+  readonly verbs: Readonly<Record<string, unknown>>;
   readonly readOnly?: string | null;
   readonly onWorkOutcome?: (outcome: WorkOutcome) => void;
   readonly refresh: () => void;
@@ -181,13 +168,9 @@ export function buildProductDrawContext<
       reads.get(source.key) ?? { state: "reading" as const, publication: null },
     absent: (state: { readonly state?: string; readonly reason?: string }) =>
       state.state === "refused" || state.state === "stale" ? (
-        <OutcomeLine
-          kind="refused"
-          label="Unavailable"
-          says={state.reason ?? "Reading unavailable"}
-        />
+        <OutcomeLine kind="refused" text={state.reason ?? "Reading unavailable"} />
       ) : (
-        <p role="status" className="p-2 t-small text-ink-2">
+        <p role="status" className="p-2 text-small text-ink-2">
           Loading…
         </p>
       ),

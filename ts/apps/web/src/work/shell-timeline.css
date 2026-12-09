@@ -1,79 +1,60 @@
+/* The Timeline tape (shell-timeline.tsx): three lanes in the band's Timeline track; it scrolls from
+   its right, where now is. */
 [data-slot="shell-timeline"] {
-  flex: 1 1 22rem;
-  max-width: 42rem;
-  --timeline-row: calc(var(--control-h) * 0.625);
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--gutter);
+  --timeline-row: 15px;
 }
-
 [data-slot="shell-timeline-tape"] {
+  position: relative;
   display: grid;
   flex: 1;
-  min-width: 0;
+  min-inline-size: 0;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--gutter);
+  gap: var(--spacing-gutter);
 }
-
 [data-slot="shell-timeline-labels"] {
   display: grid;
   grid-auto-rows: var(--timeline-row);
   align-items: center;
 }
-
 [data-slot="shell-timeline-scroll"] {
   direction: rtl;
   overflow-x: auto;
+  scrollbar-width: none;
 }
-
 [data-slot="shell-timeline-track"] {
   direction: ltr;
-  color: var(--pe-ink);
 }
-
 [data-slot="shell-timeline-ticks"],
 [data-slot="shell-timeline-lane"] {
   position: relative;
-  height: var(--timeline-row);
+  block-size: var(--timeline-row);
 }
-
 [data-slot="shell-timeline-lane"] {
-  background: linear-gradient(var(--pe-line), var(--pe-line)) center / 100% 1px no-repeat;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
 }
-
 [data-slot="shell-timeline-ticks"] > span,
 [data-slot="shell-timeline-mark"] {
   position: absolute;
   top: 0;
 }
-
 [data-slot="shell-timeline-mark"] > :is(a, span) {
   display: grid;
-  width: var(--control-h);
-  height: var(--timeline-row);
+  inline-size: var(--spacing-row);
+  block-size: var(--timeline-row);
   place-items: center;
-  background: var(--pe-page);
-  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--page);
+  border-radius: var(--radius);
 }
-
 [data-slot="shell-timeline-mark"] > :is(a, span):hover {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
+  background: var(--hover);
 }
-
 [data-slot="shell-timeline-mark"][data-crowded] svg {
   border-block-end: 1px dotted currentColor;
 }
-
-[data-slot="shell-timeline-controls"] {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--gutter) / 2);
-}
-
-[data-slot="shell-timeline-controls"] > [role="status"] {
-  max-width: 12ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
+[data-slot="shell-timeline-says"] {
+  position: absolute;
+  inset: auto 0 0 auto;
+  padding-inline: 4px;
+  background: var(--page);
 }
