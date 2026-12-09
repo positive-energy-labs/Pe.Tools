@@ -259,6 +259,7 @@ describe("@pe/host-internal/cas", () => {
 
     const events: string[] = [];
     const trackedDirFds = new Set<number>();
+    const trackedTempFds = new Set<number>();
     const dirFlags = constants.O_RDONLY | constants.O_DIRECTORY;
 
     try {
@@ -267,15 +268,19 @@ describe("@pe/host-internal/cas", () => {
         if (typeof flags === "number" && (flags & constants.O_DIRECTORY) !== 0) {
           trackedDirFds.add(fd);
           events.push(`sync:openDir:${String(path)}`);
+        } else if (String(path).endsWith(".tmp")) {
+          trackedTempFds.add(fd);
         }
         return fd;
       }) as typeof fs.openSync;
       fs.fsyncSync = ((fd) => {
         if (trackedDirFds.has(fd)) events.push("sync:fsyncDir");
+        else if (trackedTempFds.has(fd)) events.push("sync:fsyncTemp");
         realFsyncSync(fd);
       }) as typeof fs.fsyncSync;
       fs.closeSync = ((fd) => {
         if (trackedDirFds.delete(fd)) events.push("sync:closeDir");
+        trackedTempFds.delete(fd);
         realCloseSync(fd);
       }) as typeof fs.closeSync;
       fs.linkSync = ((oldPath, newPath) => {
@@ -324,24 +329,26 @@ describe("@pe/host-internal/cas", () => {
       expect(CAS_STALE_TEMP_MAX_AGE_MS).toBeGreaterThanOrEqual(60_000);
       const quarantineDir = join(dir, "quarantine");
 
-      // 1. Sync first write: link -> openDir -> fsyncDir -> closeDir.
+      // 1. Sync first write: fsyncTemp -> link -> openDir -> fsyncDir -> closeDir.
       const syncBytes = Buffer.from("sync-durability-blob", "utf8");
       const first = cas.putBytes(syncBytes);
       expect(first.quarantinedPath).toBeUndefined();
       expect(events).toEqual([
+        "sync:fsyncTemp",
         `sync:link:${first.path}`,
         `sync:openDir:${dirname(first.path)}`,
         "sync:fsyncDir",
         "sync:closeDir",
       ]);
 
-      // 2. Sync heal (same-length zeroed blob): rename to quarantine -> link -> fsync shard dir -> fsync quarantine dir.
+      // 2. Sync heal (same-length zeroed blob): fsyncTemp -> rename to quarantine -> link -> fsync shard dir -> fsync quarantine dir.
       events.length = 0;
       writeFileSync(first.path, Buffer.alloc(syncBytes.byteLength, 0));
       const healedSync = cas.putBytes(syncBytes);
       expect(healedSync.existed).toBe(false);
       expect(healedSync.quarantinedPath).toBeDefined();
       expect(events).toEqual([
+        "sync:fsyncTemp",
         `sync:rename:${first.path}->${healedSync.quarantinedPath}`,
         `sync:link:${first.path}`,
         `sync:openDir:${dirname(first.path)}`,
