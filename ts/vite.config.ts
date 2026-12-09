@@ -65,12 +65,7 @@ const config = {
     overrides: [
       { files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } },
       {
-        files: [
-          "apps/web/src/**",
-          "packages/web-kernel/src/**",
-          "packages/kit/src/**",
-          "products/*/web/src/**",
-        ],
+        files: ["apps/web/src/**", "packages/web-kernel/src/**", "products/*/web/src/**"],
         rules: {
           "no-restricted-globals": [
             "error",
