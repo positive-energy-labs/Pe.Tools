@@ -122,23 +122,26 @@ function recoverFence(
     const migrated = getMeta(tx, "fence_external") !== null;
     const previous = migrated ? fence : readFence(`${path}.epoch`);
     // Preserve a legacy refusal outside the directory just as durably as a matching epoch.
-    const record =
+    const record: Exclude<Fence, { kind: "missing" }> =
       previous.kind === "ok"
-        ? { epoch: previous.epoch }
+        ? previous
         : previous.kind === "unreadable"
-          ? { blocked: `The previous discard fence was unreadable (${previous.reason}).` }
+          ? {
+              kind: "unreadable",
+              reason: `The previous discard fence was unreadable (${previous.reason}).`,
+            }
           : first && !migrated
-            ? { epoch }
-            : { blocked: "The discard fence was missing." };
+            ? { kind: "ok", epoch }
+            : { kind: "unreadable", reason: "The discard fence was missing." };
     try {
-      writeFence(fencePath, record);
+      writeFence(
+        fencePath,
+        record.kind === "ok" ? { epoch: record.epoch } : { blocked: record.reason },
+      );
     } catch (error) {
       return closed(String(error));
     }
-    fence =
-      "epoch" in record
-        ? { kind: "ok", epoch: record.epoch }
-        : { kind: "unreadable", reason: record.blocked };
+    fence = record;
   }
   setMeta(tx, "fence_external", "1");
   if (fence.kind === "unreadable") return closed(fence.reason);

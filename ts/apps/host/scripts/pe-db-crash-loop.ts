@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { and, count, eq, sql } from "drizzle-orm";
-import { Effect, Exit, FiberMap, Scope } from "effect";
+import { Effect, FiberMap } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { z } from "zod";
@@ -63,7 +63,6 @@ async function writer(root: string, id: string, phase: Phase) {
         return result;
       }),
   };
-  const scope = Scope.makeUnsafe();
   const program = Effect.gen(function* () {
     const owners = { attempts: yield* owner(), cancels: yield* owner() };
     const journal = new ActionJournal(
@@ -113,17 +112,13 @@ async function writer(root: string, id: string, phase: Phase) {
     if (phase === "committed") park(phase);
     throw Error(`The writer passed its ${phase} checkpoint`);
   }).pipe(
-    Effect.provideService(Scope.Scope, scope),
+    Effect.scoped,
     Effect.provide(FetchHttpClient.layer),
     Effect.provide(NodeFileSystem.layer),
     Effect.provide(NodePath.layer),
+    Effect.ensuring(Effect.sync(db.close)),
   );
-  try {
-    await Effect.runPromise(program);
-  } finally {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-    db.close();
-  }
+  await Effect.runPromise(program); // effect-edge: crash-writer-process
 }
 
 async function check(root: string, id: string, phase: Phase, floor: number) {
