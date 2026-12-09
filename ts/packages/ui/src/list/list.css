@@ -11,38 +11,10 @@
     (var(--chrome, 0) + attr(data-depth type(<number>), 0)) * var(--spacing-row)
   );
 }
-[data-stick] > .pe-head {
-  inset-block: auto 0;
-}
 /* Meta keeps up to 6ch; the title's 12ch floor gives way first (row 25). */
 .pe-title {
   min-inline-size: min(12ch, 100% - 6ch - 2em);
 }
 .pe-meta {
   min-inline-size: calc-size(max-content, min(size, 6ch));
-}
-[role="gridcell"][data-lock]::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 100%;
-  inline-size: 6px;
-  background: linear-gradient(to right, var(--shade), transparent);
-  animation: pe-shade linear both;
-  animation-timeline: scroll(nearest inline); /* shade only while scrolled sideways, no JS (L179) */
-  animation-range: 0 24px;
-}
-@keyframes pe-shade {
-  from {
-    opacity: 0;
-  }
-}
-@container scroll (width < 36rem) {
-  [role="row"] {
-    grid-template-columns: 1fr;
-    block-size: auto;
-  }
-  [role="gridcell"]::before {
-    content: attr(data-label) " ";
-    color: var(--ink-2);
-  }
 }

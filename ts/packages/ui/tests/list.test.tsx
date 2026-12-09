@@ -11,14 +11,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   List,
-  queryCodec,
   Table,
   useCollection,
   type Collection,
   type CollectionInput,
 } from "../src/list/index.tsx";
 
-type Item = { id: string; name: string; kind: string; level: string; note?: boolean };
+type Item = { id: string; name: string; kind: string; level: string };
 const KINDS = ["duct", "pipe", "fan"];
 const make = (n: number, prefix = "Row") =>
   Array.from({ length: n }, (_, i) => ({
@@ -35,20 +34,16 @@ const FIELDS = [
   { id: "level", label: "Level", of: (i: Item) => i.level },
 ];
 const COLUMNS = [
-  { field: "kind", cell: (i: Item) => i.kind, lock: true as const },
+  { field: "kind", cell: (i: Item) => i.kind },
   { field: "level", cell: (i: Item) => i.level },
 ];
 
 let of!: Collection<Item>;
-type HarnessProps = Partial<CollectionInput<Item>> & {
-  table?: boolean;
-  search?: boolean;
-  onCellMenu?: (a: Element, i: Item, f: string) => void;
-};
-function Harness({ table, search, onCellMenu, ...input }: HarnessProps) {
+type HarnessProps = Partial<CollectionInput<Item>> & { table?: boolean; search?: boolean };
+function Harness({ table, search, ...input }: HarnessProps) {
   of = useCollection<Item>({ nodes: NODES, text, fields: FIELDS, onPick: () => {}, ...input });
   return table ? (
-    <Table of={of} label="Things" columns={COLUMNS} onCellMenu={onCellMenu} />
+    <Table of={of} label="Things" columns={COLUMNS} />
   ) : (
     <List of={of} label="Things" row={(i) => ({ title: i.name })} search={search} />
   );
@@ -101,50 +96,26 @@ function ourFocusCalls() {
   });
   return calls;
 }
-const box = () => screen.getByRole<HTMLInputElement>("combobox");
+const box = () => screen.getByRole<HTMLInputElement>("searchbox");
 const rows = () => screen.getByRole("listbox", { name: "Things" });
-const pills = () => of.query.pills.map((p) => `${p.field}=${p.value}`);
 
 describe("list falsifiers", () => {
-  it("1: Escape order is completion, words, last pill, rows; Backspace reopens and removes the last pill", async () => {
+  it("1: Escape in search clears the keywords, then lets the key through", async () => {
     const user = userEvent.setup();
-    const focus = ourFocusCalls();
     render(<Harness search />);
-    await user.click(box()); // a click into the empty box opens the field menu
-    expect(box().getAttribute("aria-expanded")).toBe("true");
-    await user.keyboard("{Enter}{Enter}"); // field Kind, then its first value
-    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}{Enter}"); // ↓ opens, then Level and its first value
-    expect(pills()).toEqual(["kind=duct", "level=L1"]);
     await user.type(box(), "row");
-    expect(box().getAttribute("aria-expanded")).toBe("true");
     await user.keyboard("{Escape}");
-    expect([box().getAttribute("aria-expanded"), box().value]).toEqual(["false", "row"]);
-    await user.keyboard("{Escape}");
-    expect(box().value).toBe("");
-    await user.keyboard("{Escape}");
-    expect(pills()).toEqual(["kind=duct"]);
-    await user.keyboard("{Escape}");
-    expect(pills()).toEqual(["kind=duct"]);
-    expect(document.activeElement).toBe(rows());
-    expect(focus).toEqual([{ preventScroll: true }]);
-
-    await user.click(box());
-    await user.keyboard("{Escape}{Backspace}"); // empty box: reopen the last pill with its value selected
-    expect([box().value, box().selectionStart, box().selectionEnd]).toEqual(["duct", 0, 4]);
-    expect(screen.getAllByRole("option", { name: /pipe/ })).toHaveLength(1); // its values, counts live
-    await user.keyboard("{Escape}");
-    expect([pills(), box().value]).toEqual([["kind=duct"], ""]);
-    await user.keyboard("{Backspace}{Backspace}");
-    expect(pills()).toEqual([]);
+    expect([box().value, of.query.keywords]).toEqual(["", ""]);
+    const second = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    box().dispatchEvent(second);
+    expect([second.defaultPrevented, document.activeElement]).toEqual([false, box()]);
   });
 
   it("2: IME confirmation never picks, moves the cursor or activates", async () => {
     const onPick = vi.fn();
     render(<Harness search onPick={onPick} />);
-    await userEvent.click(box());
+    await userEvent.type(box(), "row");
     fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
-    expect(pills()).toEqual([]);
-    expect(box().getAttribute("aria-expanded")).toBe("true");
     act(() => rows().focus());
     fireEvent.keyDown(rows(), { key: "ArrowDown", isComposing: true });
     expect(of.cursor).toBeNull();
@@ -157,18 +128,16 @@ describe("list falsifiers", () => {
   it("3: focus never scrolls; only a key move scrolls, once", async () => {
     const focus = ourFocusCalls();
     const top = vi.spyOn(Element.prototype, "scrollTop", "set");
-    const withNote = [{ key: "n", item: { ...make(1)[0]!, id: "n", note: true } }, ...NODES];
-    const note = (i: Item) => !!i.note;
-    const { rerender } = render(<Harness nodes={withNote} note={note} />);
+    const { rerender } = render(<Harness />);
     const user = userEvent.setup();
     await user.hover(screen.getByText("Row 3"));
-    rerender(<Harness nodes={[...withNote]} note={note} />);
+    rerender(<Harness nodes={[...NODES]} />);
     fireEvent(window, new Event("resize"));
     expect(of.cursor).toBeNull(); // a list starts with no cursor (L149)
     await user.tab();
     expect(document.activeElement).toBe(rows());
     // First keyboard focus cursors the first visible row via `:focus-visible`, which jsdom 28 never matches
-    // after a Tab (probed); the browser drive proves that clause. Here the cursor stays null and ArrowDown skips the note.
+    // after a Tab (probed); the browser drive proves that clause. Here the cursor stays null.
     expect(focus).toEqual([]);
     // TanStack writes the scroller's own offset back once on attach, moving nothing; nothing else writes.
     expect([moves, top.mock.calls.length]).toEqual([[0], 0]);
@@ -206,68 +175,33 @@ describe("list falsifiers", () => {
     await user.click(screen.getByLabelText("composer"));
     await user.keyboard("/");
     expect([(document.activeElement as HTMLTextAreaElement).value, box().value]).toEqual(["/", ""]);
-    await user.type(box(), "row 1{Enter}{ArrowDown}"); // committed words hand ArrowDown to the rows
+    await user.type(box(), "row 1{ArrowDown}"); // ArrowDown hands off to the rows
     expect(document.activeElement).toBe(rows());
     expect(of.cursor).toBe("r1");
   });
 
-  it("6: typing publishes once after 250 ms idle; a pick publishes now; an unknown version refuses", () => {
+  it("6: typing publishes once after 250 ms idle; a clear publishes now; given pills filter by equality", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); // RTL's async wrapper needs a real setTimeout
     const onQuery = vi.fn();
-    render(<Harness search onQuery={onQuery} />);
-    for (const words of ["r", "ro", "row"]) fireEvent.change(box(), { target: { value: words } });
+    const { rerender } = render(<Harness search onQuery={onQuery} />);
+    for (const keywords of ["r", "ro", "row"])
+      fireEvent.change(box(), { target: { value: keywords } });
     act(() => void vi.advanceTimersByTime(249));
     expect(onQuery).not.toHaveBeenCalled();
     act(() => void vi.advanceTimersByTime(1));
-    expect(onQuery.mock.calls).toEqual([[{ words: "row", pills: [] }, "idle"]]);
-    fireEvent.change(box(), { target: { value: "" } });
-    for (const key of ["Escape", "ArrowDown", "Enter", "Enter"]) fireEvent.keyDown(box(), { key });
-    expect(onQuery.mock.calls.at(-1)).toEqual([
-      { words: "", pills: [{ field: "kind", value: "duct" }] },
-      "now",
-    ]);
-    expect(queryCodec.decode('{"v":2}')).toHaveProperty("refused");
-    expect(
-      queryCodec.decode(
-        queryCodec.encode({ words: "a b", pills: [{ field: "kind", value: "", not: true }] }),
-      ),
-    ).toEqual({
-      words: "a b",
-      pills: [{ field: "kind", value: "", not: true }],
-    });
+    expect(onQuery.mock.calls).toEqual([[{ keywords: "row", pills: [] }, "idle"]]);
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(onQuery.mock.calls.at(-1)).toEqual([{ keywords: "", pills: [] }, "now"]);
+    const pill = (op: string) => ({ keywords: "", pills: [{ field: "kind", op, value: "duct" }] });
+    rerender(<Harness search query={pill("=")} />);
+    expect(of.shown).toBe(14);
+    rerender(<Harness search query={pill("~")} />); // an operator ui does not know never broadens
+    expect(of.shown).toBe(0);
   });
 
-  it("7: a second value for a field replaces its pill in place; counts exclude the field's own pill; zero counts are disabled", async () => {
+  it("8: table sort marks only the sorted head", async () => {
     const user = userEvent.setup();
-    render(<Harness search />);
-    act(() =>
-      of.setQuery(
-        {
-          words: "",
-          pills: [
-            { field: "kind", value: "duct" },
-            { field: "level", value: "L1" },
-          ],
-        },
-        "now",
-      ),
-    );
-    expect([...of.counts("kind")]).toEqual([
-      ["duct", 14],
-      ["pipe", 13],
-      ["fan", 0],
-    ]);
-    await user.click(box());
-    await user.keyboard("{Enter}{ArrowDown}{Enter}"); // Kind → pipe
-    expect(pills()).toEqual(["kind=pipe", "level=L1"]);
-    await user.keyboard("{ArrowDown}{Enter}"); // Kind values again
-    expect(screen.getByRole("option", { name: /fan/ }).getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("8: table sort, Shift+F, ArrowRight and the cell context menu anchor", async () => {
-    const onCellMenu = vi.fn();
-    const user = userEvent.setup();
-    render(<Harness table onCellMenu={onCellMenu} />);
+    render(<Harness table />);
     const [kind, level] = screen.getAllByRole("columnheader");
     await user.click(screen.getByRole("button", { name: "Level" }));
     expect([kind!.getAttribute("aria-sort"), level!.getAttribute("aria-sort")]).toEqual([
@@ -276,18 +210,6 @@ describe("list falsifiers", () => {
     ]);
     await user.click(screen.getByRole("button", { name: /Level/ }));
     expect(level!.getAttribute("aria-sort")).toBe("descending");
-    const grid = screen.getByRole("grid");
-    act(() => grid.focus());
-    await user.keyboard("{ArrowDown}{ArrowRight}");
-    expect(of.col).toBe(1);
-    expect(grid.getAttribute("aria-activedescendant")).toMatch(/1$/);
-    await user.keyboard("{Shift>}F{/Shift}");
-    expect([box().getAttribute("aria-expanded"), document.activeElement]).toEqual(["true", box()]);
-    const cell = screen.getAllByRole("gridcell")[1]!;
-    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    cell.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
-    expect(onCellMenu).toHaveBeenCalledWith(cell, of.view[0]!.node.item, "level");
   });
 
   it("9: a hidden-then-shown pane keeps non-zero row heights", () => {

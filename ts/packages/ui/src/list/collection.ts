@@ -2,15 +2,18 @@
 import { useDeferredValue, useMemo, useRef, useState } from "react";
 
 export type Key = string;
-export type Node<T> = { key: Key; item: T; children?: readonly Node<T>[]; stick?: "bottom" };
+export type Node<T> = { key: Key; item: T; children?: readonly Node<T>[] };
 export type Field<T> = {
   id: string;
   label: string;
   of: (item: T) => string | readonly string[];
   kind?: "text" | "number";
 };
-export type Pill = { field: string; value: string; not?: true }; // value "" is the `empty` operator
-export type Query = { words: string; pills: readonly Pill[] };
+/** The search address as `@pe/agent-contracts` list-search shapes it, so the app passes it through unchanged. */
+export type Query = {
+  keywords: string;
+  pills: readonly { field: string; op: string; value: string }[];
+};
 export type Sort = { field: string; dir: "asc" | "desc" };
 export type Marks = { damage?: string | null; hit?: boolean; weight?: number }; // projection input: item data only
 export type Entry<T> =
@@ -30,7 +33,6 @@ export interface CollectionInput<T> {
   onSelect?: (keys: ReadonlySet<Key>) => void;
   onPick: (key: Key) => void; // Enter or click on a non-refused row
   closed?: Iterable<Key>; // heads closed at mount
-  note?: (item: T) => boolean;
   refused?: (item: T) => string | null;
   subject?: (item: T) => string;
   marks?: (item: T) => Marks;
@@ -39,7 +41,7 @@ export interface CollectionInput<T> {
 /** The spec's Public surface plus the operations faces drive; faces own no state, so they live here. */
 export type Collection<T> = ReturnType<typeof useCollection<T>>;
 
-export const EMPTY: Query = { words: "", pills: [] };
+export const EMPTY: Query = { keywords: "", pills: [] };
 const low = (s: string) => s.toLocaleLowerCase();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const vals = <T>(f: Field<T> | undefined, item: T) => (f ? [f.of(item)].flat() : []);
@@ -59,46 +61,27 @@ export function fuzzy(q: string, text: string) {
   return { score, at };
 }
 
-const parse = (s: string) => {
-  try {
-    return JSON.parse(s) as { v?: unknown; words?: string; pills?: Pill[] };
-  } catch {}
-};
-export const queryCodec = {
-  encode: (q: Query) => JSON.stringify({ v: 1, words: q.words, pills: q.pills }),
-  decode(s: string): Query | { refused: string } {
-    const o = parse(s);
-    if (!o) return { refused: "the search address is not JSON" };
-    if (o.v !== 1) return { refused: `search version ${String(o.v)} is not supported` };
-    const ok = ([k, v]: [string, unknown]) => (k === "not" ? v === true : typeof v === "string");
-    if (!(o.pills ?? []).every((p) => Object.entries(p).every(ok)))
-      return { refused: "a search operator is not supported" };
-    return { words: o.words ?? "", pills: o.pills ?? [] };
-  },
-};
-
 export function useCollection<T>(input: CollectionInput<T>) {
-  const { nodes, text, fields = [], mode, note } = input;
+  const { nodes, text, fields = [], mode } = input;
   // Local echo of the query, valid while `input.query` is the one it was typed over.
   const [[base, local], setLocal] = useState([input.query, input.query ?? EMPTY]);
   const query = base === input.query ? local : (input.query ?? EMPTY);
   const [sort, setSortLocal] = useState(input.sort ?? null);
   const [closed, setClosed] = useState<ReadonlySet<Key>>(() => new Set(input.closed));
-  const [at, setAt] = useState({ cursor: null as Key | null, col: 0, landed: null as Key | null });
+  const [at, setAt] = useState({ cursor: null as Key | null, landed: null as Key | null });
   const [own, setOwn] = useState<ReadonlySet<Key>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const goal = useRef<Key | null>(null); // a named move's target; the body scrolls to it once (N4)
   const q = useDeferredValue(query); // input echo stays local; filtering runs in a transition (L159)
 
   const built = useMemo(() => {
-    const words = low(q.words).split(/\s+/).filter(Boolean);
+    const words = low(q.keywords).split(/\s+/).filter(Boolean);
     const field = (id: string) => fields.find((f) => f.id === id);
-    const score = (item: T, skip?: string) => {
-      for (const p of q.pills) {
-        const vs = vals(field(p.field), item);
-        const hit = p.value ? vs.includes(p.value) : !vs.some(Boolean);
-        if (p.field !== skip && field(p.field) && hit === !!p.not) return null;
-      }
+    const score = (item: T) => {
+      // A pill the app hands over is an equality; any other operator matches nothing (never broadens).
+      const hit = (p: Query["pills"][number]) =>
+        p.op === "=" && vals(field(p.field), item).includes(p.value);
+      if (!q.pills.every(hit)) return null;
       if (mode === "fuzzy")
         return words.length ? (fuzzy(words.join(""), text(item))?.score ?? null) : 0;
       const hay = low([text(item), ...fields.flatMap((f) => vals(f, item))].join(" "));
@@ -115,7 +98,7 @@ export function useCollection<T>(input: CollectionInput<T>) {
           ? 0 // toSorted is stable, so no sort keeps node order
           : (sort?.dir === "desc" ? -1 : 1) *
             (by.kind === "number" ? +value(a) - +value(b) : collator.compare(value(a), value(b)));
-    const leaves: T[] = [];
+    let total = 0;
     const up = new Map<Key, Key>();
     const active = words.length + q.pills.length > 0;
     const walk = (list: readonly Node<T>[], depth: number, parent?: Key): [Entry<T>[], number] => {
@@ -129,7 +112,7 @@ export function useCollection<T>(input: CollectionInput<T>) {
           if (n || !active)
             out = out.concat([{ kind: "head", node, depth, open, count: n }], open ? inner : []);
           count += n;
-        } else if (leaves.push(node.item) && s !== null) {
+        } else if (++total && s !== null) {
           out.push({ kind: "row", node, depth });
           count++;
         }
@@ -137,28 +120,17 @@ export function useCollection<T>(input: CollectionInput<T>) {
       return [out, count];
     };
     const [view, shown] = walk(nodes, 0);
-    const counts = (id: string) => {
-      const m = new Map<string, number>();
-      for (const item of leaves) {
-        const n = score(item, id) === null ? 0 : 1;
-        for (const v of vals(field(id), item)) m.set(v, (m.get(v) ?? 0) + n);
-      }
-      return m;
-    };
     const index = new Map(view.map((e, i) => [e.node.key, i]));
     const open = new Set(view.flatMap((e) => (e.kind === "head" && e.open ? [e.node.key] : [])));
-    const bottoms = view.flatMap((e, i) => (e.kind === "head" && e.node.stick ? [i] : []));
     const deep = Math.max(0, ...view.map((e) => e.depth)); // how many heads can stack stuck
-    return { view, shown, total: leaves.length, counts, index, open, up, bottoms, deep };
+    return { view, shown, total, index, open, up, deep };
   }, [nodes, text, fields, mode, q, sort, closed]);
 
   const { view, index, up } = built;
   const selected = input.selected ?? own;
   const select = (s: ReadonlySet<Key>) => (setOwn(s), input.onSelect?.(s));
-  const ok = (e?: Entry<T>) => !!e && (e.kind === "head" || !note?.(e.node.item)); // notes are never cursored (L698)
-  /** Any gesture clears the landing; the column stays unless named. */
-  const setCursor = (key: Key | null, c?: number) =>
-    setAt((a) => ({ cursor: key, col: c ?? a.col, landed: null }));
+  /** Any gesture clears the landing. */
+  const setCursor = (key: Key | null) => setAt({ cursor: key, landed: null });
   const many = input.selection === "many";
   return {
     ...built,
@@ -185,21 +157,19 @@ export function useCollection<T>(input: CollectionInput<T>) {
       goal.current = key;
     },
     move(delta: number) {
-      const step = Math.abs(delta) === Infinity ? -Math.sign(delta) : Math.sign(delta); // Home/End walk back inward
       const from = index.get(at.cursor ?? "") ?? (delta > 0 ? -1 : view.length);
-      let j = Math.max(0, Math.min(view.length - 1, from + delta));
-      while (view[j] && !ok(view[j])) j += step;
-      if (!view[j]) return;
-      setCursor(view[j]!.node.key);
-      goal.current = view[j]!.node.key;
+      const e = view[Math.max(0, Math.min(view.length - 1, from + delta))];
+      if (!e) return;
+      setCursor(e.node.key);
+      goal.current = e.node.key;
     },
     enter(from: number) {
-      const j = view.findIndex((e, k) => k >= from && ok(e)); // first keyboard focus: no scroll (L77, L972)
-      if (j >= 0) setCursor(view[j]!.node.key);
+      const e = view[Math.min(from, view.length - 1)]; // first keyboard focus: no scroll (L77, L972)
+      if (e) setCursor(e.node.key);
     },
     pick(key: Key, range?: boolean) {
       const e = view[index.get(key) ?? -1];
-      if (!ok(e) || input.refused?.(e!.node.item)) return;
+      if (!e || input.refused?.(e.node.item)) return;
       const [a, b] = [index.get(at.cursor ?? key)!, index.get(key)!].toSorted((x, y) => x - y);
       const span = view.slice(a, b! + 1).map((x) => x.node.key);
       select(new Set(range && many ? [...selected, ...span] : [key]));

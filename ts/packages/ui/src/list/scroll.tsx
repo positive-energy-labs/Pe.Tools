@@ -47,7 +47,7 @@ export function useBody<T>(of: Collection<T>, chrome: number) {
     measureElement: (row) => (row as HTMLElement).offsetHeight || h, // a zero never replaces a real height (L780)
     rangeExtractor: (r) => {
       const n = 2 * (r.endIndex - r.startIndex + 1); // OVERSCAN_VIEWPORTS = 2 per side (L84)
-      const out = new Set(keep.concat(of.bottoms.filter((i) => i > r.endIndex)));
+      const out = new Set(keep);
       for (let i = Math.max(0, r.startIndex - n); i <= Math.min(r.count - 1, r.endIndex + n); i++)
         out.add(i);
       // the stuck head chain over the first row
@@ -61,11 +61,10 @@ export function useBody<T>(of: Collection<T>, chrome: number) {
     of.goal.current = null;
     if (i != null) v.scrollToIndex(i); // a key move or reveal(key) is a named move (N4)
   });
-  /** A row's offset, or the block a sticky head rides in: its own block (top) or everything above it (bottom). */
+  /** A row's offset, or the block a sticky head rides in: its own block. */
   const place = (i: number, start: number) => {
     const e = view[i]!;
     if (e.kind !== "head") return { transform: `translateY(${start - margin}px)` };
-    if (e.node.stick) return { top: 0, height: start + h - margin };
     let end = i + 1;
     while (view[end] && view[end]!.depth > e.depth) end++;
     return {
