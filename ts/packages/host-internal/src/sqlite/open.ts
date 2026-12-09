@@ -36,6 +36,30 @@ export interface OpenedSqliteDatabase<TRelations extends AnyRelations = EmptyRel
 const isMemoryPath = (path: string): boolean =>
   path === ":memory:" || path.startsWith("file::memory:");
 
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+
+/**
+ * Decode a computed SQLite integer at the Drizzle query boundary (`sql\`...\`.mapWith(decodeSafeInteger)`).
+ * `drizzle-orm/node-sqlite` enables `setReadBigInts(true)` on mapped queries, so raw `sql` integer
+ * expressions arrive as `bigint` rather than `number`. Fails loudly outside JS safe-integer bounds.
+ */
+export function decodeSafeInteger(value: unknown): number {
+  if (typeof value === "bigint") {
+    if (value > MAX_SAFE_BIGINT || value < MIN_SAFE_BIGINT) {
+      throw new RangeError(`SQLite integer ${value} exceeds JS safe integer bounds`);
+    }
+    return Number(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) {
+      throw new RangeError(`SQLite integer ${value} is not a safe integer`);
+    }
+    return value;
+  }
+  throw new TypeError(`Expected SQLite integer (bigint or number), got ${typeof value}`);
+}
+
 /**
  * Open a `node:sqlite` `DatabaseSync` handle wrapped with `drizzle-orm/node-sqlite`,
  * configuring WAL (verified on readback for file-backed DBs), `synchronous`,

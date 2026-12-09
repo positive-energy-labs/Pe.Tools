@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { RouteDocumentStore } from "@pe/runtime";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
+import { decodeSafeInteger } from "./open.ts";
 import type { PeDb, PeDbConnection } from "./pe-db.ts";
 import { documentLineage, hostFact, subject, workEdit } from "./pe-db.schema.ts";
 import { yieldEventLoop } from "./yield.ts";
@@ -223,9 +224,9 @@ export function peDbRouteDocumentStore(
         .select({
           kind: subject.kind,
           scopeKey: subject.scopeKey,
-          bytes: sql<number>`length(cast(${subject.docJson} as blob)) + coalesce(
+          bytes: sql`length(cast(${subject.docJson} as blob)) + coalesce(
           (select sum(length(cast(${workEdit.recordJson} as blob))) from ${workEdit}
-            where ${workEdit.subjectId} = ${subject.id}), 0)`,
+            where ${workEdit.subjectId} = ${subject.id}), 0)`.mapWith(decodeSafeInteger),
         })
         .from(subject)
         .orderBy(subject.id)
