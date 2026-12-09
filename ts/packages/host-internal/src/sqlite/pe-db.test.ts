@@ -573,11 +573,11 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
         .all()
         .map((row) => [row.commandId, row]),
     );
-    expect(attempts.get("cmd-bridge")).toMatchObject({
+    expect(attempts.get("cmd-bridge")).toEqual({
       commandId: "cmd-bridge",
       state: "succeeded",
       dispatchedMs: 1001,
-      evidenceSha: expect.stringMatching(/^[0-9a-f]{64}$/),
+      evidenceSha: "3184370e8e8abd6521f84e9bd3f59e6eedb7a358a36b4dc34a657f3fb696f4c7",
     });
     expect(attempts.get("cmd-sdk")).toEqual({
       commandId: "cmd-sdk",
