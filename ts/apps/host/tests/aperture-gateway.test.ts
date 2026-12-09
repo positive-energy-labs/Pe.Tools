@@ -1,3 +1,4 @@
+import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
@@ -206,4 +207,60 @@ test("start-up refresh never removes owned lanes when the gateway answers an emp
     applied.flat().filter((m) => (m as { operation?: string }).operation === "remove"),
   ).toEqual([]);
   expect(await t3.read()).toEqual(before);
+});
+
+test("gateway schema restricts host characters, arg builder encodes safely, and model ids disallow control chars and unbounded length", async () => {
+  for (const bad of [
+    "http://a'b.example",
+    'http://a"b.example',
+    "http://a;b.example",
+    "http://a`b.example",
+    "http://a,b.example",
+    "http://a=b.example",
+  ]) {
+    expect(apertureGatewaySchema.safeParse(bad).success, `expected refusal for ${bad}`).toBe(false);
+  }
+  for (const good of [
+    "https://aperture.example.ts.net",
+    "http://127.0.0.1:8080",
+    "http://[::1]:8080",
+  ]) {
+    expect(apertureGatewaySchema.safeParse(good).success, `expected acceptance for ${good}`).toBe(
+      true,
+    );
+  }
+
+  // Defense-in-depth: even if an unvalidated string reaches planAperture, JSON/TOML/CLI encoding escapes quotes.
+  const hostile = "http://a'b\"c.example";
+  const mutations = planAperture(
+    hostile,
+    [
+      { id: "claude-sonnet-5-5", requiresClientAuth: false, endpoints: ["/v1/messages"] },
+      { id: "gpt-6.1-terra", requiresClientAuth: false, endpoints: ["/v1/responses"] },
+    ],
+    {},
+  );
+  const claudeArgs = (mutations[0] as { instance: { config: { launchArgs: string } } }).instance
+    .config.launchArgs;
+  const codexArgs = (mutations[1] as { instance: { config: { launchArgs: string } } }).instance
+    .config.launchArgs;
+  expect(claudeArgs).toContain("'\\''");
+  expect(claudeArgs).toContain('\\"');
+  expect(codexArgs).toContain("'\\''");
+  expect(codexArgs).toContain('\\"');
+
+  // P28(c): control chars and unbounded model ids are dropped at decode.
+  const reading = await readGatewayModels(
+    gateway,
+    answering({
+      object: "list",
+      data: [
+        row("claude-sonnet-5-5", ["/v1/messages"], { requires_client_auth: false }),
+        row("claude-evil\nline", ["/v1/messages"], { requires_client_auth: false }),
+        row(`claude-${"x".repeat(200)}`, ["/v1/messages"], { requires_client_auth: false }),
+      ],
+    }),
+  );
+  if (!reading.ok) throw new Error(reading.problem);
+  expect(laneModels(reading.models, "messages")).toEqual(["claude-sonnet-5-5"]);
 });

@@ -5,7 +5,10 @@
  */
 import { z } from "zod";
 
-/** An http(s) origin: no path, query or credentials, so instance ids derive from it stably. */
+const safeHost = /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])$/;
+
+/** An http(s) origin: no path, query or credentials, and a restricted hostname so instance ids
+ * and launch arguments stay safe from quoting or delimiter injection. */
 export const apertureGatewaySchema = z
   .string()
   .trim()
@@ -17,9 +20,18 @@ export const apertureGatewaySchema = z
       /^https?:$/.test(url.protocol) &&
       !url.username &&
       !url.password &&
+      safeHost.test(url.hostname) &&
+      /^\d*$/.test(url.port) &&
       url.origin === value.replace(/\/$/, "")
     );
   }, "an http(s) origin such as https://aperture.example.ts.net");
+
+/** Bounded, control-char-free model id allowlist for `GET <gateway>/v1/models` rows. */
+export const apertureModelIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:/-]+$/);
 
 export const apertureFamilies = ["messages", "responses"] as const;
 export type ApertureFamily = (typeof apertureFamilies)[number];

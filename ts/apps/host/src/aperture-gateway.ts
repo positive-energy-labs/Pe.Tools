@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   apertureFamilies,
   apertureGatewaySchema,
+  apertureModelIdSchema,
   apertureSaveSchema,
   type ApertureFamily,
   type ApertureStatus,
@@ -44,7 +45,7 @@ export type GatewayModel = {
   endpoints?: readonly string[];
 };
 const modelRow = z.object({
-  id: z.string().min(1),
+  id: apertureModelIdSchema,
   supported_endpoints: z.array(z.string()).optional().catch(undefined),
   metadata: z
     .object({
@@ -146,8 +147,10 @@ export const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
   `aperture-${family}-${createHash("sha256").update(gateway).digest("hex").slice(0, 10)}`;
 
 const mcpUrl = (gateway: string) => `${gateway}/v1/mcp`;
-// Single-quoted for T3's launch-argument tokenizer; an origin holds no quote.
-const quoted = (value: string) => `'${value}'`;
+// Encodes a CLI argument token for T3's `tokenizeCliArgs` (single-quoted, escaping `'`).
+const cliToken = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+// Encodes a Codex `-c key=value` TOML basic string setting via JSON string escaping.
+const tomlSetting = (key: string, value: string) => `${key}=${JSON.stringify(value)}`;
 
 /** The T3 `ProviderInstanceConfig` (wire form) a family derives. Only `enabled` is kept from T3. */
 function apertureInstance(
@@ -168,7 +171,7 @@ function apertureInstance(
       environment: [{ name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false }],
       config: {
         customModels: [...models],
-        launchArgs: `--mcp-config ${quoted(
+        launchArgs: `--mcp-config ${cliToken(
           JSON.stringify({ mcpServers: { aperture: { type: "http", url: mcpUrl(gateway) } } }),
         )}`,
       },
@@ -179,13 +182,13 @@ function apertureInstance(
     config: {
       customModels: [...models],
       launchArgs: [
-        `model_provider="aperture"`,
-        `model_providers.aperture.name="Aperture"`,
-        `model_providers.aperture.base_url="${gateway}/v1"`,
-        `model_providers.aperture.wire_api="responses"`,
-        `mcp_servers.aperture.url="${mcpUrl(gateway)}"`,
+        tomlSetting("model_provider", "aperture"),
+        tomlSetting("model_providers.aperture.name", "Aperture"),
+        tomlSetting("model_providers.aperture.base_url", `${gateway}/v1`),
+        tomlSetting("model_providers.aperture.wire_api", "responses"),
+        tomlSetting("mcp_servers.aperture.url", mcpUrl(gateway)),
       ]
-        .map((setting) => `-c ${quoted(setting)}`)
+        .map((setting) => `-c ${cliToken(setting)}`)
         .join(" "),
     },
   };
