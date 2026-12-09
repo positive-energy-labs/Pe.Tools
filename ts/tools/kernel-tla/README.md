@@ -21,9 +21,10 @@ one JSON object per config on stdout. The same rows append to
 `PE_TLA_LOG`, or to the checkout's `.artifacts/tla-runs.jsonl` by default.
 Raw TLC output and the per-run `mutant-lint.tsv` are in `.artifacts/tla-output/`.
 
-`pnpm verify` runs this suite only when a file it reads changed since the
-comparison base (inputs and base rules: `ts/scripts/verify.ts`). Pass
-`--model-checks` to force it; `candidate/` branches always run it.
+`pnpm verify` skips this suite when its inputs (`ts/scripts/model-check-inputs.ts`)
+already passed: locally when none differs from the merge-base with `origin/main`,
+in CI only when the main check's cache records a pass for their content hash.
+Pass `--model-checks` to force it; `candidate/` branches always run it.
 
 The first run downloads the pinned Temurin JDK and TLC 2.19 to
 `%LOCALAPPDATA%\Pe.Tools\tla-toolchain` on Windows and verifies their

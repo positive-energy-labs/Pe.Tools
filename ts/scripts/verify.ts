@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { modelCheckInputHash, modelCheckInputs } from "./model-check-inputs.ts";
 
 const TS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(TS, "..");
@@ -53,43 +54,31 @@ const git = (...args: string[]) => {
 
 /**
  * Exception to "the full check runs everything": the TLA+ stage (model checks and their mutants,
- * about 7 of verify's 18 minutes) runs only when one of its inputs differs from the comparison base.
- * A model check's verdict depends only on these files: the models, the runner and its pinned
- * toolchain (tools/kernel-tla), the host-world library models, the SDK fence model the runner reads
- * through the global.json SDK pin, mise.toml's Java (CI runs TLC under it with PE_TLA_USE_JAVA_HOME),
- * and this driver. What still holds: any change to those runs every model and mutant; an unknown
- * base runs them; a candidate branch and --model-checks always run them.
+ * 725 of 1,912 s in a full local run on 2026-12-08) runs only when its inputs may not have passed
+ * yet. A model check's verdict depends only on the files in model-check-inputs.ts. What still holds:
+ * - In CI the stage always runs unless the workflow's cache says these exact inputs already passed
+ *   (PE_MODEL_CHECKS_PASSED equals the current input hash). History is not trusted in CI: a manual
+ *   run, a force push or a replaced waiting run leaves no commit range that covers every landing.
+ * - Locally it runs when any input differs from the merge-base with origin/main, including
+ *   uncommitted and untracked files, and whenever there is no such base (HEAD is that merge-base).
+ * - A candidate branch and --model-checks always run it.
  */
-const modelCheckInputs = [
-  "ts/tools/kernel-tla/",
-  "ts/tools/host-world/models/",
-  "global.json",
-  "mise.toml",
-  "ts/scripts/verify.ts",
-];
-
-/** The commit to compare against, or undefined when it cannot be determined. */
-function comparisonBase(): string | undefined {
-  const head = git("rev-parse", "HEAD");
-  const onMain = head !== undefined && git("merge-base", "HEAD", "origin/main") === head;
-  if (!onMain) return git("merge-base", "HEAD", "origin/main");
-  // On main itself: the push's "before" SHA in CI, else the previous commit.
-  const event = process.env.GITHUB_EVENT_PATH;
-  const before = event
-    ? z.object({ before: z.string().optional() }).safeParse(JSON.parse(readFileSync(event, "utf8")))
-        .data?.before
-    : undefined;
-  if (before && !/^0+$/.test(before) && git("cat-file", "-e", `${before}^{commit}`) !== undefined)
-    return before;
-  return git("rev-parse", "HEAD~1");
-}
-
 function modelChecksReason(): string | undefined {
   if (process.argv.includes("--model-checks")) return "--model-checks";
   const branch = process.env.GITHUB_REF_NAME ?? git("rev-parse", "--abbrev-ref", "HEAD");
   if (branch?.startsWith("candidate/")) return `candidate branch ${branch}`;
-  const base = comparisonBase();
-  if (!base) return "no comparison base";
+  if (process.env.CI) {
+    const hash = modelCheckInputHash();
+    if (process.env.PE_MODEL_CHECKS_PASSED !== hash)
+      return "CI, and no cache record that these inputs passed";
+    console.log(
+      `== verify: TLA+ skipped: the cache records a pass for input hash ${hash.slice(0, 12)} (force with --model-checks)`,
+    );
+    return undefined;
+  }
+  const head = git("rev-parse", "HEAD");
+  const base = git("merge-base", "HEAD", "origin/main");
+  if (!base || base === head) return "no comparison base (HEAD is the merge-base with origin/main)";
   // Against the working tree, so an uncommitted model edit counts too.
   const changed = git("diff", "--name-only", base, "--", ...modelCheckInputs);
   const untracked = git("ls-files", "--others", "--exclude-standard", "--", ...modelCheckInputs);
@@ -165,7 +154,8 @@ for (const [index, [name, cwd, [bin, ...args]]] of steps.entries()) {
   const r = spawnSync(bin, args, {
     cwd,
     stdio: "inherit",
-    shell: shell && bin !== "python",
+    // node runs without a shell: cmd.exe splits a node.exe path that has spaces.
+    shell: shell && bin !== "python" && bin !== process.execPath,
     env: { ...process.env, PE_VERIFY: "1" },
   });
   if (r.error) console.error(r.error);
