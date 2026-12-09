@@ -43,7 +43,8 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
         </p>
       )}
       {execution && <p className="text-ink-2">{execution}</p>}
-      {strip}
+      {/* The outcome's row is held at rest, so a landing outcome moves nothing below it. */}
+      <div className="min-h-row">{strip}</div>
     </section>
   );
 }

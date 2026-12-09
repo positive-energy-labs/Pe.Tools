@@ -1,4 +1,4 @@
-/** Settings shares the host?s update evidence and result copy with the root banner. */
+/** Settings shares the host’s update evidence and result copy with the root banner. */
 import type { Machine, Reading, UpdateTimingReport } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 
