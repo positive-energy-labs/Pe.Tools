@@ -3,14 +3,21 @@ import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
-import { createPeaMcpServer, WebStandardStreamableHTTPServerTransport } from "@pe/mcps/server";
+import {
+  createPeaMcpServer,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  WebStandardStreamableHTTPServerTransport,
+} from "@pe/mcps/server";
 import { invocationContext, type InvocationContext } from "@pe/runtime/context";
 import { HOST_CONTEXT_HEADER, PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { callerOf, mintContext, retireContext } from "./control.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { instrumentHostMcp } from "./mcp-analytics.ts";
 
-const version = "2025-11-25";
+// Every version the SDK negotiates: T3's engines connect here over HTTP with their own version
+// (Codex's is older than the SDK's latest), and the SDK answers each in the version it agreed.
+const supported = (version: unknown) =>
+  typeof version === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(version);
 // A T3 thread keeps one session across its turns; each request names the live turn (below).
 const principalKey = (context: InvocationContext) =>
   JSON.stringify(
@@ -43,7 +50,7 @@ export function createMcpDoor(
       const caller = invocationContext();
       if (!caller?.principal) return error(403, "A verified request identity is required.");
       const protocol = request.headers.get("mcp-protocol-version");
-      if (protocol !== null && protocol !== version)
+      if (protocol !== null && !supported(protocol))
         return error(400, "Unsupported MCP protocol version.");
       const id = request.headers.get("mcp-session-id");
       let session = id ? sessions.get(id) : undefined;
@@ -77,7 +84,7 @@ export function createMcpDoor(
           !body.params ||
           typeof body.params !== "object" ||
           !("protocolVersion" in body.params) ||
-          body.params.protocolVersion !== version
+          !supported(body.params.protocolVersion)
         )
           return error(400, "Unsupported MCP protocol version.");
         // T3's thread bearer already named Pea and its turn (request-identity.ts); Pe mints nothing

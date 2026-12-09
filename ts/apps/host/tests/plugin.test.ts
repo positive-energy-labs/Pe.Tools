@@ -914,6 +914,38 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
       ancestors: [],
     });
     expect((await post(inSession, list(3))).status).toBe(200);
+    // What Pea files is stamped with T3's thread and the turn live when it arrived (R2 now).
+    const filed = await post(
+      inSession,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 9,
+        method: "tools/call",
+        params: {
+          name: "pe_feedback",
+          arguments: { surface: "plugin-test", expected: "stamped", observed: "stamped" },
+        },
+      }),
+    );
+    const filedText = ((await filed.json()) as { result: { content: Array<{ text: string }> } })
+      .result.content[0]!.text;
+    const feedbackId = (JSON.parse(filedText) as { feedbackId: string }).feedbackId;
+    const db = new DatabaseSync(
+      join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db"),
+      { readOnly: true },
+    );
+    try {
+      const row = db
+        .prepare("select value from kv where ns = 'agent-feedback' and key = ?")
+        .get(feedbackId) as { value: string };
+      expect(JSON.parse(row.value)).toMatchObject({
+        callerKind: "pea",
+        threadId: "T",
+        turnId: "R2",
+      });
+    } finally {
+      db.close();
+    }
     // Another thread's bearer cannot ride this thread's session.
     harness.mcpSessions.set("other-bearer", {
       thread: "U",
@@ -924,6 +956,21 @@ test("a T3 thread bearer at /pe/mcp is Pea on its live turn; without one an MCP 
     const stolen = await post({ ...inSession, authorization: "Bearer other-bearer" }, list(4));
     expect(stolen.status).toBe(403);
     await stolen.body?.cancel();
+    // An engine on an older MCP version still connects; a version the SDK does not know is refused.
+    const older = (protocolVersion: string) =>
+      JSON.stringify({
+        ...JSON.parse(init),
+        params: { ...JSON.parse(init).params, protocolVersion },
+      });
+    const oldEngine = await post({ authorization: "Bearer other-bearer" }, older("2025-06-18"));
+    expect(oldEngine.status).toBe(200);
+    expect(await oldEngine.json()).toHaveProperty("result.protocolVersion", "2025-06-18");
+    const unknownVersion = await post(
+      { authorization: "Bearer other-bearer" },
+      older("1999-01-01"),
+    );
+    expect(unknownVersion.status).toBe(400);
+    await unknownVersion.body?.cancel();
     // T3 ended the thread: its bearer resolves to nothing and the session refuses.
     harness.mcpSessions.delete("thread-bearer");
     expect((await post(inSession, list(5))).status).toBe(401);

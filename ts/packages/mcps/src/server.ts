@@ -121,4 +121,7 @@ export async function createPeaMcpServer(context: InvocationContext): Promise<Mc
   return server;
 }
 
-export { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
+export {
+  SUPPORTED_PROTOCOL_VERSIONS,
+  WebStandardStreamableHTTPServerTransport,
+} from "@modelcontextprotocol/server";

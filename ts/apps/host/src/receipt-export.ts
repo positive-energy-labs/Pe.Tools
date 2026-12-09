@@ -351,7 +351,11 @@ function stamped(
 }
 
 /** The running turn and harness behind a thread, as the host knows them when a report arrives. */
-export type AgentReportContext = { turnId: string | null; provider: string; model: string | null };
+export type AgentReportContext = {
+  turnId: string | null;
+  provider: string | null;
+  model: string | null;
+};
 
 const feedbackSchema = peRoutes["feedback.submit"].body;
 /** Saved feedback is a `pe.db` `kv` row (ns `feedback`); its receipt names it by this ref. */
