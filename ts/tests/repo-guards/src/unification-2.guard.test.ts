@@ -79,7 +79,7 @@ describe("unification 2 offender identities", () => {
     expect(geometryCensus(catalog, { "X.cs": source })).toEqual([
       "X.cs#Op:a.undeclared-in-catalog",
       "X.cs#Op:a.unscoped",
-      "ts/packages/host-contracts/src/generated/host-catalog.generated.ts#Op:a.orphan",
+      "ts/packages/host-contracts/generated/host-catalog.generated.ts#Op:a.orphan",
     ]);
   });
   it("cannot trade removed debt for a different offender or revive a zero", () => {

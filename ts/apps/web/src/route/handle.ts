@@ -43,7 +43,7 @@ export interface RouteHandle<W, R extends string, P, A extends string> {
   readonly manifest: PresentationFacts<R>;
   readonly resolution: TargetResolution;
   readonly targetProvenance: TargetProvenance;
-  /** The `?target` pin: a view over one document, never written by the route; null falls back read-only to the sole user document. */
+  /** The `?target` pin: a view over one document, never written by the route; null leaves the Target to choose. */
   readonly chosen: string | null;
   /** The selected conversation, a view association only; never a target default. */
   readonly thread: string | null;

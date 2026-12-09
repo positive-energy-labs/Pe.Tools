@@ -25,6 +25,7 @@ import {
   BridgeError,
   NoRevitSession,
   RevitBridge,
+  type BridgeEvidence,
   type BridgeSessionView,
 } from "@pe/host-internal/bridge";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
@@ -48,6 +49,22 @@ export const readSdk: SdkReceiptReader = (args, signal) =>
 const refusal = (message: string, result?: unknown) =>
   new BridgeError(message, 409, { notDispatched: true, result });
 const refuse = (message: string, result?: unknown) => Effect.fail(refusal(message, result));
+/**
+ * The caller named no Revit: no bridge session, SDK session or document key. The host never picks
+ * the sole attached Revit or runs the SDK default ladder for a caller; only the in-Revit WebView
+ * defaults to its own hosting session, and it does so by naming that session.
+ */
+const sessionRequired = () => {
+  const evidence: BridgeEvidence = { notDispatched: true };
+  return new BridgeError({
+    message:
+      "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
+    status: 409,
+    problem: "session-required",
+    evidence,
+    nativeOutcome: "never-dispatched",
+  });
+};
 type ResolutionCache = Map<string, { resolved: Resolved; sessionId: string }>;
 type SdkDriver = (args: readonly string[]) => Effect.Effect<string, unknown>;
 export const SdkDriver = Context.Service<SdkDriver>("SdkDriver");
@@ -135,19 +152,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   )
     return yield* refuse("The exact SDK session process incarnation is no longer available");
   // Constrain the SDK lookup to the authenticated bridge attachment when there is one.
-  const owned = held
-    ? []
-    : (yield* bridge.list).filter(
-        (s) => s.connected && s.processId && !runtimeOwnerRejection(hostOwnership, s),
-      );
-  const only = held ?? (owned.length === 1 ? owned[0] : undefined);
-  const attachment = held ?? (selection ? undefined : only);
-  const automatic = only?.sdkSessionId
-    ? { id: only.sdkSessionId }
-    : only
-      ? { pid: only.processId }
-      : {};
-  const argv = docListArgv(selection ?? automatic);
+  const attachment = held;
+  const lookup =
+    selection ??
+    (held && (held.sdkSessionId ? { id: held.sdkSessionId } : { pid: held.processId }));
+  if (!lookup) return yield* Effect.fail(sessionRequired());
+  const argv = docListArgv(lookup);
   const key = JSON.stringify(argv);
   const cached = cache.get(key);
   const sockets = yield* bridge.list;

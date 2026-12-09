@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "../src/contracts/session-contracts.ts";
 import { HOST_CONTEXT_HEADER } from "../src/contracts/product.ts";
-import { hostOpCatalog } from "../src/generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 
 const option = (name: string) => {
   const index = process.argv.indexOf(name);

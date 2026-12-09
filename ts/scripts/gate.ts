@@ -1,4 +1,4 @@
-/** Source checkpoint. --fast runs format, syntax lint, Knip and the catalog hash. --fmt formats this checkout's changed files. */
+/** Source checkpoint. --fast runs the native catalog build, the command table check, format, syntax lint and Knip. --fmt formats this checkout's changed files. */
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
@@ -37,6 +37,14 @@ if (process.argv.includes("--fmt")) {
 }
 type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
 const steps: Step[] = [
+  // The ignored native catalog projections every later step resolves; a no-op when current.
+  [
+    "native catalog",
+    resolve(root, "packages/host-contracts"),
+    [process.execPath, "scripts/ops-catalog-hash.ts"],
+  ],
+  // The checked-in command table derives from that catalog; it never drifts silently.
+  ["command table", root, [process.execPath, "scripts/refresh-command-table.ts", "--check"]],
   ["format", root, ["vp", "fmt", "--check"]],
   // Compiler diagnostics run below through each package's actual tsconfig, separately from lint.
   [
@@ -46,11 +54,6 @@ const steps: Step[] = [
     fast ? { PE_GATE_FAST: "1" } : undefined,
   ],
   ["knip", root, ["vp", "exec", "knip", "--no-progress"], { PE_KNIP: "1" }],
-  [
-    "catalog source hash",
-    resolve(root, "packages/host-contracts"),
-    [process.execPath, "scripts/ops-catalog-hash.ts"],
-  ],
 ];
 if (!fast) steps.push(...fullChecks());
 

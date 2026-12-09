@@ -46,14 +46,14 @@
       "default": "./src/operation-types.ts"
     },
     "./catalog": {
-      "types": "./src/generated/host-catalog.generated.ts",
-      "import": "./src/generated/host-catalog.generated.ts",
-      "default": "./src/generated/host-catalog.generated.ts"
+      "types": "./generated/host-catalog.generated.ts",
+      "import": "./generated/host-catalog.generated.ts",
+      "default": "./generated/host-catalog.generated.ts"
     },
     "./generated": {
-      "types": "./src/generated/host-ops.generated.ts",
-      "import": "./src/generated/host-ops.generated.ts",
-      "default": "./src/generated/host-ops.generated.ts"
+      "types": "./generated/host-ops.generated.ts",
+      "import": "./generated/host-ops.generated.ts",
+      "default": "./generated/host-ops.generated.ts"
     },
     "./service-identity": {
       "types": "./src/service-identity.ts",
@@ -82,9 +82,8 @@
     "./host-descriptor": "./src/host-descriptor.ts",
     "./decoders": "./src/decoders.ts",
     "./native-schemas": "./src/native-schemas.ts",
-    "./native-homes": "./src/generated/native-homes.generated.ts",
-    "./native-commands": "./src/generated/native-commands.generated.ts",
-    "./native-effect": "./src/generated/native-effect.generated.ts"
+    "./native-homes": "./generated/native-homes.generated.ts",
+    "./native-commands": "./generated/native-commands.generated.ts"
   },
   "publishConfig": {
     "access": "public"
@@ -94,12 +93,11 @@
     "dev": "vp pack --watch",
     "test": "vp test",
     "check": "vp check",
-    "check:native-effect": "vpx tsc --project tsconfig.native-effect.json",
     "prepublishOnly": "vp run build",
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",
     "codegen:export": "python ../../../.agents/skills/execute/machine.py run codegen --here -- python ../../../tools/workstation.py with-sdk-source -- dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Debug.R25 -- --out .cache/ops-catalog.json",
-    "codegen": "node scripts/sdk-wire.ts && pnpm run codegen:export && node scripts/host-typegen.ts --catalog .cache/ops-catalog.json && node scripts/ops-catalog-hash.ts --write",
-    "codegen:check": "node scripts/sdk-wire.ts --check && pnpm run codegen:export && node scripts/host-typegen.ts --catalog .cache/ops-catalog.json --check && node scripts/ops-catalog-hash.ts",
+    "codegen": "node scripts/sdk-wire.ts && node scripts/ops-catalog-hash.ts",
+    "codegen:check": "node scripts/sdk-wire.ts --check",
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {

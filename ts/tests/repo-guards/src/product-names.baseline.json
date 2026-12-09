@@ -16,7 +16,6 @@
   "apps/host/tests/host-read-graph.test.ts",
   "apps/host/tests/input-occurrence.test.ts",
   "apps/host/tests/kernel-write-safety.journey.test.ts",
-  "apps/host/tests/native-effect.test.ts",
   "apps/host/tests/native-input.test.ts",
   "apps/host/tests/native-recordings.ts",
   "apps/host/tests/product-executors.test.ts",

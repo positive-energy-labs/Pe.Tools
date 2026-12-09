@@ -162,6 +162,14 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       bridgeCatalogError: "The exact bridge attachment is no longer available",
     });
 
+    // Naming no session serves the static catalog and says why; the host never picks a Revit.
+    const unnamedOps = await fetch(`${base}/ops`);
+    expect(unnamedOps.status).toBe(200);
+    expect(await unnamedOps.json()).toMatchObject({
+      bridgeCatalogError: expect.stringContaining("session-required"),
+    });
+    expect(await (await fetch(`${base}/ops`)).json()).not.toHaveProperty("bridgeSessionId");
+
     const conflictingOps = await fetch(`${base}/ops?session=other-attachment`, {
       headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
     });

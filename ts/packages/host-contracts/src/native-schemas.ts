@@ -4,7 +4,7 @@
  * generated catalog, and types (the host read door, `apps/host/src/reads/door.ts`, is pinned).
  */
 import { z } from "zod";
-import { hostOpCatalog } from "./generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOperationKey, OpRequestOf, OpResponseOf } from "./operation-types.ts";
 
 const cache = new Map<string, z.ZodType>();

@@ -550,9 +550,8 @@ installer/package lane or `pea --installed ...`.
 C# operation metadata owns the contract. `GET /ops` serves the selected bridge catalog, including request/response JSON Schemas. If bridge acquisition fails, it serves the generated `hostOpCatalog` and reports availability separately in `bridgeCatalogError`; it does not claim a selected `bridgeSessionId`. Host-local operations take precedence in both cases. Typegen runs two lanes (`7af1eba`):
 
 ```powershell
-# Offline projection, from ts/
+# Offline projection, from ts/ (the gate and `mise run setup` run the no-op-when-current build)
 pnpm codegen
-pnpm codegen:check
 # live lane: session-targeted parity check against a running host
 pnpm --filter @pe/host-contracts codegen:verify-live -- --host <loopbackOrigin> --session <bridgeSessionId> --context-file <service.context>
 ```
@@ -563,12 +562,12 @@ the credential from the file and sends it only to a loopback address.
 
 The offline exporter, `dotnet/Pe.Dev.Catalog`, runs on the .NET runtime. The codegen scripts build `Pe.App` for Revit 2025 and supply the compiled add-in and its resolved references, including the Windows Desktop reference assemblies, as metadata inputs. Request, response and artifact schemas use portable DTOs and shared field-option descriptors. Embedded schema text uses LF on both systems.
 
-The generator is `packages/host-contracts/scripts/host-typegen.ts`; `pnpm verify` guards drift through `src/generated/ops-catalog.sha`, a hash of every non-test C# source that `pnpm codegen` records; a dotnet edit without a regen reddens the ops-catalog guard in milliseconds. Regenerate after changing a C# request/response DTO or adding an op, and commit the result like a lockfile. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
+The projections are build output in ignored `packages/host-contracts/generated/`, never checked in. `packages/host-contracts/scripts/ops-catalog-hash.ts` builds them: it digests every non-test C# source and re-runs the dotnet exporter only when that digest moves, then runs the generator `packages/host-contracts/scripts/host-typegen.ts` when the exported catalog or a generator input moves (a warm no-op takes well under a second). `mise run setup` and the first step of `pnpm gate` run it, so a fresh checkout and a C# op edit both reach the TypeScript checks current. The one checked-in derivative is `agent-contracts/src/generated/command-axes.generated.ts`: `semantic-actions.ts` validates every command row at load and the generator loads it, so the table cannot be rebuilt from nothing; the gate's command table step (`scripts/refresh-command-table.ts --check`) fails on its drift and `pnpm codegen` rewrites it. Schema required-ness is honest per direction: response properties are required exactly when non-nullable in C#; request properties are required only when non-nullable _and_ their constructor parameter has no default (`BridgeOpSchemaGenerator`).
 
 What lives in `@pe/host-contracts`:
 
-- `src/generated/host-ops.generated.ts` — browser-safe operation interfaces, the `HostOps` map, `hostOpKeys`, and `hostOpSafety`.
-- `src/generated/host-catalog.generated.ts` — the complete host-only C# metadata projection `hostOpCatalog`, exported as `@pe/host-contracts/catalog`.
+- `generated/host-ops.generated.ts` (build output) — browser-safe operation interfaces, the `HostOps` map, `hostOpKeys`, and `hostOpSafety`.
+- `generated/host-catalog.generated.ts` (build output) — the complete host-only C# metadata projection `hostOpCatalog`, exported as `@pe/host-contracts/catalog`.
 - `src/operation-types.ts` — hand-authored TS-only op schemas (settings runtime, APS auth, logs), key guards, `OpKey`/`OpRequestOf`/`OpResponseOf`.
 - `src/contracts/` — hand-authored bridge protocol, product constants, and operation vocabulary.
 

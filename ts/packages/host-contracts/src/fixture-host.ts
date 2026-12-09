@@ -1,5 +1,5 @@
 import { generatedJsonSchema, nativeRequestSchema, nativeResponseSchema } from "./decoders.ts";
-import { hostOpCatalog } from "./generated/host-catalog.generated.ts";
+import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOperationKey } from "./operation-types.ts";
 
 export interface FixtureEntry {

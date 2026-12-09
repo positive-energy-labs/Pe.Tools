@@ -47,7 +47,8 @@ test("missing or ambiguous bridge keeps generated discovery metadata and reports
         ...hostOpCatalog.filter((op) => !isTsOnlyOperationKey(op.key)),
         ...tsOnlyOperationCatalog,
       ],
-      bridgeCatalogError: "No Revit session is connected to the bridge.",
+      bridgeCatalogError:
+        "session-required: name the Revit session (bridge session id, SDK session, or document key); the host never picks one for you",
     });
     expect(sdk).not.toHaveBeenCalled();
     expect(native.calls).toEqual([]);
