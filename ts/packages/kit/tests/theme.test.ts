@@ -34,3 +34,20 @@ it("the browser and the tray keep the saved choice", async () => {
   window.history.replaceState(null, "", "/?shell=tray");
   expect((await import("../src/theme")).readTheme()).toBe("dark");
 });
+
+it("updates meta[name=color-scheme], compat classes, and notifies subscribers", async () => {
+  const theme = await import("../src/theme");
+  const listener = vi.fn();
+  const stop = theme.subscribeTheme(listener);
+  theme.writeTheme("dark");
+  const meta = document.head.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  expect(meta?.content).toBe("dark");
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  theme.writeTheme("auto");
+  expect(meta?.content).toBe("light dark");
+  expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+  stop();
+});

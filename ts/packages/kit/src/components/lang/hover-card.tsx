@@ -1,56 +1,52 @@
+import { useCallback, useRef } from "react";
 import { HOVER_GRACE } from "./hover-grace";
-import { useRef } from "react";
-import { Popover as Primitive } from "@base-ui/react/popover";
 import {
   Popover,
-  PopoverTrigger,
   PopoverContent,
+  PopoverTrigger,
+  type OverlayChangeDetails,
   type PopoverContentProps,
-} from "./popover-internal";
+  type PopoverProps,
+  type PopoverTriggerProps,
+} from "./popover";
 
-// PreviewCard intentionally hides its body from keyboard and assistive technology.
-// Interactive previews use Popover's hover path and retain its click/keyboard path.
-/** A press on a trigger that hover just opened keeps it open: the pointer's click confirms the
- * hover, it never toggles the card shut under the user. A second press closes it. */
-export function HoverCard({ onOpenChange, ...props }: Primitive.Root.Props) {
-  const hovered = useRef(false);
-  return (
-    <Popover
-      {...props}
-      onOpenChange={(open, details) => {
-        if (!open && details.reason === "trigger-press" && hovered.current) {
-          hovered.current = false;
-          details.cancel();
-          return;
-        }
-        hovered.current = open && details.reason === "trigger-hover";
-        onOpenChange?.(open, details);
-      }}
-    />
+export function HoverCard({ onOpenChange, ...props }: PopoverProps) {
+  const pinned = useRef(false);
+  const hoverOpened = useRef(false);
+  const handleOpenChange = useCallback(
+    (next: boolean, details: OverlayChangeDetails) => {
+      if (next) {
+        hoverOpened.current = details.reason === "trigger-hover";
+        if (details.reason === "trigger-press") pinned.current = true;
+      } else if (details.reason === "trigger-press" && hoverOpened.current && !pinned.current) {
+        pinned.current = true;
+        hoverOpened.current = false;
+        return details.cancel();
+      } else if (details.reason === "trigger-hover" && pinned.current) {
+        return details.cancel();
+      } else {
+        pinned.current = false;
+        hoverOpened.current = false;
+      }
+      onOpenChange?.(next, details);
+    },
+    [onOpenChange],
   );
+  return <Popover {...props} onOpenChange={handleOpenChange} />;
 }
-export function HoverCardTrigger({
-  className,
-  kind,
+
+export const HoverCardTrigger = ({
+  openOnHover = true,
+  delay = 500,
+  closeDelay = HOVER_GRACE,
   ...props
-}: Primitive.Trigger.Props & { kind?: "quiet" | "framed" }) {
-  return (
-    <PopoverTrigger
-      className={className}
-      kind={kind}
-      openOnHover
-      delay={500}
-      {...props}
-      closeDelay={HOVER_GRACE}
-    />
-  );
-}
-export function HoverCardContent(props: PopoverContentProps) {
-  return (
-    <PopoverContent
-      initialFocus={(event) => event === "keyboard"}
-      data-slot="hover-card-content"
-      {...props}
-    />
-  );
-}
+}: PopoverTriggerProps) => (
+  <PopoverTrigger openOnHover={openOnHover} delay={delay} closeDelay={closeDelay} {...props} />
+);
+
+export const HoverCardContent = ({
+  initialFocus = (t) => t === "keyboard",
+  ...props
+}: PopoverContentProps) => (
+  <PopoverContent data-slot="hover-card-content" initialFocus={initialFocus} {...props} />
+);
