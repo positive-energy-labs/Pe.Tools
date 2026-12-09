@@ -25,9 +25,10 @@ const ROOTS = [
 ];
 // Re-baselined 2026-12-09 at the tracer (ub-tracer, b84651c38): the roots gained the app's routes,
 // work and the ui.css seam, which the strangler's glue lives in. Before that: 40_214 (main 12b020395)
-// + 2_541 (@pe/ui's ceiling total) as coexistence headroom. From here the sum only goes down;
-// re-measure once more when kit is deleted; never raise it.
-const BASELINE = 51_541;
+// + 2_541 (@pe/ui's ceiling total) as coexistence headroom. Lowered 2026-12-09 at the close of
+// ub-routes (c2fc9690d): measured 50_601 with every route on @pe/ui and kit still present.
+// Re-measure once more when kit is deleted (drop its root, no headroom); never raise it.
+const BASELINE = 50_601;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];
