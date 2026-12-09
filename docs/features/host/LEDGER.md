@@ -6,6 +6,20 @@ design-system ledger, not restated here.
 
 ## Decided
 
+- 2026-12-09, History (`?at=`) capture stays dormant (`wb-history-bench`): with capture on, a live read on SQLite WAL (`cache.db` + CAS) pays the synchronous `Recording.append` before it answers, and that cost grows with the takings kept (O(N) per read, O(N²) per session), so the ADR 0066 zero-stall bar fails. Measured at base `12b020395` on Linux ext4 (Ryzen 7 7700, Node 26.14) with `node apps/host/scripts/history-bench.ts --takings 10000 --stream <s>` from `ts/`, reading `driver-ducts.snapshot.walk.json` (91 KB), ms per read:
+
+  | stream | takings kept | capture off p50 / p99 | capture on p50 / p95 / p99 / max | reads > 50 ms |
+  |---|---|---|---|---|
+  | distinct, production 256 MB bound | 0–1k | 0.75 / 0.96 | 31 / 44 / 69 / 97 | 1,062 of 2,988 |
+  | ″ | 2k–2,988 (then `full`, capture stops) | 0.85 / 1.6 | 63 / 79 / 110 / 228 | |
+  | repeat (one reading, blobs dedupe) | 0–1k | 0.86 / 1.3 | 35 / 46 / 58 / 105 | 4,146 of 10,000 |
+  | ″ | 9k–10k | 0.71 / 1.2 | 61 / 94 / 106 / 125 | |
+  | distinct, `--max-bytes 4294967296` | 0–1k | 0.55 / 0.83 | 28 / 42 / 51 / 83 | 6,081 of 10,000 |
+  | ″ | 4k–5k | 0.78 / 1.0 | 58 / 78 / 90 / 125 | |
+  | ″ | 9k–10k | 0.77 / 1.1 | 106 / 140 / 160 / 197 | |
+
+  The event loop blocked up to 233 ms. The growth is `append` re-reading and decoding every kept taking after each insert (58–61 ms at 10k), plus `computeUsedBytes` summing every row (3–7 ms); reopening `cache.db` with migrations costs 0.5 ms. The production bounds (256 MB / 10k) fill after ~3k distinct 91 KB readings. Capture touches only `reading` and `blob`, which `wb-sqlite-drizzle` keeps.
+
 - 2026-12-09, owner ([ADR 0068](../../adr/0068-post-foundation-refinements.md), Wave A muse): ship the Windows MSI with **one shared pinned, signed `bin/runtime/node.exe`** plus tiny (<1 MB) zero-console C# shims (`Pe.Host.exe` GUI shim handling `--show-tray` and starting `t3-pe`'s `dist/bin.mjs serve --mode desktop` with `T3CODE_PLUGIN_ENTRY=pe-plugin.mjs`, `PE_TOOLS_WEB_DIST=web/client`, and a per-boot `desktopBootstrapSecret`; `pea.exe` CLI shim forwarding to `node.exe bin/pea/main.mjs`), removing both 100 MB Node SEAs and `PrepareUnsignedNode`/`MakeGuiSubsystem` PE-patching hacks (`product.payloads.json` bumped to `0.7.42`). Local desktop navigation on direct loopback silently exchanges `desktop-bootstrap` for a real T3 `owner` cookie (zero `/_t3/pair` locally), while remote callers always pair via `/_t3/pair` under strict 4-role separation (`owner` / `client` / `guest` / `pea`).
 - 2026-12-09, owner ([ADR 0068](../../adr/0068-post-foundation-refinements.md), post-Waves-0–3 audit at `a7745b327`): delete the 10 unwired `cache.db` tables (`model_line`, `model_version`, `element_span`, `spatial_row`, `spatial_rtree`, `element_fts`, `doc_change`, `job`, `job_dep`, `dep_state`), `queue/eviction.ts`, and 4 unread `pe.db` shadow tables (`command_claim`, `command_consumes`, `work_edit_path`, `recordPlace`), then port the ~72 live SQLite statements to `drizzle-orm/node-sqlite`; enforce real native SDK `evidenceSha`, move the discard-epoch fence outside the DB dir, bound `host-facts.ts` with `LIMIT`, point the crash loop at the real `ActionJournal`, and fix `SyncDigestStore.cs` (in-memory timestamp off the Revit thread + snapshot retention cap).
 - 2026-12-09, owner ([ADR 0068](../../adr/0068-post-foundation-refinements.md)): keep `Pe.Revit.SettingsRuntime` (live `settings.schema` owner); keep Settings on atomic file-SHA + `pe.db` `home_write` undo (not `useWork()`); keep `host-world`, `.NET / Revit` (frozen outside the targeted `SyncDigestStore.cs` fix), and **History (`?at=`)** (benchmark live-read latency on SQLite before re-enabling); collapse `ShellCut` stamps onto `seq` only after deleting the retired `Threads` domain while preserving `shell-state.ts`'s native-write, Save As, and tab/unread fences.
@@ -317,6 +331,8 @@ Rebuilt 2026-10-22 against `a553a15a`; C# declarations and generated metadata ow
 - 2026-12-07, blaming unsigned MSIs for the 120 s SRP stall before an install starts. Measured across Windows Sandbox logs, Microsoft's own signed Visual C++ runtime and .NET 8.0.31 installers stall 120.3 to 120.5 s too; real desktops show 0.00 to 0.01 s, including Hap's `MSI51526.LOG` at 0.007 s. The stall belongs to Windows Sandbox alone, so signing buys no install time and sandbox timings carry an extra 120 s.
 
 ## Owed
+
+- Move History capture off the live read path before re-enabling `?at=` by default: no per-append re-decode of all takings or full-table byte sum, no synchronous write before the read answers. Then rerun `history-bench.ts` and require flat p99 with no read > 50 ms through 10k takings.
 
 - `FFP-1` — Delete the unused `requestId?` on `readBridge` in `bridge.ts:56`.
 - `FFP-2` — Settle any unrecognized `refused` frame for the matching request ID and add a loop deadline in `followSdkOp`.

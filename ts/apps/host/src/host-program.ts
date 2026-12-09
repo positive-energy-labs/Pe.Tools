@@ -195,7 +195,8 @@ export const hostProgram = (
   // Exception to ADR 0031 rule 5: in field 0.7.40, ADR 0065's takingsLock, full loadBundle()
   // and fsyncSync stalled live HTTP reads with O(N²) work, and build-pinned buckets orphaned History
   // after updates. --capture-recording and --recording <dir> keep capture and replay available
-  // until History moves off the read path onto local SQLite WAL (ADR 0066).
+  // until History moves off the read path onto local SQLite WAL (ADR 0066). On WAL it still stalls:
+  // `scripts/history-bench.ts` measured p50 31 -> 106 ms per captured read over 10k takings (host LEDGER).
   inputSelection: HostInputSelection = { kind: "live", capture: "off" },
 ) =>
   Effect.scoped(
