@@ -95,7 +95,7 @@ test("stageT3Runtime defaults to product.payloads.json archive pin and treats en
     manifest,
     JSON.stringify({
       payloads: [
-        { type: "LooseFiles", name: "t3", source: "x", target: "bin/t3", archive, sha256 },
+        { type: "VersionedApp", name: "t3", source: "x", entry: "dist/bin.mjs", archive, sha256 },
       ],
     }),
   );
@@ -112,10 +112,10 @@ test("stageT3Runtime defaults to product.payloads.json archive pin and treats en
     JSON.stringify({
       payloads: [
         {
-          type: "LooseFiles",
+          type: "VersionedApp",
           name: "t3",
           source: "x",
-          target: "bin/t3",
+          entry: "dist/bin.mjs",
           archive: null,
           sha256: null,
         },

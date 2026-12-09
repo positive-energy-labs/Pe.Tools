@@ -168,7 +168,7 @@ function readManifestPin(manifestPath) {
   if (!manifestPath || !existsSync(manifestPath)) return {};
   const manifest = readJson(manifestPath);
   const t3 = manifest.payloads?.find(
-    (payload) => payload.type === "LooseFiles" && payload.name === "t3",
+    (payload) => payload.type === "VersionedApp" && payload.name === "t3",
   );
   const archive =
     typeof t3?.archive === "string" && t3.archive.trim() ? t3.archive.trim() : undefined;

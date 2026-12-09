@@ -231,7 +231,7 @@ export const hostContextTokenPath = (root: string, serviceName: string): string 
 /** An installed app runs on the shared, manifest-declared Node image. */
 export function installedNodeRoot(executablePath = process.execPath): string | null {
   const path = productPath(executablePath);
-  const node = `${productInstallLayout["LooseFiles:runtime"]}/node.exe`;
+  const node = productInstallLayout["VersionedApp:runtime"];
   const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
   if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
     return null;
@@ -257,7 +257,7 @@ export function installedNodeApp() {
   const path = productPath(root);
   const host = path.dirname(path.join(root, productInstallLayout["VersionedApp:host"]));
   const pea = path.dirname(path.join(root, productInstallLayout["VersionedApp:pea"]));
-  const t3 = path.join(root, productInstallLayout["LooseFiles:t3"], "dist", "bin.mjs");
+  const t3 = path.join(root, productInstallLayout["VersionedApp:t3"]);
   const script = normalizeSourceRoot(process.argv[1] ?? "");
   const plugin = process.env.T3CODE_PLUGIN_ENTRY?.trim();
   if (

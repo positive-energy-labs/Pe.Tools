@@ -11,6 +11,7 @@ import { expect, test } from "vite-plus/test";
 import {
   hostProcessIdentity,
   productIdentity,
+  productInstallLayout,
   productPathNames,
   scriptingWorkspaceIdentity,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -127,4 +128,46 @@ test("pea dev shim runs the checkout's jiti on the checkout's Pea entry", () => 
   expect(pea?.dev).toBe(`node "{root}/${cli}" "{root}/ts/apps/pea/${entry}"`);
   for (const path of [cli, `ts/apps/pea/${entry}`])
     expect(readFileSync(join(checkoutRoot, path)).length, path).toBeGreaterThan(0);
+});
+
+// Native MSI authoring (Pe.Revit.Cli MsiCommand.CollectPayloads) accepts only these payload types;
+// LooseFiles and Exe are rejected at pack time. Shared runtime and T3 stay service-less, shortcut-less
+// VersionedApp payloads landing directly under bin/runtime and bin/t3.
+test("product.payloads.json uses only native-MSI payload types and pins runtime/t3 layout", () => {
+  const msiSupported = new Set([
+    "VersionedAddin",
+    "RevitAddin",
+    "VersionedApp",
+    "ArchiveApp",
+    "PathShim",
+    "Cli",
+  ]);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    payloads: {
+      type: string;
+      name: string;
+      entry?: string;
+      target?: string;
+      service?: unknown;
+      shortcut?: unknown;
+    }[];
+  };
+  for (const payload of manifest.payloads)
+    expect(
+      msiSupported.has(payload.type),
+      `${payload.name}: unsupported MSI type ${payload.type}`,
+    ).toBe(true);
+
+  const runtime = manifest.payloads.find((p) => p.type === "VersionedApp" && p.name === "runtime");
+  const t3 = manifest.payloads.find((p) => p.type === "VersionedApp" && p.name === "t3");
+  expect(runtime).toMatchObject({ type: "VersionedApp", name: "runtime", entry: "node.exe" });
+  expect(runtime?.service).toBeUndefined();
+  expect(runtime?.shortcut).toBeUndefined();
+  expect(runtime?.target).toBeUndefined();
+  expect(t3).toMatchObject({ type: "VersionedApp", name: "t3", entry: "dist/bin.mjs" });
+  expect(t3?.service).toBeUndefined();
+  expect(t3?.shortcut).toBeUndefined();
+  expect(t3?.target).toBeUndefined();
+  expect(productInstallLayout["VersionedApp:runtime"]).toBe("bin/runtime/node.exe");
+  expect(productInstallLayout["VersionedApp:t3"]).toBe("bin/t3/dist/bin.mjs");
 });

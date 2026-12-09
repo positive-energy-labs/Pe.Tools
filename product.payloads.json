@@ -128,16 +128,16 @@
       "name": "pe-revit"
     },
     {
-      "type": "LooseFiles",
+      "type": "VersionedApp",
       "name": "runtime",
       "source": ".artifacts/publish/installer/runtime",
-      "target": "bin/runtime"
+      "entry": "node.exe"
     },
     {
-      "type": "LooseFiles",
+      "type": "VersionedApp",
       "name": "t3",
       "source": ".artifacts/publish/installer/t3",
-      "target": "bin/t3",
+      "entry": "dist/bin.mjs",
       "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-6d4a09295a/t3-win-x64-6d4a09295a2aacbc82b822b8e9fafb56845c8451.tar.gz",
       "sha256": "c8bdb2a8e5f8c21460cbcec1a91b0b77ae13f0a6f2e0c9ea7b9e95ae262ec87d"
     },
