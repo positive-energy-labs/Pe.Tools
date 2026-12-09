@@ -56,6 +56,14 @@ export type HostInputSelection =
       readonly bindings?: ReadonlyMap<string, string>;
     };
 
+/**
+ * Single owner of the default live History capture mode.
+ * Exception to ADR 0031 rule 5 (2026-12-09 root ruling): History capture ships dormant (off by
+ * default) while the recording cap/WAL/CAS seam undergoes a cold-read redesign. Existing on-disk
+ * History remains readable; pass `--capture-recording` to opt in to capture.
+ */
+export const defaultHostInputSelection: HostInputSelection = { kind: "live", capture: "off" };
+
 /** Select the process input mode from the recording flags. */
 export const recordingInputSelection = (
   argv: readonly string[],
@@ -64,7 +72,10 @@ export const recordingInputSelection = (
   const capture = argv.includes("--capture-recording");
   const noCapture = argv.includes("--no-capture-recording");
   if (!flags.length)
-    return Effect.succeed({ kind: "live", capture: noCapture ? "off" : "automatic" });
+    return Effect.succeed({
+      kind: "live",
+      capture: capture && !noCapture ? "automatic" : defaultHostInputSelection.capture,
+    });
   if (capture)
     return Effect.fail(
       new InvalidRead({
@@ -111,19 +122,44 @@ export const recordingInputSelection = (
 /** Identity comes from the already admitted artifact stamp, never current HEAD or a path. */
 export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelection) =>
   Effect.gen(function* () {
-    if (selection.kind === "live" && selection.capture === "off")
-      return yield* HostInputContext.pipe(Effect.provide(HostInputContext.layer({ kind: "live" })));
+    const bounds = { maxBytes: 256 * 1024 * 1024, maxTakings: 10_000 };
+    const identityFor = (admitted: ReceiptStamp) => ({
+      build: JSON.stringify({
+        version: admitted.version,
+        build: admitted.build,
+        commit: admitted.commit,
+      }),
+      catalog: nativeCatalogIdentity(),
+    });
+    const historyStorageFor = (identity: { build: string; catalog: string }) =>
+      hostState().directory(
+        "recordings",
+        createHash("sha256").update(identity.build).digest("hex"),
+        identity.catalog,
+        hostOwnership.serviceName,
+        "history",
+      );
+    if (selection.kind === "live" && selection.capture === "off") {
+      if (!stamp)
+        return yield* HostInputContext.pipe(
+          Effect.provide(HostInputContext.layer({ kind: "live" })),
+        );
+      const identity = identityFor(stamp);
+      const storage = historyStorageFor(identity);
+      // Dormant mode never creates or writes a History store, but keeps existing on-disk History readable.
+      const lane = yield* openRecordingReader(storage.path, identity, bounds).pipe(
+        Effect.map((historyReader): HostInputLane => ({ kind: "live", historyReader })),
+        Effect.catch(() => Effect.succeed<HostInputLane>({ kind: "live" })),
+      );
+      return yield* HostInputContext.pipe(Effect.provide(HostInputContext.layer(lane)));
+    }
     if (!stamp)
       return yield* new InvalidRead({
         message: "Recording requires an admitted host build",
         status: 409,
         problem: "recording.identity",
       });
-    const identity = {
-      build: JSON.stringify({ version: stamp.version, build: stamp.build, commit: stamp.commit }),
-      catalog: nativeCatalogIdentity(),
-    };
-    const bounds = { maxBytes: 256 * 1024 * 1024, maxTakings: 10_000 };
+    const identity = identityFor(stamp);
     if (selection.kind === "recording") {
       if (selection.at !== null)
         return yield* new InvalidRead({
@@ -143,13 +179,7 @@ export const hostInputs = (stamp: ReceiptStamp | null, selection: HostInputSelec
         ),
       );
     }
-    const storage = hostState().directory(
-      "recordings",
-      createHash("sha256").update(identity.build).digest("hex"),
-      identity.catalog,
-      hostOwnership.serviceName,
-      "history",
-    );
+    const storage = historyStorageFor(identity);
     const directory = storage.path;
     // Recording is ancillary to live input. A store that cannot open must leave the host usable.
     const lane = yield* openRecordingWriter(storage, identity, bounds).pipe(
@@ -228,9 +258,8 @@ export const hostProgram = (
     ready: Deferred.Deferred<string>,
   ) => Effect.Effect<never, Error, Scope.Scope>,
   onShutdown?: () => void,
-  // Automatic History capture runs off the live read path on cache.db WAL + async CAS
-  // (bounded FIFO background fiber, incremental byte/count accounting; host LEDGER 2026-12-09).
-  inputSelection: HostInputSelection = { kind: "live", capture: "automatic" },
+  // History capture ships dormant by default; `--capture-recording` opts in (see defaultHostInputSelection).
+  inputSelection: HostInputSelection = defaultHostInputSelection,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

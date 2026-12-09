@@ -11,7 +11,11 @@ import ts from "typescript";
 import { Effect } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
-import { hostInputs, recordingInputSelection } from "../src/host-program.ts";
+import {
+  defaultHostInputSelection,
+  hostInputs,
+  recordingInputSelection,
+} from "../src/host-program.ts";
 import { admitBuild, admittedReceiptStamps } from "../src/receipt-export.ts";
 import { receiptBuildStamp } from "../src/build-stamp.ts";
 import {
@@ -83,7 +87,7 @@ for (const file of ["dev.ts", "host-main.ts"]) {
   const choice = call?.arguments[2];
   const select = new Script(`(${choice?.getText(entry) ?? "undefined"}) ?? (${defaultSelection})`);
   effectTest(
-    `${file} starts with automatic capture and keeps installed/baked identity strict`,
+    `${file} starts with capture off by default and keeps installed/baked identity strict`,
     () =>
       Effect.gen(function* () {
         const dir = yield* Effect.acquireRelease(
@@ -91,11 +95,14 @@ for (const file of ["dev.ts", "host-main.ts"]) {
           (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
         );
         sandbox.root = dir;
-        const selection = select.runInNewContext({ selection: undefined });
-        expect(selection).toEqual({ kind: "live", capture: "automatic" });
+        const selection = select.runInNewContext({
+          selection: undefined,
+          defaultHostInputSelection,
+        });
+        expect(selection).toEqual({ kind: "live", capture: "off" });
         expect((yield* hostInputs(admittedReceiptStamps().host, selection)).source).toEqual({
           kind: "live",
-          capturing: true,
+          capturing: false,
         });
 
         const metadata = { version: "dev", build: "a".repeat(12), commit: "a".repeat(40) };
@@ -104,9 +111,14 @@ for (const file of ["dev.ts", "host-main.ts"]) {
           vi.stubGlobal("__PE_HOST_RECEIPT_BUILD__", metadata);
           const stamp = admittedReceiptStamps().host;
           expect(stamp).toMatchObject({ ...metadata, lane: installed ? "installed" : "dev" });
-          const inputs = yield* hostInputs(stamp, selection);
-          expect(inputs.source).toEqual({ kind: "live", capturing: true });
-          expect(inputs.lane.kind === "live" && inputs.lane.captureStore).toBeDefined();
+          const defaultInputs = yield* hostInputs(stamp, selection);
+          expect(defaultInputs.source).toEqual({ kind: "live", capturing: false });
+          expect(
+            defaultInputs.lane.kind === "live" && defaultInputs.lane.captureStore,
+          ).toBeUndefined();
+          const optInInputs = yield* hostInputs(stamp, { kind: "live", capture: "automatic" });
+          expect(optInInputs.source).toEqual({ kind: "live", capturing: true });
+          expect(optInInputs.lane.kind === "live" && optInInputs.lane.captureStore).toBeDefined();
         }
         vi.unstubAllGlobals();
         sandbox.installed = true;
@@ -121,10 +133,10 @@ for (const file of ["dev.ts", "host-main.ts"]) {
 }
 
 effectTest(
-  "recording capture defaults to automatic, supports opt-out, and cannot accompany replay",
+  "recording capture defaults to off, supports explicit opt-in, and cannot accompany replay",
   () =>
     Effect.gen(function* () {
-      expect(yield* recordingInputSelection([])).toEqual({ kind: "live", capture: "automatic" });
+      expect(yield* recordingInputSelection([])).toEqual({ kind: "live", capture: "off" });
       expect(yield* recordingInputSelection(["--no-capture-recording"])).toEqual({
         kind: "live",
         capture: "off",
