@@ -2,10 +2,14 @@ import { historyOf, captureVisit } from "#/route/address-transport";
 import { pageAddress, shellBasisSchema } from "@pe/agent-contracts";
 import { paneIntentSchema, panePresentationSchema } from "@pe/agent-contracts/browser";
 import { runtimeFrameUrl } from "@pe/web-kernel/host/runtime";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { nameOf } from "@pe/web-kernel/route/typed-route";
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { nameOf, subjectCode } from "@pe/agent-contracts/subject-ref";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import type { PageContext } from "./route";
+import { useHostValue } from "#/route/host-value";
+import { PlainRoute } from "#/route/plain-route";
+import { useRouteFields } from "#/route/route-fields";
+import { useRouteSubject } from "#/route/route-subject";
+import * as contracts from "./contract";
 import { useShellNavigation } from "#/shell/places-navigation";
 import { reportPageSeen as reportSeen } from "#/host/page-seen";
 import { useRouter } from "@tanstack/react-router";
@@ -14,7 +18,7 @@ import { useRouter } from "@tanstack/react-router";
  * What a framed Page posts to the app (ADR 0062, the Page frame contract). A closed union: a later
  * kind (a size, for a Page drawn in a reply) is a new member, never a new channel.
  */
-export type PageFrameMessage = {
+type PageFrameMessage = {
   pe: "page";
   kind: "refusal";
   code: string;
@@ -36,7 +40,7 @@ const isFrameMessage = (data: unknown): data is PageFrameMessage =>
  * A Page on its document: an iframe of its address, keyed by the Page and the target, so a new
  * target reloads the Page rather than changing its document under it while it runs.
  */
-export function PageFrame({
+function PageFrame({
   slug,
   target,
   query,
@@ -175,28 +179,58 @@ export function PageFrame({
   );
 }
 
-export function PageBody({ ctx }: { ctx: PageContext }) {
-  const page = ctx.page.read();
-  const target = ctx.target?.kind === "document" ? ctx.target.key : null;
+/**
+ * /page as a plain file route (ADR 0067, Contract 3): the Page is the subject (`?page=`), its
+ * document the address's `target`, and the roster one host reading.
+ */
+export function PageRoute() {
+  const { page, target, search, set } = useRouteFields("page");
+  const reading = useHostValue(contracts.roster, {}, target);
+  const pages = reading.value?.pages;
+  useRouteSubject("page", search, {
+    field: "page",
+    noun: "Page",
+    options: useMemo(
+      () =>
+        pages?.map((listed) => ({
+          id: subjectCode({ keyKind: "name", key: [listed.slug] }),
+          label: listed.title || listed.slug,
+        })) ?? null,
+      [pages],
+    ),
+    chosen: page.page.kind === "ids" ? (page.page.ids[0] ?? null) : null,
+    choose: (id) => set({ page: { kind: "ids", ids: [id] } }),
+  });
   return (
-    <PublishedPage
-      slug={nameOf(page.page)}
-      target={target}
-      query={page.query}
-      fragment={page.fragment}
-      pages={ctx.value.value.pages}
+    <PlainRoute
+      route="page"
+      reading={reading}
+      panes={{
+        main: {
+          busy: reading.loading,
+          node: pages ? (
+            <PublishedPage
+              slug={nameOf(page.page)}
+              target={target.kind === "document" ? target.key : null}
+              query={page.query}
+              fragment={page.fragment}
+              pages={pages}
+            />
+          ) : null,
+        },
+      }}
     />
   );
 }
 
-export function PublishedPage({
+function PublishedPage({
   slug,
   target,
   query,
   fragment,
   pages,
 }: {
-  slug: ReturnType<typeof nameOf>;
+  slug: string;
   target: ComponentProps<typeof PageFrame>["target"];
   query: ComponentProps<typeof PageFrame>["query"];
   fragment: string;

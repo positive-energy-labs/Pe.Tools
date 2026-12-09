@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useSyncExternalStore,
-  type ComponentType,
-  type ReactNode,
-} from "react";
-import type { OpenPageState } from "./open-page";
-import type { ReadingState } from "@pe/agent-contracts/route";
+import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 export interface OpenOutcome {
   state: string;
   outcome?: { state: string };
@@ -14,16 +6,13 @@ export interface OpenOutcome {
   refusal?: { message: string };
 }
 export interface OpenOwner {
-  subscribe(listener: () => void): () => void;
-  version(): number;
-  busy(): unknown | null;
-  fixture: { name: string } | null;
-  view: { read(): { page: OpenPageState }; setPage(patch: Partial<OpenPageState>): unknown };
-  readings: { get(id: string): ReadingState; mount(ids: readonly string[]): () => void };
+  /** The control whose command is in flight, or null. */
+  busy(): string | null;
+  /** One control's send: `request` is the command's input; a `refusal` refuses it unsent. */
   control(
     id: string,
-    input?: unknown,
-  ): { refusal: string | null; label: string; run(): Promise<OpenOutcome> };
+    input: { request: Readonly<Record<string, unknown>>; refusal?: string | null },
+  ): { run(): Promise<OpenOutcome> };
 }
 export const OpenOwnerContext = createContext<OpenOwner | null>(null);
 /** The browser root supplies the companion owner without making route source closures import it. */
@@ -40,7 +29,6 @@ export function OpenControlScope({ children }: { children: ReactNode }) {
 export function useOpenOwner() {
   const owner = useContext(OpenOwnerContext);
   if (!owner) throw Error("Open controls need a scope");
-  useSyncExternalStore(owner.subscribe, owner.version, owner.version);
   return owner;
 }
 export function outcomeOf(result: OpenOutcome) {

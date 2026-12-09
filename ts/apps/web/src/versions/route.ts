@@ -1,5 +1,10 @@
 import { route } from "@pe/web-kernel/route";
-import { VersionsDrawing } from "./drawing.tsx";
+import { scrollBody } from "@pe/web-kernel/route/body";
+
+/**
+ * Declaration only (the host registry, the address table and Pea's directory read it). The surface
+ * is the plain file route `routes/versions.tsx`; nothing mounts this through the Route Kernel.
+ */
 
 export const module = route({
   key: "versions",
@@ -24,7 +29,7 @@ export const module = route({
       title: "Versions",
       purpose: "See how model versions and sidings fit together",
       body: "scroll",
-      draw: VersionsDrawing,
+      draw: () => scrollBody(null),
     },
   },
 });

@@ -48,6 +48,17 @@ test("run sends a direct command and reports its result", async () => {
   expect(hook()).toMatchObject({ pending: false, review: null, outcome });
 });
 
+test("a command answered outside the journal is done with the answer", async () => {
+  const submit = vi.fn(async () => ({ state: "answered" as const, result: { value: 9 } }));
+  const hook = renderHook(() => useCommand(submit));
+  let outcome: unknown;
+  await act(
+    async () => void (outcome = await hook.result.current.run({ key: "ops.read" }, target)),
+  );
+  const { id } = (submit.mock.calls[0] as unknown as [{ id: string }])[0];
+  expect(outcome).toEqual({ kind: "done", id, result: { value: 9 } });
+});
+
 test("plan keeps the host's preview, and apply sends exactly the input that was reviewed", async () => {
   const { submit, command: hook } = mount(({ key }) => ({
     state: "succeeded",

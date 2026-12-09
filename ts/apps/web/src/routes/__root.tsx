@@ -4,7 +4,7 @@ import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 import { OpenControlsFactory } from "../machine/context";
-import { OpenControls } from "../machine/kernel";
+import { OpenControls } from "../machine/open-controls";
 import { ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/pane";

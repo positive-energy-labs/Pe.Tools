@@ -33,7 +33,15 @@ interface CommandState {
   readonly outcome: CommandOutcome | null;
 }
 
-function outcomeOf(row: ActionReceipt | DetachedAction): CommandOutcome {
+/** A command its handle sends outside the journal (a native read, a receipt control) answers at once, with no receipt. */
+type DirectAnswer = { readonly state: "answered"; readonly result: unknown };
+/** The send door: the journal's own (`submitAction`), or one that picks the transport from the command's handle. */
+export type SubmitCommand = (
+  admission: Parameters<typeof submitAction>[0],
+) => Promise<ActionReceipt | DetachedAction | DirectAnswer>;
+
+function outcomeOf(row: ActionReceipt | DetachedAction | DirectAnswer, id: string): CommandOutcome {
+  if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
   if (row.refusal?.kind === "held")
     return { kind: "held", id: row.id, notice: row.refusal.message };
@@ -45,7 +53,7 @@ function outcomeOf(row: ActionReceipt | DetachedAction): CommandOutcome {
  * Send host commands from a plain component: `run` a direct command, or `plan` a reviewed one and
  * `apply` exactly the input that was reviewed. One command at a time per hook.
  */
-export function useCommand(submit: typeof submitAction = submitAction) {
+export function useCommand(submit: SubmitCommand = submitAction) {
   const [state, setState] = useState<CommandState>({ pending: false, review: null, outcome: null });
   const held = useRef<CommandReview | null>(null);
   const busy = useRef(false);
@@ -57,7 +65,7 @@ export function useCommand(submit: typeof submitAction = submitAction) {
       setState({ pending: true, review: null, outcome: null });
       const id = crypto.randomUUID();
       try {
-        return outcomeOf(await submit({ id, key, target, input }));
+        return outcomeOf(await submit({ id, key, target, input }), id);
       } catch (error) {
         // A refused admission: the host's sentence is the error's message.
         return {

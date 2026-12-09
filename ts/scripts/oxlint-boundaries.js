@@ -497,6 +497,7 @@ const routeBoundariesRule = {
     const fromFolder = webKey ? folderOfWebFile(webKey) : null;
     const isDesignSystem =
       fromFolder === "design-system" || file.startsWith("apps/web/src/routes/design-system");
+    const ownRouteFolder = /^apps\/web\/src\/routes\/([^/._]+)\.tsx$/.exec(file)?.[1] ?? null;
     const inRouteFolder = Boolean(fromFolder && !isDesignSystem && ROUTE_FOLDERS.has(fromFolder));
     const checkHostDoor =
       (inWeb || inWebKernel) &&
@@ -537,6 +538,8 @@ const routeBoundariesRule = {
           const targetFolder = folderOfWebFile(to);
           if (
             targetFolder !== fromFolder &&
+            // A plain file route (ADR 0067) is its own route folder's mount: `routes/ops.tsx` draws `ops/`.
+            targetFolder !== ownRouteFolder &&
             targetFolder !== "design-system" &&
             ROUTE_FOLDERS.has(targetFolder)
           ) {

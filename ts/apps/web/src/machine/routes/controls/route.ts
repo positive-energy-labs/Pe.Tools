@@ -2,6 +2,10 @@ import { handle } from "@pe/agent-contracts/handle";
 import { route } from "@pe/web-kernel/route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { fields, loaded } from "../../open-fields";
+/**
+ * Declaration only (the host registry and the address table read it). The desk's controls are plain
+ * commands (`machine/open-controls.tsx`); nothing mounts this through the Route Kernel.
+ */
 export const module = route({
   key: "machine-controls",
   name: "Machine",

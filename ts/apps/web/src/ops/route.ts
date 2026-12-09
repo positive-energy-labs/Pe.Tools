@@ -1,27 +1,22 @@
 import * as contracts from "./contract.ts";
-import type { ContextOf, Verbs } from "@pe/web-kernel/route";
 import { handle } from "@pe/agent-contracts/handle";
 import { read, localField, subjectSchema, hostRead } from "@pe/agent-contracts/route";
 import { z } from "zod";
 import { route, oneName } from "@pe/web-kernel/route";
-import { draw } from "@pe/web-kernel/route/draw";
+import { scrollBody } from "@pe/web-kernel/route/body";
 
 /** The op is the subject (keyKind `name`, tuple `[op key]`); the receipt in view is route-owned query. */
-export const fields = {
+const fields = {
   op: localField(subjectSchema(1), { kind: "ids", ids: [] }, "subject"),
 };
-export const query = { actionId: localField(z.string(), "", "query") };
-export const loaded = read(hostRead(contracts.workspace), (page: { actionId: string }) => ({
+const query = { actionId: localField(z.string(), "", "query") };
+const loaded = read(hostRead(contracts.workspace), (page: { actionId: string }) => ({
   actionId: page.actionId,
 }));
-export const receiptControls = ["action.read", "action.cancel"] as const;
-export type OpsContext = ContextOf<
-  typeof fields & typeof query,
-  typeof loaded,
-  never,
-  never,
-  Verbs<"run" | (typeof receiptControls)[number]>
->;
+/**
+ * Declaration only (the host registry, the address table and Pea's directory read it). The surface
+ * is the plain file route `routes/ops.tsx`; nothing mounts this through the Route Kernel.
+ */
 export const module = route({
   key: "ops",
   name: "Ops",
@@ -63,7 +58,7 @@ export const module = route({
       title: "Ops",
       purpose: "Inspect requests, read results and control original receipts",
       body: "scroll",
-      draw: draw("scroll", () => import("./mount"), "OpsBody"),
+      draw: () => scrollBody(null),
       verbs: ["run", "action.read", "action.cancel"],
     },
   },
