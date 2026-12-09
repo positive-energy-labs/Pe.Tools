@@ -1,4 +1,3 @@
-import type { HandleCellProps } from "@pe/kit/lang/cell";
 import { settingOwners } from "@pe/mcps/product-contracts";
 import type { Immutable } from "@pe/agent-contracts";
 import {
@@ -6,7 +5,12 @@ import {
   type SettingTier,
   type SettingTierRead,
 } from "@pe/agent-contracts/tiered-setting";
-import { type Domain, type SheetSlot, type StateCell } from "@pe/agent-contracts/slots";
+import {
+  type Domain,
+  type EnumChoice,
+  type SheetSlot,
+  type StateCell,
+} from "@pe/agent-contracts/slots";
 
 export interface SheetInput<W = unknown> {
   readonly rows: readonly string[];
@@ -14,13 +18,16 @@ export interface SheetInput<W = unknown> {
   readonly read?: unknown;
 }
 
+/** One choice of an enum cell; `clear` picks null. */
+export type Choice = EnumChoice & { key: string; clear?: true };
+
 export interface CalcCell extends StateCell {
   readonly domain: Domain;
   readonly label: string;
   readonly unit?: string;
   readonly numeric?: { min?: number; max?: number; digits?: number };
   readonly field?: string;
-  readonly choices?: HandleCellProps["options"];
+  readonly choices?: readonly Choice[];
   readonly ref?: string;
   readonly refusal?: string;
   readonly note?: string;
@@ -173,7 +180,7 @@ export interface SettingWriteRequest {
   readonly expectedSha256: string | null;
 }
 
-/** Settings use the same structural kit handle; the caller owns custody and command transport. */
+/** A setting tier's write door; the caller owns custody and command transport. */
 export function homeHandle(
   path: readonly string[],
   read: unknown,

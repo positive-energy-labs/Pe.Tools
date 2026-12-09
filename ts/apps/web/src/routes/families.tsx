@@ -24,7 +24,7 @@ import { joinRows } from "#/families/families-matrix";
 import { TypeGrid } from "#/families/pivot-grid";
 import { view as viewContract } from "#/families/contract";
 import { workCellAt } from "#/work/cell-handle";
-import { ReviewedCommandButton } from "#/work/command-button";
+import { ReviewedCommandButton } from "#/work/kit-command";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { useRouteSearchParams } from "#/work/search-params";

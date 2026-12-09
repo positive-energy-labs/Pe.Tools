@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -19,11 +19,10 @@ import {
   roomsWork,
   stagedRegions,
 } from "@pe/rooms-contract/product";
-import { Button } from "@pe/kit/lang/button";
-import { PlainList, emptyListState, useList } from "@pe/kit/lang/list";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { Pane, PaneSplit } from "@pe/kit/lang/pane";
-import type { TeachingLayout } from "@pe/kit/lang/teach";
+import { List, useCollection } from "@pe/ui/list";
+import { Pane, Split } from "@pe/ui/pane";
+import { Button, Empty, OutcomeLine } from "@pe/ui/write";
+import "#/ui.css";
 import { workCellAt } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
@@ -80,7 +79,7 @@ const roomsSheetSlot: SheetSlot = {
   ),
 };
 
-const ROOMS_TEACHING: TeachingLayout = {
+const ROOMS_TEACHING: ComponentProps<typeof WorkRoute>["teaching"] = {
   id: "rooms-root",
   axis: "horizontal",
   target: "start",
@@ -148,7 +147,6 @@ function RoomsScreen({
   const view = params.get("view") ?? "";
   const roomSubject = useSubjectParam("room", params, setParams);
   const pose = usePicturePose(params, setParams);
-  const [listView, setListView] = useState(emptyListState);
   const [workNotice, setWorkNotice] = useState<string | null>(null);
 
   const work = useWork(workBinding, { route: "rooms", schema: roomsWork.schema });
@@ -192,17 +190,13 @@ function RoomsScreen({
     return stagedRegions(work.doc).regions.filter(({ uniqueId }) => !tracked.includes(uniqueId));
   }, [tracked, work.doc]);
 
-  const list = useList({
-    items: regions,
-    keyOf: (row) => row.subject,
-    search: (row) => ({ text: [roleWord[row.role], row.name] }),
-    select: "multi",
-    onPick: (row) => roomSubject.door.select([row.subject]),
-    state: { ...listView, selected: [...pickedSet] },
-    onState: (next) => {
-      setListView(next);
-      if (next.selected.join() !== [...pickedSet].join()) roomSubject.door.select(next.selected);
-    },
+  const list = useCollection({
+    nodes: useMemo(() => regions.map((item) => ({ key: item.subject, item })), [regions]),
+    text: (row) => `${roleWord[row.role]} ${row.name}`,
+    selection: "many",
+    selected: pickedSet,
+    onSelect: (keys) => roomSubject.door.select([...keys]),
+    onPick: () => {},
   });
 
   const stageCommandIntent = async (
@@ -264,6 +258,7 @@ function RoomsScreen({
   const sheetVerb = (
     <ReviewedCommandButton
       key="sheet"
+      name="--pe.rooms.write"
       command={handle("sheet.apply")}
       label="Write to Revit"
       target={target}
@@ -302,20 +297,20 @@ function RoomsScreen({
       }
       subjectDoor={roomSubject.door}
     >
-      <PaneSplit
+      <Split
         id="rooms-split"
-        axis="horizontal"
-        grow
-        resize={{ target: "start", defaultSize: 520, minSize: 320 }}
+        axis="row"
+        sized={{ side: "start", px: 520 }}
+        startSide={{ floor: 320 }}
         start={
-          <PaneSplit
+          <Split
             id="rooms-left-split"
-            axis="vertical"
-            grow
-            resize={{ target: "end", defaultSize: 320, minSize: 160 }}
+            axis="column"
+            sized={{ side: "end", px: 320 }}
+            endSide={{ floor: 160 }}
             start={
               <Pane title="Rooms" scroll="auto" busy={core.loading}>
-                <section aria-label="Rooms" className="py-2 whitespace-normal">
+                <section aria-label="Rooms" className="flex flex-col gap-1 whitespace-normal">
                   <label>
                     Plan{" "}
                     <select
@@ -334,19 +329,18 @@ function RoomsScreen({
                     </select>
                   </label>
                   {plans.error ? (
-                    <OutcomeLine kind="refused" label="Plans unavailable" says={plans.error} />
+                    <OutcomeLine kind="refused" text={`Plans unavailable · ${plans.error}`} />
                   ) : null}
                   {(core.value?.unreadable ?? []).map((row, index) => (
                     <OutcomeLine
                       key={index}
                       kind="refused"
-                      label="Unreadable record"
-                      says={`${row.parameter}: ${row.reason}`}
+                      text={`Unreadable record · ${row.parameter}: ${row.reason}`}
                     />
                   ))}
                   {missing.map(({ uniqueId, ...fields }) => (
                     <div key={uniqueId}>
-                      <OutcomeLine kind="refused" label="Missing region" says={uniqueId} />
+                      <OutcomeLine kind="refused" text={`Missing region · ${uniqueId}`} />
                       {ROOM_FIELDS.filter((field) => fields[field] !== undefined).map((field) => {
                         const label = `Discard ${fieldLabels[field].label} for missing region ${uniqueId}`;
                         return (
@@ -366,8 +360,9 @@ function RoomsScreen({
                       })}
                     </div>
                   ))}
-                  <div className="flex gap-2 py-1">
+                  <div className="flex flex-col items-start gap-1">
                     <ReviewedCommandButton
+                      name="--pe.rooms.partition"
                       command={handle("rooms.partition")}
                       label="Partition"
                       target={target}
@@ -388,6 +383,7 @@ function RoomsScreen({
                       }}
                     />
                     <ReviewedCommandButton
+                      name="--pe.rooms.merge"
                       command={handle("rooms.merge")}
                       label="Merge"
                       target={target}
@@ -427,15 +423,17 @@ function RoomsScreen({
                   {core.loading && core.value ? (
                     <p role="status">Reading the plan; showing the last rooms</p>
                   ) : null}
-                  <PlainList
-                    list={list}
-                    aria-label="Regions"
-                    empty={{
-                      message: "No zones or rooms on this plan",
-                      exit: "Draw a zone in Revit, then partition this plan",
-                    }}
+                  <List
+                    of={list}
+                    label="Regions"
+                    search
+                    empty={
+                      <Empty story="scope" exit="Draw a zone in Revit, then partition this plan">
+                        No zones or rooms on this plan
+                      </Empty>
+                    }
                     row={(row) => ({
-                      label: `${roleWord[row.role]} ${row.name || "Unnamed"}`,
+                      title: `${roleWord[row.role]} ${row.name || "Unnamed"}`,
                       meta: [`${Math.round(row.sqft)} sf`, ...factsOf(row)].join(" · "),
                     })}
                   />
@@ -448,7 +446,6 @@ function RoomsScreen({
                   slot={roomsSheetSlot}
                   work={work}
                   read={core.value}
-                  reading={core.reading}
                   rows={roomSubject.ids}
                   target={target}
                   search={search}

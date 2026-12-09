@@ -34,7 +34,7 @@ import {
 import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { PreviewAction } from "@pe/kit/lang/write-action";
-import { useReviewedCommand } from "#/work/command-button";
+import { useReviewedCommand } from "#/work/kit-command";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useHostRead } from "#/work/host-read";
 import { ModelPictureView } from "#/work/picture";
@@ -458,7 +458,6 @@ function DuctSystemsScreen({
                           slot={designCalc}
                           work={work}
                           read={pricing.value}
-                          reading={pricing.reading}
                           rows={systemSubject.ids}
                           target={target}
                           search={search}

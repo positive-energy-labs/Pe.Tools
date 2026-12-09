@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
-import { SwitchRow } from "@pe/kit/lang/switch";
+import { Switch } from "@pe/ui/write";
+import "#/ui.css";
 import { dirty } from "#/work/host-reading";
 import { useAction } from "#/actions/use-action";
 import {
@@ -48,11 +49,12 @@ export function AutomaticUpdates({
   const { pausedVersion } = machine.update;
   return (
     <>
-      <SwitchRow
+      <Switch
+        row
         label="Update automatically"
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
-        onCheckedChange={(enabled) => toggle.mutate(enabled)}
+        act={(enabled) => toggle.mutateAsync(enabled)}
         refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
       {machine.update.automatic && pausedVersion ? (
