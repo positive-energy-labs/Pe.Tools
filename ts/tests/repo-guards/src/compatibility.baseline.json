@@ -49,7 +49,6 @@
     "ts/packages/mcps/src/shared/host-rpc-caller.ts | documentKey?: string;",
     "ts/packages/runtime/src/work-journal.ts | basis?: unknown;",
     "ts/packages/runtime/src/work-journal.ts | // latest-edit rejection is live-proven, older-value exclusion is deterministic-only.",
-    "ts/packages/schema-core/src/ui-mappers/extensions.ts | // The C# settings schema emits `x-display-name` as the field label; the older",
     "ts/packages/web-kernel/src/revit/element-menu.tsx | /** Null and legacy scope declarations form a boundary too: they never inherit a parent scope. */",
     "ts/packages/web-kernel/src/revit/element-target.ts | act?: import(\"@pe/agent-contracts\").DocumentActTarget;"
   ],

@@ -42,42 +42,18 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
         "Design",
         "language"
       ],
-      "runtimeNeed": "Browser component catalogue",
+      "runtimeNeed": "Browser swatch",
       "listed": true,
       "satellites": [
         {
-          "to": "/design-system/band",
-          "label": "band"
-        },
-        {
-          "to": "/design-system/list",
-          "label": "list"
-        },
-        {
-          "to": "/design-system/arming",
-          "label": "arming"
-        },
-        {
-          "to": "/design-system/popovers",
-          "label": "popovers"
-        },
-        {
-          "to": "/design-system/swatch",
-          "label": "swatch"
-        },
-        {
           "to": "/design-system/revit",
           "label": "revit"
-        },
-        {
-          "to": "/design-system/lanes-guidance",
-          "label": "lanes-guidance"
         }
       ],
       "path": "/design-system",
       "title": "Design System",
       "category": "Explore / maintain",
-      "blurb": "Production design language, laws and component specimens"
+      "blurb": "Live tokens, kit primitives, the editor and the Revit facsimile"
     }
   },
   {

@@ -30,7 +30,7 @@ export function Deferred({ children }: { children: ReactNode }) {
     </div>
   );
 }
-export const sectionRecipe = tv({
+const sectionRecipe = tv({
   slots: {
     base: "min-w-0",
     label: "m-0 t-small t-upper",

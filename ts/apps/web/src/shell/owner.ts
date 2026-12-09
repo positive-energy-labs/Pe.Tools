@@ -333,7 +333,7 @@ export interface LogEntry {
 /** When the fact happened, when that is not now, and its identity for once-only rows. */
 export type NoteWhen = { readonly at?: Date | string | number; readonly key?: string };
 /** A log row from outside an action (ruling 9): what the person sees in the one log. */
-export type RouteNote = (
+type RouteNote = (
   label: string,
   says: string,
   refused?: boolean,

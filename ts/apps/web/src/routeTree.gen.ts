@@ -13,16 +13,7 @@ import { Route as IndexRouteImport } from "./routes/index";
 import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
 import { Route as FindRouteImport } from "./routes/find";
-import { Route as DesignSystemArmingRouteImport } from "./routes/design-system_.arming";
-import { Route as DesignSystemBandRouteImport } from "./routes/design-system_.band";
-import { Route as DesignSystemLanesGuidanceRouteImport } from "./routes/design-system_.lanes-guidance";
-import { Route as DesignSystemLanesPickerRouteImport } from "./routes/design-system_.lanes-picker";
-import { Route as DesignSystemLanesSettingsRouteImport } from "./routes/design-system_.lanes-settings";
-import { Route as DesignSystemListRouteImport } from "./routes/design-system_.list";
-import { Route as DesignSystemPopoversRouteImport } from "./routes/design-system_.popovers";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
-import { Route as DesignSystemSwatchRouteImport } from "./routes/design-system_.swatch";
-import { Route as DesignSystemTableControlsRouteImport } from "./routes/design-system_.table-controls";
 
 const IndexRoute = IndexRouteImport.update({
   id: "/",
@@ -44,91 +35,25 @@ const FindRoute = FindRouteImport.update({
   path: "/find",
   getParentRoute: () => rootRouteImport,
 } as any);
-const DesignSystemArmingRoute = DesignSystemArmingRouteImport.update({
-  id: "/design-system_/arming",
-  path: "/design-system/arming",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const DesignSystemBandRoute = DesignSystemBandRouteImport.update({
-  id: "/design-system_/band",
-  path: "/design-system/band",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const DesignSystemLanesGuidanceRoute =
-  DesignSystemLanesGuidanceRouteImport.update({
-    id: "/design-system_/lanes-guidance",
-    path: "/design-system/lanes-guidance",
-    getParentRoute: () => rootRouteImport,
-  } as any);
-const DesignSystemLanesPickerRoute = DesignSystemLanesPickerRouteImport.update({
-  id: "/design-system_/lanes-picker",
-  path: "/design-system/lanes-picker",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const DesignSystemLanesSettingsRoute =
-  DesignSystemLanesSettingsRouteImport.update({
-    id: "/design-system_/lanes-settings",
-    path: "/design-system/lanes-settings",
-    getParentRoute: () => rootRouteImport,
-  } as any);
-const DesignSystemListRoute = DesignSystemListRouteImport.update({
-  id: "/design-system_/list",
-  path: "/design-system/list",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const DesignSystemPopoversRoute = DesignSystemPopoversRouteImport.update({
-  id: "/design-system_/popovers",
-  path: "/design-system/popovers",
-  getParentRoute: () => rootRouteImport,
-} as any);
 const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
   id: "/design-system_/revit",
   path: "/design-system/revit",
   getParentRoute: () => rootRouteImport,
 } as any);
-const DesignSystemSwatchRoute = DesignSystemSwatchRouteImport.update({
-  id: "/design-system_/swatch",
-  path: "/design-system/swatch",
-  getParentRoute: () => rootRouteImport,
-} as any);
-const DesignSystemTableControlsRoute =
-  DesignSystemTableControlsRouteImport.update({
-    id: "/design-system_/table-controls",
-    path: "/design-system/table-controls",
-    getParentRoute: () => rootRouteImport,
-  } as any);
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/find": typeof FindRoute;
-  "/design-system/arming": typeof DesignSystemArmingRoute;
-  "/design-system/band": typeof DesignSystemBandRoute;
-  "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
-  "/design-system/lanes-picker": typeof DesignSystemLanesPickerRoute;
-  "/design-system/lanes-settings": typeof DesignSystemLanesSettingsRoute;
-  "/design-system/list": typeof DesignSystemListRoute;
-  "/design-system/popovers": typeof DesignSystemPopoversRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
-  "/design-system/swatch": typeof DesignSystemSwatchRoute;
-  "/design-system/table-controls": typeof DesignSystemTableControlsRoute;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/find": typeof FindRoute;
-  "/design-system/arming": typeof DesignSystemArmingRoute;
-  "/design-system/band": typeof DesignSystemBandRoute;
-  "/design-system/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
-  "/design-system/lanes-picker": typeof DesignSystemLanesPickerRoute;
-  "/design-system/lanes-settings": typeof DesignSystemLanesSettingsRoute;
-  "/design-system/list": typeof DesignSystemListRoute;
-  "/design-system/popovers": typeof DesignSystemPopoversRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
-  "/design-system/swatch": typeof DesignSystemSwatchRoute;
-  "/design-system/table-controls": typeof DesignSystemTableControlsRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -136,16 +61,7 @@ export interface FileRoutesById {
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
   "/find": typeof FindRoute;
-  "/design-system_/arming": typeof DesignSystemArmingRoute;
-  "/design-system_/band": typeof DesignSystemBandRoute;
-  "/design-system_/lanes-guidance": typeof DesignSystemLanesGuidanceRoute;
-  "/design-system_/lanes-picker": typeof DesignSystemLanesPickerRoute;
-  "/design-system_/lanes-settings": typeof DesignSystemLanesSettingsRoute;
-  "/design-system_/list": typeof DesignSystemListRoute;
-  "/design-system_/popovers": typeof DesignSystemPopoversRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
-  "/design-system_/swatch": typeof DesignSystemSwatchRoute;
-  "/design-system_/table-controls": typeof DesignSystemTableControlsRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
@@ -154,48 +70,16 @@ export interface FileRouteTypes {
     | "/$route"
     | "/change-picture"
     | "/find"
-    | "/design-system/arming"
-    | "/design-system/band"
-    | "/design-system/lanes-guidance"
-    | "/design-system/lanes-picker"
-    | "/design-system/lanes-settings"
-    | "/design-system/list"
-    | "/design-system/popovers"
-    | "/design-system/revit"
-    | "/design-system/swatch"
-    | "/design-system/table-controls";
+    | "/design-system/revit";
   fileRoutesByTo: FileRoutesByTo;
-  to:
-    | "/"
-    | "/$route"
-    | "/change-picture"
-    | "/find"
-    | "/design-system/arming"
-    | "/design-system/band"
-    | "/design-system/lanes-guidance"
-    | "/design-system/lanes-picker"
-    | "/design-system/lanes-settings"
-    | "/design-system/list"
-    | "/design-system/popovers"
-    | "/design-system/revit"
-    | "/design-system/swatch"
-    | "/design-system/table-controls";
+  to: "/" | "/$route" | "/change-picture" | "/find" | "/design-system/revit";
   id:
     | "__root__"
     | "/"
     | "/$route"
     | "/change-picture"
     | "/find"
-    | "/design-system_/arming"
-    | "/design-system_/band"
-    | "/design-system_/lanes-guidance"
-    | "/design-system_/lanes-picker"
-    | "/design-system_/lanes-settings"
-    | "/design-system_/list"
-    | "/design-system_/popovers"
-    | "/design-system_/revit"
-    | "/design-system_/swatch"
-    | "/design-system_/table-controls";
+    | "/design-system_/revit";
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -203,16 +87,7 @@ export interface RootRouteChildren {
   RouteRoute: typeof RouteRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
   FindRoute: typeof FindRoute;
-  DesignSystemArmingRoute: typeof DesignSystemArmingRoute;
-  DesignSystemBandRoute: typeof DesignSystemBandRoute;
-  DesignSystemLanesGuidanceRoute: typeof DesignSystemLanesGuidanceRoute;
-  DesignSystemLanesPickerRoute: typeof DesignSystemLanesPickerRoute;
-  DesignSystemLanesSettingsRoute: typeof DesignSystemLanesSettingsRoute;
-  DesignSystemListRoute: typeof DesignSystemListRoute;
-  DesignSystemPopoversRoute: typeof DesignSystemPopoversRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
-  DesignSystemSwatchRoute: typeof DesignSystemSwatchRoute;
-  DesignSystemTableControlsRoute: typeof DesignSystemTableControlsRoute;
 }
 
 declare module "@tanstack/react-router" {
@@ -245,74 +120,11 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof FindRouteImport;
       parentRoute: typeof rootRouteImport;
     };
-    "/design-system_/arming": {
-      id: "/design-system_/arming";
-      path: "/design-system/arming";
-      fullPath: "/design-system/arming";
-      preLoaderRoute: typeof DesignSystemArmingRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/band": {
-      id: "/design-system_/band";
-      path: "/design-system/band";
-      fullPath: "/design-system/band";
-      preLoaderRoute: typeof DesignSystemBandRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/lanes-guidance": {
-      id: "/design-system_/lanes-guidance";
-      path: "/design-system/lanes-guidance";
-      fullPath: "/design-system/lanes-guidance";
-      preLoaderRoute: typeof DesignSystemLanesGuidanceRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/lanes-picker": {
-      id: "/design-system_/lanes-picker";
-      path: "/design-system/lanes-picker";
-      fullPath: "/design-system/lanes-picker";
-      preLoaderRoute: typeof DesignSystemLanesPickerRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/lanes-settings": {
-      id: "/design-system_/lanes-settings";
-      path: "/design-system/lanes-settings";
-      fullPath: "/design-system/lanes-settings";
-      preLoaderRoute: typeof DesignSystemLanesSettingsRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/list": {
-      id: "/design-system_/list";
-      path: "/design-system/list";
-      fullPath: "/design-system/list";
-      preLoaderRoute: typeof DesignSystemListRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/popovers": {
-      id: "/design-system_/popovers";
-      path: "/design-system/popovers";
-      fullPath: "/design-system/popovers";
-      preLoaderRoute: typeof DesignSystemPopoversRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
     "/design-system_/revit": {
       id: "/design-system_/revit";
       path: "/design-system/revit";
       fullPath: "/design-system/revit";
       preLoaderRoute: typeof DesignSystemRevitRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/swatch": {
-      id: "/design-system_/swatch";
-      path: "/design-system/swatch";
-      fullPath: "/design-system/swatch";
-      preLoaderRoute: typeof DesignSystemSwatchRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
-    "/design-system_/table-controls": {
-      id: "/design-system_/table-controls";
-      path: "/design-system/table-controls";
-      fullPath: "/design-system/table-controls";
-      preLoaderRoute: typeof DesignSystemTableControlsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
   }
@@ -323,16 +135,7 @@ const rootRouteChildren: RootRouteChildren = {
   RouteRoute: RouteRoute,
   ChangePictureRoute: ChangePictureRoute,
   FindRoute: FindRoute,
-  DesignSystemArmingRoute: DesignSystemArmingRoute,
-  DesignSystemBandRoute: DesignSystemBandRoute,
-  DesignSystemLanesGuidanceRoute: DesignSystemLanesGuidanceRoute,
-  DesignSystemLanesPickerRoute: DesignSystemLanesPickerRoute,
-  DesignSystemLanesSettingsRoute: DesignSystemLanesSettingsRoute,
-  DesignSystemListRoute: DesignSystemListRoute,
-  DesignSystemPopoversRoute: DesignSystemPopoversRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
-  DesignSystemSwatchRoute: DesignSystemSwatchRoute,
-  DesignSystemTableControlsRoute: DesignSystemTableControlsRoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

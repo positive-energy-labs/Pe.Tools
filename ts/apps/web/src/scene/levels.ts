@@ -1,5 +1,4 @@
 import type { RevitDetailSpaceScene } from "@pe/host-contracts/generated";
-import type { Bounds } from "@pe/web-kernel/scene/types";
 
 const SOURCE_STATES = { loaded: true, unloaded: true, unavailable: true } satisfies Record<
   RevitDetailSpaceScene.Artifact.SceneSourceState,
@@ -7,35 +6,6 @@ const SOURCE_STATES = { loaded: true, unloaded: true, unavailable: true } satisf
 >;
 
 export type SceneLevels = RevitDetailSpaceScene.Artifact.SceneLevels;
-export type LevelPlane = SceneLevels["planes"][number];
-export const levelNames = (plane: LevelPlane) =>
-  [...new Set(plane.members.map((m) => m.name))].join(" / ");
-
-/** Datums span the picture, not an invented building footprint. Keep the nearest enclosing levels.
- * All other datums remain in the root inventory; none changes the camera fit. */
-export function levelExtents(levels: SceneLevels, bounds: Bounds) {
-  const x = (bounds.minX + bounds.maxX) / 2,
-    y = (bounds.minY + bounds.maxY) / 2;
-  const height = (p: LevelPlane, x: number, y: number) =>
-    p.point[2]! -
-    (p.normal[0]! * (x - p.point[0]!) + p.normal[1]! * (y - p.point[1]!)) / p.normal[2]!;
-  const stack = levels.planes.flatMap((plane, index) =>
-    Math.abs(plane.normal[2]!) > 1e-8 ? [{ plane, index, z: height(plane, x, y) }] : [],
-  );
-  const below = Math.max(-Infinity, ...stack.filter((p) => p.z < bounds.minZ).map((p) => p.z));
-  const above = Math.min(Infinity, ...stack.filter((p) => p.z > bounds.maxZ).map((p) => p.z));
-  return stack
-    .filter((p) => p.z >= Math.min(bounds.minZ, below) && p.z <= Math.max(bounds.maxZ, above))
-    .map((p) => ({
-      ...p,
-      corners: [
-        [bounds.minX, bounds.minY],
-        [bounds.maxX, bounds.minY],
-        [bounds.maxX, bounds.maxY],
-        [bounds.minX, bounds.maxY],
-      ].map(([x, y]) => [x!, y!, height(p.plane, x!, y!)]),
-    }));
-}
 
 /** PSC1 is an external boundary; a corrupt datum must not put a plausible line in the picture. */
 export function assertLevels(levels: SceneLevels) {

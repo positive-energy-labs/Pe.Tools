@@ -1,68 +1,8 @@
 import type { Tone } from "../../lib/token";
-/** Table cells render the shared language primitives. */
-import { useCellNavigation } from "./cell-navigation";
-import { StateCell, fmtNum } from "../lang/cell";
 import type { Verdict } from "./model";
 import { tokenRef } from "../../lib/token";
 import { cn } from "../../lib/utils";
 import { TooltipHint } from "../lang/tooltip";
-
-export function TextCell({
-  value,
-  onCommit,
-  placeholder,
-  title,
-}: {
-  value: string;
-  onCommit: (value: string) => void;
-  className?: string;
-  placeholder?: string;
-  title?: string;
-}) {
-  const move = useCellNavigation();
-  return (
-    <StateCell
-      scale="row"
-      value={value}
-      placeholder={placeholder}
-      note={title}
-      onCommit={onCommit}
-      onNavigate={(direction) => move?.(direction) ?? false}
-    />
-  );
-}
-
-export function NumberCell({
-  value,
-  onCommit,
-  digits = 2,
-  integer = false,
-  min,
-  max,
-  title,
-}: {
-  value: number;
-  onCommit: (value: number) => void;
-  digits?: number;
-  integer?: boolean;
-  min?: number;
-  max?: number;
-  className?: string;
-  title?: string;
-}) {
-  const move = useCellNavigation();
-  return (
-    <StateCell
-      scale="row"
-      value={fmtNum(value, digits)}
-      numeric={{ integer, min, max, digits }}
-      note={title}
-      // `numeric` already validated without coercion — a refused parse never reaches here.
-      onCommit={(text) => onCommit(Number(text))}
-      onNavigate={(direction) => move?.(direction) ?? false}
-    />
-  );
-}
 
 /**
  * A cell the user may not edit. `reason` surfaces as the title — a value that refuses editing
@@ -95,7 +35,7 @@ export function ReadCell({
 
 /** The verdict swatch. Tone is the NARROW meaning-role union — never a raw CSS colour
  * (ruled 2026-08-16 R5; `stateColumn`, which took any string, died with it). */
-export function StateDot({ tone, dim, bar }: { tone?: Tone; dim?: boolean; bar?: boolean }) {
+function StateDot({ tone, dim, bar }: { tone?: Tone; dim?: boolean; bar?: boolean }) {
   return (
     <span
       className={

@@ -11,13 +11,13 @@ import { valueRows, type ValueItems } from "./value";
 import { useScopeKeys, actionScopeKeys, type ActionDefinition, type ScopeKey } from "../../keys";
 import type { RowState } from "./row";
 
-export { ValueScope, usePaneValue, valueRows, useValue } from "./value";
+export { ValueScope, useValue } from "./value";
 export type { ValueHandle } from "./value";
 
 export const VIRTUAL_FROM = 60;
 /** Rows drawn past the viewport, in viewport heights per side, from the measured row height:
  *  covers a main-thread stall of 2V / fling speed (V=800px: 400 ms at 4000 px/s). */
-export const OVERSCAN_VIEWPORTS = 2;
+const OVERSCAN_VIEWPORTS = 2;
 
 type Virtual = Virtualizer<HTMLElement, Element>;
 /** Overscan is a rule, not a count: OVERSCAN_VIEWPORTS of the last pass's average row, per side. */
@@ -57,7 +57,7 @@ export function listOf<T, Item>(reading: Reading<T>, rows: (value: T) => readonl
   };
 }
 
-export interface ReadingContext {
+interface ReadingContext {
   reading: ListReading;
 }
 
@@ -307,8 +307,6 @@ export function useCollection<T>(options: CollectionOptions<T>) {
   };
 }
 
-export type Collection<T> = ReturnType<typeof useCollection<T>>;
-
 /** All persisted list state is data; routes may own it in their address. */
 export interface ListState<Sort extends string = string> {
   search: ListSearch;
@@ -394,7 +392,7 @@ export interface ListSearchable {
   ids?: readonly number[];
 }
 
-export function listWordMatches(searchable: ListSearchable, word: string): boolean {
+function listWordMatches(searchable: ListSearchable, word: string): boolean {
   return (
     (/^\d+$/.test(word) && !!searchable.ids?.includes(Number(word))) ||
     searchable.text.some((value) => value != null && wordMatches(String(value), word))
@@ -404,7 +402,7 @@ export function listWordMatches(searchable: ListSearchable, word: string): boole
 const wordsOf = (keywords: string) => keywords.toLowerCase().match(/\S+/g) ?? [];
 
 /** Keyword filtering, sorting, sections and tree order for virtualized ListView. */
-export function listModel<T, Sort extends string>(
+function listModel<T, Sort extends string>(
   options: ListOptionsBase<T, Sort>,
   state: ListState<Sort>,
   searchIndex?: ReadonlyMap<T, ListSearchable>,

@@ -313,51 +313,8 @@
 .dl-cell-unit-short {
   display: none;
 }
-/* the verbs overlay the trailing edge on hover (no padding change: nothing moves). */
 
-.dl-cells {
-  container: dl-cells / inline-size;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  width: 100%;
-  min-width: 0;
-}
-.dl-cells-item {
-  position: relative;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
-}
-.dl-cells-item > .dl-cell {
-  flex: 0 0 6rem;
-  width: 6rem;
-  min-width: 0;
-}
-.dl-cells-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--pe-ink-2);
-}
 @container dl-cells (max-width: 24rem) {
-  .dl-cells-note {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    z-index: 5;
-    padding: 0 4px;
-    background: var(--pe-on);
-    box-shadow: inset 0 0 0 1px var(--pe-line-2);
-    visibility: hidden;
-  }
-
   /* density tightens the padding only, at rest and on hover alike: the border stays. */
   .dl-cell[data-unit] {
     padding-inline: 3px;

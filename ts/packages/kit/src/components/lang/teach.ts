@@ -1,6 +1,6 @@
 import type { ScopeGesture } from "../../keys";
 /** Declarations and measured facts share this vocabulary; only measurements carry current state. */
-export type TeachOption = {
+type TeachOption = {
   key: string;
   label: string;
   says?: string;

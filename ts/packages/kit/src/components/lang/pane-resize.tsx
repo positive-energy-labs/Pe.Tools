@@ -109,7 +109,7 @@ export function PaneSlot({
 
 /** What a folded side becomes: its rail, the title under an expand press, with the pane's head
  * slot above it and its foot slot below. Nothing else. */
-export interface PaneRail {
+interface PaneRail {
   title: string;
   /** Requested sizes under this fold the side; unset, it is the side's floor (`minSize` for the
    * sized side, `minOtherSize` for the other). Between the two the side holds at its floor. */
@@ -179,7 +179,7 @@ export const reaches = (event: { target: EventTarget | null }) =>
 /** Folding is the split's, not the consumer's: one state names the folded side, so the shared
  * seam always keeps the other open, and either side folds only to its rail. A side folds when a
  * drag or the container takes it under its floor; the rail's press reopens it. */
-export interface PaneCollapseSpec {
+interface PaneCollapseSpec {
   collapsed: PaneSide | null;
   onCollapsedChange: (side: PaneSide | null) => void;
   start?: PaneRail;
@@ -518,7 +518,7 @@ function useChildMinimum() {
   return [minimum, register] as const;
 }
 
-export const paneSplitRecipe = tv({
+const paneSplitRecipe = tv({
   base: "grid size-full min-h-0 min-w-0 overflow-visible",
   variants: {
     grow: { true: "min-h-0 flex-1" },

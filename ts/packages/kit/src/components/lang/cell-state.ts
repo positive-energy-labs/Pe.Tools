@@ -125,7 +125,7 @@ export interface CellOption {
 }
 
 /** What picking an option commits: a refusal back, or nothing (the same contract as `onCommit`). */
-export type CellPick = (key: string) => string | void | Promise<string | CellRefusal | null | void>;
+type CellPick = (key: string) => string | void | Promise<string | CellRefusal | null | void>;
 
 /**
  * A cell commits text (`onCommit`), a measured value (`measured`), or one of a closed set of
@@ -262,11 +262,6 @@ export function cellFromDraft<Value>(
     confidence: facts.confidence ?? edit?.confidence ?? undefined,
     note: facts.note ?? edit?.note ?? undefined,
   };
-}
-
-/** Round for display without float noise: 22.200000762 -> "22.2", 599.99994 -> "600". */
-export function fmtNum(value: number, digits = 2): string {
-  return String(Number(value.toFixed(digits)));
 }
 
 /** Decode a numeric commit without clamping, truncating or rounding what was typed. */

@@ -1,4 +1,4 @@
-import { CHAT_SEEDS } from "../design-system/chat-examples.ts";
+import { CHAT_SEEDS } from "./chat-examples.fixture.ts";
 
 /** The same context the fixture workbench uses, published through the ordinary Value decoder. */
 export const contextFixtures = Object.fromEntries(

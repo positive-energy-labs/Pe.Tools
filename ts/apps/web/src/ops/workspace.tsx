@@ -8,8 +8,7 @@ import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { nameOf, refusalOf } from "@pe/web-kernel/route/typed-route";
 import type { OpsContext } from "./route";
-import { requestOf } from "./form";
-import { OpForm, seedValues, type FormValues } from "./form";
+import { OpForm, requestOf, seedJson } from "./form";
 import { isMutation } from "./manifest";
 import { outputRenderers } from "./renderers";
 
@@ -23,7 +22,7 @@ type Value = {
 export function Operation({ ctx }: { ctx: OpsContext }) {
   const page = ctx.page.read(),
     observed = ctx.value.value?.catalog;
-  const [values, setValues] = useState<FormValues>({}),
+  const [text, setText] = useState("{}"),
     [value, setValue] = useState<Value | null>(null),
     [failure, setFailure] = useState<string | null>(null);
   const operations = observed?.operations ?? [];
@@ -33,8 +32,8 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
   const Output = value ? outputRenderers[value.op] : undefined;
   useEffect(() => {
     if (selected)
-      setValues(
-        seedValues(
+      setText(
+        seedJson(
           selected.requestSchemaJson,
           selected.requestExamples?.[0]?.json ?? selected.safeDefaultRequestJson ?? undefined,
         ),
@@ -73,7 +72,7 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
                     key={example.name}
                     label={example.name}
                     reason={example.description}
-                    onClick={() => setValues(seedValues(selected.requestSchemaJson, example.json))}
+                    onClick={() => setText(seedJson(selected.requestSchemaJson, example.json))}
                   >
                     {example.name}
                   </Button>
@@ -82,8 +81,8 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
             </div>
             <OpForm
               schemaJson={selected.requestSchemaJson}
-              values={values}
-              onChange={setValues}
+              text={text}
+              onChange={setText}
               target={ctx.target ?? { kind: "host" }}
             />
           </section>
@@ -95,9 +94,8 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
                 : refusalOf(ctx.value)
             }
             onClick={() =>
-              void ctx
-                .verb("run")
-                .run({ op: selected, request: requestOf(values) })
+              void Promise.resolve()
+                .then(() => ctx.verb("run").run({ op: selected, request: requestOf(text) }))
                 .then((result) => {
                   setValue(result as Value);
                   setFailure(null);

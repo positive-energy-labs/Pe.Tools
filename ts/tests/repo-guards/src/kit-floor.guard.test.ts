@@ -53,8 +53,12 @@ const CORE = [
 /** The help/teaching overlay: owned boundary, kept whole. */
 const TEACH = ["teach", "teaching-layout", "use-teach"] as const;
 
-/** Shared rich-content frames owned by kit (`artifact-frame`, `code` incl. Mermaid). */
-const CONTENT = ["artifact-frame", "code"] as const;
+/**
+ * Shared rich-content frames owned by kit (`artifact-frame`, `code` incl. Mermaid) and the one
+ * CodeMirror 6 JSON editor (`editor`, ruled in by ADR 0067 Contract 5 when it replaced
+ * `@pe/schema-core`, the web schema field renderer and `code`'s textarea editor).
+ */
+const CONTENT = ["artifact-frame", "code", "editor"] as const;
 
 /** `@pe/kit` root barrel names (src/index.tsx), the standalone Page surface. */
 const ROOT_BARREL = [
@@ -160,7 +164,8 @@ const CEILINGS = {
   foundation: 10,
   core: 20,
   teach: 3,
-  content: 2,
+  // +1 `editor` (ADR 0067 Contract 5): the CodeMirror 6 JSON editor joins the content frames.
+  content: 3,
   "root-barrel": 57,
 } as const;
 

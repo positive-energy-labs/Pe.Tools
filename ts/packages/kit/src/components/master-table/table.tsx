@@ -22,15 +22,12 @@ import { useScopeKeys } from "../../keys";
 
 const GUTTER_PX = 18;
 
-export interface TableSelection {
+interface TableSelection {
   selected: ReadonlySet<string>;
   onChange: (next: ReadonlySet<string>) => void;
   /** A row that refuses selection, and why: clicks, ranges and select-all all skip it. */
   refusal?: (key: string) => string | null | undefined;
 }
-
-export const selectableKeys = (selection: TableSelection, shown: readonly string[]) =>
-  selection.refusal ? shown.filter((key) => !selection.refusal!(key)) : shown;
 
 function useTableSelection(selection: TableSelection | undefined, shown: readonly string[]) {
   const collection = useCollection<string>({
@@ -97,15 +94,15 @@ interface TablePresentation<Row extends RowData> {
   };
 }
 
-export type TableProps<Row extends RowData, Data = readonly Row[]> = TablePresentation<Row> &
+type TableProps<Row extends RowData, Data = readonly Row[]> = TablePresentation<Row> &
   (
     | { rows: readonly Row[]; value?: never; rowsOf?: never }
     | { value: ValueHandle<Data>; rowsOf: (data: Data) => readonly Row[]; rows?: never }
   );
 
 /** Why a named target is not drawn: the query filtered its row out, or its column is hidden. */
-export const ACTIVE_ROW_HIDDEN = "its row is hidden by the query";
-export const ACTIVE_COLUMN_HIDDEN = "its column is hidden";
+const ACTIVE_ROW_HIDDEN = "its row is hidden by the query";
+const ACTIVE_COLUMN_HIDDEN = "its column is hidden";
 
 export function Table<Row extends RowData, Data = readonly Row[]>({
   rows: suppliedRows,

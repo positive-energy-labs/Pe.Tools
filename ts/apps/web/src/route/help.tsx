@@ -101,7 +101,7 @@ function Details({ facts }: { facts: readonly Teaching[] }) {
     </dl>
   );
 }
-export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
+function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
   const picture = measureRegions(facts);
   const regions = facts.flatMap((fact) =>
     fact.kind === "region" ? [{ ...fact, key: fact.id }] : [],

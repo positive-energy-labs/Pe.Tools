@@ -36,13 +36,6 @@ const SUBJECT_WAIT_S = 30;
 const absent: Reading<never> = { state: "absent" };
 const absentAtom = Atom.make<Reading<never>>(absent);
 
-/**
- * Revit changed this Reading's document after the host served it. The host owns the mark; a
- * surface draws this and offers a re-read. A Reading that is not ready is not "changed".
- */
-export const changedInRevit = (reading: Reading<unknown>): boolean =>
-  reading.state === "ready" && reading.changed === true;
-
 export const previousOf = <T>(reading: Reading<T>): T | undefined =>
   reading.state === "ready"
     ? reading.observation

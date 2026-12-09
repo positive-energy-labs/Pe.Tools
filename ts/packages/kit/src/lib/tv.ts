@@ -25,7 +25,7 @@ type Config<S extends Slots | undefined, V extends Variants<S>> = {
   defaultVariants?: Selection<V>;
 };
 
-export type RecipeMetadata = {
+type RecipeMetadata = {
   readonly variants: Record<string, Record<string, unknown>>;
   readonly slots: readonly string[];
 };

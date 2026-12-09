@@ -3,7 +3,7 @@ import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import { tv, type VariantProps } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
 
-export const switchRecipe = tv({
+const switchRecipe = tv({
   slots: {
     root: "peer group/switch relative inline-flex shrink-0 items-center rounded-full border border-transparent transition-all after:absolute after:-inset-x-3 after:-inset-y-2 aria-invalid:border-caution aria-invalid:ring-2 aria-invalid:ring-caution data-checked:bg-ink data-unchecked:bg-line dark:data-unchecked:bg-line/80 data-disabled:cursor-not-allowed data-disabled:opacity-50",
     thumb:

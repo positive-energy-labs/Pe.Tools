@@ -1,10 +1,3 @@
-/**
- * Process facts: `PidChip` is the exact process id (the only place the number is drawn);
- * `ShapeCells` is the SDK's `SessionShape`, one uncoloured cell per axis, in the SDK's words.
- * Both are `FactChip`s: mono, not controls.
- */
-import type { SessionShape } from "@pe/host-contracts/pe-revit-contract";
-
 import { FactChip } from "@pe/kit/lang/chip";
 
 export function PidChip({ pid, title }: { pid: number; title?: string }) {
@@ -12,51 +5,5 @@ export function PidChip({ pid, title }: { pid: number; title?: string }) {
     <FactChip title={title ?? "process id; the SDK addresses a Revit with no session name by it"}>
       pid {pid}
     </FactChip>
-  );
-}
-
-type ShapeAxes = Pick<SessionShape, "payload" | "reload" | "posture" | "quarantine">;
-
-/** One cell per shape axis. `axes` narrows to the ones the caller can state (a new Revit's
- * reload is the SDK's to decide, so the launcher omits it). */
-export function ShapeCells({
-  shape,
-  axes = ["payload", "reload", "posture", "quarantine"],
-}: {
-  shape: Partial<ShapeAxes>;
-  axes?: readonly (keyof ShapeAxes)[];
-}) {
-  const cells: Record<keyof ShapeAxes, [string, string] | null> = {
-    payload: shape.payload
-      ? [shape.payload, "payload: installed bytes, or a checkout's own build"]
-      : null,
-    reload: shape.reload
-      ? [
-          shape.reload === "hot" ? "hot" : "no reload",
-          "reload: hot means pe-revit hr can apply new code into this Revit",
-        ]
-      : null,
-    posture: shape.posture
-      ? [shape.posture, "posture: a normal Revit window, or none brought forward"]
-      : null,
-    quarantine:
-      shape.quarantine === undefined
-        ? null
-        : [
-            shape.quarantine ? "private add-ins" : "all add-ins",
-            "Private startup loads the SDK, payload and Revit's built-in add-ins",
-          ],
-  };
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {axes.map((axis) => {
-        const cell = cells[axis];
-        return cell ? (
-          <FactChip key={axis} title={cell[1]}>
-            {cell[0]}
-          </FactChip>
-        ) : null;
-      })}
-    </span>
   );
 }

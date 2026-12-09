@@ -37,7 +37,7 @@ export function useComposerModels(
 
 /** What the picker reads from one lanes reading: the chosen lane and model, resolved so options
  *  the model no longer offers are dropped (`resolveLaneChoice`). */
-export function composerModels(
+function composerModels(
   reading: Reading<Lanes | undefined>,
   /** A started chat's model and lane, for life. */
   started: SessionView["model"] | undefined,

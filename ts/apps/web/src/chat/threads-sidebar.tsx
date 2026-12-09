@@ -192,7 +192,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   );
 }
 
-export function SessionList({
+function SessionList({
   rows,
   selected,
   onPick,

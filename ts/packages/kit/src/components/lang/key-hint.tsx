@@ -24,7 +24,7 @@ export const SelectInRevitIcon = Crosshair;
 export const SelectionBoxKey = () => <KeyHint>BX</KeyHint>;
 
 /** What help and legends call each pointer action. */
-export const POINTER_WORD: Record<PointerKind, string> = {
+const POINTER_WORD: Record<PointerKind, string> = {
   drag: "drag",
   "right-drag": "right drag",
   wheel: "wheel",
@@ -48,7 +48,7 @@ const POINTER_BUTTON: Partial<Record<PointerKind, "left" | "right" | "wheel">> =
  * A mouse seen from above with the part in use filled: the one mark for "this is a pointer, not a
  * key". Pinch has no mouse part, so it draws two facing arrows instead. It frames nothing.
  */
-export function GestureGlyph({ pointer }: { pointer: PointerKind }) {
+function GestureGlyph({ pointer }: { pointer: PointerKind }) {
   const part = POINTER_BUTTON[pointer];
   return (
     <svg
