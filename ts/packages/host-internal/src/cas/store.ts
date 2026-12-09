@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   existsSync,
   fsyncSync,
   mkdirSync,
@@ -37,7 +38,11 @@ export interface CasReadOptions {
 }
 
 export interface CasPutOptions {
-  /** Fsync the temp file before rename. Default `true` (authority blobs); `false` matches `cache.db` `synchronous=NORMAL`. */
+  /**
+   * Fsync the temp file before rename and the parent directory after rename. Default `true`
+   * (authority blobs); `false` skips syncing on first writes to match `cache.db`
+   * `synchronous=NORMAL`, while heals of corrupt blobs always sync.
+   */
   readonly sync?: boolean;
 }
 
@@ -82,6 +87,28 @@ const assertSha256 = (operation: string, sha256: string): void => {
   }
 };
 
+type ExistingBlobState = "missing" | "intact" | "corrupt";
+
+const fsyncParentDirSync = (dir: string): void => {
+  if (process.platform === "win32") return;
+  const dirFd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    fsyncSync(dirFd);
+  } finally {
+    closeSync(dirFd);
+  }
+};
+
+const fsyncParentDirAsync = async (dir: string): Promise<void> => {
+  if (process.platform === "win32") return;
+  const dirHandle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    await dirHandle.sync();
+  } finally {
+    await dirHandle.close();
+  }
+};
+
 /** Create a local SHA-256 content-addressed store rooted at `<rootDir>/blobs/sha256/<aa>/<sha>`. */
 export function createCasStore(rootDir: string): CasStore {
   const blobsRoot = join(rootDir, "blobs", "sha256");
@@ -115,22 +142,38 @@ export function createCasStore(rootDir: string): CasStore {
     return existsSync(join(blobsRoot, sha256.slice(0, 2), sha256));
   };
 
-  const isExpectedSizeSync = (sha256: string, expectedBytes: number): boolean => {
-    const existing = statBlob(sha256);
-    return existing !== null && existing.sizeBytes === expectedBytes;
-  };
-
-  const isIntactBlobAsync = async (
+  const inspectBlobSync = (
     target: string,
     sha256: string,
     expectedBytes: number,
-  ): Promise<boolean> => {
+  ): ExistingBlobState => {
+    try {
+      const info = statSync(target);
+      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
+      return sha256Hex(readFileSync(target)) === sha256 ? "intact" : "corrupt";
+    } catch (error) {
+      if (isMissing(error)) return "missing";
+      throw new CasError({
+        operation: "stat",
+        sha256,
+        code: "CAS_IO_ERROR",
+        message: `Failed to verify existing CAS blob ${sha256}.`,
+        cause: error,
+      });
+    }
+  };
+
+  const inspectBlobAsync = async (
+    target: string,
+    sha256: string,
+    expectedBytes: number,
+  ): Promise<ExistingBlobState> => {
     try {
       const info = await stat(target);
-      if (!info.isFile() || info.size !== expectedBytes) return false;
-      return sha256Hex(await readFile(target)) === sha256;
+      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
+      return sha256Hex(await readFile(target)) === sha256 ? "intact" : "corrupt";
     } catch (error) {
-      if (isMissing(error)) return false;
+      if (isMissing(error)) return "missing";
       throw new CasError({
         operation: "stat",
         sha256,
@@ -142,12 +185,13 @@ export function createCasStore(rootDir: string): CasStore {
   };
 
   const putBytes = (bytes: Uint8Array): CasPutResult => {
-    const sha256 = sha256Hex(bytes);
+    // Copy caller bytes before hashing so mutations (including SharedArrayBuffer) cannot
+    // publish bytes whose content disagrees with the computed address.
+    const snapshot = new Uint8Array(bytes);
+    const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
-    // Require exact byte length on sync dedup so 0-byte/truncated blobs heal atomically while
-    // same-length tampered authority captures stay inspectable by callers (kept-captures.ts).
-    if (isExpectedSizeSync(sha256, bytes.byteLength)) {
-      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
+    if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
+      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
     }
 
     const dir = dirname(target);
@@ -157,8 +201,8 @@ export function createCasStore(rootDir: string): CasStore {
       const fd = openSync(tempPath, "wx", 0o644);
       try {
         let offset = 0;
-        while (offset < bytes.byteLength) {
-          offset += writeSync(fd, bytes, offset, bytes.byteLength - offset);
+        while (offset < snapshot.byteLength) {
+          offset += writeSync(fd, snapshot, offset, snapshot.byteLength - offset);
         }
         fsyncSync(fd);
       } finally {
@@ -167,12 +211,13 @@ export function createCasStore(rootDir: string): CasStore {
       try {
         renameSync(tempPath, target);
       } catch (error) {
-        if (isExpectedSizeSync(sha256, bytes.byteLength)) {
-          return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
+        if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
         }
         throw error;
       }
-      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: false };
+      fsyncParentDirSync(dir);
+      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
     } catch (error) {
       if (error instanceof CasError) throw error;
       throw new CasError({
@@ -195,12 +240,17 @@ export function createCasStore(rootDir: string): CasStore {
     bytes: Uint8Array,
     options?: CasPutOptions,
   ): Promise<CasPutResult> => {
-    const sha256 = sha256Hex(bytes);
+    // Copy caller bytes synchronously before hashing or yielding so post-call mutations
+    // cannot publish mismatched bytes over a concurrent repair.
+    const snapshot = new Uint8Array(bytes);
+    const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
-    if (await isIntactBlobAsync(target, sha256, bytes.byteLength)) {
-      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
+    const existing = await inspectBlobAsync(target, sha256, snapshot.byteLength);
+    if (existing === "intact") {
+      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
     }
 
+    const durable = existing === "corrupt" || options?.sync !== false;
     const dir = dirname(target);
     const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
     try {
@@ -208,12 +258,12 @@ export function createCasStore(rootDir: string): CasStore {
         await mkdir(dir, { recursive: true });
         createdDirs.add(dir);
       }
-      if (options?.sync === false) {
-        await writeFile(tempPath, bytes, { flag: "wx", mode: 0o644 });
+      if (!durable) {
+        await writeFile(tempPath, snapshot, { flag: "wx", mode: 0o644 });
       } else {
         const handle = await open(tempPath, "wx", 0o644);
         try {
-          await handle.writeFile(bytes);
+          await handle.writeFile(snapshot);
           await handle.datasync();
         } finally {
           await handle.close();
@@ -222,12 +272,15 @@ export function createCasStore(rootDir: string): CasStore {
       try {
         await rename(tempPath, target);
       } catch (error) {
-        if (await isIntactBlobAsync(target, sha256, bytes.byteLength)) {
-          return { sha256, sizeBytes: bytes.byteLength, path: target, existed: true };
+        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)) === "intact") {
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
         }
         throw error;
       }
-      return { sha256, sizeBytes: bytes.byteLength, path: target, existed: false };
+      if (durable) {
+        await fsyncParentDirAsync(dir);
+      }
+      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
     } catch (error) {
       if (error instanceof CasError) throw error;
       throw new CasError({
