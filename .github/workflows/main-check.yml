@@ -1,15 +1,21 @@
-name: Compile solution
+name: main check
 
+# The cloud check runs on landings to main and by hand; branch pushes are free.
+# Agents push branches only to move work between machines, so a wildcard here bills every handoff.
+# This file name is a new workflow identity: branches cut before it still carry the retired
+# Compile.yml, whose disabled identity stays inert. Fork pull requests never get the SDK feed.
 on:
   push:
-    branches:
-      - "**"
-      - "!offload/**"
+    branches: [main]
+  workflow_dispatch:
 
-# Run on repository pushes so fork pull requests do not receive the private SDK feed.
 permissions:
   contents: read
   packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
@@ -17,6 +23,7 @@ env:
 jobs:
   build:
     runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -73,8 +80,20 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
+  # Portable checkpoint on Linux. Windows-only TypeScript tests (skipIf win32) do not run in the cloud.
   verify:
-    runs-on: blacksmith-16vcpu-windows-2025
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      MISE_YES: "1"
+      MISE_JOBS: "1" # Parallel installs race on the shared .NET install script.
+      PE_TLA_USE_JAVA_HOME: "1"
+      DOTNET_NOLOGO: "1"
+      EnableWindowsTargeting: "true"
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -82,53 +101,38 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "10.0.x"
+      # Same pinned mise install as place.yml's offload runner.
+      - name: Install pinned mise
+        run: |
+          version=v2026.11.14
+          asset="mise-$version-linux-x64.tar.xz"
+          hash=fdf945a962cd4a3217f8f6bc8d6bbbbd1c600d0b252cbd05f87652887e020baa
+          install="$RUNNER_TEMP/verify-mise"
+          mkdir -p "$install/bin" "$install/unpacked"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/jdx/mise/releases/download/$version/$asset" -o "$install/$asset"
+          printf '%s  %s\n' "$hash" "$install/$asset" | sha256sum --check
+          tar -xJf "$install/$asset" -C "$install/unpacked"
+          mise="$(find "$install/unpacked" -type f -name mise -print -quit)"
+          install -m 755 "$mise" "$install/bin/mise"
+          echo "$install/bin" >> "$GITHUB_PATH"
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
+      - name: Install pinned toolchains
+        run: mise trust && mise install
 
-      - name: Configure SDK feed
-        run: python .agents/skills/execute/place.py sdk-feed
+      - name: Install Node dependencies
+        run: |
+          git update-index --assume-unchanged nuget.config
+          mise exec -- pnpm --dir ts install --frozen-lockfile
 
-      - name: Restore SDK and verification packages
+      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+      - name: Restore SDK, build the native op catalog, and restore the R24 add-in
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          dotnet tool restore
-          dotnet restore dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj -p:Configuration=Debug.R25
-          dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Debug.R24
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          package_json_file: ts/package.json
-
-      - name: Setup Node
-        uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml
-        with:
-          node-version-file: mise.toml
-
-      - name: Prepare Chrome's Windows uninstall registry
-        # Chrome needs this parent on a fresh user profile before it can register an installed web app.
-        run: |
-          $uninstallKey = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall'
-          if (-not (Test-Path -LiteralPath $uninstallKey)) {
-            New-Item -Path $uninstallKey -Force | Out-Null
-          }
+          mise exec -- python .agents/skills/execute/place.py setup
+          mise exec -- dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Debug.R24
 
       - name: verify
-        env:
-          VITEST_MAX_WORKERS: "4"
-          NODE_OPTIONS: --max-old-space-size=4096
         working-directory: ts
-        run: |
-          # A restored pnpm store left Vite Plus native dependency links inaccessible across Windows workers.
-          pnpm install --frozen-lockfile --store-dir (Join-Path $env:RUNNER_TEMP 'pe-verify-store')
-          $env:Path = "$(Join-Path $PWD 'node_modules/.bin');$env:Path"
-          pnpm verify --no-restore
+        run: PATH="$PWD/node_modules/.bin:$PATH" mise exec -- pnpm verify --no-restore

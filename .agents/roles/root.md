@@ -30,7 +30,7 @@ Arm one T3 schedule (`schedule_task`, titled `<run> wake`, every 40 min, ID save
 1. If an owner/partner message arrived within 40 min and the newest cycle report is younger than that, reply in one line and stop.
 2. Run `python .agents/skills/retro/scripts/cycle.py <run-dir> --root <root-thread> --branch <integration-branch> --map <map>` and read only its output file.
 3. Ping in one line any **idle** partner with waiting work (behind head, open backlog, unowned driver finding, timed-out child). Never ping a partner with a running turn.
-4. Restart any thread stalled on an approval prompt (directing it to `python tools/clean.py` or an approval-free path); relaunch any failed partner from its charter with its `last-read/<role>.sha`; ensure no warm Testbox instances are left running after a wave or park.
+4. Restart any thread stalled on an approval prompt (directing it to `python tools/clean.py` or an approval-free path); relaunch any failed partner from its charter with its `last-read/<role>.sha`.
 5. Stop/replan slices over `2×` lines or wrong sign; launch any unblocked wave's `implementor`; in the tail, ask `integrator` for a candidate when `driver` is free.
 6. Read new wave reports and update next wave estimates from measured ratios.
 7. Post a phone-readable progress update when anything changed: **what merged vs. still on branches**, waves closed/planned, test & journey rows PROVEN/total, any pivots from the original plan, biggest time sink, open backlog count (non-zero anomalies first), and `OWNER-QUEUE.md` items. Render `cadence.py` when a wave closes or when asked.
