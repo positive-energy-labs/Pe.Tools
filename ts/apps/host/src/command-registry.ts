@@ -1,7 +1,7 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
-import type { HostRouteModule } from "@pe/agent-contracts";
+import { FEED_PATH, type HostRouteModule } from "@pe/agent-contracts";
 import {
   browserAgentPath,
   browserHandbackPath,
@@ -112,6 +112,7 @@ export function hostDoor(id: string, kind: HostDoorKind) {
 // Host-only mounts have no generated Pe policy. File is an explicit exemption from v1.
 function localMounts() {
   return [
+    { method: "GET", path: FEED_PATH, kind: "Reading" },
     { method: "GET", path: "/pe/history", kind: "Reading" },
     { method: "POST", path: "/pe/history", kind: "Act" },
     { method: "GET", path: "/families/readings", kind: "Reading" },

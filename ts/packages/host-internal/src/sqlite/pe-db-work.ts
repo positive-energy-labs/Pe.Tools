@@ -274,6 +274,11 @@ export function peDbRouteDocumentStore(
           writeSubject(raw, { kind: route, scopeKey: targetKey, value, now: now() });
         else
           raw.prepare("DELETE FROM subject WHERE kind = ? AND scope_key = ?").run(route, targetKey);
+        // The Work's change joins the host's publication order in its own commit (`/feed`).
+        const revision = value == null ? 0 : revisionOf(split(value).doc);
+        raw
+          .prepare("INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('work', ?, ?)")
+          .run(JSON.stringify({ kind: "work", key: targetKey, revision }), now());
       });
     },
     listState: async () => {

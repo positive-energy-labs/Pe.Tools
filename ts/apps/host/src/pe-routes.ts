@@ -126,6 +126,8 @@ export interface PeRoutesOptions {
   workspace?: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
   store?: RouteDocumentStore;
+  /** The newest `host_fact.seq`, which `work.get` returns beside the Work (`/feed?after=<seq>`). */
+  seq?: () => number;
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog?: Pick<CapabilityCatalogSource, "read" | "search">;
@@ -917,11 +919,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const scope = workKey(url, route, "read");
         if (scope instanceof Response) return scope;
         try {
+          // Read before the Work: a commit between the two reads is then a fact after `seq`, which
+          // `/feed?after=<seq>` delivers, never one the reader's cursor has already passed.
+          const seq = options.seq?.();
           // Direct inspection compositions have no read graph. HTTP composition supplies invocation.work.
           const view = await (invocation.work
             ? work.view(scope, route, invocation.work)
             : work.viewUncaptured(scope, route));
-          return view ? json(view) : json({ error: `unknown route '${route}'` }, 404);
+          return view
+            ? json(seq === undefined ? view : { ...view, seq })
+            : json({ error: `unknown route '${route}'` }, 404);
         } catch (error) {
           if (isDoorFailure(error)) throw error;
           return json({ error: message(error) }, 403);

@@ -1,8 +1,7 @@
-import { scrollBody } from "@pe/web-kernel/route/body";
 import "./sidings.css";
 
 export function VersionsDrawing() {
-  return scrollBody(
+  return (
     <figure className="sidings">
       <figcaption>Versions is coming soon.</figcaption>
       <svg
@@ -83,6 +82,6 @@ export function VersionsDrawing() {
           <rect x="77" y="663" width="18" height="11" />
         </g>
       </svg>
-    </figure>,
+    </figure>
   );
 }

@@ -12,7 +12,13 @@ import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
+import { Route as DesignSystemRouteImport } from "./routes/design-system";
+import { Route as DuctLossRouteImport } from "./routes/duct-loss";
 import { Route as FindRouteImport } from "./routes/find";
+import { Route as OpsRouteImport } from "./routes/ops";
+import { Route as PageRouteImport } from "./routes/page";
+import { Route as PeaRouteImport } from "./routes/pea";
+import { Route as VersionsRouteImport } from "./routes/versions";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
 
 const IndexRoute = IndexRouteImport.update({
@@ -30,9 +36,39 @@ const ChangePictureRoute = ChangePictureRouteImport.update({
   path: "/change-picture",
   getParentRoute: () => rootRouteImport,
 } as any);
+const DesignSystemRoute = DesignSystemRouteImport.update({
+  id: "/design-system",
+  path: "/design-system",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const DuctLossRoute = DuctLossRouteImport.update({
+  id: "/duct-loss",
+  path: "/duct-loss",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const FindRoute = FindRouteImport.update({
   id: "/find",
   path: "/find",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const OpsRoute = OpsRouteImport.update({
+  id: "/ops",
+  path: "/ops",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const PageRoute = PageRouteImport.update({
+  id: "/page",
+  path: "/page",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const PeaRoute = PeaRouteImport.update({
+  id: "/pea",
+  path: "/pea",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const VersionsRoute = VersionsRouteImport.update({
+  id: "/versions",
+  path: "/versions",
   getParentRoute: () => rootRouteImport,
 } as any);
 const DesignSystemRevitRoute = DesignSystemRevitRouteImport.update({
@@ -45,14 +81,26 @@ export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/design-system": typeof DesignSystemRoute;
+  "/duct-loss": typeof DuctLossRoute;
   "/find": typeof FindRoute;
+  "/ops": typeof OpsRoute;
+  "/page": typeof PageRoute;
+  "/pea": typeof PeaRoute;
+  "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/design-system": typeof DesignSystemRoute;
+  "/duct-loss": typeof DuctLossRoute;
   "/find": typeof FindRoute;
+  "/ops": typeof OpsRoute;
+  "/page": typeof PageRoute;
+  "/pea": typeof PeaRoute;
+  "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRoutesById {
@@ -60,7 +108,13 @@ export interface FileRoutesById {
   "/": typeof IndexRoute;
   "/$route": typeof RouteRoute;
   "/change-picture": typeof ChangePictureRoute;
+  "/design-system": typeof DesignSystemRoute;
+  "/duct-loss": typeof DuctLossRoute;
   "/find": typeof FindRoute;
+  "/ops": typeof OpsRoute;
+  "/page": typeof PageRoute;
+  "/pea": typeof PeaRoute;
+  "/versions": typeof VersionsRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
 }
 export interface FileRouteTypes {
@@ -69,16 +123,39 @@ export interface FileRouteTypes {
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/design-system"
+    | "/duct-loss"
     | "/find"
+    | "/ops"
+    | "/page"
+    | "/pea"
+    | "/versions"
     | "/design-system/revit";
   fileRoutesByTo: FileRoutesByTo;
-  to: "/" | "/$route" | "/change-picture" | "/find" | "/design-system/revit";
+  to:
+    | "/"
+    | "/$route"
+    | "/change-picture"
+    | "/design-system"
+    | "/duct-loss"
+    | "/find"
+    | "/ops"
+    | "/page"
+    | "/pea"
+    | "/versions"
+    | "/design-system/revit";
   id:
     | "__root__"
     | "/"
     | "/$route"
     | "/change-picture"
+    | "/design-system"
+    | "/duct-loss"
     | "/find"
+    | "/ops"
+    | "/page"
+    | "/pea"
+    | "/versions"
     | "/design-system_/revit";
   fileRoutesById: FileRoutesById;
 }
@@ -86,7 +163,13 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   RouteRoute: typeof RouteRoute;
   ChangePictureRoute: typeof ChangePictureRoute;
+  DesignSystemRoute: typeof DesignSystemRoute;
+  DuctLossRoute: typeof DuctLossRoute;
   FindRoute: typeof FindRoute;
+  OpsRoute: typeof OpsRoute;
+  PageRoute: typeof PageRoute;
+  PeaRoute: typeof PeaRoute;
+  VersionsRoute: typeof VersionsRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
 }
 
@@ -113,11 +196,53 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ChangePictureRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/design-system": {
+      id: "/design-system";
+      path: "/design-system";
+      fullPath: "/design-system";
+      preLoaderRoute: typeof DesignSystemRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/duct-loss": {
+      id: "/duct-loss";
+      path: "/duct-loss";
+      fullPath: "/duct-loss";
+      preLoaderRoute: typeof DuctLossRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/find": {
       id: "/find";
       path: "/find";
       fullPath: "/find";
       preLoaderRoute: typeof FindRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/ops": {
+      id: "/ops";
+      path: "/ops";
+      fullPath: "/ops";
+      preLoaderRoute: typeof OpsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/page": {
+      id: "/page";
+      path: "/page";
+      fullPath: "/page";
+      preLoaderRoute: typeof PageRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/pea": {
+      id: "/pea";
+      path: "/pea";
+      fullPath: "/pea";
+      preLoaderRoute: typeof PeaRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/versions": {
+      id: "/versions";
+      path: "/versions";
+      fullPath: "/versions";
+      preLoaderRoute: typeof VersionsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/design-system_/revit": {
@@ -134,7 +259,13 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RouteRoute: RouteRoute,
   ChangePictureRoute: ChangePictureRoute,
+  DesignSystemRoute: DesignSystemRoute,
+  DuctLossRoute: DuctLossRoute,
   FindRoute: FindRoute,
+  OpsRoute: OpsRoute,
+  PageRoute: PageRoute,
+  PeaRoute: PeaRoute,
+  VersionsRoute: VersionsRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
 };
 export const routeTree = rootRouteImport

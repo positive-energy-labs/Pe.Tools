@@ -40,7 +40,7 @@ test("mark frames await capture, retain comparison time through queued changes a
         throw Error("A frame must use its Effect input boundary");
       },
       subscribe: (notify) => {
-        changed = notify;
+        changed = () => notify([]);
         return () => {
           unwatched++;
         };

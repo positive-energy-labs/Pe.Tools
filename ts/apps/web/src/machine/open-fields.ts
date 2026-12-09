@@ -2,7 +2,6 @@ import * as contracts from "./open-contract.ts";
 import { z } from "zod";
 
 import { field, read, hostRead } from "@pe/agent-contracts/route";
-import { type ContextOf, type Verbs } from "@pe/web-kernel/route";
 import { EMPTY_DRAFT } from "./open-model";
 export const fields = {
   draft: field(
@@ -29,10 +28,3 @@ export const fields = {
   ),
 };
 export const loaded = read(hostRead(contracts.documents));
-export type OpenContext = ContextOf<
-  typeof fields,
-  typeof loaded,
-  never,
-  never,
-  Verbs<"start" | "open" | "close" | "stop" | "restart">
->;

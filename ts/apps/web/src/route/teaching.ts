@@ -2,6 +2,7 @@ import { declaredTeaching, type TeachingLayout } from "@pe/kit/lang/teach";
 import { graphTeaching } from "@pe/kit";
 import { arrange } from "../frame/arrange";
 import { publicRoutes } from "./route-discovery";
+import { plainTeaching } from "./plain-panes";
 import { tutorialProducts } from "./tutorial-products.generated";
 export const SHELL_REGIONS = {
   navigation: {
@@ -30,6 +31,9 @@ export const tutorialProduct = (pathname: string) => {
 };
 /** Single SPA index knows no requested route. First hydration always matches its public shell. */
 export const referenceTeaching = (pathname: string) => {
+  // A plain file route teaches from the Route Manifest's panes; the rest from their declaration.
+  const plain = plainTeaching(pathname);
+  if (plain) return plain;
   const route = publicRoutes.byAddress(pathname);
   return route
     ? graphTeaching({ ...route.typed.data, layout: arrange(route.typed.spec.panes) })

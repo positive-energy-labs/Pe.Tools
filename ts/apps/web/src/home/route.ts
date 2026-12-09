@@ -1,6 +1,10 @@
 import { route } from "@pe/web-kernel/route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 
+/**
+ * Declaration only (the host registry, the address table and Pea's directory read it). Home is the
+ * plain file route `routes/index.tsx`; nothing mounts this through the Route Kernel.
+ */
 export const module = route({
   key: "home",
   name: "Home",
