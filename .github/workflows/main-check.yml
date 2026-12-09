@@ -153,8 +153,11 @@ jobs:
       - name: Hash the model-check inputs
         id: model-inputs
         run: |
+          # Assigned first so a failing hash fails the step; a file so the cache has something to save.
+          hash=$(mise exec -- node ts/scripts/model-check-inputs.ts)
           mkdir -p .artifacts/model-checks-passed
-          echo "hash=$(mise exec -- node ts/scripts/model-check-inputs.ts)" >> "$GITHUB_OUTPUT"
+          echo "$hash" > .artifacts/model-checks-passed/hash
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
 
       - name: Look up a passing model check for these inputs
         id: model-pass
