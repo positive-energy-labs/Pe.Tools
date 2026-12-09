@@ -20,7 +20,10 @@ const ROOTS = [
   "products/ducts/web/src",
   "products/fans/web/src",
 ];
-const BASELINE = 40_214;
+// Strangler headroom: kit (ADR 0069 old base) and @pe/ui coexist until ub-delete-kit, so the
+// baseline carries ui's full ceiling total (tests/ceiling.test.ts TOTAL). Drop the + 3_000 and
+// re-measure when kit is deleted; never raise either number.
+const BASELINE = 40_214 + 3_000;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 const CEILINGS: Record<string, number> = {
-  ground: 250,
+  ground: 249,
   overlay: 250,
   list: 550,
   pane: 250,
