@@ -85,7 +85,7 @@ export function WorkRoute({
         {!status?.says && (
           <span hidden aria-label="Route readiness" data-readiness={status?.readiness ?? "ready"} />
         )}
-        <RouteBand route={route}>
+        <RouteBand>
           <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
             <SituationBand
               context={

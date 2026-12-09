@@ -23,9 +23,8 @@ import { appAtomRegistry } from "#/state/atom-registry";
 import { AppUtilities } from "../route/app-chrome";
 import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
-import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
-import { SettingsProvider } from "../navigation/options";
+import { KitThemeMirror } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
 import { Button } from "@pe/ui/write";
 // Kit's tooltips in kit-drawn routes read this provider; it leaves with the last of them.
@@ -71,8 +70,10 @@ const KnobsFloater = import.meta.env.DEV ? lazy(() => import("#/knobs/floater"))
 
 interface MyRouterContext {}
 
-// The Revit pane ignores the saved theme and follows Revit; same check as followsRevit in @pe/kit/theme.
-const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
+// Kit's paint (`.dark`, `data-theme`) from ground's saved theme (`pe.theme`) before first paint; the
+// Revit pane ignores it and follows Revit (ground row 3). Goes with kit (ADR 0069); ground's
+// `themeBoot` then stands alone.
+const THEME_INIT_SCRIPT = `(function(){try{var stored=window.chrome&&window.chrome.webview&&!new URL(document.URL).searchParams.has('shell')?'auto':window.localStorage.getItem('pe.theme');var mode=(stored==='light'||stored==='dark'||stored==='auto')?stored:'auto';var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=mode==='auto'?(prefersDark?'dark':'light'):mode;var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);if(mode==='auto'){root.removeAttribute('data-theme')}else{root.setAttribute('data-theme',mode)}root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
   validateSearch: (
@@ -124,14 +125,10 @@ export function RootComponent() {
   return (
     <>
       <ShellNavigationProvider>
-        <RouteControlsProvider>
-          <SettingsProvider>
-            <R4Frame renderRoute={renderSurfaceRoute}>
-              <SurfaceOutlet />
-            </R4Frame>
-            <ElementMenu />
-          </SettingsProvider>
-        </RouteControlsProvider>
+        <R4Frame renderRoute={renderSurfaceRoute}>
+          <SurfaceOutlet />
+        </R4Frame>
+        <ElementMenu />
       </ShellNavigationProvider>
     </>
   );
@@ -218,6 +215,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                     )}
                     {/* @pe/ui's one hover controller, for the modules ported off kit (ADR 0069). */}
                     {hydrated && <HintHost />}
+                    {hydrated && <KitThemeMirror />}
                   </OwnedWork>
                 </WorkOwner>
               </ElementActionSubmission>

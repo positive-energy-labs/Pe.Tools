@@ -1,11 +1,11 @@
-import { browserHasDocument } from "@pe/web-kernel/shell/browser-address";
 import { browserAddress, historyOf, useAddressVisit, captureVisit } from "#/route/url";
 import { useEffect, useState, type RefObject } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { ExternalLink, Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
+import { Inbox, MessageSquare, Pin, Settings2, X } from "lucide-react";
 import { routeAt } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-import { useScopeKeys } from "@pe/kit/keys";
+import { Button } from "@pe/ui/write";
+import "#/ui.css";
+import { glyph } from "#/frame/desk/desk";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { startFeedback } from "#/components/feedback-picker";
 import { admittedDestination, locationLabel, shellButtons } from "#/navigation/model";
@@ -24,30 +24,21 @@ export function TrayChrome() {
   const go = useDestination();
   const visit = useAddressVisit();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  useScopeKeys(
-    host.surface === "tray" && !host.pinned
-      ? [
-          {
-            hotkey: "Escape",
-            callback: (event) => {
-              if (!event.defaultPrevented) host.hidePanel(true);
-            },
-            label: "Hide tray panel",
-            options: {
-              ignoreInputs: false,
-              preventDefault: false,
-              stopPropagation: false,
-              target: browserHasDocument() ? document.documentElement : undefined,
-            },
-          },
-        ]
-      : [],
-  );
+  // An Escape nothing else took hides an unpinned tray panel.
+  useEffect(() => {
+    if (host.surface !== "tray" || host.pinned) return;
+    const hide = (e: KeyboardEvent) =>
+      e.key === "Escape" && !e.defaultPrevented && host.hidePanel(true);
+    addEventListener("keydown", hide);
+    return () => removeEventListener("keydown", hide);
+  }, [host]);
   if (host.surface !== "tray") return null;
   return (
-    <div data-tray-chrome="" data-surface="page" role="group" aria-label="Tray panel">
+    <div data-tray-chrome="" data-ground="page" role="group" aria-label="Tray panel">
       <Button
-        icon={Pin}
+        kind="quiet"
+        icon={glyph(Pin)}
+        iconOnly
         label={host.pinned ? "Unpin panel" : "Pin panel"}
         pressed={host.pinned}
         onPress={() => host.setPinned(!host.pinned)}
@@ -55,8 +46,10 @@ export function TrayChrome() {
       {shellButtons(host.shell, pathname).map((button) => (
         <Button
           key={button.path}
+          kind="quiet"
           label={button.label}
-          icon={button.iconKey ? trayIcons[button.iconKey] : undefined}
+          icon={button.iconKey && glyph(trayIcons[button.iconKey])}
+          iconOnly={!!button.iconKey}
           pressed={button.pressed}
           onPress={() => void go(button.path, visit())}
         />
@@ -64,13 +57,17 @@ export function TrayChrome() {
       <span className="flex-1" />
       <Button
         kind="quiet"
-        icon={ExternalLink}
+        nav="out"
         label="Open in window"
         onPress={() => void host.openFullWindow(browserAddress().href)}
-      >
-        Open in window
-      </Button>
-      <Button icon={X} label="Hide panel" onPress={() => host.hidePanel()} />
+      />
+      <Button
+        kind="quiet"
+        icon={glyph(X)}
+        iconOnly
+        label="Hide panel"
+        onPress={() => host.hidePanel()}
+      />
     </div>
   );
 }
@@ -99,14 +96,14 @@ export function useWindowChrome(surface: RefObject<HTMLElement | null>) {
   useEffect(() => {
     document.title = (import.meta.env.DEV ? "Pe.Tools Dev" : "Positive Energy") + " / " + title;
   }, [title]);
-  useScopeKeys([
-    {
-      hotkey: { key: ".", mod: true, shift: true },
-      callback: () => startFeedback(),
-      label: "Feedback",
-      options: { ignoreInputs: false },
-    },
-  ]);
+  // Feedback (Ctrl+Shift+.) by the key's position: write's `useKeys` types refuse Shift with
+  // punctuation, which shifts to another character on some layouts.
+  useEffect(() => {
+    const feedback = (e: KeyboardEvent) =>
+      (e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "Period" && startFeedback();
+    addEventListener("keydown", feedback);
+    return () => removeEventListener("keydown", feedback);
+  }, []);
   useEffect(() => {
     const node = surface.current;
     if (!node) return;

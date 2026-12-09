@@ -13,6 +13,9 @@
 @source "./routes/rooms.tsx";
 @source "./work/sheet.tsx";
 @source "./work/command-button.tsx";
+@source "./machine/{body,bootstrap,host,install-scrim,lifecycle,navigation,notice,os-notices,revit,startup,update}.tsx";
+@source "./navigation/{options,options-actions,window-chrome}.tsx";
+@source "./knobs/floater.tsx";
 @source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
