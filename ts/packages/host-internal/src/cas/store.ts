@@ -4,6 +4,7 @@ import {
   constants,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -12,7 +13,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Context, Effect, Layer, Schema } from "effect";
 import { canonicalJsonBytes, isSha256Hex, sha256Hex, type PortableCasObject } from "./canonical.ts";
@@ -39,11 +40,20 @@ export interface CasReadOptions {
 
 export interface CasPutOptions {
   /**
-   * Fsync the temp file before rename and the parent directory after rename. Default `true`
-   * (authority blobs); `false` skips syncing on first writes to match `cache.db`
-   * `synchronous=NORMAL`, while heals of corrupt blobs always sync.
+   * Fsync the temp file before publish and the parent directory after publish. Default `true`
+   * (authority blobs); `false` skips syncing on first writes (published via link-if-absent so an
+   * unsynced write can never replace an existing durable blob) to match `cache.db`
+   * `synchronous=NORMAL`, while heals of corrupt blobs always sync before rename.
    */
   readonly sync?: boolean;
+}
+
+export interface CasPutSyncOptions {
+  /**
+   * Optional guard invoked with the existing mismatched bytes before `putBytes` heals over them.
+   * Throw (for example `ContentAddressCorruption`) to abort the heal without modifying the blob.
+   */
+  readonly beforeHeal?: (existing: Buffer, path: string) => void;
 }
 
 export interface CasBlobStat {
@@ -61,7 +71,7 @@ export interface CasStore {
   readonly pathOf: (sha256: string) => string;
   readonly has: (sha256: string) => boolean;
   readonly stat: (sha256: string) => CasBlobStat | null;
-  readonly putBytes: (bytes: Uint8Array) => CasPutResult;
+  readonly putBytes: (bytes: Uint8Array, options?: CasPutSyncOptions) => CasPutResult;
   readonly putBytesAsync: (bytes: Uint8Array, options?: CasPutOptions) => Promise<CasPutResult>;
   readonly putJson: (value: unknown) => CasPutResult;
   readonly putPortable: <T extends PortableCasObject>(object: T) => CasPutResult;
@@ -76,6 +86,12 @@ const isMissing = (error: unknown): boolean =>
   ((error as { code?: unknown }).code === "ENOENT" ||
     (error as { code?: unknown }).code === "ENOTDIR");
 
+const isExists = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  (error as { code?: unknown }).code === "EEXIST";
+
 const assertSha256 = (operation: string, sha256: string): void => {
   if (!isSha256Hex(sha256)) {
     throw new CasError({
@@ -87,8 +103,34 @@ const assertSha256 = (operation: string, sha256: string): void => {
   }
 };
 
-type ExistingBlobState = "missing" | "intact" | "corrupt";
+type ExistingBlob =
+  | { readonly state: "missing" }
+  | { readonly state: "intact" }
+  | { readonly state: "corrupt"; readonly bytes: Buffer | null };
 
+/**
+ * Tracks shard directories and blobs whose durability flush has not yet completed (either because
+ * a prior parent-dir fsync failed, or because `{ sync: false }` published via link-if-absent).
+ * Generation counters avoid clearing a newer concurrent publish when an earlier flush finishes;
+ * entries are deleted as soon as the latest generation is flushed.
+ */
+const pendingDirGen = new Map<string, number>();
+const pendingFileGen = new Map<string, number>();
+
+const markDirty = (map: Map<string, number>, key: string): void => {
+  map.set(key, (map.get(key) ?? 0) + 1);
+};
+
+const clearIfCurrent = (map: Map<string, number>, key: string, gen: number | undefined): void => {
+  if (gen !== undefined && map.get(key) === gen) {
+    map.delete(key);
+  }
+};
+
+// On win32, POSIX open(O_RDONLY | O_DIRECTORY) + fsync is unsupported (EISDIR/EACCES), and Node
+// has no built-in Win32 FILE_FLAG_BACKUP_SEMANTICS + FlushFileBuffers directory handle API.
+// NTFS journals directory metadata (link/rename) independently; owed if strict Windows power-loss
+// directory-flush proof beyond NTFS journaling + temp-file fsync is required on windows-desk.
 const fsyncParentDirSync = (dir: string): void => {
   if (process.platform === "win32") return;
   const dirFd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -106,6 +148,62 @@ const fsyncParentDirAsync = async (dir: string): Promise<void> => {
     await dirHandle.sync();
   } finally {
     await dirHandle.close();
+  }
+};
+
+const fsyncFileSync = (filePath: string): void => {
+  const fd = openSync(filePath, process.platform === "win32" ? "r+" : constants.O_RDONLY);
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+};
+
+const fsyncFileAsync = async (filePath: string): Promise<void> => {
+  const handle = await open(filePath, process.platform === "win32" ? "r+" : constants.O_RDONLY);
+  try {
+    await handle.datasync();
+  } finally {
+    await handle.close();
+  }
+};
+
+const flushDirSync = (dir: string): void => {
+  const gen = pendingDirGen.get(dir);
+  fsyncParentDirSync(dir);
+  clearIfCurrent(pendingDirGen, dir, gen);
+};
+
+const flushDirAsync = async (dir: string): Promise<void> => {
+  const gen = pendingDirGen.get(dir);
+  await fsyncParentDirAsync(dir);
+  clearIfCurrent(pendingDirGen, dir, gen);
+};
+
+const ensureDurableSync = (target: string, dir: string): void => {
+  const fileGen = pendingFileGen.get(target);
+  if (fileGen !== undefined) {
+    fsyncFileSync(target);
+    clearIfCurrent(pendingFileGen, target, fileGen);
+    flushDirSync(dir);
+    return;
+  }
+  if (pendingDirGen.has(dir)) {
+    flushDirSync(dir);
+  }
+};
+
+const ensureDurableAsync = async (target: string, dir: string): Promise<void> => {
+  const fileGen = pendingFileGen.get(target);
+  if (fileGen !== undefined) {
+    await fsyncFileAsync(target);
+    clearIfCurrent(pendingFileGen, target, fileGen);
+    await flushDirAsync(dir);
+    return;
+  }
+  if (pendingDirGen.has(dir)) {
+    await flushDirAsync(dir);
   }
 };
 
@@ -146,13 +244,21 @@ export function createCasStore(rootDir: string): CasStore {
     target: string,
     sha256: string,
     expectedBytes: number,
-  ): ExistingBlobState => {
+    readMismatchBytes = false,
+  ): ExistingBlob => {
     try {
       const info = statSync(target);
-      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
-      return sha256Hex(readFileSync(target)) === sha256 ? "intact" : "corrupt";
+      if (!info.isFile()) return { state: "corrupt", bytes: null };
+      if (info.size !== expectedBytes) {
+        return {
+          state: "corrupt",
+          bytes: readMismatchBytes ? readFileSync(target) : null,
+        };
+      }
+      const bytes = readFileSync(target);
+      return sha256Hex(bytes) === sha256 ? { state: "intact" } : { state: "corrupt", bytes };
     } catch (error) {
-      if (isMissing(error)) return "missing";
+      if (isMissing(error)) return { state: "missing" };
       throw new CasError({
         operation: "stat",
         sha256,
@@ -167,13 +273,14 @@ export function createCasStore(rootDir: string): CasStore {
     target: string,
     sha256: string,
     expectedBytes: number,
-  ): Promise<ExistingBlobState> => {
+  ): Promise<ExistingBlob> => {
     try {
       const info = await stat(target);
-      if (!info.isFile() || info.size !== expectedBytes) return "corrupt";
-      return sha256Hex(await readFile(target)) === sha256 ? "intact" : "corrupt";
+      if (!info.isFile() || info.size !== expectedBytes) return { state: "corrupt", bytes: null };
+      const bytes = await readFile(target);
+      return sha256Hex(bytes) === sha256 ? { state: "intact" } : { state: "corrupt", bytes };
     } catch (error) {
-      if (isMissing(error)) return "missing";
+      if (isMissing(error)) return { state: "missing" };
       throw new CasError({
         operation: "stat",
         sha256,
@@ -184,21 +291,40 @@ export function createCasStore(rootDir: string): CasStore {
     }
   };
 
-  const putBytes = (bytes: Uint8Array): CasPutResult => {
+  const putBytes = (bytes: Uint8Array, options?: CasPutSyncOptions): CasPutResult => {
     // Copy caller bytes before hashing so mutations (including SharedArrayBuffer) cannot
     // publish bytes whose content disagrees with the computed address.
     const snapshot = new Uint8Array(bytes);
     const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
-    if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-    }
-
     const dir = dirname(target);
+    const readMismatch = options?.beforeHeal !== undefined;
+    let callerRefusal: unknown;
+    const checkBeforeHeal = (existing: Buffer | null): void => {
+      if (!options?.beforeHeal || existing === null) return;
+      try {
+        options.beforeHeal(existing, target);
+      } catch (error) {
+        callerRefusal = error;
+        throw error;
+      }
+    };
+
     const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    let tempCreated = false;
     try {
+      const initial = inspectBlobSync(target, sha256, snapshot.byteLength, readMismatch);
+      if (initial.state === "intact") {
+        ensureDurableSync(target, dir);
+        return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+      }
+      if (initial.state === "corrupt") {
+        checkBeforeHeal(initial.bytes);
+      }
+
       mkdirSync(dir, { recursive: true });
       const fd = openSync(tempPath, "wx", 0o644);
+      tempCreated = true;
       try {
         let offset = 0;
         while (offset < snapshot.byteLength) {
@@ -208,18 +334,87 @@ export function createCasStore(rootDir: string): CasStore {
       } finally {
         closeSync(fd);
       }
+
+      const publishNew = (): CasPutResult | null => {
+        try {
+          linkSync(tempPath, target);
+        } catch (error) {
+          if (isExists(error)) return null;
+          if (inspectBlobSync(target, sha256, snapshot.byteLength).state === "intact") {
+            ensureDurableSync(target, dir);
+            return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+          }
+          throw error;
+        }
+        pendingFileGen.delete(target);
+        markDirty(pendingDirGen, dir);
+        flushDirSync(dir);
+        return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
+      };
+
+      if (initial.state === "missing") {
+        // First writes publish via link-if-absent so a concurrent publish or conflict is never
+        // overwritten without re-verification.
+        const created = publishNew();
+        if (created !== null) return created;
+
+        const raced = inspectBlobSync(target, sha256, snapshot.byteLength, readMismatch);
+        if (raced.state === "intact") {
+          ensureDurableSync(target, dir);
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+        }
+        if (raced.state === "missing") {
+          const retried = publishNew();
+          if (retried !== null) return retried;
+          const racedAgain = inspectBlobSync(target, sha256, snapshot.byteLength, readMismatch);
+          if (racedAgain.state === "intact") {
+            ensureDurableSync(target, dir);
+            return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+          }
+          if (racedAgain.state === "corrupt") checkBeforeHeal(racedAgain.bytes);
+        } else {
+          checkBeforeHeal(raced.bytes);
+        }
+      } else {
+        // Conditional heal: re-verify target right before rename so we do not replace a
+        // concurrent intact repair or a newly-arrived forensic conflict.
+        const current = inspectBlobSync(target, sha256, snapshot.byteLength, readMismatch);
+        if (current.state === "intact") {
+          ensureDurableSync(target, dir);
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+        }
+        if (current.state === "missing") {
+          const created = publishNew();
+          if (created !== null) return created;
+          const raced = inspectBlobSync(target, sha256, snapshot.byteLength, readMismatch);
+          if (raced.state === "intact") {
+            ensureDurableSync(target, dir);
+            return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+          }
+          if (raced.state === "corrupt") checkBeforeHeal(raced.bytes);
+        } else if (
+          current.bytes !== null &&
+          (initial.bytes === null || !current.bytes.equals(initial.bytes))
+        ) {
+          checkBeforeHeal(current.bytes);
+        }
+      }
+
       try {
         renameSync(tempPath, target);
       } catch (error) {
-        if (inspectBlobSync(target, sha256, snapshot.byteLength) === "intact") {
+        if (inspectBlobSync(target, sha256, snapshot.byteLength).state === "intact") {
+          ensureDurableSync(target, dir);
           return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
         }
         throw error;
       }
-      fsyncParentDirSync(dir);
+      pendingFileGen.delete(target);
+      markDirty(pendingDirGen, dir);
+      flushDirSync(dir);
       return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
     } catch (error) {
-      if (error instanceof CasError) throw error;
+      if (error === callerRefusal || error instanceof CasError) throw error;
       throw new CasError({
         operation: "putBytes",
         sha256,
@@ -228,10 +423,12 @@ export function createCasStore(rootDir: string): CasStore {
         cause: error,
       });
     } finally {
-      try {
-        unlinkSync(tempPath);
-      } catch {
-        // Temp file already renamed or never created.
+      if (tempCreated) {
+        try {
+          unlinkSync(tempPath);
+        } catch {
+          // Temp file already renamed or removed.
+        }
       }
     }
   };
@@ -245,23 +442,29 @@ export function createCasStore(rootDir: string): CasStore {
     const snapshot = new Uint8Array(bytes);
     const sha256 = sha256Hex(snapshot);
     const target = pathOf(sha256);
-    const existing = await inspectBlobAsync(target, sha256, snapshot.byteLength);
-    if (existing === "intact") {
-      return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
-    }
-
-    const durable = existing === "corrupt" || options?.sync !== false;
     const dir = dirname(target);
+    const wantSync = options?.sync !== false;
     const tempPath = join(dir, `.${sha256}.${randomUUID()}.tmp`);
+    let tempCreated = false;
+
     try {
+      const initial = await inspectBlobAsync(target, sha256, snapshot.byteLength);
+      if (initial.state === "intact") {
+        if (wantSync) await ensureDurableAsync(target, dir);
+        return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+      }
+
+      let tempSynced = initial.state === "corrupt" || wantSync;
       if (!createdDirs.has(dir)) {
         await mkdir(dir, { recursive: true });
         createdDirs.add(dir);
       }
-      if (!durable) {
+      if (!tempSynced) {
         await writeFile(tempPath, snapshot, { flag: "wx", mode: 0o644 });
+        tempCreated = true;
       } else {
         const handle = await open(tempPath, "wx", 0o644);
+        tempCreated = true;
         try {
           await handle.writeFile(snapshot);
           await handle.datasync();
@@ -269,17 +472,87 @@ export function createCasStore(rootDir: string): CasStore {
           await handle.close();
         }
       }
+
+      const ensureTempSynced = async (): Promise<void> => {
+        if (tempSynced) return;
+        await fsyncFileAsync(tempPath);
+        tempSynced = true;
+      };
+
+      const publishLink = async (durableLink: boolean): Promise<CasPutResult | null> => {
+        try {
+          await link(tempPath, target);
+        } catch (error) {
+          if (isExists(error)) return null;
+          if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)).state === "intact") {
+            if (wantSync) await ensureDurableAsync(target, dir);
+            return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+          }
+          throw error;
+        }
+        if (durableLink) {
+          pendingFileGen.delete(target);
+          markDirty(pendingDirGen, dir);
+          await flushDirAsync(dir);
+        } else {
+          markDirty(pendingFileGen, target);
+          markDirty(pendingDirGen, dir);
+        }
+        return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
+      };
+
+      if (initial.state === "missing") {
+        // First writes (including unsynced sync:false) publish ONLY via link-if-absent,
+        // so a delayed unsynced writer can never overwrite a durable publish or heal.
+        const created = await publishLink(tempSynced);
+        if (created !== null) return created;
+
+        const raced = await inspectBlobAsync(target, sha256, snapshot.byteLength);
+        if (raced.state === "intact") {
+          if (wantSync) await ensureDurableAsync(target, dir);
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+        }
+        if (raced.state === "missing") {
+          const retried = await publishLink(tempSynced);
+          if (retried !== null) return retried;
+          const racedAgain = await inspectBlobAsync(target, sha256, snapshot.byteLength);
+          if (racedAgain.state === "intact") {
+            if (wantSync) await ensureDurableAsync(target, dir);
+            return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+          }
+        }
+        // Escalating to heal: sync the temp file BEFORE any rename.
+        await ensureTempSynced();
+      }
+
+      // Conditional heal: temp file is guaranteed datasynced; re-verify target right before rename
+      // so we never overwrite a concurrent intact repair.
+      const current = await inspectBlobAsync(target, sha256, snapshot.byteLength);
+      if (current.state === "intact") {
+        await ensureDurableAsync(target, dir);
+        return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+      }
+      if (current.state === "missing") {
+        const created = await publishLink(true);
+        if (created !== null) return created;
+        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)).state === "intact") {
+          await ensureDurableAsync(target, dir);
+          return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
+        }
+      }
+
       try {
         await rename(tempPath, target);
       } catch (error) {
-        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)) === "intact") {
+        if ((await inspectBlobAsync(target, sha256, snapshot.byteLength)).state === "intact") {
+          await ensureDurableAsync(target, dir);
           return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: true };
         }
         throw error;
       }
-      if (durable) {
-        await fsyncParentDirAsync(dir);
-      }
+      pendingFileGen.delete(target);
+      markDirty(pendingDirGen, dir);
+      await flushDirAsync(dir);
       return { sha256, sizeBytes: snapshot.byteLength, path: target, existed: false };
     } catch (error) {
       if (error instanceof CasError) throw error;
@@ -291,7 +564,9 @@ export function createCasStore(rootDir: string): CasStore {
         cause: error,
       });
     } finally {
-      await unlink(tempPath).catch(() => {});
+      if (tempCreated) {
+        await unlink(tempPath).catch(() => {});
+      }
     }
   };
 
