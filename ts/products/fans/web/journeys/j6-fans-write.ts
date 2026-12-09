@@ -4,21 +4,14 @@ import { plan } from "./fans-plan.ts";
 // the stage, and a re-plan refuses with "no staged edit". Real host, real Pea, real Revit.
 // Data by env: E2E_FAN (mark, default MUAS-1), E2E_PORT (default 2), E2E_VALUE (ESP in. wg, default 1.25).
 // Use an unshared ESP type for success; a shared-type target is expected to refuse (H1's claim).
+// The isolated T3 workspace needs a ready default provider for the embedded composer.
 //
 // Chaos moves (E2E_CHAOS, comma-separated; real gestures only):
 //   leave-return  leave /fans by a link and come back through a link before Plan   (implemented)
 //   switch        open another fan while the first one's sheet still loads
 //   untouched     Pea edits while the page gets no input: no click until the turn settles
 //   cold          close and reconnect the browser page between the Pea turn and Plan
-import {
-  expectText,
-  journey,
-  requirePea,
-  requireRevit,
-  revit,
-  sendChat,
-  setPea,
-} from "../../../../tests/e2e/cdp.ts";
+import { expectText, journey, requireRevit, revit, sendChat } from "../../../../tests/e2e/cdp.ts";
 import { fansPanes } from "../src/panes.ts";
 import type { Page } from "../../../../tests/e2e/cdp.ts";
 import { marks, settled } from "../../../../tests/e2e/marks.ts";
@@ -63,8 +56,6 @@ await journey("J6-fans", async (page, step) => {
   step(`baseline unit ESP: ${baseline}`);
 
   step(`ask Pea to stage ESP for ${FAN} port ${PORT}`);
-  await setPea(page);
-  await requirePea(page);
   await sendChat(
     page,
     `On /fans, stage External Static Pressure ${ESP} in. wg for ${FAN}, port ${PORT}. Stage only; do not plan or write to Revit.`,
