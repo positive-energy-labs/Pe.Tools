@@ -26,7 +26,7 @@ import {
 } from "@pe/agent-contracts";
 import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { Demand, type DemandValue } from "@pe/runtime";
-import { CasError, createCasStore, sha256Hex, type CasStore } from "../cas/index.ts";
+import { createCasStore, type CasStore } from "../cas/index.ts";
 import { CaptureKinds } from "../kept-captures.ts";
 import { openCacheDbSync, recordBlobRow } from "./cache-db.ts";
 import { reading, readingElement } from "./cache-db.schema.ts";
@@ -695,17 +695,8 @@ export class CacheReadings {
     });
     const bytes = Buffer.from(JSON.stringify(progressReading(manifest, families)), "utf8");
     const record = schema.parse(JSON.parse(bytes.toString("utf8"))) as FamiliesObservation;
-    // Read-path check: verify the materialized blob via getBytes and skip putBytes (and its
-    // durable fsyncs) when the address is already intact. Only put/heal when missing or corrupt.
-    const sha = sha256Hex(bytes);
-    let existing: Buffer | null = null;
-    try {
-      existing = this.cas.getBytes(sha);
-    } catch (error) {
-      if (!(error instanceof CasError && error.code === "CAS_HASH_MISMATCH")) throw error;
-    }
-    const path = existing !== null ? this.cas.pathOf(sha) : this.cas.putBytes(bytes).path;
-    return { record, path, bytes };
+    const materialized = this.cas.putBytes(bytes);
+    return { record, path: materialized.path, bytes };
   }
 
   private async progressManifest(id: string): Promise<ProgressManifest | null> {

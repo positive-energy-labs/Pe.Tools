@@ -54,7 +54,6 @@ import {
 import { subjectCode, type UniqueId } from "@pe/agent-contracts";
 import { contract } from "@pe/agent-contracts/handle";
 import { nativeArgs } from "@pe/agent-contracts/native-output-read";
-import { CacheReadings } from "@pe/host-internal/sqlite";
 import { body } from "@pe/host-internal/read-graph";
 const fanCode = (row: { uniqueId: string; portIndex: number }) =>
   subjectCode({ keyKind: "UniqueId", key: row.uniqueId as UniqueId, sub: { port: row.portIndex } });
@@ -832,7 +831,7 @@ test("F3 three native batches retain the middle refusal on offline replay; no li
   }
 });
 
-test("HTTP retention reuses an open capture, quarantines and rebuilds rejected or conflicting bytes, and refuses corrupt verified reads", async () => {
+test("HTTP retention reuses an open capture, rebuilds rejected bytes, and refuses valid conflicting evidence", async () => {
   const retained = leaf("file:takeoff-capture", takeoffSnapshotInput, takeoffCaptureSchema, false);
   const definition = read("test.capture-retain", {
     input: takeoffSnapshotInput,
@@ -935,32 +934,10 @@ test("HTTP retention reuses an open capture, quarantines and rebuilds rejected o
       }),
     );
     await writeFile(file, conflicting);
-    // Invariant 7: verified read refuses mismatched bytes with ContentAddressCorruption, while
-    // re-putting quarantines the mismatched bytes verbatim and restores verified bytes at the address.
-    const savedId = JSON.parse(bytes.toString("utf8")).id as string;
-    const verifier = new CacheReadings(
-      stateFixture(join(f.dir, "captures")),
-      join(f.dir, "aps"),
-      () => new Date().toISOString(),
-    );
-    try {
-      const keptTakeoff = verifier.kept.of("takeoff", takeoffCaptureSchema);
-      await expect(keptTakeoff.saved(savedId)).rejects.toMatchObject({
-        code: "ContentAddressCorruption",
-      });
-    } finally {
-      await verifier.close();
-    }
-    const quarantinedHeal = await retain(4);
-    expect(quarantinedHeal.state, JSON.stringify(quarantinedHeal)).toBe("current");
-    expect(quarantinedHeal.value.data).toEqual(first.value.data);
-    expect(await readFile(file)).toEqual(bytes);
-    const quarantineDir = join(f.dir, "captures", "quarantine");
-    const quarantinedEntries = await readdir(quarantineDir);
-    const quarantinedTexts = await Promise.all(
-      quarantinedEntries.map((name) => readFile(join(quarantineDir, name), "utf8")),
-    );
-    expect(quarantinedTexts).toContain(conflicting);
+    const refused = await retain(4);
+    expect(refused.state).not.toBe("current");
+    expect(JSON.stringify(refused)).toContain("ContentAddressCorruption");
+    expect(await readFile(file, "utf8")).toBe(conflicting);
   } finally {
     await reader?.close();
     unregister();

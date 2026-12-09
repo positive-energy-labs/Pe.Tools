@@ -6,7 +6,7 @@ import type { z } from "zod";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { read as readStoredFile, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
 import { staleBy, type RevitBridge } from "./bridge.ts";
-import { CasError, type CasStore } from "./cas/index.ts";
+import { sha256Hex, type CasStore } from "./cas/index.ts";
 import { recordBlobRow } from "./sqlite/cache-db.ts";
 import type { OpenedSqliteDatabase } from "./sqlite/open.ts";
 import { writeArtifact } from "./write-artifact.ts";
@@ -151,20 +151,6 @@ export class KeptCaptures<T extends Kept> {
     );
   });
 
-  private readVerifiedBlob(blobSha: string): Buffer | null {
-    try {
-      return this.cas!.getBytes(blobSha);
-    } catch (error) {
-      if (error instanceof CasError && error.code === "CAS_HASH_MISMATCH") {
-        throw Object.assign(Error(`ContentAddressCorruption: ${error.message}`), {
-          code: "ContentAddressCorruption",
-          cause: error,
-        });
-      }
-      throw error;
-    }
-  }
-
   async saved(id: string): Promise<T> {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
     if (this.db && this.cas) {
@@ -178,7 +164,7 @@ export class KeptCaptures<T extends Kept> {
           code: "ENOENT",
         });
       }
-      const bytes = this.readVerifiedBlob(row.blob_sha);
+      const bytes = this.cas.getBytes(row.blob_sha);
       if (!bytes) {
         throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
           code: "ENOENT",
@@ -213,7 +199,7 @@ export class KeptCaptures<T extends Kept> {
           code: "ENOENT",
         });
       }
-      const bytes = this.readVerifiedBlob(row.blob_sha);
+      const bytes = this.cas.getBytes(row.blob_sha);
       if (!bytes) {
         throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
           code: "ENOENT",
@@ -232,7 +218,7 @@ export class KeptCaptures<T extends Kept> {
       const out: T[] = [];
       for (const row of rows) {
         if (!row.blob_sha) continue;
-        const bytes = this.readVerifiedBlob(row.blob_sha);
+        const bytes = this.cas.getBytes(row.blob_sha);
         if (!bytes) continue;
         const parsed = this.schema.safeParse(JSON.parse(bytes.toString("utf8")));
         if (parsed.success) out.push(parsed.data);
@@ -259,12 +245,27 @@ export class KeptCaptures<T extends Kept> {
     const capture = this.schema.parse({ id, ...value });
     if (this.db && this.cas) {
       const payload = Buffer.from(JSON.stringify(capture), "utf8");
-      const put = this.cas.putBytes(payload);
-      if (put.quarantinedPath) {
-        console.warn(
-          `KeptCaptures(${this.kind}): quarantined corrupt blob at ${put.sha256} -> ${put.quarantinedPath}`,
-        );
+      const sha256 = sha256Hex(payload);
+      // Forensic refusal: if another schema-valid capture already sits at this address, refuse
+      // before cas.putBytes heals over it. Invalid/corrupt bytes fall through to atomic CAS heal.
+      const existing = this.cas.getBytes(sha256, { verify: false });
+      if (existing !== null && !existing.equals(payload)) {
+        let validExisting = false;
+        try {
+          validExisting = this.schema.safeParse(JSON.parse(existing.toString("utf8"))).success;
+        } catch {
+          validExisting = false;
+        }
+        if (validExisting) {
+          throw Object.assign(
+            Error(
+              `ContentAddressCorruption: conflicting valid capture at ${this.cas.pathOf(sha256)}`,
+            ),
+            { code: "ContentAddressCorruption" },
+          );
+        }
       }
+      const put = this.cas.putBytes(payload);
       const stamp = new Date().toISOString();
       const nowMs = Date.now();
       this.db.raw.exec("BEGIN IMMEDIATE");

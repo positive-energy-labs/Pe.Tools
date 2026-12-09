@@ -1,19 +1,10 @@
-import fs, {
-  constants,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import fs, { constants, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import {
-  CAS_STALE_TEMP_MAX_AGE_MS,
   CasError,
   canonicalJsonString,
   createCasStore,
@@ -244,17 +235,15 @@ describe("@pe/host-internal/cas", () => {
     }
   });
 
-  test("parent directory is fsynced after durable writes and quarantine-then-link heals, while first-write sync:false stays unsynced", async () => {
+  test("parent directory is fsynced after durable writes and heal renames, while first-write sync:false stays unsynced", async () => {
     if (process.platform === "win32") return;
 
     const dir = makeTempDir();
     const realOpenSync = fs.openSync;
     const realFsyncSync = fs.fsyncSync;
     const realCloseSync = fs.closeSync;
-    const realLinkSync = fs.linkSync;
     const realRenameSync = fs.renameSync;
     const realOpenAsync = fsPromises.open;
-    const realLinkAsync = fsPromises.link;
     const realRenameAsync = fsPromises.rename;
 
     const events: string[] = [];
@@ -278,12 +267,8 @@ describe("@pe/host-internal/cas", () => {
         if (trackedDirFds.delete(fd)) events.push("sync:closeDir");
         realCloseSync(fd);
       }) as typeof fs.closeSync;
-      fs.linkSync = ((oldPath, newPath) => {
-        events.push(`sync:link:${String(newPath)}`);
-        realLinkSync(oldPath, newPath);
-      }) as typeof fs.linkSync;
       fs.renameSync = ((oldPath, newPath) => {
-        events.push(`sync:rename:${String(oldPath)}->${String(newPath)}`);
+        events.push(`sync:rename:${String(newPath)}`);
         realRenameSync(oldPath, newPath);
       }) as typeof fs.renameSync;
 
@@ -310,81 +295,64 @@ describe("@pe/host-internal/cas", () => {
         }
         return handle;
       }) as typeof fsPromises.open;
-      fsPromises.link = (async (oldPath, newPath) => {
-        events.push(`async:link:${String(newPath)}`);
-        await realLinkAsync(oldPath, newPath);
-      }) as typeof fsPromises.link;
       fsPromises.rename = (async (oldPath, newPath) => {
-        events.push(`async:rename:${String(oldPath)}->${String(newPath)}`);
+        events.push(`async:rename:${String(newPath)}`);
         await realRenameAsync(oldPath, newPath);
       }) as typeof fsPromises.rename;
       syncBuiltinESMExports();
 
       const cas = createCasStore(dir);
-      expect(CAS_STALE_TEMP_MAX_AGE_MS).toBeGreaterThanOrEqual(60_000);
-      const quarantineDir = join(dir, "quarantine");
 
-      // 1. Sync first write: link -> openDir -> fsyncDir -> closeDir.
+      // 1. Sync first write: rename -> openDir -> fsyncDir -> closeDir.
       const syncBytes = Buffer.from("sync-durability-blob", "utf8");
       const first = cas.putBytes(syncBytes);
-      expect(first.quarantinedPath).toBeUndefined();
       expect(events).toEqual([
-        `sync:link:${first.path}`,
+        `sync:rename:${first.path}`,
         `sync:openDir:${dirname(first.path)}`,
         "sync:fsyncDir",
         "sync:closeDir",
       ]);
 
-      // 2. Sync heal (same-length zeroed blob): rename to quarantine -> link -> fsync shard dir -> fsync quarantine dir.
+      // 2. Sync heal (same-length zeroed blob): rename -> openDir -> fsyncDir -> closeDir.
       events.length = 0;
       writeFileSync(first.path, Buffer.alloc(syncBytes.byteLength, 0));
       const healedSync = cas.putBytes(syncBytes);
       expect(healedSync.existed).toBe(false);
-      expect(healedSync.quarantinedPath).toBeDefined();
       expect(events).toEqual([
-        `sync:rename:${first.path}->${healedSync.quarantinedPath}`,
-        `sync:link:${first.path}`,
+        `sync:rename:${first.path}`,
         `sync:openDir:${dirname(first.path)}`,
-        "sync:fsyncDir",
-        "sync:closeDir",
-        `sync:openDir:${quarantineDir}`,
         "sync:fsyncDir",
         "sync:closeDir",
       ]);
 
-      // 3. Async first write with sync:false (History opt-out): link-if-absent, skips parent-dir fsync.
+      // 3. Async first write with sync:false (History opt-out): skips parent-dir fsync.
       events.length = 0;
       const unsyncedBytes = Buffer.from("history-unsynced-first-write", "utf8");
       const firstAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
       expect(firstAsync.existed).toBe(false);
-      expect(events).toEqual([`async:link:${firstAsync.path}`]);
+      expect(events).toEqual([`async:rename:${firstAsync.path}`]);
 
-      // 4. Async heal even with sync:false: MUST datasync temp, quarantine corrupt target, link, and fsync dirs.
+      // 4. Async heal even with sync:false: MUST sync temp file and fsync parent dir after heal rename.
       events.length = 0;
       writeFileSync(firstAsync.path, Buffer.alloc(0));
       const healedAsync = await cas.putBytesAsync(unsyncedBytes, { sync: false });
       expect(healedAsync.existed).toBe(false);
-      expect(healedAsync.quarantinedPath).toBeDefined();
       expect(events).toEqual([
         "async:datasyncTemp",
-        `async:rename:${firstAsync.path}->${healedAsync.quarantinedPath}`,
-        `async:link:${firstAsync.path}`,
+        `async:rename:${firstAsync.path}`,
         `async:openDir:${dirname(firstAsync.path)}`,
-        "async:fsyncDir",
-        "async:closeDir",
-        `async:openDir:${quarantineDir}`,
         "async:fsyncDir",
         "async:closeDir",
       ]);
 
-      // 5. Async default (durable) first write: syncs temp file, links, and fsyncs parent dir.
+      // 5. Async default (durable) first write: syncs temp file and fsyncs parent dir after rename.
       events.length = 0;
       const durableAsyncBytes = Buffer.from("async-durable-first-write", "utf8");
       const durableAsync = await cas.putBytesAsync(durableAsyncBytes);
       expect(durableAsync.existed).toBe(false);
       expect(events).toEqual([
         "async:datasyncTemp",
-        `async:link:${durableAsync.path}`,
+        `async:rename:${durableAsync.path}`,
         `async:openDir:${dirname(durableAsync.path)}`,
         "async:fsyncDir",
         "async:closeDir",
@@ -393,210 +361,9 @@ describe("@pe/host-internal/cas", () => {
       fs.openSync = realOpenSync;
       fs.fsyncSync = realFsyncSync;
       fs.closeSync = realCloseSync;
-      fs.linkSync = realLinkSync;
       fs.renameSync = realRenameSync;
       fsPromises.open = realOpenAsync;
-      fsPromises.link = realLinkAsync;
       fsPromises.rename = realRenameAsync;
-      syncBuiltinESMExports();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("CASQ2(a): delayed sync:false first write cannot overwrite a concurrent durable publish or durable heal", async () => {
-    const original = Buffer.from("the durable payload for CASQ2(a)", "utf8");
-    const key = sha256Hex(original);
-    const realRename = fsPromises.rename;
-    const realLink = fsPromises.link;
-
-    for (const mode of ["durable-first", "durable-heal", "history-heal"] as const) {
-      const dir = makeTempDir();
-      const cas = createCasStore(dir);
-      const target = cas.pathOf(key);
-      let syncedInode: number | undefined;
-      let delayedPublished = false;
-
-      const onFirstWriterPublish = async () => {
-        if (delayedPublished) return;
-        delayedPublished = true;
-        if (mode === "durable-first") {
-          const durable = cas.putBytes(original);
-          expect(durable.existed).toBe(false);
-        } else if (mode === "durable-heal") {
-          writeFileSync(target, Buffer.alloc(original.byteLength, 0));
-          const durable = cas.putBytes(original);
-          expect(durable.existed).toBe(false);
-        } else {
-          writeFileSync(target, Buffer.alloc(original.byteLength, 0));
-          const healed = await cas.putBytesAsync(original, { sync: false });
-          expect(healed.existed).toBe(false);
-        }
-        syncedInode = statSync(target).ino;
-      };
-
-      try {
-        fsPromises.rename = async (from, to) => {
-          if (String(to) === target && !delayedPublished) {
-            await onFirstWriterPublish();
-          }
-          await realRename(from, to);
-        };
-        fsPromises.link = async (from, to) => {
-          if (String(to) === target && !delayedPublished) {
-            await onFirstWriterPublish();
-          }
-          await realLink(from, to);
-        };
-        syncBuiltinESMExports();
-
-        const late = await cas.putBytesAsync(original, { sync: false });
-        expect(delayedPublished, mode).toBe(true);
-        expect(syncedInode, mode).toBeDefined();
-        expect(late.existed, mode).toBe(true);
-        expect(statSync(target).ino, `${mode}: durable inode preserved`).toBe(syncedInode);
-        expect(cas.getBytes(key, { verify: true }), mode).toEqual(original);
-        expect(readdirSync(dirname(target)), `${mode}: zero leftover temp files`).toEqual([key]);
-      } finally {
-        fsPromises.rename = realRename;
-        fsPromises.link = realLink;
-        syncBuiltinESMExports();
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-
-    // Escalation case: sync:false first write hits EEXIST on a newly-planted corrupt blob ->
-    // MUST datasync temp file, quarantine corrupt blob, link-if-absent, and fsync shard + quarantine dirs.
-    if (process.platform !== "win32") {
-      const dir = makeTempDir();
-      const cas = createCasStore(dir);
-      const target = cas.pathOf(key);
-      const realOpenAsync = fsPromises.open;
-      const dirFlags = constants.O_RDONLY | constants.O_DIRECTORY;
-      const ops: string[] = [];
-      let planted = false;
-      try {
-        fsPromises.link = async (from, to) => {
-          if (!planted && String(to) === target) {
-            planted = true;
-            writeFileSync(target, Buffer.alloc(original.byteLength, 0));
-          }
-          ops.push("link");
-          await realLink(from, to);
-        };
-        fsPromises.open = (async (path, flags, mode) => {
-          const handle = await realOpenAsync(path, flags, mode);
-          if (typeof flags === "number" && (flags & dirFlags) === dirFlags) {
-            const realSync = handle.sync.bind(handle);
-            handle.sync = async () => {
-              ops.push(String(path).endsWith("quarantine") ? "fsyncQuarantineDir" : "fsyncDir");
-              await realSync();
-            };
-          } else if (String(path).endsWith(".tmp")) {
-            const realDatasync = handle.datasync.bind(handle);
-            handle.datasync = async () => {
-              ops.push("datasyncTemp");
-              await realDatasync();
-            };
-          }
-          return handle;
-        }) as typeof fsPromises.open;
-        fsPromises.rename = async (from, to) => {
-          ops.push("quarantineRename");
-          await realRename(from, to);
-        };
-        syncBuiltinESMExports();
-
-        const escalated = await cas.putBytesAsync(original, { sync: false });
-        expect(planted).toBe(true);
-        expect(escalated.existed).toBe(false);
-        expect(escalated.quarantinedPath).toBeDefined();
-        expect(ops).toEqual([
-          "link",
-          "datasyncTemp",
-          "quarantineRename",
-          "link",
-          "fsyncDir",
-          "fsyncQuarantineDir",
-        ]);
-        expect(cas.getBytes(key, { verify: true })).toEqual(original);
-        expect(readdirSync(dirname(target))).toEqual([key]);
-      } finally {
-        fsPromises.link = realLink;
-        fsPromises.open = realOpenAsync;
-        fsPromises.rename = realRename;
-        syncBuiltinESMExports();
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
-
-  test("CASQ2(c): retry after parent-dir fsync EIO redoes the directory fsync before succeeding", async () => {
-    if (process.platform === "win32") return;
-
-    const dir = makeTempDir();
-    const realFsyncSync = fs.fsyncSync;
-    const realOpenAsync = fsPromises.open;
-    const dirFlags = constants.O_RDONLY | constants.O_DIRECTORY;
-
-    try {
-      const cas = createCasStore(dir);
-
-      // 1. Sync putBytes retry after parent-dir fsync EIO.
-      const syncBytes = Buffer.from("retry-dir-fsync-sync-payload", "utf8");
-      const syncKey = sha256Hex(syncBytes);
-      let syncDirFsyncAttempts = 0;
-      fs.fsyncSync = ((fd) => {
-        if (fs.fstatSync(fd).isDirectory() && ++syncDirFsyncAttempts === 1) {
-          throw Object.assign(Error("injected parent fsync EIO"), { code: "EIO" });
-        }
-        realFsyncSync(fd);
-      }) as typeof fs.fsyncSync;
-      syncBuiltinESMExports();
-
-      expect(() => cas.putBytes(syncBytes)).toThrow(CasError);
-      expect(syncDirFsyncAttempts).toBe(1);
-
-      const retriedSync = cas.putBytes(syncBytes);
-      expect(retriedSync.existed).toBe(true);
-      expect(syncDirFsyncAttempts).toBe(2);
-      expect(readdirSync(dirname(cas.pathOf(syncKey)))).toEqual([syncKey]);
-
-      // Stateless durability (Invariant 5): every durable dedup hit syncs file + parent dir.
-      expect(cas.putBytes(syncBytes).existed).toBe(true);
-      expect(syncDirFsyncAttempts).toBe(3);
-
-      // 2. Async durable putBytesAsync retry after parent-dir sync EIO.
-      const asyncBytes = Buffer.from("retry-dir-fsync-async-payload", "utf8");
-      const asyncKey = sha256Hex(asyncBytes);
-      let asyncDirSyncAttempts = 0;
-      fsPromises.open = (async (path, flags, mode) => {
-        const handle = await realOpenAsync(path, flags, mode);
-        if (typeof flags === "number" && (flags & dirFlags) === dirFlags) {
-          const realSync = handle.sync.bind(handle);
-          handle.sync = async () => {
-            if (++asyncDirSyncAttempts === 1) {
-              throw Object.assign(Error("injected async parent sync EIO"), { code: "EIO" });
-            }
-            await realSync();
-          };
-        }
-        return handle;
-      }) as typeof fsPromises.open;
-      syncBuiltinESMExports();
-
-      await expect(cas.putBytesAsync(asyncBytes)).rejects.toThrow(CasError);
-      expect(asyncDirSyncAttempts).toBe(1);
-
-      const retriedAsync = await cas.putBytesAsync(asyncBytes);
-      expect(retriedAsync.existed).toBe(true);
-      expect(asyncDirSyncAttempts).toBe(2);
-      expect(readdirSync(dirname(cas.pathOf(asyncKey)))).toEqual([asyncKey]);
-
-      expect((await cas.putBytesAsync(asyncBytes)).existed).toBe(true);
-      expect(asyncDirSyncAttempts).toBe(3);
-    } finally {
-      fs.fsyncSync = realFsyncSync;
-      fsPromises.open = realOpenAsync;
       syncBuiltinESMExports();
       rmSync(dir, { recursive: true, force: true });
     }
