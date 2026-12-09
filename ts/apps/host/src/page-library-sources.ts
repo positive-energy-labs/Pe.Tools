@@ -5,9 +5,8 @@
 export const PAGE_LIBRARY_SOURCES = {
   "pe.js": "./pages/pe.js",
   "pe.css": "./pages/pe.css",
-  "base.css": "../../../packages/kit/src/base.css",
   "revit.js": "../../web/src/revit/revit.js",
   "revit.css": "../../web/src/revit/revit.css",
-  "kit/pe-kit.js": "../../../packages/kit/dist/pe-kit.js",
-  "kit/pe-kit.css": "../../../packages/kit/dist/pe-kit.css",
+  "ui/pe-ui.js": "../../../packages/ui/dist/pe-ui.js",
+  "ui/pe-ui.css": "../../../packages/ui/dist/pe-ui.css",
 } as const;

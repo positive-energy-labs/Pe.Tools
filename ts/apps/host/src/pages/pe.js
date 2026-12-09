@@ -1436,31 +1436,23 @@
   );
 
   window.pe = pe;
-  /** One host-served presentation bundle; pages await this before mounting their instruments. */
-  pe.kitReady = new Promise((resolve, reject) => {
+  /** One host-served presentation bundle (`@pe/ui`); pages await this before mounting their instruments. */
+  pe.uiReady = new Promise((resolve, reject) => {
     if (!document.head || !document.createElement) return resolve(null);
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/pages/kit/pe-kit.css";
+    style.href = "/pages/ui/pe-ui.css";
     const script = document.createElement("script");
-    script.src = "/pages/kit/pe-kit.js";
-    let styled = false;
-    let loaded = false;
-    const ready = () => {
-      if (!styled || !loaded) return;
-      if (pe.kit) resolve(pe.kit);
-      else reject(new Error("Page kit did not expose pe.kit"));
-    };
-    style.onload = () => {
-      styled = true;
-      ready();
-    };
-    style.onerror = () => reject(new Error("Page kit styles could not load from this host"));
-    script.onload = () => {
-      loaded = true;
-      ready();
-    };
-    script.onerror = () => reject(new Error("Page kit could not load from this host"));
-    document.head.append(style, script);
+    script.src = "/pages/ui/pe-ui.js";
+    // `/pages/pe.css` already carries the UI's stylesheet; a Page linking it loads only the script.
+    const styled = document.querySelector('link[href="/pages/pe.css"]');
+    let pending = styled ? 1 : 2;
+    const ready = () =>
+      --pending || (pe.ui ? resolve(pe.ui) : reject(new Error("Page UI did not expose pe.ui")));
+    style.onload = ready;
+    style.onerror = () => reject(new Error("Page UI styles could not load from this host"));
+    script.onload = ready;
+    script.onerror = () => reject(new Error("Page UI could not load from this host"));
+    document.head.append(...(styled ? [] : [style]), script);
   });
 })();

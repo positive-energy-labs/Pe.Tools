@@ -105,7 +105,7 @@ export const OFFLINE_PAGE_RUNTIME = `function offlinePage(exported) {
     exported,
     page: exported.page,
     doc: exported.document?.key ?? null,
-    kitReady: Promise.resolve(null),
+    uiReady: Promise.resolve(null),
     target: async () => exported.document && { title: exported.document.title },
     state: async ({ reduce, base, render = () => {}, local = [] }) => {
       if (mounted) throw Error("pe.state may be called only once per Page");
@@ -254,7 +254,7 @@ const exported = JSON.parse(document.getElementById("pe-export").textContent);
 ${OFFLINE_PAGE_RUNTIME}
 window.pe = offlinePage(exported);
 })();`;
-  let hasKit = false;
+  let hasUi = false;
   const peScripts: HtmlElement[] = [];
   const rewriteElement = async (el: HtmlElement): Promise<HtmlChild[]> => {
     if (el.tagName === "script") {
@@ -271,9 +271,9 @@ window.pe = offlinePage(exported);
       const type = attr(el, "type")?.value.trim().toLowerCase();
       if (type === "importmap") throw Error("Page export has an unsupported importmap");
       if (type && type !== "module" && !/(?:java|ecma)script/i.test(type)) return [el];
-      if (src?.startsWith("/pages/kit/")) {
-        if (src !== "/pages/kit/pe-kit.js") throw Error(`Unsupported kit script: ${src}`);
-        hasKit = true;
+      if (src?.startsWith("/pages/ui/")) {
+        if (src !== "/pages/ui/pe-ui.js") throw Error(`Unsupported UI script: ${src}`);
+        hasUi = true;
         return [element("script", [], safeScript(await hostLibrary(src)))];
       }
       if (src === "/pages/revit.js")
@@ -328,11 +328,11 @@ window.pe = offlinePage(exported);
     parent.childNodes = next;
   };
   await rewriteChildren(tree);
-  // pe.js owns hosted kit loading; the export keeps exactly the same kit bytes inline.
+  // pe.js owns hosted UI loading; the export keeps exactly the same UI bytes inline.
   const peScript = peScripts[0];
-  if (needsPe && !hasKit && peScript?.parentNode) {
-    const script = await hostLibrary("/pages/kit/pe-kit.js");
-    const style = await hostLibrary("/pages/kit/pe-kit.css");
+  if (needsPe && !hasUi && peScript?.parentNode) {
+    const script = await hostLibrary("/pages/ui/pe-ui.js");
+    const style = await hostLibrary("/pages/ui/pe-ui.css");
     const index = peScript.parentNode.childNodes.indexOf(peScript);
     if (index >= 0)
       insertNodes(peScript.parentNode, index + 1, [

@@ -1,0 +1,3 @@
+/* The Pages bundle's one stylesheet: Tailwind on @pe/ui's ground, which scans the families. */
+@import "tailwindcss" source(none);
+@import "../src/ground/ground.css";

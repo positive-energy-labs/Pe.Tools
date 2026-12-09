@@ -12,13 +12,14 @@ const [template, calc, circuits, styles, instruments, app] = await Promise.all([
   read("instruments.mjs"),
   read("page.js"),
 ]);
-// This authored graph contains only local, single-line imports. React and kit belong to each shell.
+// The snowdon-circuits tour's hosted index.html, projected from its authored modules (gate: --check).
+// This authored graph contains only local, single-line imports. React and the UI belong to each shell.
 const body = (source) => source.replace(/^import[^\n]*\n/gm, "").replace(/^export /gm, "");
 const shared = [calc, circuits, styles, instruments].map(body).join("\n");
 const sources = { calc, circuits, styles, instruments, app };
 const safeScript = (text) => text.replace(/<\/script/gi, "<\\/script");
 const html = template
-  .replace("<!-- KIT -->", () => '<script src="/pages/pe.js"></script>')
+  .replace("<!-- PE -->", () => '<script src="/pages/pe.js"></script>')
   .replace(
     "<!-- SOURCE -->",
     () =>
@@ -29,7 +30,9 @@ const html = template
 for (const [destination, text] of [[new URL("index.html", page), html]]) {
   if (process.argv.includes("--check")) {
     if ((await readFile(destination, "utf8")).replaceAll("\r\n", "\n") !== text)
-      throw Error(`${destination.pathname} is stale; run pnpm --filter @pe/kit codegen:pages`);
+      throw Error(
+        `${destination.pathname} is stale; run node ts/apps/host/scripts/snowdon-tour-page.mjs`,
+      );
   } else await writeFile(destination, text);
 }
 console.log(`Hosted Page: ${Buffer.byteLength(html)} bytes; portable export is owned by the host`);

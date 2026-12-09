@@ -1,22 +1,22 @@
 /* pe.css — the house look for a page, opt-in: <link rel="stylesheet" href="/pages/pe.css">.
- * Above this line the host prepends the product's base.css (the --pe-* tokens, light and dark).
+ * Above this line the host prepends @pe/ui's stylesheet (ground's tokens, light and dark).
  * Below, plain elements take the house defaults, so a page with no stylesheet of its own still looks like ours. */
 html {
   color-scheme: light dark;
 }
 body {
   margin: 0;
-  background: var(--pe-page);
-  color: var(--pe-ink);
+  background: var(--page);
+  color: var(--ink);
   font:
-    14px/1.5 var(--font-body, system-ui),
+    14px/1.5 var(--font-sans, system-ui),
     system-ui,
     sans-serif;
 }
 h1,
 h2,
 h3 {
-  font-family: var(--font-display, inherit);
+  font-family: var(--font-serif, inherit);
   font-weight: 600;
   margin: 0.6em 0 0.3em;
 }
@@ -30,7 +30,7 @@ h3 {
   font-size: 15px;
 }
 a {
-  color: var(--pe-nav);
+  color: var(--commit);
 }
 code,
 pre,
@@ -40,8 +40,8 @@ kbd,
   font-size: 0.93em;
 }
 pre {
-  background: var(--pe-artifact);
-  border: 1px solid var(--pe-line);
+  background: var(--artifact);
+  border: 1px solid var(--line);
   border-radius: var(--radius, 4px);
   padding: 8px 10px;
   overflow: auto;
@@ -52,8 +52,8 @@ select,
 textarea {
   font: inherit;
   color: inherit;
-  background: var(--pe-artifact);
-  border: 1px solid var(--pe-line);
+  background: var(--artifact);
+  border: 1px solid var(--line);
   border-radius: var(--radius, 4px);
   padding: 3px 10px;
 }
@@ -61,16 +61,16 @@ button {
   cursor: pointer;
 }
 button:hover {
-  background: var(--pe-recess);
+  background: var(--recess);
 }
 button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 button.commit {
-  background: var(--pe-commit);
-  color: var(--pe-on-commit);
-  border-color: var(--pe-commit);
+  background: var(--commit);
+  color: var(--page);
+  border-color: var(--commit);
 }
 input,
 textarea {
@@ -78,35 +78,35 @@ textarea {
 }
 table {
   border-collapse: collapse;
-  background: var(--pe-artifact);
+  background: var(--artifact);
 }
 td,
 th {
-  border: 1px solid var(--pe-line);
+  border: 1px solid var(--line);
   padding: 3px 8px;
   text-align: left;
   vertical-align: top;
 }
 th {
-  color: var(--pe-ink-mute);
+  color: var(--ink-mute);
   font-weight: 600;
   font-size: 12px;
 }
 hr {
   border: 0;
-  border-top: 1px solid var(--pe-line);
+  border-top: 1px solid var(--line);
 }
 .muted {
-  color: var(--pe-ink-mute);
+  color: var(--ink-mute);
 }
 .alarm {
-  color: var(--pe-alarm);
+  color: var(--alarm);
 }
 .caution {
-  color: var(--pe-caution);
+  color: var(--caution);
 }
 .done {
-  color: var(--pe-done);
+  color: var(--done);
 }
 pe-do {
   display: inline-flex;
@@ -127,7 +127,7 @@ pe-do[role="option"] {
   cursor: default;
 }
 pe-do[role="option"][aria-selected="true"] {
-  background: var(--pe-recess);
+  background: var(--recess);
 }
 pe-do[role="option"][aria-disabled="true"] > :not(.pe-do-status) {
   opacity: 0.55;
@@ -138,10 +138,10 @@ pe-do[role="option"][aria-disabled="true"] > :not(.pe-do-status) {
 }
 pe-do[data-state="refused"] > .pe-do-status,
 pe-do[data-state="failed"] > .pe-do-status {
-  color: var(--pe-alarm);
+  color: var(--alarm);
 }
 .pe-do-status {
-  color: var(--pe-ink-mute);
+  color: var(--ink-mute);
   font-size: 12px;
 }
 [hidden] {

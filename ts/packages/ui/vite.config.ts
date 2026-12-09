@@ -12,4 +12,16 @@ export default defineConfig(({ mode }) => ({
     setupFiles: ["../../tests/isolated-home/setup.ts"],
     globalSetup: ["../../tests/isolated-home/global-setup.ts"],
   },
+  // The standalone Pages bundle (`page/`): one script and one stylesheet the host serves as `ui/*`.
+  build: {
+    lib: {
+      entry: "page/index.ts",
+      formats: ["iife"],
+      name: "PeUi",
+      fileName: () => "pe-ui.js",
+      cssFileName: "pe-ui",
+    },
+    cssCodeSplit: false,
+    sourcemap: false,
+  },
 }));

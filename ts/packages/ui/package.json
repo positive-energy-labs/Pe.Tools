@@ -14,6 +14,7 @@
     "./editor": "./src/editor/index.tsx"
   },
   "scripts": {
+    "build": "vp build",
     "test": "vp test",
     "check": "vp check"
   },

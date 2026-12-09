@@ -231,8 +231,8 @@ From `ts`, units and INT use the same full host command:
 pnpm --filter @pe/host test --run --maxWorkers=2
 ```
 
-The [host test script](../ts/apps/host/package.json) builds `@pe/kit` before it runs the suite.
-Host page-serving and export tests read `packages/kit/dist/pe-kit.js` and its CSS, so source
+The host test suite builds `@pe/ui`'s Pages bundle before it runs (`tests/build-ui.global-setup.ts`).
+Host page-serving and export tests read `packages/ui/dist/pe-ui.js` and its CSS, so source
 files alone are not sufficient. The default suite excludes browser fixtures.
 
 Before handing off a landing candidate, run `pnpm exec node scripts/gate.ts --fast` from `ts`.

@@ -125,7 +125,10 @@ const asset = (name: string) => {
   try {
     return readFileSync(assetPath(name), "utf8");
   } catch (error) {
-    if (isMissing(error)) throw Error(`Page library ${name} is missing; build @pe/kit first`);
+    if (isMissing(error))
+      throw Error(
+        `Page library ${name} is missing; build @pe/ui first (pnpm --filter @pe/ui build)`,
+      );
     throw error;
   }
 };
@@ -176,7 +179,7 @@ const servedPe = () => {
 /** A host library by URL, or null: serving, export and publication preview read the same bytes. */
 export const pageLibrary = (path: string): string | null => {
   if (path === "/pages/pe.js") return servedPe();
-  if (path === "/pages/pe.css") return `${asset("base.css")}\n${asset("pe.css")}`;
+  if (path === "/pages/pe.css") return `${asset("ui/pe-ui.css")}\n${asset("pe.css")}`;
   if (path === "/pages/revit.js") return classicRevit(asset("revit.js"));
   const file = path.slice("/pages/".length);
   return Object.hasOwn(PAGE_LIBRARY_SOURCES, file) ? asset(file) : null;
