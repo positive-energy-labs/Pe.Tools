@@ -44,7 +44,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Pe.Aps\Pe.Aps.csproj" />
-        <ProjectReference Include="..\Pe.Dev.RevitAutomation\Pe.Dev.RevitAutomation.csproj" />
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
         <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
         <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
@@ -59,7 +58,6 @@
         <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj" />
         <!-- RhvacToolOwnershipTests runs the real tool process: it must be told its owner and resolve scratch under it. -->
         <ProjectReference Include="..\Pe.Rhvac.Tool\Pe.Rhvac.Tool.csproj" />
-        <ProjectReference Include="..\Pe.Shared.RevitAutomation\Pe.Shared.RevitAutomation.csproj" />
         <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj" />
         <ProjectReference Include="..\Pe.Shared.Scripting\Pe.Shared.Scripting.csproj" />
         <ProjectReference Include="..\Pe.Shared.StorageRuntime\Pe.Shared.StorageRuntime.csproj" />

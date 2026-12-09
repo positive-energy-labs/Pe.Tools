@@ -15,8 +15,6 @@
 
     <ItemGroup>
         <PackageReference Include="Autodesk.Authentication" Version="2.0.1"/>
-        <PackageReference Include="Autodesk.DataManagement" Version="2.1.3"/>
-        <PackageReference Include="Autodesk.Oss" Version="2.3.3"/>
         <PackageReference Include="Autodesk.SDKManager" Version="1.1.2"/>
         <PackageReference Include="JetBrains.Annotations" Version="2025.2.4"/>
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3"/>

@@ -1,4 +1,3 @@
-using Pe.Dev.RevitAutomation;
 using Pe.Revit.Loader;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Scripting;
@@ -187,7 +186,7 @@ public sealed class DeploymentRuntimeContractTests {
         }
     }
 
-    // Libraries never resolve their own root: storage, the bridge supervisor's lease and the dev logs all
+    // Libraries never resolve their own root: storage and the bridge supervisor's lease all
     // follow the one runtime the shell configured (this assembly's TestRuntime).
     [Test]
     public void Library_storage_and_the_bridge_supervisor_follow_the_configured_runtime() {
@@ -195,9 +194,7 @@ public sealed class DeploymentRuntimeContractTests {
         foreach (var path in new[] {
                      new GlobalStorage().DirectoryPath,
                      new ModuleStorage("census").State().DirectoryPath,
-                     Pe.App.Host.TsHostLauncher.ServiceAppBase,
-                     DevLogPathResolver.HostLogPath,
-                     DevLogPathResolver.RevitAppLogPath
+                     Pe.App.Host.TsHostLauncher.ServiceAppBase
                  })
             Assert.That(path.StartsWith(root, StringComparison.OrdinalIgnoreCase), Is.True, path);
     }

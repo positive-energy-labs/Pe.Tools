@@ -689,7 +689,6 @@
     "build/Modules/ResolvePackageSigningModule.cs": 1,
     "build/Program.cs": 3,
     "dotnet/Pe.App/Commands/CmdTapMaker.cs": 1,
-    "dotnet/Pe.Aps/Core/DataManagementApiClient.cs": 1,
     "dotnet/Pe.Revit.Global/Services/Aps/AddParameter.cs": 1,
     "dotnet/Pe.Revit.Global/Services/Host/DocShadow.cs": 1,
     "dotnet/Pe.Revit.Global/Ui/Ballogger.cs": 1,
@@ -754,7 +753,6 @@
   },
   "longFiles": {
     "dotnet/Pe.App/Benchmarks/PracticalBenchmarks.cs": 1,
-    "dotnet/Pe.Dev.Cli/Commands/Automation/AutomationCommandRunner.cs": 1,
     "dotnet/Pe.Host.Tray/TrayContext.cs": 1,
     "dotnet/Pe.Revit.DocumentData/AgentContext/RevitAgentContextCollector.cs": 1,
     "dotnet/Pe.Revit.DocumentData/ParameterLinks/ParameterLinksEngine.cs": 1,

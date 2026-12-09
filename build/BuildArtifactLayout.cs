@@ -5,7 +5,6 @@ public sealed record BuildArtifactLayout(
     string PublishRoot,
     string PackagesRoot,
     string BundlePackagesRoot,
-    string AutomationPackagesRoot,
     string InstallerPackagesRoot,
     string ReceiptsRoot,
     string ToolsRoot
@@ -19,7 +18,6 @@ public sealed record BuildArtifactLayout(
             EnsureTrailingSeparator(Path.Combine(artifactsRoot, "publish")),
             EnsureTrailingSeparator(packagesRoot),
             EnsureTrailingSeparator(Path.Combine(packagesRoot, "bundles")),
-            EnsureTrailingSeparator(Path.Combine(packagesRoot, "automation")),
             EnsureTrailingSeparator(Path.Combine(packagesRoot, "installers")),
             EnsureTrailingSeparator(Path.Combine(artifactsRoot, "receipts")),
             EnsureTrailingSeparator(Path.Combine(artifactsRoot, "tools"))
