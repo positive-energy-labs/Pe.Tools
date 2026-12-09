@@ -18,7 +18,8 @@ import {
   generateCommandTable,
 } from "../../../packages/mcps/scripts/command-axes.ts";
 import { execFileSync } from "node:child_process";
-import { ROOT } from "./import-census.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
 
 const checkout = resolve(ROOT, "..");
 
