@@ -1,12 +1,5 @@
-import type { Tone } from "../../lib/token";
-/**
- * `Code` is the read-only highlighted block (paint with chrome, height clamp owned here);
- * `JsonEditor` is paint under a live textarea, framed by its caller. Highlighting is
- * @tanstack/highlight only; `Code` takes a string.
- */
 import { useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { useCopy } from "../../lib/use-copy";
 import { createHighlighter, type HighlightDecoration } from "@tanstack/highlight/core";
 import { css } from "@tanstack/highlight/languages/css";
 import { diff } from "@tanstack/highlight/languages/diff";
@@ -24,13 +17,15 @@ import { ts } from "@tanstack/highlight/languages/ts";
 import { tsx } from "@tanstack/highlight/languages/tsx";
 import { yaml } from "@tanstack/highlight/languages/yaml";
 
+import type { Tone } from "../../lib/token";
+import { useCopy } from "../../lib/use-copy";
 import { ArtifactFrame } from "./artifact-frame";
-import { csharp } from "./csharp-language";
 import { Button } from "./button";
+import { csharp } from "./csharp-language";
 import { diagramKind, useDiagram } from "./diagram";
-
-import "./code.css";
 import { TooltipHint } from "./tooltip";
+
+import "./lang.css";
 
 const highlighter = createHighlighter({
   fallbackLanguage: "plaintext",
@@ -55,52 +50,33 @@ const highlighter = createHighlighter({
 });
 export { stringify } from "@pe/agent-contracts/code-format";
 
-/**
- * Does the highlighter hold a grammar for this tag? `normalizeLanguage` is the highlighter's own
- * lookup, but it answers the fallback for anything it does not know, so `rust` and `text` both
- * come back `plaintext`. The fallback's own names settle which of the two was asked for.
- */
 const PLAIN_NAMES = new Set([plaintext.name, ...(plaintext.aliases ?? [])]);
-function holdsGrammar(tag: string): boolean {
+const holdsGrammar = (tag: string): boolean => {
   const name = tag.trim().toLowerCase();
   return highlighter.normalizeLanguage(name) !== plaintext.name || PLAIN_NAMES.has(name);
-}
+};
 
-/** Past this many bytes the block shows a slice and never tokenizes; see the header. */
 const TOKENIZE_LIMIT = 64 * 1024;
-const FRAME_CLASS = "not-prose dl-code-frame";
+const FRAME_CLASS =
+  "not-prose [--rail-h:var(--item-h)] [&_[data-slot=button][data-icon-only]]:h-(--item-h)";
+
+const CautionNote = ({ text }: { text: string }) => (
+  <span className="t-small face-mono" data-tone="caution">
+    {text}
+  </span>
+);
 
 interface CodeProps {
   code: string;
-  /**
-   * The payload's own language tag, verbatim — a fence's `csharp` or `text`. The head says it as
-   * given. A tag with no grammar renders plain and the head says `no grammar`; no tag at all
-   * renders plain and the head says nothing.
-   */
   lang?: string;
-  /** Head label; falls back to the language. */
   title?: string;
-  /** The copy icon's name, when `Copy <title>` reads badly (a title of `in`). */
   copyLabel?: string;
-  /** `copy`: the head keeps only its copy press (no tag, no line count) for raw text a caller
-   * already names, such as a failure's Details. */
   head?: "full" | "copy";
   decorations?: readonly HighlightDecoration[];
   lineNumbers?: boolean;
-  /** Default true: cap at 32rem and scroll. `false` lets the block run its full height. */
   clamp?: boolean;
-  /**
-   * Break long lines instead of scrolling them. Code is `white-space: pre` because a wrapped
-   * line lies about where the line ends; prose that happens to be machine output — a stack
-   * trace, an error string, an instruction — has no such structure to protect and reads worse
-   * running off the right edge.
-   */
   wrap?: boolean;
   tone?: Tone;
-  /**
-   * False while the payload is still arriving (an open markdown fence). A `mermaid` block shows
-   * its source until then and never draws a half-written graph.
-   */
   complete?: boolean;
 }
 
@@ -120,62 +96,45 @@ export function Code({
   const { copied, copy } = useCopy();
   const [showAll, setShowAll] = useState(false);
   const gated = code.length > TOKENIZE_LIMIT;
-  // A `mermaid` block draws once complete, supported, and under the gate; else it is source.
   const mermaid = lang?.trim().toLowerCase() === "mermaid";
   const drawable = mermaid && !gated && diagramKind(code) === "supported";
   const [view, setView] = useState<"diagram" | "source">("diagram");
-  // An invalid diagram's source is hard to read, so it starts collapsed behind `show source`.
   const [sourceOpen, setSourceOpen] = useState(false);
   const diagram = useDiagram(code, drawable && complete);
   const failed = diagram && "error" in diagram ? diagram.error : undefined;
   const svg = view === "diagram" && diagram && "svg" in diagram ? diagram.svg : undefined;
   const shown = gated && !showAll ? code.slice(0, TOKENIZE_LIMIT) : code;
   const lines = useMemo(() => code.split("\n").length, [code]);
-
   const html = useMemo(
     () => (gated ? null : highlighter.highlightToHtml(code, { lang, decorations, lineNumbers })),
     [gated, code, lang, decorations, lineNumbers],
   );
-
   const noGrammar = lang !== undefined && !mermaid && !holdsGrammar(lang);
-
   const body = {
     "data-code-pane": "",
     "data-code-wrap": wrap ? "" : undefined,
     "data-tone": tone,
-    className: clamp ? "max-h-[32rem] overflow-auto" : undefined,
+    className:
+      "relative overflow-auto [tab-size:2] face-mono t-small [&_pre]:m-0 [&_pre]:px-3 [&_pre]:py-2 [&_pre]:whitespace-pre [&_pre]:[font:inherit] data-[code-wrap]:[&_pre]:whitespace-pre-wrap data-[code-wrap]:[&_pre]:[overflow-wrap:anywhere] data-[diagram]:px-3 data-[diagram]:py-2 data-[diagram]:[&_svg]:mx-auto data-[diagram]:[&_svg]:block data-[diagram]:[&_svg]:h-auto data-[diagram]:[&_svg]:max-w-full" +
+      (clamp ? " max-h-[32rem]" : ""),
   };
+
   return (
-    // A named group: the head's controls and the payload are one object, and the name is what a
-    // caller's old `aria-label` said. `title` stays the visible word too — no second label.
-    // `not-prose`: a block is often dropped into rendered markdown, and typography's rules —
-    // `prose-code:*` above all — would otherwise box the `<code>` inside our `<pre>` as if it
-    // were inline code. The frame and `code.css` own every value inside; prose owns none.
     <ArtifactFrame
       className={FRAME_CLASS}
       label={title ?? lang ?? "code"}
       head={
         head === "copy" ? (
-          // An empty lead keeps the head row, which holds the copy press.
           <span />
         ) : (
           <>
-            {/* A caller's title is a label; a fence's tag is what the author typed, said verbatim. */}
             {title ? (
               <span className="t-small t-upper text-ink-2">{title}</span>
             ) : lang ? (
               <span className="t-small face-mono">{lang}</span>
             ) : null}
-            {noGrammar ? (
-              <span className="t-small face-mono" data-tone="caution">
-                no grammar
-              </span>
-            ) : null}
-            {mermaid && complete && !drawable ? (
-              <span className="t-small face-mono" data-tone="caution">
-                source only
-              </span>
-            ) : null}
+            {noGrammar ? <CautionNote text="no grammar" /> : null}
+            {mermaid && complete && !drawable ? <CautionNote text="source only" /> : null}
           </>
         )
       }
@@ -194,9 +153,7 @@ export function Code({
           {failed ? (
             <>
               <TooltipHint content={failed}>
-                <span className="t-small face-mono" data-tone="caution">
-                  invalid diagram
-                </span>
+                <CautionNote text="invalid diagram" />
               </TooltipHint>
               <Button
                 kind="quiet"
@@ -228,7 +185,7 @@ export function Code({
         <div {...body} data-diagram="" dangerouslySetInnerHTML={{ __html: svg }} />
       ) : html === null ? (
         <div {...body}>
-          <pre className="th-code">{shown}</pre>
+          <pre>{shown}</pre>
         </div>
       ) : (
         // eslint-disable-next-line react/no-danger -- highlighter output, escaped upstream

@@ -648,7 +648,8 @@ function RulePick({ row, work, priced }: { row: BarRow; work: LossesWork; priced
         <>
           {row.families.length > 1 ? (
             <select
-              className="dl-control w-full"
+              data-control-frame=""
+              className="min-h-(--control-h) w-full rounded-control border border-line bg-line/20 transition-colors disabled:bg-transparent"
               aria-label="Fitting family"
               value={family}
               onChange={(event) => setFamily(event.target.value)}

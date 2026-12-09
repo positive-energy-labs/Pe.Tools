@@ -1,7 +1,8 @@
-import { tv } from "../../lib/tv";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Rail } from "./rail";
+
 import "./lang.css";
+
 /** Retain visited sections, but never mount off-screen work or run it before a paint. */
 export function Deferred({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -18,26 +19,23 @@ export function Deferred({ children }: { children: ReactNode }) {
       },
       { rootMargin: "200px" },
     );
-    observer.observe(ref.current!);
+    if (ref.current) observer.observe(ref.current);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
   }, []);
   return (
-    <div ref={ref} data-deferred={ready}>
+    <div
+      ref={ref}
+      data-deferred={ready}
+      className="min-w-0 [contain-intrinsic-size:auto_24rem] [content-visibility:auto] data-[deferred=false]:min-h-96"
+    >
       {ready && children}
     </div>
   );
 }
-const sectionRecipe = tv({
-  slots: {
-    base: "min-w-0",
-    label: "m-0 t-small t-upper",
-    aside: "ml-auto flex items-center gap-1.5",
-    provenance: "mt-1.5 mb-0 t-small face-mono tracking-[0.02em] text-ink-2",
-  },
-});
+
 export function Section({
   label,
   help,
@@ -45,30 +43,32 @@ export function Section({
   children,
 }: {
   label: string;
-  /** Region orientation — a HelpTip node, beside the title it orients. */
-  help?: React.ReactNode;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
+  help?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
 }) {
-  const slots = sectionRecipe();
   return (
-    <section className={slots.base()}>
+    <section className="min-w-0">
       <Rail
         lead={
           <>
-            <h2 className={slots.label()}>{label}</h2>
+            <h2 className="m-0 t-small t-upper">{label}</h2>
             {help}
           </>
         }
-        trail={aside != null ? <div className={slots.aside()}>{aside}</div> : undefined}
+        trail={
+          aside != null ? (
+            <div className="ml-auto flex items-center gap-1.5">{aside}</div>
+          ) : undefined
+        }
       />
       {children}
     </section>
   );
 }
-export function Provenance({ children }: { children: React.ReactNode }) {
-  const { provenance } = sectionRecipe();
-  return <p className={provenance()}>{children}</p>;
+
+export function Provenance({ children }: { children: ReactNode }) {
+  return <p className="mt-1.5 mb-0 t-small face-mono tracking-[0.02em] text-ink-2">{children}</p>;
 }
 
 export * from "./accordion";

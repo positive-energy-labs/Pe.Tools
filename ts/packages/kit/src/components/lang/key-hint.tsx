@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Crosshair } from "lucide-react";
+
 import { chordLabel, type Chord, type PointerKind } from "../../keys";
+import { cn } from "../../lib/utils";
 
 /** A quiet key label shared by menus, help, and controls. */
 export function KeyHint({
@@ -13,7 +15,10 @@ export function KeyHint({
 )) {
   return (
     <kbd
-      className={`t-small inline-flex h-[calc(var(--item-h)-4px)] shrink-0 items-center justify-center rounded-sm border border-line px-1.5 font-sans ${mute ? "text-ink-mute" : "text-ink-2"}`}
+      className={cn(
+        "t-small inline-flex h-[calc(var(--item-h)-4px)] shrink-0 items-center justify-center rounded-sm border border-line px-1.5 font-sans",
+        mute ? "text-ink-mute" : "text-ink-2",
+      )}
     >
       {hotkey === undefined ? children : chordLabel(hotkey as Chord)}
     </kbd>
@@ -23,40 +28,26 @@ export function KeyHint({
 export const SelectInRevitIcon = Crosshair;
 export const SelectionBoxKey = () => <KeyHint>BX</KeyHint>;
 
-/** What help and legends call each pointer action. */
-const POINTER_WORD: Record<PointerKind, string> = {
-  drag: "drag",
-  "right-drag": "right drag",
-  wheel: "wheel",
-  pinch: "pinch",
-  scroll: "scroll",
-  click: "click",
-  "double-click": "double-click",
-  hover: "hover",
+const POINTER_META: Record<PointerKind, { word: string; button?: "left" | "right" | "wheel" }> = {
+  drag: { word: "drag", button: "left" },
+  "right-drag": { word: "right drag", button: "right" },
+  wheel: { word: "wheel", button: "wheel" },
+  pinch: { word: "pinch" },
+  scroll: { word: "scroll", button: "wheel" },
+  click: { word: "click", button: "left" },
+  "double-click": { word: "double-click", button: "left" },
+  hover: { word: "hover" },
 };
 
-const POINTER_BUTTON: Partial<Record<PointerKind, "left" | "right" | "wheel">> = {
-  drag: "left",
-  click: "left",
-  "double-click": "left",
-  "right-drag": "right",
-  wheel: "wheel",
-  scroll: "wheel",
-};
-
-/**
- * A mouse seen from above with the part in use filled: the one mark for "this is a pointer, not a
- * key". Pinch has no mouse part, so it draws two facing arrows instead. It frames nothing.
- */
 function GestureGlyph({ pointer }: { pointer: PointerKind }) {
-  const part = POINTER_BUTTON[pointer];
+  const { word, button } = POINTER_META[pointer];
   return (
     <svg
       width={14}
       height={16}
       viewBox="0 0 14 16"
       role="img"
-      aria-label={POINTER_WORD[pointer]}
+      aria-label={word}
       data-gesture={pointer}
       className="shrink-0 text-ink-2"
       fill="none"
@@ -69,19 +60,17 @@ function GestureGlyph({ pointer }: { pointer: PointerKind }) {
         <>
           <rect x={2.5} y={1.5} width={9} height={13} rx={4.5} />
           <path d="M2.5 7h9M7 1.5V7" />
-          {part === "left" ? <path d="M3 7V6a4 4 0 0 1 4-4v5z" fill="currentColor" /> : null}
-          {part === "right" ? <path d="M11 7V6a4 4 0 0 0-4-4v5z" fill="currentColor" /> : null}
-          {part === "wheel" ? <rect x={6} y={3} width={2} height={4} fill="currentColor" /> : null}
+          {button === "left" ? <path d="M3 7V6a4 4 0 0 1 4-4v5z" fill="currentColor" /> : null}
+          {button === "right" ? <path d="M11 7V6a4 4 0 0 0-4-4v5z" fill="currentColor" /> : null}
+          {button === "wheel" ? (
+            <rect x={6} y={3} width={2} height={4} fill="currentColor" />
+          ) : null}
         </>
       )}
     </svg>
   );
 }
 
-/**
- * The left cell of a gesture's row: held keys (each a `KeyHint`), the pointer glyph with its word,
- * or keys alone for a native widget's own. The same cell wherever gestures are listed.
- */
 export function GestureKey({
   pointer,
   keys = [],
@@ -98,7 +87,7 @@ export function GestureKey({
       {pointer ? (
         <>
           <GestureGlyph pointer={pointer} />
-          <span className="text-ink-2">{POINTER_WORD[pointer]}</span>
+          <span className="text-ink-2">{POINTER_META[pointer].word}</span>
         </>
       ) : null}
     </span>

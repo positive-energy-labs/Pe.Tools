@@ -1,10 +1,6 @@
-import { reachProps } from "./reach";
-import type { Tone } from "../../lib/token";
-/** Every control that acts. `label` is its name (and its tooltip when it draws only a glyph);
- *  `refusal` keeps it focusable, inert, and says why. No children draws an icon-only square. */
 import {
-  isValidElement,
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useRef,
@@ -16,21 +12,41 @@ import {
 } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, type LucideIcon } from "lucide-react";
 
-import { Tooltip, TooltipTrigger, TooltipContent } from "./tooltip";
-import { Popover, PopoverContent } from "./popover-internal";
+import type { Tone } from "../../lib/token";
+import { tv } from "../../lib/tv";
 import { OutcomeLine, type OutcomeLineProps } from "./outcome";
+import { Popover, PopoverContent } from "./popover-internal";
+import { reachProps } from "./reach";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import { useWork } from "./work";
 
-import "./button.css";
+import "./lang.css";
 
 const NAV_ICON = { back: ArrowLeft, forward: ArrowRight, out: ExternalLink };
+const ACTION_FAILED = "The action didn’t finish.";
+
+const buttonRecipe = tv({
+  base: "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-control border border-solid t-small text-ink-2 no-underline aria-pressed:border-line-2 aria-pressed:bg-(--pe-select) aria-pressed:text-ink aria-disabled:cursor-not-allowed aria-disabled:italic aria-disabled:text-ink-mute disabled:cursor-not-allowed disabled:italic disabled:text-ink-mute [&>svg]:size-[13px] [&>svg]:shrink-0 data-[colhead-trigger]:h-(--item-h) data-[colhead-trigger]:border-transparent data-[colhead-trigger]:bg-transparent data-[colhead-trigger]:px-[calc(var(--item-pad-x)-1px)] data-[colhead-trigger]:hover:border-line-2 data-[colhead-trigger]:hover:bg-line/20 data-[colhead-trigger]:data-[popup-open]:border-line-2 data-[colhead-trigger]:data-[popup-open]:bg-line/20",
+  variants: {
+    kind: {
+      quiet: "border-transparent bg-transparent hover:not-disabled:not-aria-disabled:text-ink",
+      framed:
+        "min-h-(--control-h) border-line bg-(--pe-artifact) px-(--control-pad-x) text-ink aria-[pressed=false]:text-ink-2 aria-pressed:border-ink-2 aria-pressed:shadow-(--shadow-well) aria-disabled:bg-transparent disabled:bg-transparent data-[wash]:border-[color-mix(in_srgb,var(--tone)_55%,transparent)] data-[wash]:bg-[color-mix(in_srgb,var(--tone)_10%,var(--pe-on))] data-[wash]:text-(--tone)",
+      commit:
+        "min-h-(--control-h) border-commit px-(--control-pad-x) [--focus-offset:2px] aria-disabled:border-line aria-disabled:bg-transparent disabled:border-line disabled:bg-transparent",
+      nav: "border-transparent bg-transparent text-nav hover:not-disabled:not-aria-disabled:bg-(--pe-hover) hover:not-disabled:not-aria-disabled:text-ink hover:not-disabled:not-aria-disabled:underline hover:not-disabled:not-aria-disabled:decoration-2 hover:not-disabled:not-aria-disabled:underline-offset-[3px]",
+    },
+    iconOnly: {
+      true: "aspect-square h-(--control-h) flex-none justify-center p-0 [&>svg]:size-4",
+      false: "",
+    },
+  },
+});
+
 /** Row action slots draw glyphs even when a composed control supplies words. */
 export const ButtonIcon = createContext<LucideIcon | null>(null);
-/** A container whose buttons read as its own furniture (a list bar, a popup list's footer, a
- *  floater, a row's second line, a search field's chips) sets their kind once; a button there
- *  states `kind` only to differ. */
+/** A container whose buttons read as its own furniture sets their kind once. */
 export const ButtonKind = createContext<"quiet" | "framed" | null>(null);
-
 /** A composing surface supplies state; its button owns the anchored overlay. */
 export const ButtonOutcome = createContext<OutcomeLineProps | null>(null);
 
@@ -50,9 +66,7 @@ export type ButtonProps = Omit<
     pressed?: boolean;
     icon?: LucideIcon | ReactElement;
     "data-tone"?: Tone;
-    /** A link's address: the control is an anchor, so open-in-new-tab and copy-address go there,
-     *  while a plain press runs `onPress` in place. An anchor takes none of the button-only
-     *  element props (`type`, a forwarded `ref`, other handlers): only the ones named here. */
+    /** A link's address: renders an anchor so open-in-new-tab works while plain press runs `onPress`. */
     href?: string;
   };
 
@@ -80,42 +94,39 @@ export function Button({
     children = undefined;
   }
   const iconOnly = children == null || children === false;
-  // The plain action button is framed (design ledger 2026-10-12: hairline, no fill); an icon-only
-  // press stays quiet. A container sets `ButtonKind`; a lone link says `kind="quiet"`.
-  const contained = useContext(ButtonKind);
-  const kind = kindProp ?? contained ?? (iconOnly ? "quiet" : "framed");
+  const kind = kindProp ?? useContext(ButtonKind) ?? (iconOnly ? "quiet" : "framed");
+  const framed = kind === "framed" || kind === "commit";
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeLineProps | null>(null);
   const shownOutcome = useContext(ButtonOutcome) ?? outcome;
   const anchor = useRef<HTMLElement | null>(null);
-  const outcomeAnchor = useCallback(() => {
-    const control = anchor.current;
-    if (!control) return null;
-    return {
-      contextElement: control,
-      getBoundingClientRect: () => {
-        const rect = control.getBoundingClientRect();
-        const box =
-          control.closest("form, fieldset, [role=group]")?.getBoundingClientRect() ?? rect;
-        // Flipping clears the whole editing box, not just its bottom-row button.
-        return new DOMRect(rect.x, box.y, rect.width, box.height);
-      },
-    };
-  }, []);
   const [host, setHost] = useState<HTMLSpanElement | null>(null);
   const running = useRef(false);
   const busy = suppliedBusy || pending;
   useWork(busy, `${label}…`);
   const inert = refusal != null || busy === true;
-  const actionFailed = "The action didn’t finish.";
+
+  const outcomeAnchor = useCallback(() => {
+    const el = anchor.current;
+    if (!el) return null;
+    return {
+      contextElement: el,
+      getBoundingClientRect: () => {
+        const r = el.getBoundingClientRect();
+        const box = el.closest("form, fieldset, [role=group]")?.getBoundingClientRect() ?? r;
+        return new DOMRect(r.x, box.y, r.width, box.height);
+      },
+    };
+  }, []);
+
   const reportError = (error: unknown) =>
     setOutcome({
       kind: "error",
-      label: actionFailed,
+      label: ACTION_FAILED,
       detail: error instanceof Error ? error.message : String(error),
     });
+
   const press = (event: MouseEvent<HTMLButtonElement & HTMLAnchorElement>) => {
-    // A link's modified or secondary click is the browser's: a new tab, a new window, a download.
     const browser = event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey;
     if (href != null && !inert && browser) return;
     if (inert || running.current) return void (href != null && event.preventDefault());
@@ -123,7 +134,6 @@ export function Button({
     try {
       const clicked = onClick?.(event);
       const result = onPress && !event.defaultPrevented ? onPress() : clicked;
-      // A plain press of a link runs in place.
       if (href != null) event.preventDefault();
       if (!result || typeof result.then !== "function") return;
       running.current = true;
@@ -133,9 +143,8 @@ export function Button({
           (value) =>
             setOutcome(
               value && "message" in value
-                ? { kind: "refused", label: actionFailed, detail: value.message }
-                : // A handled refusal can resolve void. Only an explicit outcome claims success.
-                  value || null,
+                ? { kind: "refused", label: ACTION_FAILED, detail: value.message }
+                : value || null,
             ),
           reportError,
         )
@@ -147,44 +156,46 @@ export function Button({
       reportError(error);
     }
   };
+
   const tone = toneProp ?? (kind === "commit" && !inert ? "commit" : undefined);
   const Glyph = direction ? NAV_ICON[direction] : icon;
   const tipped = Glyph != null || iconOnly || refusal !== undefined || reason != null;
   const tip = refusal ?? reason ?? (Glyph != null || iconOnly ? label : null);
-  const named = busy ? `${label}…` : label;
   const attributes = {
     ...reachProps(),
-    className:
-      kind === "framed" || kind === "commit" ? "dl-button dl-control t-small" : "dl-button t-small",
+    "data-slot": "button",
+    "data-framed": framed ? "" : undefined,
+    "data-control-frame": framed ? "" : undefined,
+    className: buttonRecipe({ kind, iconOnly }),
     "data-kind": kind,
     "data-icon-only": iconOnly ? "" : undefined,
     "data-tone": tone,
     "data-fill": tone === "commit" ? "solid" : undefined,
     "data-wash": toneProp ? "" : undefined,
-    "aria-label": named,
+    "aria-label": busy ? `${label}…` : label,
     "aria-pressed": pressed,
     "aria-disabled": inert || undefined,
-    // A refused verb says why without a hover: the reason is the control's own description.
     "aria-description": refusal ?? undefined,
     "aria-busy": busy || undefined,
     onClick: press,
     ...(!tipped && id ? { id } : {}),
     ref: (node: HTMLElement | null) => void (anchor.current = node),
   };
+
+  const Icon = Glyph != null && !isValidElement(Glyph) ? (Glyph as LucideIcon) : null;
   const content = (
     <>
-      {Glyph == null ? null : isValidElement(Glyph) ? (
-        Glyph
-      ) : (
-        <GlyphOf icon={Glyph as LucideIcon} />
-      )}
+      {isValidElement(Glyph) ? Glyph : Icon ? <Icon strokeWidth={1.75} aria-hidden /> : null}
       {typeof children === "string" ? (
-        <span className="dl-button-label">{busy ? `${children}…` : children}</span>
+        <span data-slot="button-label" className="min-w-0 truncate">
+          {busy ? `${children}…` : children}
+        </span>
       ) : (
         (children as ReactNode)
       )}
     </>
   );
+
   const button =
     href == null ? (
       <button
@@ -204,24 +215,25 @@ export function Button({
         {content}
       </a>
     );
-  const control = !tipped ? (
-    button
-  ) : (
-    <Tooltip>
-      {/* Base UI needs the composing trigger's id to identify its hovered button. */}
-      <TooltipTrigger render={button} id={id} />
-      {tip == null ? null : <TooltipContent>{tip}</TooltipContent>}
-    </Tooltip>
-  );
-  // The outcome is a DOM descendant of the control that asked (locators, a11y tree, locality);
-  // it is still positioned on the overlay plane, so it never takes layout.
+
   return (
-    <span className="contents" data-slot="button-host" ref={setHost}>
-      {control}
+    <span
+      className="contents [&>[data-base-ui-portal]]:absolute [&>[data-base-ui-portal]]:size-0"
+      data-slot="button-host"
+      ref={setHost}
+    >
+      {!tipped ? (
+        button
+      ) : (
+        <Tooltip>
+          <TooltipTrigger render={button} id={id} />
+          {tip == null ? null : <TooltipContent>{tip}</TooltipContent>}
+        </Tooltip>
+      )}
       {shownOutcome && host && (
         <Popover key={shownOutcome.label} open onOpenChange={(open) => !open && setOutcome(null)}>
           <PopoverContent
-            className="dl-button-outcome"
+            className="max-h-(--available-height) w-max max-w-[min(20rem,var(--available-width))] p-1"
             anchor={outcomeAnchor}
             container={host}
             side="bottom"
@@ -234,10 +246,6 @@ export function Button({
       )}
     </span>
   );
-}
-
-function GlyphOf({ icon: Glyph }: { icon: LucideIcon }) {
-  return <Glyph strokeWidth={1.75} aria-hidden />;
 }
 
 export * from "./button-group";

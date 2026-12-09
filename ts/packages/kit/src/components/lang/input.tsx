@@ -11,42 +11,47 @@ export const inputRecipe = tv({
       check: "size-4 w-auto shrink-0 p-0 accent-ink",
     },
     surface: {
-      field: "",
+      field:
+        "min-h-(--control-h) rounded-control border border-line bg-line/20 transition-colors aria-invalid:border-caution disabled:bg-transparent",
       embedded: "flex-1 bg-transparent disabled:opacity-100",
     },
+    face: {
+      mono: "face-mono",
+    },
   },
+  compoundVariants: [
+    { kind: "check", surface: "field", class: "min-h-0 rounded-none border-0 bg-transparent" },
+  ],
   defaultVariants: { kind: "field", surface: "field" },
 });
 
-function Input({
+export function Input({
   type,
   surface,
   face,
   ...props
-}: Omit<React.ComponentProps<"input">, "className" | "title"> &
-  import("../../lib/tv").VariantProps<typeof inputRecipe> & { face?: "mono" }) {
+}: Omit<React.ComponentProps<"input">, "className" | "title"> & VariantProps<typeof inputRecipe>) {
+  const isField = type !== "checkbox" && surface !== "embedded";
   return (
     <InputPrimitive
       type={type}
       data-slot="input"
-      className={`${inputRecipe({ kind: type === "checkbox" ? "check" : "field", surface })}${type !== "checkbox" && surface !== "embedded" ? " dl-control" : ""}${face === "mono" ? " face-mono" : ""}`}
+      data-control-frame={isField ? "" : undefined}
+      className={inputRecipe({ kind: type === "checkbox" ? "check" : "field", surface, face })}
       {...props}
     />
   );
 }
 
-export { Input };
-
-const labelRecipe = tv({
-  base: "flex items-center gap-2 t-small font-semibold select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
-});
-
-// ponytail: base-ui has no Label primitive; a native <label> covers every use here.
-function Label(props: Omit<React.ComponentProps<"label">, "className">) {
-  return <label data-slot="label" className={labelRecipe()} {...props} />;
+export function Label(props: Omit<React.ComponentProps<"label">, "className">) {
+  return (
+    <label
+      data-slot="label"
+      className="flex items-center gap-2 t-small font-semibold select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+      {...props}
+    />
+  );
 }
-
-export { Label };
 
 const textareaRecipe = tv({
   base: "flex field-sizing-content w-full resize-none rounded-control border border-line bg-line/20 px-(--control-pad-x) py-2 transition-colors placeholder:text-ink-2 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-caution aria-invalid:ring-2 aria-invalid:ring-caution dark:bg-line/30",
@@ -54,27 +59,25 @@ const textareaRecipe = tv({
     size: { compact: "min-h-9", normal: "min-h-16", tall: "min-h-32" },
     surface: {
       field: "t-small",
-      // Embedded in a frame that owns focus (the composer box rings itself): no ring of its own.
       embedded: "t-prose rounded-none border-0 bg-transparent dark:bg-transparent",
     },
+    face: { mono: "face-mono" },
   },
   defaultVariants: { size: "normal", surface: "field" },
 });
 
-function Textarea({
+export function Textarea({
   size,
   surface,
   face,
   ...props
-}: Omit<React.ComponentProps<"textarea">, "className"> &
-  VariantProps<typeof textareaRecipe> & { face?: "mono" }) {
+}: Omit<React.ComponentProps<"textarea">, "className"> & VariantProps<typeof textareaRecipe>) {
   return (
     <textarea
       data-slot="textarea"
-      className={`${textareaRecipe({ size, surface })}${face === "mono" ? " face-mono" : ""}`}
+      data-control-frame={surface !== "embedded" ? "" : undefined}
+      className={textareaRecipe({ size, surface, face })}
       {...props}
     />
   );
 }
-
-export { Textarea };

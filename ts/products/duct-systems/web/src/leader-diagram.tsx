@@ -72,33 +72,47 @@ export function LeaderDiagram(props: Props) {
   return (
     <div
       ref={root}
-      className="dl-leader-diagram"
+      className={
+        right
+          ? "relative grid grid-cols-[minmax(0,1fr)_var(--leader-width)] gap-x-(--item-pad-x) text-ink-2"
+          : "relative grid grid-cols-[var(--leader-width)_minmax(0,1fr)] gap-x-(--item-pad-x) text-ink-2"
+      }
       role="group"
       aria-label={props.label}
       data-bottom={bottom || undefined}
       data-right={right || undefined}
       style={{ "--leader-width": `${props.width ?? 120}px` } as CSSProperties}
     >
-      <div ref={bar} className="dl-leader-track">
+      <div
+        ref={bar}
+        className={`flex min-h-(--item-pad-x) self-start bg-line ${right ? "col-start-2" : "col-start-1"} ${bottom ? "row-start-3" : "row-start-1"}`}
+      >
         {track ??
           items.map((item) => (
             <span
               key={item.key}
-              className="dl-leader-segment"
+              className="block bg-current shadow-[inset_-1px_0_0_var(--pe-page)]"
               style={{ width: `${(item.size ?? 1 / items.length) * 100}%` }}
             />
           ))}
       </div>
-      <div className="dl-leader-body">
+      <div className={`min-w-0 row-start-2 text-ink ${right ? "col-start-1" : "col-start-2"}`}>
         {children ??
           items.map((item) => (
-            <div key={item.key} data-key={item.key} className="dl-leader-label">
+            <div
+              key={item.key}
+              data-key={item.key}
+              className="flex min-h-(--item-h) items-baseline justify-between gap-(--item-pad-x)"
+            >
               <span>{item.label}</span>
               <span className="face-mono">{item.value}</span>
             </div>
           ))}
       </div>
-      <svg aria-hidden className="dl-leader-lines">
+      <svg
+        aria-hidden
+        className="pointer-events-none absolute inset-0 size-full overflow-visible [&_path]:fill-none [&_path]:stroke-current [&_path]:stroke-[1] [&_[data-dashed]]:[stroke-dasharray:2_2]"
+      >
         {items.map((item) => (
           <path key={item.key} data-leader-line={item.key} data-dashed={item.dashed || undefined} />
         ))}

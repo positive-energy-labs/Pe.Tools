@@ -316,11 +316,7 @@ const isOwnSelector = (selector: string) => {
 const REACH_BLOCK = /\/\* REACH START[\s\S]*?\/\* REACH END \*\//g;
 
 // Reach owns shared state paint; resting component rules retain class ownership.
-const REACH_STATE_OVERRIDES: Record<string, string> = {
-  "dl-button": "Button hover and column-header interaction paint share the reach block.",
-  "dl-cell": "Cell hover rings share the reach block.",
-  "dl-verdict": "Verdict hover and focus paint share the reach block.",
-};
+const REACH_STATE_OVERRIDES: Record<string, string> = {};
 const authoredOwners = (files: Entry[]) => {
   const owners = new Map<string, string[]>();
   for (const file of files) {
@@ -357,9 +353,7 @@ const authoredOwners = (files: Entry[]) => {
 };
 
 // Scoped composition is deliberate. Every file/class pair carries its own reason.
-const CONTEXTUAL_OVERRIDES: Record<string, string> = {
-  "components/lang/hotkey-command.css:dl-button": "Command button reserves its chord affordance.",
-};
+const CONTEXTUAL_OVERRIDES: Record<string, string> = {};
 
 describe("CSS ownership across the compiled entry graph", () => {
   it("includes applied CSS imports and skips CSS imported as text", () => {
@@ -444,7 +438,7 @@ const LOADER_PRESENT = [
   "t-small",
   "text-ink-2",
   "z-modal",
-  "dl-cell",
+  "subject-ref",
   "hairline-t",
   "hairline-b",
   "hairline-l",
