@@ -96,13 +96,6 @@
         <Resource Include="Resources\square-terminal16.png" />
         <Resource Include="Resources\square-terminal32.png" />
     </ItemGroup>
-    <ItemGroup>
-        <None
-            Include="..\Pe.Revit.Tests\Fixtures\FamilyModel\**\*.json"
-            Link="Benchmarks\FamilyModel\%(RecursiveDir)%(Filename)%(Extension)"
-            CopyToOutputDirectory="PreserveNewest"
-        />
-    </ItemGroup>
     <!-- Native receipt emitter identity, read by Analytics/PostHogAnalytics.cs from the loaded
          payload: Pe.Build = this build's SDK content stamp (the buildStamp its runtime descriptor
          and receipt carry), Pe.Commit = the 40-hex source revision. Release builds always bake;

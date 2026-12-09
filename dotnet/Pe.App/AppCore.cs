@@ -4,7 +4,6 @@ using Autodesk.Revit.UI;
 using Pe.App.Analytics;
 using Pe.App.Commands.PeTools;
 using Pe.App.Host;
-using Pe.App.Services.AutoTag;
 using Pe.App.Toolbar;
 using Pe.Revit.FamilyFoundry;
 using Pe.Revit.Global.Services.Document;
@@ -60,7 +59,7 @@ public sealed class AppCore : IPePayload {
         var app = context.Application;
 
         // The SDK document tracker is the app's single document-event surface: identity, MRU,
-        // caches, and AutoTag all subscribe here instead of raw Revit events.
+        // and caches subscribe here instead of raw Revit events.
         // The SDK owns its teardown; nothing to unsubscribe in Shutdown.
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
@@ -128,7 +127,6 @@ public sealed class AppCore : IPePayload {
             Log.Error(ex, "Pe loss server registration failed; ducts.apply refuses pe-server writes until it registers");
         }
 
-        AutoTagService.Instance.Initialize(app.ActiveAddInId, documents);
         ParameterLinksService.Instance.Initialize(app.ActiveAddInId, documents);
     }
 
@@ -177,7 +175,6 @@ public sealed class AppCore : IPePayload {
             HostEndpoint.DevHostStartup = null;
         this._devHostStartup = null;
 
-        AutoTagService.Instance.Shutdown();
         ParameterLinksService.Instance.Shutdown();
         HostRuntime.Shutdown();
         this._sdkOperations?.Dispose();
