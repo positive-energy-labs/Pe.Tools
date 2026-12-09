@@ -58,12 +58,10 @@ test("RecordedPoints states plainly that capture is off when no points exist", a
   await waitFor(() => {
     expect(screen.getByText("Capture off")).toBeTruthy();
   });
-  expect(screen.getByText(/History capture is off/i)).toBeTruthy();
-  const captureButton = screen.getByRole("button", { name: /Capture point/i });
-  expect(
-    captureButton.hasAttribute("disabled") ||
-      captureButton.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
+  expect(screen.getByText(/History recording is off in this version/i)).toBeTruthy();
+  expect(screen.getByText(/Points you already have still open/i)).toBeTruthy();
+  expect(screen.queryByText(/--capture-recording/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Capture/i })).toBeNull();
 });
 
 test("RecordedPoints shows existing recorded points alongside the capture-off state", async () => {
@@ -83,4 +81,5 @@ test("RecordedPoints shows existing recorded points alongside the capture-off st
   });
   const link = screen.getByRole("link", { name: "Captured" });
   expect(link.getAttribute("href")).toContain(`at=${samplePoint.id}`);
+  expect(screen.queryByRole("button", { name: /Capture/i })).toBeNull();
 });
