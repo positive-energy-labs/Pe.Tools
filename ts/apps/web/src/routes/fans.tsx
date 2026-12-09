@@ -19,7 +19,11 @@ import { ductElements } from "@pe/ducts-web/identity";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/fans-web/calc";
 import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
-import { calc as calcRead, type FansDrawContext } from "@pe/fans-web/context";
+import {
+  calc as calcRead,
+  roster as rosterReadOf,
+  type FansDrawContext,
+} from "@pe/fans-web/context";
 import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
@@ -113,11 +117,15 @@ function FansScreen({
   );
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const rosterArgs = useMemo(() => ({ fan: { kind: "ids", ids: [] } }), []);
-  const calcArgs = useMemo(() => ({ fan: fanSubject.value }), [fanSubject.value]);
+  // The reads take the contract's `fan` ("all" or port codes), not the URL's open-set shape.
+  const rosterArgs = useMemo(() => ({ fan: "all" }), []);
+  const calcArgs = useMemo(
+    () => ({ fan: fanSubject.value.kind === "all" ? "all" : fanSubject.value.ids }),
+    [fanSubject.value],
+  );
 
   const rosterRead = useHostRead<FansCalcData>(
-    declared.reads.roster,
+    rosterReadOf,
     target || fixture ? rosterArgs : null,
     { target, fixture, watchWorks },
   );
@@ -199,7 +207,7 @@ function FansScreen({
     () =>
       new Map<string, typeof calc.reading>([
         [calcRead.key, calc.reading],
-        [declared.reads.roster.key, rosterRead.reading],
+        [rosterReadOf.key, rosterRead.reading],
       ]),
     [calc.reading, rosterRead.reading],
   );
