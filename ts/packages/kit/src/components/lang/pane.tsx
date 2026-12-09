@@ -329,7 +329,7 @@ export function Pane({
                 <section
                   ref={rootRef}
                   data-slot="pane"
-                  data-teach-id={teachId}
+                  data-teach={teachId}
                   data-picture={picture || undefined}
                   data-pane-id={id}
                   data-surface={ground}

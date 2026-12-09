@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
-import { Button } from "@pe/kit/lang/button";
-import { EmptyState } from "@pe/kit/lang/empty";
+import { Empty } from "@pe/ui/write";
+// The app's theme owner is still kit's (the Settings toggle writes it); this moves with that toggle.
 import { subscribeTheme } from "@pe/kit/theme";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useDestination } from "#/navigation/state";
@@ -112,7 +112,7 @@ export function T3Embed() {
       // routes live at the root, and the router's admission still refuses anything unknown.
       const target = message.href.startsWith("/pe/") ? message.href.slice(3) || "/" : message.href;
       go(target, visit());
-    } else if (message.chord === "teach") void face.toggle("tutorial");
+    } else if (message.chord === "teach") face.toggle("tutorial");
     // Ctrl+K is the line's subject chord, Ctrl+Shift+K its find (frame/line.ts).
     else line.chord(message.shift ? "find" : "subject");
   });
@@ -135,22 +135,25 @@ export function T3Embed() {
   if (!remote)
     return (
       <div className="grid flex-1 place-content-center p-(--gutter)">
-        <EmptyState story="scope" exit="open Tools without ?fixture to talk to Pea">
+        <Empty story="scope" exit="open Tools without ?fixture to talk to Pea">
           No conversation in this example
-        </EmptyState>
+        </Empty>
       </div>
     );
   return (
     <div data-t3-embed="" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-end px-1 hairline-b">
-        <Button
-          kind="quiet"
-          label="Open T3 in its own window"
+        <a
+          data-control="quiet"
           href={T3_FULL}
-          onPress={() => void openSeparateWindow(new URL(T3_FULL, browserAddress().origin).href)}
+          aria-label="Open T3 in its own window"
+          onClick={(e) => {
+            e.preventDefault();
+            void openSeparateWindow(new URL(T3_FULL, browserAddress().origin).href);
+          }}
         >
           Full T3 ↗
-        </Button>
+        </a>
       </div>
       <iframe
         ref={frame}
@@ -171,12 +174,9 @@ export function T3Embed() {
 export function T3Absent() {
   return (
     <div className="grid h-dvh place-content-center p-(--gutter)">
-      <EmptyState
-        story="scope"
-        exit="start the single server: node ts/apps/host/scripts/run-t3-pe.ts"
-      >
+      <Empty story="scope" exit="start the single server: node ts/apps/host/scripts/run-t3-pe.ts">
         Pea’s conversation is served by T3, which is not running here
-      </EmptyState>
+      </Empty>
     </div>
   );
 }

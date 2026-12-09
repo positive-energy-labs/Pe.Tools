@@ -7,7 +7,6 @@ import {
 } from "@pe/agent-contracts";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { registeredPlace } from "#/shell/places";
-import type { OutcomeKind } from "@pe/kit/lang/outcome";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { previousOf } from "#/work/host-reading";
 import { outcomeOf, useOpenOwner } from "#/machine/context";
@@ -42,7 +41,9 @@ export const recentRefusal = (recent: { cloud: boolean }) =>
 
 export function useRevitLaunch(sessions: readonly MachineSession[]) {
   const owner = useOpenOwner();
-  const [outcome, say] = useState<{ kind: OutcomeKind; label: string } | null>(null);
+  const [outcome, say] = useState<
+    ReturnType<typeof outcomeOf> | { kind: "busy" | "error"; label: string } | null
+  >(null);
   const run = (kind: "open" | "start", year: number | null, source?: string) => {
     const matches = sessions.filter((session) => year === null || session.row.year === year);
     const into = kind === "open" && matches.length === 1 ? matches[0] : null;

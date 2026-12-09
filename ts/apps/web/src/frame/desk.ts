@@ -22,6 +22,9 @@ function faced(search: URLSearchParams, face: RouteFacing) {
   return next;
 }
 
+/** The manual's chord: `?facing=tutorial` shows the Foldout manual beside the tool (frame/r4.tsx). */
+export const HELP_CHORD = { hotkey: "Alt+/", label: "How this tool works" } as const;
+
 /** The face in front and its one door: a press replaces the history entry, so Back switches Places. */
 export function useFace() {
   const router = useRouter();

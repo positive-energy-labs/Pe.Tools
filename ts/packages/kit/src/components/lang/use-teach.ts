@@ -64,8 +64,8 @@ export function useTeach(
     const fact = JSON.parse(value) as TeachDescriptor | null;
     if (!live || !fact || (fact.kind === "region" && owned)) return;
     const anchor = host && ("current" in host ? host.current : host);
-    const owner = region ?? anchor?.closest<HTMLElement>("[data-teach-id]")?.dataset.teachId;
-    const pane = document.querySelector<HTMLElement>(`[data-teach-id="${owner}"]`);
+    const owner = region ?? anchor?.closest<HTMLElement>("[data-teach]")?.dataset.teach;
+    const pane = document.querySelector<HTMLElement>(`[data-teach="${owner}"]`);
     const nodes = [...new Set([anchor, pane])].filter((node) => node != null);
     let previous: string | undefined;
     let withdraw: (() => void) | undefined = registerTeaching({

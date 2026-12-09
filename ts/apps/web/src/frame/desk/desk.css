@@ -13,13 +13,13 @@
   /* Only the left edge clips: the ground slides out from there; the sheet's lift shows. */
   clip-path: inset(-24px -24px -24px 0);
 }
-[data-desk][data-reach="sidebar"] {
+[data-desk][data-desk-reach="sidebar"] {
   --desk-width: var(--desk-side);
 }
-[data-desk][data-reach="sidebar"][data-room="push"] {
+[data-desk][data-desk-reach="sidebar"][data-room="push"] {
   --desk-left: var(--desk-side);
 }
-[data-desk][data-reach="whole"] {
+[data-desk][data-desk-reach="whole"] {
   --desk-width: 100%;
 }
 

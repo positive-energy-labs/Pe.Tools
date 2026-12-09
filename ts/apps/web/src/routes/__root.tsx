@@ -2,11 +2,11 @@ import { browserAddress } from "#/route/url";
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/open-controls";
 import { ShellNavigationProvider } from "../frame/navigation";
-import { useEffect, useState } from "react";
-import { WorkOwner } from "@pe/kit/lang/pane";
-import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
-import { referenceTeaching } from "#/route/teaching";
-import { PaneFaultProvider } from "@pe/kit/lang/pane";
+import { use, useCallback, useEffect, useState, type ReactNode } from "react";
+// Kit's work owners and fault slot stay while kit-drawn routes read them (ADR 0069 strangler);
+// ui's `Work` and `FaultReport` are fed from the same owners below, so there is one of each.
+import { PaneFaultProvider, WorkContext, WorkOwner } from "@pe/kit/lang/pane";
+import { FaultReport, Work } from "@pe/ui/pane";
 import { reportFault } from "#/host/diagnostics";
 import {
   HeadContent,
@@ -27,8 +27,8 @@ import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
 import { appRouteByPath } from "@pe/agent-contracts";
-import { Button } from "@pe/kit/lang/button";
-
+import { Button } from "@pe/ui/write";
+// Kit's tooltips in kit-drawn routes read this provider; it leaves with the last of them.
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { HintHost } from "@pe/ui/overlay";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
@@ -146,12 +146,10 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
   const pathname = scope?.pathname ?? pathnameNow;
   if (surfaceMountsPath(host.surface, pathname))
     return (
-      <TeachPage value={pathname}>
-        {/* The route's work owner: a flex column, so a route root that fills by `flex-1` still fills. */}
-        <WorkOwner owner="surface" className="flex size-full min-h-0 min-w-0 flex-col">
-          {children ?? <Outlet />}
-        </WorkOwner>
-      </TeachPage>
+      // The route's work owner: a flex column, so a route root that fills by `flex-1` still fills.
+      <WorkOwner owner="surface" className="flex size-full min-h-0 min-w-0 flex-col">
+        <OwnedWork>{children ?? <Outlet />}</OwnedWork>
+      </WorkOwner>
     );
   return (
     <div className="flex flex-col gap-3 p-3">
@@ -159,16 +157,22 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
       <Button
         kind="quiet"
         label="Open in full window"
-        onClick={() => host.openFullWindow(browserAddress().href)}
-      >
-        Open in full window
-      </Button>
+        onPress={() => host.openFullWindow(browserAddress().href)}
+      />
     </div>
   );
 }
 
+/** ui's `useWork` registers with the nearest kit owner, so a ported lazy chunk sweeps its route. */
+function OwnedWork({ children }: { children: ReactNode }) {
+  const register = use(WorkContext);
+  const add = useCallback((what: string) => register?.({}, what) ?? (() => {}), [register]);
+  return <Work value={add}>{children}</Work>;
+}
+
+const report = (error: unknown) => reportFault({ code: "pane.failed" }, error);
+
 function RootDocument({ children }: { children: React.ReactNode }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
     setHydrated(true);
@@ -190,34 +194,34 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body>
         <script dangerouslySetInnerHTML={{ __html: startupWatch }} />
         <RegistryContext.Provider value={appAtomRegistry}>
-          <PaneFaultProvider onFault={(error) => reportFault({ code: "pane.failed" }, error)}>
-            <ElementActionSubmission value={submitAction}>
-              <WorkOwner owner="root" className="contents">
-                {/* The app draws in the browser only. The prerendered page is its loading shell, the
+          <PaneFaultProvider onFault={report}>
+            <FaultReport value={report}>
+              <ElementActionSubmission value={submitAction}>
+                <WorkOwner owner="root" className="contents">
+                  <OwnedWork>
+                    {/* The app draws in the browser only. The prerendered page is its loading shell, the
                     same for every address (it is prerendered once), which the startup watch
                     reports into. */}
-                {!hydrated ? (
-                  <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
-                ) : bare ? (
-                  <TooltipProvider>{children}</TooltipProvider>
-                ) : (
-                  <SurfaceHostProvider>
-                    <OpenControlsFactory value={OpenControls}>
-                      <TooltipProvider>
-                        <TeachTarget value={pathname}>
-                          <TeachReference value={referenceTeaching(pathname)}>
+                    {!hydrated ? (
+                      <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
+                    ) : bare ? (
+                      <TooltipProvider>{children}</TooltipProvider>
+                    ) : (
+                      <SurfaceHostProvider>
+                        <OpenControlsFactory value={OpenControls}>
+                          <TooltipProvider>
                             {children}
                             <AppUtilities />
-                          </TeachReference>
-                        </TeachTarget>
-                      </TooltipProvider>
-                    </OpenControlsFactory>
-                  </SurfaceHostProvider>
-                )}
-                {/* @pe/ui's one hover controller, for the modules ported off kit (ADR 0069). */}
-                {hydrated && <HintHost />}
-              </WorkOwner>
-            </ElementActionSubmission>
+                          </TooltipProvider>
+                        </OpenControlsFactory>
+                      </SurfaceHostProvider>
+                    )}
+                    {/* @pe/ui's one hover controller, for the modules ported off kit (ADR 0069). */}
+                    {hydrated && <HintHost />}
+                  </OwnedWork>
+                </WorkOwner>
+              </ElementActionSubmission>
+            </FaultReport>
           </PaneFaultProvider>
         </RegistryContext.Provider>
         {KnobsFloater && (

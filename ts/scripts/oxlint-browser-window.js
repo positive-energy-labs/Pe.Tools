@@ -30,6 +30,7 @@ const documentMembers = new Set([
   "querySelector",
   "querySelectorAll",
   "removeEventListener",
+  "startViewTransition",
   "title",
   "visibilityState",
 ]);
