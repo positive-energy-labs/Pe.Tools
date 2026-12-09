@@ -9,7 +9,7 @@
  * `distinct` changes the reading every time (a new CAS blob per taking); `repeat` keeps one reading.
  * Prints per-window p50/p95/p99/max for the live read alone and for the captured read, the event
  * loop's max block, and where capture stopped. Exits 0; the verdict is the numbers. */
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -67,11 +67,18 @@ const bench = Effect.gen(function* () {
     { build: "bench", catalog: nativeCatalogIdentity() },
     bounds,
   );
+  const walPath = join(bundle, "cache.db-wal");
+  const walSize = () => (existsSync(walPath) ? statSync(walPath).size : 0);
   const window = Math.max(1, Math.floor(takings / 10));
   const loop = monitorEventLoopDelay({ resolution: 1 });
   let off: number[] = [];
   let on: number[] = [];
   let stalls = 0;
+  let peakWalBytes = 0;
+  const sampleWal = () => {
+    const bytes = walSize();
+    if (bytes > peakWalBytes) peakWalBytes = bytes;
+  };
   console.log(
     `stream=${values.stream} takings=${takings} maxBytes=${bounds.maxBytes} bundle=${bundle}`,
   );
@@ -98,9 +105,11 @@ const bench = Effect.gen(function* () {
     if (ms > 50) stalls++;
     // Let the loop turn so its delay histogram samples the block.
     yield* Effect.promise(() => new Promise((turn) => setImmediate(turn)));
+    if ((i & 31) === 31) sampleWal();
     if ((i + 1) % window === 0) {
+      sampleWal();
       console.log(
-        `[${i + 1 - window}..${i + 1}) off ${stats(off)} | on ${stats(on)} | kept ${writer.takingCursor()}`,
+        `[${i + 1 - window}..${i + 1}) off ${stats(off)} | on ${stats(on)} | kept ${writer.takingCursor()} | peakWal ${(peakWalBytes / 1048576).toFixed(2)} MB`,
       );
       off = [];
       on = [];
@@ -109,11 +118,16 @@ const bench = Effect.gen(function* () {
   const drainStart = performance.now();
   yield* writer.flush;
   const drainMs = performance.now() - drainStart;
+  sampleWal();
+  const kept = writer.takingCursor();
+  const stopped = writer.truncation;
   loop.disable();
-  console.log(
-    `stalls>50ms ${stalls} | event-loop max block ${(loop.max / 1e6).toFixed(1)} ms | drain ${drainMs.toFixed(1)} ms | kept ${writer.takingCursor()} | stopped ${JSON.stringify(writer.truncation)}`,
-  );
+  const closeStart = performance.now();
   yield* writer.close;
+  const closeMs = performance.now() - closeStart;
+  console.log(
+    `stalls>50ms ${stalls} | event-loop max block ${(loop.max / 1e6).toFixed(1)} ms | peakWal ${(peakWalBytes / 1048576).toFixed(2)} MB | drain ${drainMs.toFixed(1)} ms | close ${closeMs.toFixed(1)} ms | kept ${kept} | stopped ${JSON.stringify(stopped)}`,
+  );
 });
 
 // effect-edge: cli-main
