@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 const CEILINGS: Record<string, number> = {
-  ground: 249,
+  ground: 238,
   overlay: 250,
   list: 577,
   pane: 276,
@@ -16,7 +16,7 @@ const CEILINGS: Record<string, number> = {
   teach: 254,
   editor: 444,
 };
-const TOTAL = 2566;
+const TOTAL = 2555;
 
 const src = join(import.meta.dirname, "..", "src");
 
