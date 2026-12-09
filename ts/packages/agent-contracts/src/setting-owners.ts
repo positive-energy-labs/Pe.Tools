@@ -1,7 +1,7 @@
 import { schemaOf, type Domain, type Placement, type SheetBinding } from "./slots/sheet.ts";
 import { type SettingTier } from "./tiered-setting.ts";
 import { pageKeySchema } from "./contribution.ts";
-import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
+import { apertureGatewaySettingSchema } from "@pe/host-contracts/aperture";
 export { settingLayer } from "./slots/sheet.ts";
 
 export const NO_SHARED_ROOT =
@@ -15,6 +15,8 @@ export type SettingDeclaration = {
 };
 export type SettingOwner = {
   readonly bindings: readonly SettingDeclaration[];
+  /** Dedicated write door (e.g. `"PUT /pe/aperture"`): generic `settings.tiers.write` refuses writes. */
+  readonly managedBy?: string;
   at(path: readonly string[]): SettingDeclaration | null;
   accepts(path: readonly string[], value: unknown, tier: SettingTier): boolean;
 };
@@ -74,12 +76,13 @@ export const platformSettingOwners = {
   // go exclusively through PUT /pe/aperture so probing and T3 provisioning stay in sync (P22).
   aperture: {
     bindings: [],
+    managedBy: "PUT /pe/aperture",
     ...settingOwner([
       {
         name: "aperture.gateway",
         label: "Aperture gateway",
         default: null,
-        domain: { kind: "text", shape: apertureGatewaySchema },
+        domain: { kind: "value", shape: apertureGatewaySettingSchema },
         home: { at: "setting", owner: "aperture", path: ["gateway"], tiers: ["firm", "user"] },
       },
     ]),

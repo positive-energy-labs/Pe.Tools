@@ -9,8 +9,9 @@ import { EmptyState } from "@pe/kit/lang/empty";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Button } from "@pe/kit/lang/button";
 import { routeTree } from "./routeTree.gen";
-import { searchCodec } from "./route/url";
+import { historyOf, searchCodec } from "./route/url";
 import { restoreKnobsFromUrl } from "./knobs/knob-url";
+import { feed } from "#/work/feed-client";
 const appRouteTree = routeTree;
 function NotFound() {
   return (
@@ -49,6 +50,7 @@ export function getRouter() {
     defaultErrorComponent: RouteError,
     ...searchCodec,
   });
+  if (browserHasDocument()) feed.bindAddress(historyOf(router));
 
   return router;
 }

@@ -81,15 +81,30 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
         <Input
           face="mono"
           value={gateway}
-          placeholder="https://aperture.example.ts.net"
+          placeholder={status?.firmGateway ?? "https://aperture.example.ts.net"}
           onChange={(event) => setGateway(event.target.value)}
         />
       </Label>
-      {status?.from && (
+      {reading?.state === "off" ? (
         <p className="text-ink-2">
-          {status.from === "firm" ? "Set by your firm." : "Set by you."} Saving checks the gateway
-          first; one that does not answer changes nothing.
+          Aperture is off for you.
+          {status?.firmGateway ? (
+            <>
+              {" "}
+              Your firm’s default is <span className="face-mono">{status.firmGateway}</span> — save
+              an address to turn it back on.
+            </>
+          ) : (
+            " Save an address to turn it back on."
+          )}
         </p>
+      ) : (
+        status?.from && (
+          <p className="text-ink-2">
+            {status.from === "firm" ? "Set by your firm." : "Set by you."} Saving checks the gateway
+            first; one that does not answer changes nothing.
+          </p>
+        )
       )}
       {reading?.state === "unreachable" && <p data-tone="caution">{reading.problem}</p>}
       {reading?.state === "reachable" && (
@@ -151,7 +166,9 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
               : !status.t3
                 ? "No T3 settings to write."
                 : !status.gateway && status.lanes.length === 0
-                  ? "No Aperture gateway is set."
+                  ? reading?.state === "off"
+                    ? "Aperture is already off."
+                    : "No Aperture gateway is set."
                   : pending
                     ? "Updating Aperture lanes…"
                     : null)

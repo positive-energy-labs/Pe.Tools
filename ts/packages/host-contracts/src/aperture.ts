@@ -26,6 +26,9 @@ export const apertureGatewaySchema = z
     );
   }, "an http(s) origin such as https://aperture.example.ts.net");
 
+/** Stored value in `Settings/aperture.json`: an origin URL, or `false` at the user tier to stay off over a firm default. */
+export const apertureGatewaySettingSchema = z.union([apertureGatewaySchema, z.literal(false)]);
+
 /** Bounded, control-char-free model id allowlist for `GET <gateway>/v1/models` rows. */
 export const apertureModelIdSchema = z
   .string()
@@ -41,13 +44,16 @@ export type ApertureFamily = (typeof apertureFamilies)[number];
 const laneState = z.enum(["current", "stale", "missing", "unchecked"]);
 
 export const apertureStatusSchema = z.strictObject({
-  /** The gateway in force and the tier that set it; null when neither tier names one. */
+  /** The gateway in force and the tier that set it; null when off or neither tier names one. */
   gateway: z.string().nullable(),
   from: z.enum(["user", "firm"]).nullable(),
+  /** Valid firm-tier default gateway, if one exists (even when turned off or overridden by the user). */
+  firmGateway: z.string().nullable(),
   /** False when Pe runs outside T3, so there are no T3 settings to provision. */
   t3: z.boolean(),
   reading: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("unconfigured") }),
+    z.strictObject({ state: z.literal("off") }),
     z.strictObject({ state: z.literal("unreachable"), problem: z.string() }),
     z.strictObject({
       state: z.literal("reachable"),

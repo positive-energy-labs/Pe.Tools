@@ -269,18 +269,41 @@ export function planAperture(
   ];
 }
 
-// --- The gateway URL Pe keeps: user tier over firm tier.
-function savedGateway(): { gateway: string | null; from: "user" | "firm" | null; bad: boolean } {
-  for (const tier of ["user", "firm"] as const) {
-    const json = readTier(tier, "aperture", null).json;
-    const value = json && typeof json === "object" && "gateway" in json ? json.gateway : undefined;
-    if (value === undefined || value === null) continue;
-    const parsed = apertureGatewaySchema.safeParse(value);
-    return parsed.success
-      ? { gateway: parsed.data.replace(/\/$/, ""), from: tier, bad: false }
-      : { gateway: null, from: tier, bad: true };
+// --- The gateway URL Pe keeps: user tier over firm tier (explicit `false` at user tier stays off).
+function readGatewayValue(tier: "user" | "firm"): unknown {
+  const json = readTier(tier, "aperture", null).json;
+  return json && typeof json === "object" && "gateway" in json ? json.gateway : undefined;
+}
+
+function parseOrigin(value: unknown): string | null {
+  const parsed = apertureGatewaySchema.safeParse(value);
+  return parsed.success ? parsed.data.replace(/\/$/, "") : null;
+}
+
+function savedGateway(): {
+  gateway: string | null;
+  from: "user" | "firm" | null;
+  firmGateway: string | null;
+  off: boolean;
+  bad: boolean;
+} {
+  const firmValue = readGatewayValue("firm");
+  const firmGateway = parseOrigin(firmValue);
+  const userValue = readGatewayValue("user");
+  if (userValue === false)
+    return { gateway: null, from: "user", firmGateway, off: true, bad: false };
+  if (userValue !== undefined && userValue !== null) {
+    const origin = parseOrigin(userValue);
+    return origin
+      ? { gateway: origin, from: "user", firmGateway, off: false, bad: false }
+      : { gateway: null, from: "user", firmGateway, off: false, bad: true };
   }
-  return { gateway: null, from: null, bad: false };
+  if (firmValue !== undefined && firmValue !== null && firmValue !== false) {
+    return firmGateway
+      ? { gateway: firmGateway, from: "firm", firmGateway, off: false, bad: false }
+      : { gateway: null, from: "firm", firmGateway: null, off: false, bad: true };
+  }
+  return { gateway: null, from: null, firmGateway: null, off: false, bad: false };
 }
 
 function statusOf(
@@ -288,14 +311,16 @@ function statusOf(
   reading: GatewayReading | null,
   current: Readonly<Record<string, unknown>> | null,
 ): ApertureStatus {
-  const { gateway, from } = saved;
-  const base = { gateway, from, t3: current !== null };
+  const { gateway, from, firmGateway } = saved;
+  const base = { gateway, from, firmGateway, t3: current !== null };
   if (!gateway || !reading)
     return {
       ...base,
-      reading: saved.bad
-        ? { state: "unreachable", problem: "The saved gateway is not an http(s) origin." }
-        : { state: "unconfigured" },
+      reading: saved.off
+        ? { state: "off" }
+        : saved.bad
+          ? { state: "unreachable", problem: "The saved gateway is not an http(s) origin." }
+          : { state: "unconfigured" },
       lanes: [],
     };
   if (!reading.ok)
@@ -414,19 +439,21 @@ export async function saveApertureGateway(
         return t3Unavailable(error);
       }
       const user = readTier("user", "aperture", null);
-      const hadUserGateway =
-        user.json !== null &&
-        typeof user.json === "object" &&
-        "gateway" in user.json &&
-        user.json.gateway != null;
-      if (hadUserGateway) {
-        const wrote = writeSettingTier({
-          owner: "aperture",
-          tier: "user",
-          path: ["gateway"],
-          value: null,
-          expectedSha256: user.sha256,
-        });
+      const userGateway =
+        user.json !== null && typeof user.json === "object" && "gateway" in user.json
+          ? user.json.gateway
+          : undefined;
+      if (userGateway !== false) {
+        const wrote = writeSettingTier(
+          {
+            owner: "aperture",
+            tier: "user",
+            path: ["gateway"],
+            value: false,
+            expectedSha256: user.sha256,
+          },
+          { managedBy: "PUT /pe/aperture" },
+        );
         if (!wrote.ok)
           return {
             refused: true,
@@ -456,13 +483,16 @@ export async function saveApertureGateway(
     }
     if (saved.gateway !== gateway) {
       const user = readTier("user", "aperture", null);
-      const wrote = writeSettingTier({
-        owner: "aperture",
-        tier: "user",
-        path: ["gateway"],
-        value: gateway,
-        expectedSha256: user.sha256,
-      });
+      const wrote = writeSettingTier(
+        {
+          owner: "aperture",
+          tier: "user",
+          path: ["gateway"],
+          value: gateway,
+          expectedSha256: user.sha256,
+        },
+        { managedBy: "PUT /pe/aperture" },
+      );
       if (!wrote.ok)
         return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
     }

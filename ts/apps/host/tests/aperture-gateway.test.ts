@@ -1,6 +1,9 @@
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
-import { afterEach, expect, test } from "vite-plus/test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   apertureInstanceId,
   apertureStatus,
@@ -331,6 +334,97 @@ test("start-up refresh re-reads the saved gateway across retries and does not un
   expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(oldGateway, "responses"));
 });
 
+test("start-up refresh skips stale cached models when gateway B is saved during a two-rejection boot retry window", async () => {
+  const gatewayA = "https://boot-a.example.ts.net";
+  const gatewayB = "https://boot-b.example.ts.net";
+  const listingA = {
+    object: "list",
+    data: [row("claude-boot-a", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const listingB = {
+    object: "list",
+    data: [row("claude-boot-b", ["/v1/messages"], { requires_client_auth: false })],
+  };
+  const byGateway: typeof fetch = async (input) => {
+    const url = String(input);
+    const body = url.startsWith(gatewayB) ? listingB : listingA;
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+
+  // Seed gateway A on disk, then simulate a fresh T3 boot with no Aperture lanes yet.
+  const seedT3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  unbind = bindT3ProviderInstances(seedT3);
+  const seeded = await saveApertureGateway({ gateway: gatewayA }, byGateway);
+  if ("refused" in seeded) throw new Error(seeded.message);
+  unbind();
+
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  const applied: Array<{ operation?: string; instanceId?: string }> = [];
+  let readCalls = 0;
+  let markSecondRejection!: () => void;
+  const sawSecondRejection = new Promise<void>((resolve) => {
+    markSecondRejection = resolve;
+  });
+  let markSaveInLock!: () => void;
+  const saveInLock = new Promise<void>((resolve) => {
+    markSaveInLock = resolve;
+  });
+  let releaseSave!: () => void;
+  const holdSave = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+
+  unbind = bindT3ProviderInstances({
+    read: async () => {
+      readCalls += 1;
+      if (readCalls <= 2) {
+        if (readCalls === 2) markSecondRejection();
+        throw new Error("T3 settings are not ready yet.");
+      }
+      if (readCalls === 3) {
+        markSaveInLock();
+        await holdSave;
+      }
+      return t3.read();
+    },
+    apply: (mutations) => {
+      applied.push(...(mutations as Array<{ operation?: string; instanceId?: string }>));
+      return t3.apply(mutations);
+    },
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = byGateway;
+  try {
+    const refreshPromise = refreshApertureOnStart(() => {});
+    await sawSecondRejection;
+    // Gateway B save starts during the retry window and holds the lock across retry #2's wake-up
+    // so boot enters the lock with gateway A's cached reading while disk now holds gateway B.
+    const savePromise = saveApertureGateway({ gateway: gatewayB }, byGateway);
+    await saveInLock;
+    await new Promise((resolve) => setTimeout(resolve, 1150));
+    releaseSave();
+    const savedB = await savePromise;
+    if ("refused" in savedB) throw new Error(savedB.message);
+    await refreshPromise;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(applied.some((m) => m.instanceId === apertureInstanceId(gatewayA, "messages"))).toBe(
+    false,
+  );
+  expect(applied.some((m) => m.instanceId === apertureInstanceId(gatewayA, "responses"))).toBe(
+    false,
+  );
+  expect(readTier("user", "aperture", null).json).toMatchObject({ gateway: gatewayB });
+  const finalInstances = await t3.read();
+  expect(Object.keys(finalInstances)).not.toContain(apertureInstanceId(gatewayA, "messages"));
+  expect(finalInstances[apertureInstanceId(gatewayB, "messages")]).toMatchObject({
+    config: { customModels: ["claude-boot-b"] },
+  });
+});
+
 test("a 302 redirect to another origin is refused 502 with no write and only one request", async () => {
   const redirectGateway = "https://redirect-check.example.ts.net";
   const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
@@ -403,13 +497,94 @@ test("clearing the gateway removes all owned Aperture lanes and leaves other ins
   const cleared = await saveApertureGateway({ gateway: null });
   expect(cleared).toEqual({
     gateway: null,
-    from: null,
+    from: "user",
+    firmGateway: null,
     t3: true,
-    reading: { state: "unconfigured" },
+    reading: { state: "off" },
     lanes: [],
   });
   expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
   expect((readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway).toBe(
-    undefined,
+    false,
   );
+});
+
+test("clearing with a firm default stores an explicit user off that survives restart until saved again", async () => {
+  const firmGateway = "https://firm-aperture.example.ts.net";
+  const drive = mkdtempSync(join(tmpdir(), "pe-aperture-firm-"));
+  const firm = join(drive, "04 PE Software Files", "Pe.Tools");
+  mkdirSync(join(firm, "Settings"), { recursive: true });
+  writeFileSync(
+    join(firm, "Settings", "aperture.json"),
+    `${JSON.stringify({ gateway: firmGateway }, null, 2)}\n`,
+  );
+  const userPath = readTier("user", "aperture", null).path;
+  if (userPath) rmSync(userPath, { force: true });
+
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    // Boot provisions from the firm default when the user has made no choice yet.
+    const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+    unbind = bindT3ProviderInstances(t3);
+    await refreshApertureOnStart(() => {});
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(firmGateway, "messages"));
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(firmGateway, "responses"));
+
+    // Explicit clear removes the lanes, records user-tier off, and still reports the firm default.
+    const cleared = await saveApertureGateway({ gateway: null });
+    expect(cleared).toEqual({
+      gateway: null,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "off" },
+      lanes: [],
+    });
+    expect(await t3.read()).toEqual({ codex: { driver: "codex" } });
+    expect(
+      (readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway,
+    ).toBe(false);
+
+    // Simulated restart: boot refresh must honor the user's explicit off over the firm default.
+    unbind();
+    const restarted = fakeProviderInstances({ codex: { driver: "codex" } });
+    unbind = bindT3ProviderInstances(restarted);
+    await refreshApertureOnStart(() => {});
+    expect(await restarted.read()).toEqual({ codex: { driver: "codex" } });
+    expect(await apertureStatus(answering(listing))).toEqual({
+      gateway: null,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "off" },
+      lanes: [],
+    });
+
+    // Saving a URL again (even the firm default) turns the lanes back on.
+    const restored = await saveApertureGateway({ gateway: firmGateway }, answering(listing));
+    expect(restored).toMatchObject({
+      gateway: firmGateway,
+      from: "user",
+      firmGateway,
+      t3: true,
+      reading: { state: "reachable" },
+    });
+    if ("refused" in restored) throw new Error(restored.message);
+    expect(restored.lanes.map((lane) => [lane.family, lane.state])).toEqual([
+      ["messages", "current"],
+      ["responses", "current"],
+    ]);
+    expect(Object.keys(await restarted.read())).toContain(
+      apertureInstanceId(firmGateway, "messages"),
+    );
+    expect(Object.keys(await restarted.read())).toContain(
+      apertureInstanceId(firmGateway, "responses"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    vi.unstubAllEnvs();
+    rmSync(drive, { recursive: true, force: true });
+  }
 });
