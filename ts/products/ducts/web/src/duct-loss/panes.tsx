@@ -1,11 +1,9 @@
 import type { ReadingState } from "@pe/agent-contracts";
 import { reasonOf } from "../context.ts";
-/** The graph owns state, acquisition, layout and keys; these adapters supply pane content. */
-import { useEffect, useId, useState, type ReactNode } from "react";
-import { FactChip } from "@pe/kit/lang/chip";
-import { Input } from "@pe/kit/lang/input";
-import { StateCell } from "@pe/kit/lang/cell";
-import { Switcher } from "@pe/kit/lang/switcher";
+/** The route owns state, acquisition and layout; these adapters supply pane content. */
+import type { ReactNode } from "react";
+import { Menu, useCollection } from "@pe/ui/list";
+import { Button, Cell, Chip, Switcher } from "@pe/ui/write";
 import { DuctCharts } from "./duct/charts";
 import { FACES, type FaceKey } from "./duct/ductulator";
 import { Ductulator } from "./duct/wheel";
@@ -35,89 +33,74 @@ export interface DuctLossContext {
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d });
 
-function Field({ label, unit, children }: { label: string; unit?: string; children: ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    // L3: decoration sheds before the value. The label lane is capped; the unit lane is one fixed
-    // track (the widest unit, lb/ft³) drawn on every row, so every control ends on one edge.
-    <label className="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)_3rem] items-center gap-2">
+    // L3: decoration sheds before the value. The label lane is capped, so every control ends on one edge.
+    <div className="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-2">
       <span className="truncate text-ink-2">{label}</span>
       {children}
-      <span className="face-mono truncate text-ink-2">{unit}</span>
-    </label>
+    </div>
   );
 }
 
-function Num({
-  value,
-  onChange,
-  positive = false,
-}: {
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+/** A typed number: Enter or blur commits, Escape restores, a refusal keeps the typed text. */
+function Num(p: {
+  label: string;
+  unit?: string;
   value: number;
   onChange: (v: number) => void;
   positive?: boolean;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const reasonId = useId();
-  useEffect(() => {
-    setDraft(String(value));
-    setRefusal(null);
-  }, [value]);
-  const commit = () => {
-    const text = draft.trim();
-    const parsed = Number(text);
-    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(parsed)) {
-      setRefusal("Enter a number; nothing committed");
-      return;
-    }
-    if (parsed < 0 || (positive && parsed === 0)) {
-      setRefusal(`Enter a number ${positive ? "greater than" : "at least"} 0; nothing committed`);
-      return;
-    }
-    setRefusal(null);
-    setDraft(String(parsed));
-    if (parsed !== value) onChange(parsed);
-  };
+  const refused = (text: string) => ({ kind: "refused", text }) as const;
   return (
-    <span className="block min-w-0">
-      <Input
-        // Native number inputs erase drafts such as '-'; text owns the draft until commit.
-        type="text"
-        inputMode="decimal"
-        face="mono"
-        value={draft}
-        aria-invalid={refusal ? true : undefined}
-        aria-describedby={refusal ? reasonId : undefined}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setRefusal(null);
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commit();
-          }
-          if (event.key === "Escape") {
-            setDraft(String(value));
-            setRefusal(null);
-          }
-        }}
-      />
-      {refusal && (
-        <span id={reasonId} role="alert" data-tone="caution">
-          {refusal}
-        </span>
+    <Cell
+      label={p.label}
+      unit={p.unit}
+      value={p.value}
+      commit={(typed) => {
+        const n = Number(String(typed).trim());
+        if (!NUMBER.test(String(typed).trim()) || !Number.isFinite(n))
+          return refused("Enter a number; nothing committed");
+        if (n < 0 || (p.positive && n === 0))
+          return refused(
+            `Enter a number ${p.positive ? "greater than" : "at least"} 0; nothing committed`,
+          );
+        if (n !== p.value) p.onChange(n);
+      }}
+    />
+  );
+}
+
+/** The duct material: a menu of the roughness presets; a typed roughness reads as custom. */
+function Material(p: { roughness: number; onPick: (roughness: number) => void }) {
+  const names = Object.keys(materials) as (keyof typeof materials)[];
+  const current = names.find((name) => materials[name] === p.roughness) ?? "custom";
+  const of = useCollection({
+    nodes: names.map((key) => ({ key, item: key })),
+    text: (name) => name,
+    selected: new Set([current]),
+    onPick: (key) => p.onPick(materials[key as keyof typeof materials]),
+  });
+  return (
+    <Menu
+      of={of}
+      label="material"
+      row={(name) => ({ title: name })}
+      trigger={(t) => (
+        <Button {...t} label={`material ${current}`} aria-haspopup="listbox">
+          <span className="truncate">{current}</span> <span className="text-ink-2">▾</span>
+        </Button>
       )}
-    </span>
+    />
   );
 }
 
 function Out({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 hairline-b py-1.5">
+    <div className="flex items-baseline justify-between gap-4 border-b border-line py-1.5">
       <span className="text-ink-2">{label}</span>
-      <output aria-label={label} className="face-mono">
+      <output aria-label={label} className="font-mono">
         {value} {unit && <span className="text-ink-2">{unit}</span>}
       </output>
     </div>
@@ -175,91 +158,90 @@ function Inputs(body: Body) {
   const r = result(body);
   const d = pageOf(body);
   const set = (patch: Partial<DuctInput>) => setPage(body, patch);
-
-  const knownMaterial = Object.values<number>(materials).includes(d.roughness);
-  const faceKey = d.face;
   return (
-    <div className="t-prose flex flex-col gap-(--gutter)">
+    <div className="flex flex-col gap-gutter text-prose">
       <Switcher
-        ariaLabel="wheel face"
-        value={faceKey}
+        label="wheel face"
+        value={d.face}
         onChange={(face: FaceKey) => setPage(body, { face })}
         options={[
           {
             value: "commercial",
             label: "commercial",
-            title: "3 to 60 in, 30 to 100k cfm, up to 10 in. wg",
+            hint: "3 to 60 in, 30 to 100k cfm, up to 10 in. wg",
           },
           {
             value: "residential",
             label: "residential",
-            title: "4 to 20 in, 20 to 2000 cfm, up to 1 in. wg; wider pitch, finer read",
+            hint: "4 to 20 in, 20 to 2000 cfm, up to 1 in. wg; wider pitch, finer read",
           },
         ]}
       />
       <section className="flex flex-col gap-2">
-        <h2 className="font-medium">Duct</h2>
+        <h2 className="font-strong">Duct</h2>
         <Field label="shape">
           <Switcher
-            ariaLabel="Duct shape"
+            label="Duct shape"
             value={d.shape}
             onChange={(shape) => set({ shape })}
             options={[
-              { value: "round", label: "Round", title: "Round duct" },
-              { value: "rect", label: "Rectangular", title: "Rectangular duct" },
+              { value: "round", label: "Round" },
+              { value: "rect", label: "Rectangular" },
             ]}
           />
         </Field>
-        <Field label={d.shape === "round" ? "diameter" : "width"} unit="in">
-          <Num positive value={d.a} onChange={(a) => set({ a })} />
-        </Field>
-        {d.shape === "rect" && (
-          <Field label="height" unit="in">
-            <Num positive value={d.b} onChange={(b) => set({ b })} />
-          </Field>
-        )}
-        <Field label="airflow" unit="cfm">
-          <Num value={d.cfm} onChange={(cfm) => set({ cfm })} />
-        </Field>
-        <Field label="length" unit="ft">
-          <Num value={d.length} onChange={(length) => set({ length })} />
-        </Field>
-        <Field label="material">
-          <StateCell
-            value={
-              Object.entries(materials).find(([, value]) => value === d.roughness)?.[0] ?? "custom"
-            }
-            choice={{
-              current:
-                Object.entries(materials).find(([, value]) => value === d.roughness)?.[0] ??
-                "custom",
-              options: [
-                ...Object.keys(materials).map((label) => ({ key: label, label })),
-                ...(!knownMaterial ? [{ key: "custom", label: "custom" }] : []),
-              ],
-              pick: (key) =>
-                set({ roughness: materials[key as keyof typeof materials] ?? d.roughness }),
-            }}
+        <Field label={d.shape === "round" ? "diameter" : "width"}>
+          <Num
+            label={d.shape === "round" ? "diameter" : "width"}
+            unit="in"
+            positive
+            value={d.a}
+            onChange={(a) => set({ a })}
           />
         </Field>
-        <Field label="roughness ε" unit="ft">
-          <Num value={d.roughness} onChange={(roughness) => set({ roughness })} />
+        {d.shape === "rect" && (
+          <Field label="height">
+            <Num label="height" unit="in" positive value={d.b} onChange={(b) => set({ b })} />
+          </Field>
+        )}
+        <Field label="airflow">
+          <Num label="airflow" unit="cfm" value={d.cfm} onChange={(cfm) => set({ cfm })} />
         </Field>
-        <Field label="density ρ" unit="lb/ft³">
-          <Num positive value={d.density} onChange={(density) => set({ density })} />
+        <Field label="length">
+          <Num label="length" unit="ft" value={d.length} onChange={(length) => set({ length })} />
+        </Field>
+        <Field label="material">
+          <Material roughness={d.roughness} onPick={(roughness) => set({ roughness })} />
+        </Field>
+        <Field label="roughness ε">
+          <Num
+            label="roughness ε"
+            unit="ft"
+            value={d.roughness}
+            onChange={(roughness) => set({ roughness })}
+          />
+        </Field>
+        <Field label="density ρ">
+          <Num
+            label="density ρ"
+            unit="lb/ft³"
+            positive
+            value={d.density}
+            onChange={(density) => set({ density })}
+          />
         </Field>
       </section>
 
       {r ? (
         <section className="flex flex-col gap-2">
-          <h2 className="font-medium">Loss</h2>
+          <h2 className="font-strong">Loss</h2>
           <div className="flex flex-wrap gap-1.5 pb-1">
-            <FactChip title="Friction loss over the entered length">
+            <Chip hint="Friction loss over the entered length">
               <output aria-label="friction loss">Δp {fmt(r.loss, 3)} in. wg</output>
-            </FactChip>
-            <FactChip title="Friction loss per 100 ft, the friction-chart number">
+            </Chip>
+            <Chip hint="Friction loss per 100 ft, the friction-chart number">
               <output aria-label="loss per 100 ft">{fmt(r.lossPer100, 3)} in. wg / 100 ft</output>
-            </FactChip>
+            </Chip>
           </div>
           <Out label="velocity V" value={fmt(r.velocity, 0)} unit="fpm" />
           <Out label="area A" value={fmt(r.area, 3)} unit="ft²" />
@@ -270,8 +252,8 @@ function Inputs(body: Body) {
           <Out label="Reynolds Re" value={fmt(r.reynolds, 0)} />
           <Out label="friction factor f" value={fmt(r.friction, 4)} />
 
-          <h2 className="pt-(--gutter) font-medium">Formula</h2>
-          <pre className="hairline face-mono rounded-md p-3 whitespace-pre-wrap text-ink">
+          <h2 className="pt-gutter font-strong">Formula</h2>
+          <pre className="border border-line p-3 font-mono whitespace-pre-wrap text-ink">
             {formula}
           </pre>
         </section>

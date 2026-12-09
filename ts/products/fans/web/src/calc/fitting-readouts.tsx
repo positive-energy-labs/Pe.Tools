@@ -1,4 +1,4 @@
-import { SubjectText } from "@pe/kit/lang/revit-target";
+import { ElementText } from "@pe/ducts-web/subject-text";
 import { Button } from "@pe/ui/write";
 import { useState } from "react";
 import { useHint } from "@pe/ui/overlay";
@@ -46,7 +46,7 @@ function Group({ group, ductsHref }: { group: FittingGroup; ductsHref: string })
         group.members.map((m) => (
           <div key={m.key} className="contents" data-fitting={m.key}>
             <span className="min-w-0 truncate pl-4">
-              <SubjectText text={m.subject} revit={m.ids} owner={`fitting:${m.key}`} />
+              <ElementText text={m.subject} ids={m.ids} />
             </span>
             <span className="font-mono text-right">{inWg(m.lossInWg)}</span>
             <span {...useHint(m.note)} className="text-small min-w-0 truncate text-ink-2">

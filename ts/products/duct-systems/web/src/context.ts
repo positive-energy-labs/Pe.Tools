@@ -3,6 +3,7 @@ import { hostRead } from "@pe/agent-contracts/route";
 import { product } from "@pe/duct-systems-contract/product";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import type { ProductDrawContext } from "@pe/ducts-web/context";
+import type { CellHandle } from "@pe/kit/lang/cell";
 import { lazyFixtures } from "@pe/ducts-web/registry";
 
 const fixtures = lazyFixtures(() => import("./value-fixtures.ts"));
@@ -44,8 +45,9 @@ export type DuctsDrawContext = ProductDrawContext<
   FieldsValue,
   PricingData,
   WorkDoc,
-  DuctsCalcEdits
+  DuctsCalcEdits,
+  CellHandle
 >;
 export type DuctsReads = Omit<DuctsDrawContext, "value">;
 export type DuctsSystemsContext = DuctsReads &
-  Pick<ProductDrawContext<FieldsValue, RosterData, WorkDoc, DuctsCalcEdits>, "value">;
+  Pick<ProductDrawContext<FieldsValue, RosterData, WorkDoc, DuctsCalcEdits, CellHandle>, "value">;

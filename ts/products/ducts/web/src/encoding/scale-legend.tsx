@@ -1,18 +1,18 @@
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 /**
- * The drawing's key to its encoding: `Encoding` read into the kit's `Legend` (the look lives in
- * `@pe/kit/lang/legend`). A sequential scale is a band of its ramp with the breaks under it and the
+ * The drawing's key to its encoding: `Encoding` read into `Legend` (the look lives in `../legend`). A sequential scale is a band of its ramp with the breaks under it and the
  * group's max element named (a click selects it); line weight and categories are rows of their own
  * stroke with a count in this group. Missing values are a row, never left out.
  */
 import { Legend, legendWord, type LegendRow, type LegendStroke } from "../legend";
 
-import { DASH_CLASS, formatQuantity, type Encoding, type Stroke } from "../encoding.tsx";
+import { Button } from "@pe/ui/write";
+import { useHint } from "@pe/ui/overlay";
+import { dashOf, formatQuantity, type Encoding, type Stroke } from "../encoding.tsx";
 
 const strokeOf = (stroke: Stroke, arrow = false): LegendStroke => ({
   ink: stroke.ink,
   width: stroke.width,
-  className: stroke.dash ? DASH_CLASS[stroke.dash] : undefined,
+  dash: dashOf(stroke.dash),
   arrow,
 });
 
@@ -37,21 +37,18 @@ export function ScaleLegend({
   const foot =
     quantity && quantity.maxId != null && quantity.max != null ? (
       <span className="flex items-center gap-1 whitespace-nowrap" data-scale-max={quantity.maxId}>
-        max <span className="face-mono">{f(quantity.max)}</span> {quantity.unit} at
-        <TooltipHint content={`select ${nameOf(quantity.maxId) ?? "it"}`}>
-          <button
-            type="button"
-            className="subject-ref max-w-56 truncate"
-            onClick={() => onSelect(quantity.maxId!)}
-          >
-            {nameOf(quantity.maxId) ?? "an unnamed element"}
-          </button>
-        </TooltipHint>
+        max <span className="font-mono">{f(quantity.max)}</span> {quantity.unit} at
+        <Button
+          kind="quiet"
+          label={nameOf(quantity.maxId) ?? "an unnamed element"}
+          hint={`select ${nameOf(quantity.maxId) ?? "it"}`}
+          onPress={() => onSelect(quantity.maxId!)}
+        />
       </span>
     ) : quantity ? (
-      <TooltipHint content="No element in this system has a value">
-        <span className="text-ink-2">no values</span>
-      </TooltipHint>
+      <span {...useHint("No element in this system has a value")} className="text-ink-2">
+        no values
+      </span>
     ) : null;
   const rows: LegendRow[] = ramp.map(([key, bin]) => ({
     key,

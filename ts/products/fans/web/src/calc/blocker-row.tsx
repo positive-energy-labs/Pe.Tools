@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Menu, useCollection } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
-import { SubjectText } from "@pe/kit/lang/revit-target";
+import { ElementText } from "@pe/ducts-web/subject-text";
 import { useMention } from "@pe/web-kernel/attention";
 import type { Closer, PriceChoice } from "./closer.ts";
 import { CalcCell } from "./calc-cell.tsx";
@@ -121,23 +121,17 @@ export function BlockerRow({
         {GLYPH[blocker.kind]}
       </span>
       <span className="min-w-0 truncate">
-        <SubjectText
-          text={[{ id: blocker.elementId, connector: blocker.connector }]}
-          revit={[blocker.elementId]}
-          owner={blocker.id}
-        />
+        <ElementText text={[{ id: blocker.elementId, connector: blocker.connector }]} />
         {blocker.closer.candidate && (
           <>
             {" → "}
-            <SubjectText
+            <ElementText
               text={[
                 {
                   id: blocker.closer.candidate.toElementId,
                   connector: blocker.closer.candidate.toConnector ?? undefined,
                 },
               ]}
-              revit={[blocker.closer.candidate.toElementId]}
-              owner={`${blocker.id}:candidate`}
             />
           </>
         )}
