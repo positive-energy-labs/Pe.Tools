@@ -256,10 +256,13 @@ test("gateway schema restricts host characters, arg builder encodes safely, and 
     ],
     {},
   );
-  const claudeArgs = (mutations[0] as { instance: { config: { launchArgs: string } } }).instance
-    .config.launchArgs;
-  const codexArgs = (mutations[1] as { instance: { config: { launchArgs: string } } }).instance
-    .config.launchArgs;
+  const [claudeMutation, codexMutation] = mutations;
+  if (!claudeMutation || !("instance" in claudeMutation)) throw new Error("expected claude upsert");
+  if (!codexMutation || !("instance" in codexMutation)) throw new Error("expected codex upsert");
+  const claudeArgs = (claudeMutation.instance as { config: { launchArgs: string } }).config
+    .launchArgs;
+  const codexArgs = (codexMutation.instance as { config: { launchArgs: string } }).config
+    .launchArgs;
   expect(claudeArgs).toContain("'\\''");
   expect(claudeArgs).toContain('\\"');
   expect(codexArgs).toContain("'\\''");
