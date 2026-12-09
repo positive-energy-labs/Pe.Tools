@@ -48,7 +48,7 @@ const noticesSchema = z.object({
   seen: z.record(z.string(), z.int().nonnegative()),
 });
 type Notices = z.infer<typeof noticesSchema>;
-export const noticesKind = stateKind({
+const noticesKind = stateKind({
   place: () => "Read notices",
   schema: noticesSchema,
   segments: () => ["notices.json"],

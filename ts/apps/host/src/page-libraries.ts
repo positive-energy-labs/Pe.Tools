@@ -74,7 +74,7 @@ function declaredNeed(node: DefaultTreeAdapterMap["node"]): string | undefined {
  * A Page's declared need. None declared is `none` (owner ruling 2026-11-29). A value outside the four
  * reads as `document`: a misspelt need asks for a document rather than opening a model Page on none.
  */
-export const needsOf = (html: string): PageNeeds => {
+const needsOf = (html: string): PageNeeds => {
   const declared = declaredNeed(parse(html));
   return declared === undefined
     ? "none"
