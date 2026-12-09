@@ -107,7 +107,7 @@ import {
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import { nativeViews, type NativeViews } from "./page-native-view.ts";
 import { pageSeenCodes } from "@pe/host-contracts/pe-api";
-import { engineDiagnostics } from "./engine/diagnostic.ts";
+import { engineDiagnostics } from "./diagnostics/diagnostic.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -1556,11 +1556,17 @@ export const pagesRoute = (
   pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
   frontendOrigin: Effect.Effect<string | undefined> = Effect.succeed(undefined),
   views: NativeViews = nativeViews(),
+  resolveBaseUrl?: () => string,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
-      const { address } = yield* HttpServer.HttpServer;
-      const base = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
+      const server = Option.getOrUndefined(yield* Effect.serviceOption(HttpServer.HttpServer));
+      const base =
+        resolveBaseUrl ??
+        (() =>
+          server
+            ? `http://127.0.0.1:${server.address._tag === "UnixPathAddress" ? 0 : server.address.port}`
+            : "http://127.0.0.1:0");
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const diagnostics = yield* FiberSet.make();
       const writeDiagnostic = yield* FiberSet.runtimePromise(diagnostics)();
@@ -1596,7 +1602,7 @@ export const pagesRoute = (
         // Back through this host's own front door, so `/call` and `/actions` decide as for anyone.
         forward: (path, headers, body) =>
           fetch(
-            `${base}${path}`,
+            `${base()}${path}`,
             body === undefined
               ? { headers }
               : {
@@ -1646,7 +1652,7 @@ export const pagesRoute = (
         return Response.json(
           {
             credential: views.register(body.data),
-            origins: [base, ...(frontend ? [frontend] : [])],
+            origins: [base(), ...(frontend ? [frontend] : [])],
           },
           { headers: { "cache-control": "no-store" } },
         );

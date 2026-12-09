@@ -2,12 +2,6 @@ import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import { FEED_PATH } from "@pe/agent-contracts";
-import {
-  browserAgentPath,
-  browserHandbackPath,
-  browserHandoffPath,
-  browserSignOutPath,
-} from "@pe/agent-contracts/browser";
 import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
@@ -138,12 +132,10 @@ function localMounts() {
     { method: "POST", path: "/admin/window", kind: "Act" },
     { method: "POST", path: "/api/revit/receipts", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
+    { method: "GET", path: "/find", kind: "Reading" },
     { method: "*", path: "/mcp", kind: "Command" },
-    { method: "POST", path: browserAgentPath, kind: "Command" },
-    { method: "GET", path: browserHandoffPath, kind: "Reading" },
-    { method: "POST", path: browserHandoffPath, kind: "Act" },
-    { method: "POST", path: browserHandbackPath, kind: "Act" },
-    { method: "POST", path: browserSignOutPath, kind: "Act" },
+    { method: "*", path: "/pe/mcp", kind: "Command" },
+    { method: "GET", path: "/pe/bridge", kind: "Reading" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
   ] as const;
 }

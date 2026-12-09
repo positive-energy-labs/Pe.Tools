@@ -1,6 +1,5 @@
 import { graphRouteIds, readRegistry, type HostReadRegistry } from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
-import * as chatHost from "../../../web/src/chat/host.ts";
 import * as familiesHost from "../../../web/src/families/host.ts";
 import * as controlsHost from "../../../web/src/machine/routes/controls/host.ts";
 import * as opsHost from "../../../web/src/ops/host.ts";
@@ -57,7 +56,6 @@ function bind<I, O>(
 
 export const registeredReads: HostReadRegistry = readRegistry([
   ...productReads,
-  chatHost,
   familiesHost,
   controlsHost,
   opsHost,

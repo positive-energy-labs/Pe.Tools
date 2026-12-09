@@ -130,7 +130,6 @@ export function autoOpen(machine: Machine | null): GroupKey | null {
     )
   )
     return "revit";
-  if (machine.share?.state === "on" && machine.share.refused.length) return "share";
   return null;
 }
 
@@ -180,22 +179,6 @@ export function revitState(machine: Machine): Said {
     tone: dialogs ? "caution" : undefined,
   };
 }
-
-export function shareState(machine: Machine): Said {
-  const share = machine.share;
-  if (!share)
-    return { text: machine.legs.share?.error ? "read failed" : "unread", tone: "caution" };
-  if (share.state === "needs-tailscale") return { text: "needs Tailscale" };
-  if (share.state === "refused")
-    return share.refusal?.code === "share.installed-only"
-      ? { text: "Off" }
-      : { text: "Unknown", tone: "caution" };
-  if (share.state === "unknown") return { text: "Unknown", tone: "caution" };
-  if (share.state === "off") return { text: "Off" };
-  return { text: share.url ? `On · ${hostOfUrl(share.url)}` : "On" };
-}
-
-const hostOfUrl = (url: string) => url.replace(/^https?:\/\//, "").split(/[./]/)[0]!;
 
 export const hhmm = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : "—");
 

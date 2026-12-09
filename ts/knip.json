@@ -19,6 +19,7 @@
       "entry": [
         "src/index.ts",
         "src/dev.ts",
+        "src/plugin.ts",
         "scripts/*.{ts,mjs}",
         "tests/native-recordings/record-view-image.ts"
       ],

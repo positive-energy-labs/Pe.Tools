@@ -39,6 +39,14 @@ const config = defineConfig(({ mode, command }) => {
   // Dev-only reading source for /ducts: a saved `ducts.snapshot` (`src/ducts/route.tsx`).
   const ductsFixture = mode === "development" ? process.env.PE_DUCTS_FIXTURE : undefined;
 
+  // The app names the one host it belongs to, frozen into its module graph. A build is for the
+  // installed host unless it is made for this checkout's own host: `PE_WEB_CHECKOUT_HOST=1` (what
+  // `apps/host/scripts/run-t3-pe.ts` serves), or a read-only view of another checkout's host.
+  const runtimeService =
+    command === "build" && !readHostCheckout() && process.env.PE_WEB_CHECKOUT_HOST !== "1"
+      ? hostProcessIdentity.serviceName
+      : checkoutServiceName();
+
   return {
     define: {
       "import.meta.env.VITE_DUCTS_FIXTURE": JSON.stringify(
@@ -46,11 +54,7 @@ const config = defineConfig(({ mode, command }) => {
       ),
       __PE_WEB_RECEIPT_BUILD__: receiptBuildDefines(command === "build" ? "release" : "dev")
         .__PE_WEB_RECEIPT_BUILD__,
-      "import.meta.env.PE_RUNTIME_SERVICE": JSON.stringify(
-        command === "build" && !readHostCheckout()
-          ? hostProcessIdentity.serviceName
-          : checkoutServiceName(),
-      ),
+      "import.meta.env.PE_RUNTIME_SERVICE": JSON.stringify(runtimeService),
       // Published Page links name the backend in dev. Only this exact owner may be rebased
       // into the frontend's existing Page viewer; another loopback host is another namespace.
       "import.meta.env.PE_RUNTIME_ORIGIN": JSON.stringify(
@@ -97,6 +101,19 @@ const config = defineConfig(({ mode, command }) => {
         },
       },
       checkoutIngress(),
+      {
+        // Says beside the built app which host it names, so whoever serves it can check first.
+        name: "pe:web-build-owner",
+        apply: "build",
+        generateBundle() {
+          if (this.environment.name !== "client") return;
+          this.emitFile({
+            type: "asset",
+            fileName: "pe-web-build.json",
+            source: `${JSON.stringify({ service: runtimeService })}\n`,
+          });
+        },
+      },
       tanstackStart({
         router: {
           quoteStyle: "double",

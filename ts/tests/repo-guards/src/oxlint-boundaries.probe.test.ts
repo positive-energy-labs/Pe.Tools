@@ -64,7 +64,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "import-boundaries",
   ],
   "route-eager-fixture": [
-    "apps/web/src/chat/route.ts",
+    "apps/web/src/families/route.ts",
     `import data from "./seeds.fixture.ts";\nexport { data };\n`,
     "import-boundaries",
   ],
@@ -84,17 +84,17 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "product-layers",
   ],
   "route-chrome-pane-import": [
-    "apps/web/src/chat/bad-pane.tsx",
+    "apps/web/src/families/bad-pane.tsx",
     `import { Pane } from "@pe/kit";\nexport const C = () => <Pane />;\n`,
     "route-boundaries",
   ],
   "route-closure-cross-route": [
-    "apps/web/src/chat/bad-cross.ts",
+    "apps/web/src/families/bad-cross.ts",
     `import { x } from "#/pods/route";\nexport { x };\n`,
     "route-boundaries",
   ],
   "route-closure-fetch": [
-    "apps/web/src/chat/bad-fetch.ts",
+    "apps/web/src/families/bad-fetch.ts",
     `export const go = () => fetch("/pe/status");\n`,
     "route-boundaries",
   ],
@@ -124,7 +124,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
     "route-boundaries",
   ],
   "react-selection-state": [
-    "apps/web/src/chat/bad-sel.tsx",
+    "apps/web/src/families/bad-sel.tsx",
     `declare function useState<T>(x: T): [T, (v: T) => void];\nexport function C() { const [selectedIds, setSelectedIds] = useState<string[]>([]); return [selectedIds, setSelectedIds]; }\n`,
     "route-boundaries",
   ],
@@ -168,7 +168,7 @@ const allowed: Record<string, [relPath: string, source: string]> = {
     `import { actionResult, type DetachedAction } from "../../../../packages/mcps/src/shared/action-client";\nexport { actionResult, type DetachedAction };\n`,
   ],
   "selection-boolean-and-dom-ref": [
-    "apps/web/src/chat/ok-sel.tsx",
+    "apps/web/src/families/ok-sel.tsx",
     `declare function useState<T>(x: T): [T, (v: T) => void];\ndeclare function useRef<T>(x: T): { current: T };\nexport function C() { const [selection] = useState<boolean>(false); const activeId = useRef<HTMLInputElement | null>(null); return [selection, activeId]; }\n`,
   ],
   "product-layer-downward-contract": [

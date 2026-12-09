@@ -29,8 +29,7 @@ describe("catalog dependency graph", () => {
         expect(route.touches).toEqual(expect.arrayContaining([...child.touches]));
       }
     }
-    for (const id of ["thread.export", "turn.element-names"] as const)
-      expect(peRoutes[id].catalog.effect).toBe("SessionWrite");
+    expect(peRoutes["turn.element-names"].catalog.effect).toBe("SessionWrite");
   });
   test("refuses uncapped geometry cardinality", () => {
     expect(errorsOf([{ ...leaf("all"), cardinality: "Many" }]).join()).toContain("requires a cap");

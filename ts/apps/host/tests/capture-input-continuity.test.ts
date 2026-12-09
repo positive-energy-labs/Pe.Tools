@@ -8,12 +8,15 @@ import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { serviceHeaders } from "./callers.ts";
 import { unavailableFieldOptions } from "./effect-test.ts";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, Layer, Schema } from "effect";
+import { NodeHttpServer } from "@effect/platform-node";
+import { Effect, Exit, Layer, Schema, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import { HostNativeRead, canonicalJson } from "@pe/host-internal/native-read";
@@ -43,7 +46,6 @@ const actualTarget = {
   openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "receipt-open" }) },
 };
 const identity = { build: "receipt-coupled", catalog: nativeCatalogIdentity() };
-const base = "http://127.0.0.1:51519";
 const snapshotPath =
   process.env.PE_RECEIPT_SNAPSHOT ??
   fileURLToPath(
@@ -143,48 +145,51 @@ async function setup(mode = "normal") {
       attachment: () => Effect.succeed({ sessionId: "receipt-session" }),
     }),
   };
+  const server = createServer();
+  const port = () => (server.address() as import("node:net").AddressInfo).port;
   const admission = requestIdentityLayer({
-    port: () => 51519,
+    port,
     frontendOrigin: Effect.succeed(undefined),
-    share: {
-      read: async () => {
-        throw Error("local test never reads sharing");
-      },
-      observe: () => {},
-    },
   });
-  const web = HttpRouter.toWebHandler(
-    readInputRoutes(inputs, {
-      live,
-      store: workStoreFixture(join(dir, "work")),
-    }).pipe(Layer.provide(admission)),
-    { disableLogger: true },
+  const scope = Scope.makeUnsafe();
+  // effect-edge: island, phase 5
+  await Effect.runPromise(
+    Layer.build(
+      HttpRouter.serve(
+        readInputRoutes(inputs, {
+          live,
+          store: workStoreFixture(join(dir, "work")),
+        }).pipe(Layer.provide(admission)),
+        { disableLogger: true },
+      ).pipe(Layer.provide(NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }))),
+    ).pipe(Scope.provide(scope)),
   );
+  if (!server.listening) await once(server, "listening");
+  const serverBase = `http://127.0.0.1:${port()}`;
   const cookie = mintBrowserContext({ kind: "local" }).split(";")[0]!;
   const send = (path: string, body?: unknown, extraHeaders: Record<string, string> = {}) =>
-    web.handler(
-      new Request(base + path, {
-        method: body === undefined ? "GET" : "POST",
-        headers: {
-          host: "127.0.0.1:51519",
-          origin: base,
-          referer: `${base}/fans`,
-          cookie,
-          ...serviceHeaders(),
-          [HOST_RPC_BRIDGE_SESSION_HEADER]: "receipt-session",
-          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(ref),
-          "content-type": "application/json",
-          ...extraHeaders,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-    );
+    fetch(serverBase + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        origin: serverBase,
+        referer: `${serverBase}/fans`,
+        cookie,
+        ...serviceHeaders(),
+        [HOST_RPC_BRIDGE_SESSION_HEADER]: "receipt-session",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(ref),
+        "content-type": "application/json",
+        ...extraHeaders,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
   return {
     writer,
     dir,
     send,
     close: async () => {
-      await web.dispose();
+      server.closeAllConnections();
+      // effect-edge: island, phase 5
+      await Effect.runPromise(Scope.close(scope, Exit.void));
       vi.restoreAllMocks();
       await rm(dir, { recursive: true, force: true });
     },

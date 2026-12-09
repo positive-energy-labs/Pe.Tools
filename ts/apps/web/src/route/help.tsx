@@ -268,13 +268,7 @@ function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
     </div>
   );
 }
-export function TutorialWorld({
-  facts,
-  pathname,
-}: {
-  facts: readonly Teaching[];
-  pathname?: string;
-}) {
+function TutorialWorld({ facts, pathname }: { facts: readonly Teaching[]; pathname?: string }) {
   const product = pathname && tutorialProduct(pathname);
   const [referenceOpen, setReferenceOpen] = useState(false);
   const docs = product ? <TutorialHomes product={product} /> : null;

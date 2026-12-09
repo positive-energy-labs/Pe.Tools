@@ -21,7 +21,7 @@ import {
   setSendAuditSink,
   unknownEvidence,
   type FrameSink,
-} from "../src/engine/diagnostic.ts";
+} from "../src/diagnostics/diagnostic.ts";
 import { gatewayHostForAudit } from "@pe/agent-contracts/gateway";
 import { readingKey } from "@pe/agent-contracts";
 import { readOneShotResource } from "../src/resource-adapters.ts";

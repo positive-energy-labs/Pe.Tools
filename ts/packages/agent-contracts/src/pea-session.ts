@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { capabilityKindSchema } from "./capability.ts";
 import { GatewayDisplay } from "./gateway.ts";
 
@@ -439,129 +439,14 @@ export const SessionView = Schema.Struct({
 });
 export type SessionView = typeof SessionView.Type;
 
-const Refusal = Schema.Literals(["stale", "missing", "closed", "unavailable", "refused"]);
-export const Outcome = <A extends Schema.Constraint>(value: A) =>
-  Schema.Union([
-    Schema.Struct({ ok: Schema.Literal(true), value }),
-    Schema.Struct({ ok: Schema.Literal(false), refusal: Refusal, detail: Schema.String }),
-  ]);
-export type Outcome<A> =
-  | { readonly ok: true; readonly value: A }
-  | { readonly ok: false; readonly refusal: typeof Refusal.Type; readonly detail: string };
-
-const sendFields = {
-  draftRevision: Schema.String,
-  text: Schema.String,
-  attachments: Schema.Array(AssetRef),
-  context: PeContext,
-};
 const StartDelivery = Schema.Struct({ kind: Schema.Literal("send") });
-export const RunningAttempt = Schema.Struct({
+const RunningAttempt = Schema.Struct({
   run: RunRef,
   attempt: Schema.NonEmptyString,
 });
-export type RunningAttempt = typeof RunningAttempt.Type;
 export const SendDelivery = Schema.Union([
   StartDelivery,
   Schema.Struct({ kind: Schema.Literal("queue") }),
   Schema.Struct({ kind: Schema.Literal("interrupt"), ...RunningAttempt.fields }),
 ]);
 export type SendDelivery = typeof SendDelivery.Type;
-export const SendInput = Schema.Union([
-  Schema.Struct({
-    ...sendFields,
-    session: SessionRef,
-    model: optional(Schema.Never),
-    delivery: SendDelivery,
-  }),
-  Schema.Struct({
-    ...sendFields,
-    session: optional(Schema.Never),
-    model: LaneChoice,
-    delivery: StartDelivery,
-  }),
-]);
-export const CancelInput = Schema.Union([
-  Schema.Struct({
-    session: SessionRef,
-    target: optional(RunningAttempt),
-    queued: optional(Schema.Never),
-  }),
-  Schema.Struct({ session: SessionRef, target: optional(Schema.Never), queued: RunRef }),
-]);
-export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
-export const SetModelInput = Schema.Union([
-  Schema.Struct({
-    session: SessionRef,
-    model: LaneChoice.fields.model,
-    options: LaneChoice.fields.options,
-    lane: optional(Schema.Never),
-  }),
-  Schema.Struct({ ...LaneChoice.fields, session: optional(Schema.Never) }),
-]);
-export const SetModelOutcome = Outcome(LaneChoice);
-export const SendOutcome = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(false),
-    refusal: Schema.Literal("missing"),
-    detail: Schema.String,
-    missingAttachments: Schema.Array(AssetRef),
-  }),
-  ...Outcome(Schema.Struct({ session: SessionRef, run: optional(RunRef) })).members,
-]);
-export type SendOutcome = typeof SendOutcome.Type;
-export const RosterAct = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("pin") }),
-  Schema.Struct({ kind: Schema.Literal("unpin") }),
-  Schema.Struct({ kind: Schema.Literal("settle") }),
-  Schema.Struct({ kind: Schema.Literal("unsettle") }),
-  Schema.Struct({ kind: Schema.Literal("snooze"), until: DateTime }),
-  Schema.Struct({ kind: Schema.Literal("unsnooze") }),
-  Schema.Struct({
-    kind: Schema.Literal("rename"),
-    title: Schema.Trimmed.check(Schema.isMinLength(1)),
-  }),
-  Schema.Struct({ kind: Schema.Literal("resumeQueue") }),
-  Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
-  Schema.Struct({ kind: Schema.Literal("archive") }),
-  Schema.Struct({ kind: Schema.Literal("restore") }),
-]);
-export type RosterAct = typeof RosterAct.Type;
-export const OrganizeInput = Schema.Struct({ session: SessionRef, act: RosterAct });
-export const OrganizeOutcome = Outcome(Schema.Null);
-export const StageAssetInput = Schema.Struct({
-  name: Schema.NonEmptyString,
-  mimeType: Schema.NonEmptyString,
-  bytes: Schema.Uint8Array,
-});
-export const StageAssetOutcome = Outcome(AssetRef);
-export const CancelOutcome = Outcome(Schema.Struct({ stopped: Schema.Array(RunRef) }));
-export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
-
-export const AgentSessionReading = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
-  Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
-  Schema.Struct({ kind: Schema.Literal("agent-lanes") }),
-  Schema.Struct({
-    kind: Schema.Literal("agent-composer-commands"),
-    lane: LaneId,
-  }),
-]);
-export const SessionItemUpdate = Schema.Struct({
-  kind: Schema.Literal("item"),
-  ordinal: Schema.Int,
-  item: Item,
-});
-
-export interface AgentHandle {
-  send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
-  cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
-  fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
-  setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
-  organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
-}
-
-/** Pe-owned attachment staging, separate from agent acts. */
-export interface AssetPort {
-  stage(input: typeof StageAssetInput.Type): Effect.Effect<typeof StageAssetOutcome.Type>;
-}

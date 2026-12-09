@@ -506,7 +506,7 @@ const routeBoundariesRule = {
       inWeb &&
       !isDesignSystem &&
       file.endsWith(".tsx") &&
-      !/^apps\/web\/src\/(?:shell|host|navigation|scene|kit|workbench|routes)\//.test(file);
+      !/^apps\/web\/src\/(?:shell|host|navigation|scene|kit|routes)\//.test(file);
     const checkRawTransport = inWeb && file !== "apps/web/src/host/catalog-client.ts";
     const checkDuctsComposition = DUCTS_COMPOSITION_FILES.has(file);
 
@@ -535,15 +535,11 @@ const routeBoundariesRule = {
           const targetFolder = folderOfWebFile(to);
           const isOwnRouteFile =
             fromFolder === "routes" && file === `apps/web/src/routes/${targetFolder}.tsx`;
-          const isPeaDock =
-            (file === "apps/web/src/frame/r4.tsx" || file === "apps/web/src/frame/sheets.ts") &&
-            targetFolder === "chat";
           if (
             targetFolder !== fromFolder &&
             // A plain file route (ADR 0067) is its own route folder's mount: `routes/ops.tsx` draws `ops/`.
             targetFolder !== ownRouteFolder &&
             !isOwnRouteFile &&
-            !isPeaDock &&
             targetFolder !== "design-system" &&
             ROUTE_FOLDERS.has(targetFolder)
           ) {

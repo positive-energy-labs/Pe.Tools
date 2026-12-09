@@ -2,65 +2,9 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { SwitchRow } from "@pe/kit/lang/switch";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { peClient } from "#/host/pe-client";
-import { followBeat, shellReadings } from "#/work/host-reading";
 import { captureVisit, followExternalAddress, type AddressHistory, type Visit } from "#/route/url";
-
-/** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
-export function useThreadPresence(thread: string | null) {
-  useEffect(() => {
-    if (!thread) return;
-    const caller = crypto.randomUUID();
-    const send = (visible: boolean, focused: boolean) =>
-      peClient
-        .call("notices.presence", {
-          params: { caller },
-          body: { thread, visible, focused },
-        })
-        .catch((error) => {
-          console.error("os-notices: asynchronous operation failed", error);
-          throw error;
-        }); // A lost beat expires on the host.
-    let associated = false;
-    const requestAssociation = () => {
-      const cut = shellReadings().read();
-      if (associated || !cut || !document.hasFocus() || document.visibilityState !== "visible")
-        return;
-      associated = true;
-      void peClient
-        .call("places.put", {
-          body: { kind: "select-thread", thread, reads: { Threads: cut.Threads.basis } },
-        })
-        .then((result) => {
-          associated = result.kind === "committed";
-        })
-        .catch(() => {
-          associated = false;
-        });
-    };
-    const stopAssociation = shellReadings().subscribe(requestAssociation);
-    const beat = () => {
-      requestAssociation();
-      return send(document.visibilityState === "visible", document.hasFocus());
-    };
-    const now = () => void beat().catch(() => {}); // Already said above.
-    // The 5 s beat backs off while the host does not answer; a person's own move still beats at once.
-    const stop = followBeat(beat, 5_000);
-    document.addEventListener("visibilitychange", now);
-    window.addEventListener("focus", now);
-    window.addEventListener("blur", now);
-    return () => {
-      stop();
-      stopAssociation();
-      document.removeEventListener("visibilitychange", now);
-      window.removeEventListener("focus", now);
-      window.removeEventListener("blur", now);
-      void send(false, false).catch(() => {});
-    };
-  }, [thread]);
-}
-
 import { followNotices, type Due } from "./notice-follow";
+
 const ENABLED = "pe.notices.os";
 const BODY = 240;
 

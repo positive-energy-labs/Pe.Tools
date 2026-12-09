@@ -4,26 +4,14 @@ import { Accordion, type AccordionGroup } from "@pe/kit/lang/section";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
 import { attention } from "@pe/agent-contracts";
-import {
-  autoOpen,
-  disconnected,
-  hhmm,
-  machineOf,
-  revitState,
-  shareState,
-  type GroupKey,
-} from "./model";
+import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
-import { useLanes } from "#/host/agent-lanes";
-import { MachineAgentSettings, useAgentSettings } from "./agent-settings";
-import { providersHeaderState } from "./provider-model";
 import { AppearanceSettings } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
 import { StartupSettings } from "./startup";
-import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
 import { updateSaid } from "./update-state";
 import { SEED_REFUSAL } from "./use-machine";
@@ -57,7 +45,6 @@ export function SettingsBody({
   shell,
   group,
   session,
-  providerLane,
   onGroup,
   appearance = true,
 }: {
@@ -67,15 +54,10 @@ export function SettingsBody({
   /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
   session?: string;
-  providerLane?: string;
   appearance?: boolean;
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
-  const remote = !fixture;
-  const { error: agentError } = useAgentSettings(remote);
-  const lanes = useLanes(remote);
-  const peaHeader = providersHeaderState(lanes, { remote, error: agentError });
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
   const refusal = fixture
@@ -119,28 +101,6 @@ export function SettingsBody({
           body: <UpdateGroup reading={reading} fixture={fixture} />,
         },
         {
-          key: "share",
-          label: "Share",
-          state: shareState(machine).text,
-          tone: shareState(machine).tone,
-          body: <ShareSettings machine={machine} fixture={fixture} stale={gap} />,
-        },
-        {
-          key: "pea",
-          label: "Pea providers",
-          state: peaHeader.text,
-          tone: peaHeader.tone,
-          body: (
-            <MachineAgentSettings
-              key={providerLane}
-              remote={remote}
-              stale={gap}
-              lanes={lanes}
-              initialProviderId={providerLane}
-            />
-          ),
-        },
-        {
           key: "host",
           label: "Host",
           state: machine.host
@@ -155,13 +115,7 @@ export function SettingsBody({
           ),
         },
       ]
-    : [
-        unread("revit", "Revit"),
-        unread("update", "Update"),
-        unread("share", "Share"),
-        unread("pea", "Pea providers"),
-        unread("host", "Host"),
-      ];
+    : [unread("revit", "Revit"), unread("update", "Update"), unread("host", "Host")];
   const groups: AccordionGroup[] = [
     ...machineGroups,
     ...(shell === "tray"

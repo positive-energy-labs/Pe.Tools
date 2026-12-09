@@ -4,22 +4,12 @@ import { expect, test } from "vite-plus/test";
 
 const root = resolve(import.meta.dirname, "../../..");
 const allow = new Set([
-  "apps/host/src/chat-browser-launch.ts",
-  "apps/host/src/chat-browser-proxy.ts",
   "apps/host/src/cloud-version.ts",
   "apps/host/src/control.ts",
-  "apps/host/src/device-routes.ts",
-  "apps/host/src/engine/agent-settings.ts",
-  "apps/host/src/engine/inference-secrets.ts",
-  "apps/host/src/engine/production.ts",
-  "apps/host/src/engine/provider-setup.ts",
-  "apps/host/src/engine/rpc.ts",
-  "apps/host/src/engine/run-binding.ts",
   "apps/host/src/host-lifecycle.ts",
   "apps/host/src/mcp-route.ts",
   "apps/host/src/pages-route.ts",
   "apps/host/src/receipt-export.ts",
-  "apps/host/src/remote-device.ts",
   "apps/host/src/request-identity.ts",
   "packages/host-contracts/src/shared-keys.ts",
   "packages/host-contracts/src/service-credentials.ts",

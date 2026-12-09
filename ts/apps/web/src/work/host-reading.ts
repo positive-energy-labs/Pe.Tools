@@ -22,7 +22,7 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { deepEqual } from "@tanstack/react-router";
 import { Exit, Schema } from "effect";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { peClient } from "#/host/pe-client";
 import { feed } from "./feed-client";
 import { feedSnapshot, type Snapshot } from "./feed-snapshot";
@@ -36,21 +36,10 @@ export const previousOf = <T>(reading: Reading<T>): T | undefined =>
       ? undefined
       : reading.previous;
 
-/** Re-types one Reading's observation without changing its lifecycle or its retained evidence. */
-export const mapReading = <A, B>(reading: Reading<A>, project: (value: A) => B): Reading<B> =>
-  reading.state === "ready"
-    ? { ...reading, observation: project(reading.observation) }
-    : reading.state === "stale"
-      ? { ...reading, previous: project(reading.previous) }
-      : reading.state === "absent"
-        ? reading
-        : { ...reading, previous: reading.previous ? project(reading.previous) : undefined };
-
 function isStale(request: ReadingRequest, key: string, fact: FeedFact): boolean {
   const { event } = fact;
   if (event.kind === "reading") {
     if (event.key === key) return true;
-    if (request.kind === "agent-session" && event.key === "agent-sessions") return true;
     if (
       (request.kind === "capabilities" ||
         request.kind === "field-options" ||
@@ -65,10 +54,7 @@ function isStale(request: ReadingRequest, key: string, fact: FeedFact): boolean 
   }
   if (event.kind === "command") {
     return (
-      request.kind === "shell" ||
-      request.kind === "receipts" ||
-      request.kind === "thread-work" ||
-      request.kind === "agent-session"
+      request.kind === "shell" || request.kind === "receipts" || request.kind === "thread-work"
     );
   }
   return false;
@@ -168,18 +154,6 @@ export function dirty(request: ReadingRequest, _scope?: string): void {
   if (request.kind === "machine" || request.kind === "inventory") {
     entries.get(readingKey({ kind: "shell" }))?.snapshot.reload();
   }
-}
-
-/** Subscribe imperatively to a reading (returns unsubscribe). */
-export function subscribeReading<T = unknown>(
-  request: ReadingRequest,
-  onChange: (reading: Reading<T>) => void,
-): () => void {
-  const entry = getEntry(request);
-  const emit = () => onChange(projectSnapshot<T>(entry.snapshot.get(), entry.key));
-  const release = acquireEntry(request, emit);
-  emit();
-  return release;
 }
 
 /** Subscribe to a host reading over `/feed` + `POST /pe/reading`. */
@@ -378,18 +352,4 @@ export function retainTargetInventory(
       ]),
     ),
   };
-}
-
-/** Poll a reading on a slow interval while `active` is true (e.g. an in-flight agent run). */
-export function usePollReading(request: ReadingRequest | null, active: boolean, everyMs = 1500) {
-  const key = request ? readingKey(request) : null;
-  const reqRef = useRef(request);
-  reqRef.current = request;
-  useEffect(() => {
-    if (!active || !key || !reqRef.current) return;
-    const id = setInterval(() => {
-      if (reqRef.current) dirty(reqRef.current);
-    }, everyMs);
-    return () => clearInterval(id);
-  }, [active, key, everyMs]);
 }

@@ -7,7 +7,6 @@ import {
   receiptJoinSchema,
   type ReceiptJoin,
   type ReceiptFact,
-  type Caller,
 } from "@pe/agent-contracts";
 import type { InvocationContext } from "@pe/runtime/context";
 import type { ReceiptExporter } from "./receipt-export.ts";
@@ -154,33 +153,4 @@ export function instrumentHostMcp(
       return joins.run(join, work);
     },
   };
-}
-
-/** T3 stdio executes out of process. Record admission with the caller the exchange bound. */
-export function recordBoundMcpCall(exporter: ReceiptExporter, caller: Caller, name: string) {
-  const tool = Object.values(peaProductTools).find(({ id }) => id === name);
-  if (!tool || caller.kind !== "pea" || !caller.run) return;
-  const { thread } = caller.run;
-  exporter.track(
-    (async () => {
-      await exporter.record(
-        {
-          kind: "mcp",
-          event: "$mcp_tool_call",
-          metadata: {
-            source: "server",
-            sessionId: await exporter.journal.opaqueId("request", `stdio:${thread}`),
-            toolName: tool.id,
-            serverName: "pea",
-            serverVersion: "0.0.0",
-            serverBuild: exporter.stamps.host?.build ?? "source",
-          },
-        },
-        {
-          requestId: randomUUID(),
-          ...(await exporter.journal.callerReceiptJoin(caller)),
-        },
-      );
-    })().catch((error) => console.warn("T3 MCP receipt persistence failed", error)),
-  );
 }

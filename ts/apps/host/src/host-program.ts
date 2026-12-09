@@ -1,6 +1,4 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
-import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
-import { EngineUnavailable, startHostEngine } from "./engine/background.ts";
 import { Option } from "effect";
 import { serviceFilePath } from "@pe/host-contracts/pe-service";
 import { HttpRouter, HttpServer } from "effect/http";
@@ -8,14 +6,8 @@ import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "@pe/host-internal/sqlite";
 import { UpdateReader } from "./update-reader.ts";
 import { bindShellInventory } from "./session-inventory.ts";
-import {
-  MachineOwner,
-  machineAcquisition,
-  machineSessionAcquisition,
-  type MachineShareAdapter,
-} from "./machine.ts";
+import { MachineOwner, machineAcquisition, machineSessionAcquisition } from "./machine.ts";
 import { bindControl } from "./control.ts";
-import { addBrowserHandback } from "./chat-browser-route.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
@@ -410,64 +402,38 @@ export const hostProgram = (
     }),
   );
 
-/** {@link makeHostPeRoutes} on the host's router. The sidecar stops when the launch scope closes. */
+/** {@link makeHostPeRoutes} on the host's router. */
 export const peRoutesLayer = (
   registrationsFactory?: Parameters<typeof makeHostPeRoutes>[2],
-  share?: MachineShareAdapter,
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
+  resolveHostBaseUrl?: () => string,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
-      const { address } = yield* HttpServer.HttpServer;
-      const hostBaseUrl = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
+      const server = Option.getOrUndefined(yield* Effect.serviceOption(HttpServer.HttpServer));
+      const hostBaseUrl =
+        resolveHostBaseUrl ??
+        (() =>
+          server
+            ? `http://127.0.0.1:${server.address._tag === "UnixPathAddress" ? 0 : server.address.port}`
+            : "http://127.0.0.1:0");
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const update = yield* UpdateReader;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
       const runs = yield* RunRegistry;
       const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
-      // A recording reads its own inputs and never connects to the machine's session store.
-      const starting =
-        inputs && inputs.lane.kind !== "live" ? undefined : yield* startHostEngine(hostBaseUrl);
-      const engine = starting?.engine;
-      const mount = makeHostPeRoutes(
-        hostBaseUrl,
-        bridge,
-        registrationsFactory,
-        update,
-        share,
-        hostWork,
-        captures,
-        telemetry,
-        engine,
-      );
-      const {
-        threadHistory,
-        send,
-        threadRoutes,
-        routes,
-        machineSpec,
-        register,
-        plugins,
-        shell,
-        inventoryInput,
-      } = yield* starting
-        ? mount.pipe(
-            Effect.provideService(
-              AgentSettingsDoor,
-              yield* makeAgentSettingsDoor(
-                {
-                  getSettings: () => starting.settings()?.getSettings() ?? new EngineUnavailable(),
-                  updateSettings: (input) =>
-                    starting.settings()?.updateSettings(input) ?? new EngineUnavailable(),
-                },
-                starting.providers,
-                starting.status,
-              ),
-            ),
-          )
-        : mount;
+      const { routes, machineSpec, register, plugins, shell, inventoryInput } =
+        yield* makeHostPeRoutes(
+          hostBaseUrl,
+          bridge,
+          registrationsFactory,
+          update,
+          hostWork,
+          captures,
+          telemetry,
+        );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
@@ -511,29 +477,10 @@ export const peRoutesLayer = (
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
       const handlers = {
-        history: threadHistory,
-        threads: threadRoutes,
         pe: peOwnerHandler(routes, invocation),
         plugins: plugins.fetch,
       };
       if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
-      const readyEngine = engine && {
-        ...engine,
-        handle: {
-          ...engine.handle,
-          send: (input: Parameters<typeof engine.handle.send>[0]) =>
-            update.handoffPending() || update.automaticPending()
-              ? Effect.succeed({
-                  ok: false,
-                  refusal: "unavailable",
-                  detail: update.handoffPending()
-                    ? "Pe.Tools is about to close for the update. Wait until it restarts to send a message."
-                    : "An automatic update is starting.",
-                } as const)
-              : send(engine, input),
-        },
-      };
-      yield* addBrowserHandback(router, readyEngine?.handle.send);
-      yield* addPeHttpRoutes(router, handlers, inputs, routes.agentSettings, readyEngine);
+      yield* addPeHttpRoutes(router, handlers, inputs);
     }),
   ).pipe(Layer.provide(httpProblems));

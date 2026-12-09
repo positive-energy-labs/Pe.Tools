@@ -56,12 +56,6 @@ export async function serveRoutes<E, R>(
         : requestIdentityLayer({
             port,
             frontendOrigin: Effect.succeed(undefined),
-            share: {
-              read: async () => {
-                throw Error("loopback only");
-              },
-              observe: () => {},
-            },
           }),
       routes,
     ).pipe(nativeReadRoot(driver)),
