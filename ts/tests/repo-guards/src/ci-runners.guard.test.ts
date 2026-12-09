@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
 
-test("GitHub Actions workflows isolate NuGet restore credentials", () => {
+test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials", () => {
   const workflows = resolve(import.meta.dirname, "../../../../.github/workflows");
   for (const name of readdirSync(workflows).filter((file) => /\.ya?ml$/.test(file))) {
     const document = parseDocument(readFileSync(resolve(workflows, name), "utf8"));
@@ -38,6 +38,17 @@ test("GitHub Actions workflows isolate NuGet restore credentials", () => {
         `${name} must disable MSBuild node reuse when supplying a NuGet feed credential`,
       ).toBe("1");
     }
+    const jobs = document.get("jobs");
+    expect(isMap(jobs), name).toBe(true);
+    if (!isMap(jobs)) continue;
+    for (const { key, value } of jobs.items) {
+      if (!isMap(value) || !value.has("runs-on")) continue;
+      // Any core count and OS image, optionally Blacksmith's documented flex-scheduling suffix;
+      // anything else (ubuntu-latest, windows-latest) silently falls back to GitHub-hosted runners.
+      expect(value.get("runs-on"), `${name} job ${String(key)}`).toMatch(
+        /^blacksmith-\d+vcpu-[a-z0-9-]+(;scheduling=flex)?$/,
+      );
+    }
   }
 });
 
@@ -48,30 +59,40 @@ const WILDCARD_PUSH_ALLOWLIST: Record<string, string[]> = {
   "installer-candidate.yml": ["candidate/installer/**"],
 };
 
-test("workflow push triggers name branches literally outside the dispatch allowlist", () => {
+// Every other event (pull_request, pull_request_target, schedule, workflow_run, ...) scales with
+// pushes or time, not landings. Add a workflow's event here only with a one-line reason.
+const EVENT_ALLOWLIST: Record<string, Record<string, string>> = {};
+
+const PUSH_KEYS = ["branches", "paths", "paths-ignore"];
+
+test("workflows trigger only on named branch pushes and by hand", () => {
   const workflows = resolve(import.meta.dirname, "../../../../.github/workflows");
   for (const name of readdirSync(workflows).filter((file) => /\.ya?ml$/.test(file))) {
     const document = parseDocument(readFileSync(resolve(workflows, name), "utf8"));
     const on: unknown = document.toJS().on;
-    const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : [];
-    // A bare `push` event, `branches-ignore`, or a push with no branches or tags runs on every branch.
-    expect(events, `${name} must not trigger on every branch push`).not.toContain("push");
-    const push = isRecord(on) ? on.push : undefined;
-    if (!isRecord(push)) {
-      expect(push, `${name} must not trigger on every branch push`).not.toBe(null);
-      continue;
-    }
-    expect(push, `${name} must list push branches, not ignore some`).not.toHaveProperty(
-      "branches-ignore",
-    );
+    // `on: push` and `on: [push]` are shorthand for a push trigger with no filter.
+    const events: Record<string, unknown> = isRecord(on)
+      ? on
+      : Object.fromEntries([on ?? []].flat().map((event) => [String(event), null]));
+    const allowed = ["push", "workflow_dispatch", ...Object.keys(EVENT_ALLOWLIST[name] ?? {})];
     expect(
-      push.branches != null || push.tags != null,
-      `${name} push trigger must list its branches`,
-    ).toBe(true);
-    const allowed = WILDCARD_PUSH_ALLOWLIST[name] ?? [];
+      Object.keys(events).filter((event) => !allowed.includes(event)),
+      `${name} events outside push and workflow_dispatch`,
+    ).toEqual([]);
+    if (!("push" in events)) continue;
+    const push = events.push;
+    // A push with no branch filter, `branches-ignore`, or `tags` runs on pushes nobody named.
+    expect(isRecord(push), `${name} push trigger must be a map naming its branches`).toBe(true);
+    if (!isRecord(push)) continue;
+    expect(
+      Object.keys(push).filter((key) => !PUSH_KEYS.includes(key)),
+      `${name} push filters other than branches and paths`,
+    ).toEqual([]);
     const branches = [push.branches ?? []].flat().map(String);
+    expect(branches.length, `${name} push trigger must list its branches`).toBeGreaterThan(0);
+    const patterns = WILDCARD_PUSH_ALLOWLIST[name] ?? [];
     expect(
-      branches.filter((branch) => /[*?[\]!+]/.test(branch) && !allowed.includes(branch)),
+      branches.filter((branch) => /[*?[\]!+]/.test(branch) && !patterns.includes(branch)),
       `${name} push branches must be literal names`,
     ).toEqual([]);
   }
