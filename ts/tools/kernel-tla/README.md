@@ -86,7 +86,8 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   route's Work or none, and a Work command retires its consumed edit from the row's stored data
   after a crash, without re-running the executor, while Work stays editable during the Revit write.
   `TraceWorkCommit` replays the `work-move` and `work-retire` events that `PE_WORK_TRACE=<file>`
-  appends from `route-document-store`, `journal-recovery-continuation` and `work-lifetime` tests:
+  appends from the `journal-recovery-continuation` and `work-lifetime` tests (one `pe.db` transaction
+  per Save As move):
   `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceWorkCommitReplay.ts <file>`.
 - `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`. `ShellReadings` retains the inherited laws.
 - `Churn` retired. `TypeOK`, `PromotesAvailableCut`, `PromotesForever`, and `HostChurns` have no production counterpart. The web consumes [sequenced shell transfers](../../apps/web/src/host/resource-stream.ts#L607).
