@@ -41,10 +41,10 @@
     cursor: default;
   }
   /* Busy keeps the label in flow (width and focus hold) and lays a glyph over it. */
-  button[aria-busy="true"] > * {
+  [data-control][aria-busy="true"] > * {
     visibility: hidden;
   }
-  button[aria-busy="true"]::after {
+  [data-control][aria-busy="true"]::after {
     content: "···";
     position: absolute;
     inset: 0;

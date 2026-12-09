@@ -27,7 +27,7 @@
   outline: 2px solid var(--ink);
   outline-offset: -2px;
 }
-[data-landed] {
+.pe-rows [data-landed] {
   outline: 1px solid var(--ink-2);
   outline-offset: -1px;
 }

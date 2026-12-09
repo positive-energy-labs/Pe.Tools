@@ -1,0 +1,50 @@
+/* The second Tailwind entry: @pe/ui's ground for modules ported off @pe/kit (ADR 0069 strangler,
+   ts/packages/ui/COHESION.md "Strangler coexistence"). A separate build, so ground's `--*: initial`
+   never reaches kit's theme in styles.css. Only ported modules import it; it scans @pe/ui (ground's
+   own `@source`) and the ported files, nothing else. Deleted with kit: styles.css becomes this. */
+@import "tailwindcss" source(none);
+@import "@pe/ui/ground.css";
+@source "./frame/one-find.tsx";
+@source "./frame/find.tsx";
+@source "./routes/fans.tsx";
+@source "../../../products/fans/web/src/calc/{view,calc-cell,blocker-row,fitting-readouts,calc-breakdown-table}.tsx";
+
+/* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
+   second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
+[data-surface="support"],
+[data-surface="support"] [data-slot="pane"],
+[data-surface="support"] [data-slot="pane-split"],
+[data-list-bar] {
+  --line: var(--line-dim);
+  --line-2: var(--line-2-dim);
+}
+
+/* Ground's global paints yield on kit's DOM: kit's scrollers (`data-scroll=""`; ui's render "true")
+   keep their thumb hidden at rest, and kit's own `[data-pe] :hover` reveal still wins. */
+@layer base {
+  [data-scroll=""] {
+    scrollbar-color: transparent transparent;
+  }
+}
+
+/* Kit's unlayered paints yield on ui's DOM: `revert-layer` hands each property back to ui's layers. */
+.pe-rows :is([aria-selected], [aria-expanded]),
+[data-control][aria-pressed] {
+  background-color: revert-layer;
+}
+.pe-rows [data-damage],
+[data-control][data-damage] {
+  background-color: revert-layer;
+  box-shadow: revert-layer;
+}
+div[data-scroll="true"] {
+  overflow: revert-layer;
+  scrollbar-gutter: revert-layer;
+}
+.pe-rows [data-landed] {
+  animation: revert-layer;
+}
+/* Kit's work owners draw their own sweep (`::after`); pane's sweep (`::before`) stays off them. */
+[data-work-owner][data-working]::before {
+  content: none;
+}

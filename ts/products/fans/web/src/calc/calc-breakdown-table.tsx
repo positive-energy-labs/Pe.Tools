@@ -1,4 +1,3 @@
-import { TooltipHint } from "@pe/kit/lang/tooltip";
 import type { CalcInputs } from "@pe/ducts-web/calc/model";
 /**
  * The worksheet (ducts LEDGER 2026-10-29, "TS"): per side, one row per run from the fan to an end,
@@ -16,7 +15,7 @@ import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attenti
 import { SubjectText } from "@pe/kit/lang/revit-target";
 import { useContext, useState } from "react";
 import { pressure, type Detail } from "@pe/ducts-web/calc/model";
-import { CalcCell } from "./calc-cell.tsx";
+import { CalcCell, hintOf } from "./calc-cell.tsx";
 
 type Ws = Detail<"worksheet">;
 type Side = "supply" | "return";
@@ -73,7 +72,7 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
       <CalcCell
         label={`design cfm at ${id}`}
         value={resolved?.value ?? null}
-        unit={{ label: "cfm" }}
+        unit="cfm"
         digits={0}
         source={resolved?.source ?? "none"}
         refusal={editing.busy ? "Wait for the current read" : null}
@@ -82,18 +81,16 @@ function CfmCell({ run, ws, editing }: { run: Run; ws: Ws; editing: CalcBreakdow
         onValue={(value) => editing.changeInputs({ flows: { [subject]: value ?? null } })}
       />
       {carried && (
-        <TooltipHint content={flowSource}>
-          <span className="t-small text-ink-2">
-            {run.cfm} cfm computed ? {derivedFlowSource(flowSource)}
-          </span>
-        </TooltipHint>
+        <span {...hintOf(flowSource)} className="text-small text-ink-2">
+          {run.cfm} cfm computed ? {derivedFlowSource(flowSource)}
+        </span>
       )}
     </>
   );
 }
 const fpm = (v: number | null) => (v == null ? "—" : v.toFixed(0));
 /** A read-only cfm sits where the editable cell's box does, so the column reads as one. */
-const CFM = "face-mono block w-[4.5rem] text-right";
+const CFM = "font-mono block w-[4.5rem] text-right";
 /**
  * Numbers never give way; names do (UI5, 2026-10-29: at 1600 px with chat and the fans column
  * open the ledger is ~24rem and lost loss, residual and fpm). The table is a size container: wide,
@@ -183,11 +180,11 @@ function SectionRows({ ws, run, side, doc }: { ws: Ws; run: Run; side: Side; doc
           <div
             key={id}
             role="row"
-            className={`${ROW} t-small`}
+            className={`${ROW} text-small`}
             data-section={id}
             {...mention({ doc, key: `section:${id}` })}
           >
-            <span className="face-mono text-ink-2">
+            <span className="font-mono text-ink-2">
               {s.runIds.length > 1 ? `×${s.runIds.length}` : ""}
             </span>
             <span className={`${NAME} pl-4`}>
@@ -198,13 +195,13 @@ function SectionRows({ ws, run, side, doc }: { ws: Ws; run: Run; side: Side; doc
               </span>
             </span>
             <span className={CFM}>{s.cfm ?? "—"}</span>
-            <span className="face-mono text-right">{complete ? ft(s.telFt) : ""}</span>
-            <span className="face-mono text-right">{complete ? pressure(s.knownInWg) : ""}</span>
-            <span className="face-mono text-right text-ink-2">
+            <span className="font-mono text-right">{complete ? ft(s.telFt) : ""}</span>
+            <span className="font-mono text-right">{complete ? pressure(s.knownInWg) : ""}</span>
+            <span className="font-mono text-right text-ink-2">
               {whole ? pressure(cumulative) : ""}
             </span>
             <span
-              className="face-mono text-right"
+              className="font-mono text-right"
               data-tone={s.overLegIds.length ? "alarm" : undefined}
             >
               {fpm(s.maxFpm)}
@@ -248,8 +245,8 @@ function SideTable({
       className="flex min-w-0 flex-col"
     >
       <header className="flex items-baseline gap-3">
-        <h3 className="t-head">{side}</h3>
-        <span className="t-small face-mono text-ink-2" data-calc-breakdown-caption={side}>
+        <h3 className="text-head">{side}</h3>
+        <span className="text-small font-mono text-ink-2" data-calc-breakdown-caption={side}>
           {sideCaption(runs)} · {branchesKnown(runs)}
           {worstKnownInWg != null && ` · worst known ${pressure(worstKnownInWg)} in-wg`} · over{" "}
           {limit} fpm ({side === "supply" ? ws.limits.supplySource : ws.limits.returnSource})
@@ -258,7 +255,7 @@ function SideTable({
       {/* The table is the size container its rows answer to; below its numbers' width it scrolls. */}
       <div role="table" className="@container min-w-0 overflow-x-auto">
         <div className="min-w-[23rem]">
-          <div role="row" className={`${ROW} t-small text-ink-2`}>
+          <div role="row" className={`${ROW} text-small text-ink-2`}>
             <span />
             <span className={NAME}>run to</span>
             <span className="block w-[4.5rem] text-right">cfm</span>
@@ -287,28 +284,28 @@ function SideTable({
                     })
                   }
                 >
-                  <span className="face-mono">
+                  <span className="font-mono">
                     {run.critical ? "◆" : run.end.kind === "terminal" ? "○" : "·"}
                   </span>
                   <span className={NAME}>
                     <EndName run={run} />
                     {!run.complete && (
-                      <span className="t-small text-ink-2">
+                      <span className="text-small text-ink-2">
                         {" "}
                         · {missing(ws, run.legIds) ?? "incomplete"}
                       </span>
                     )}
                   </span>
                   <CfmCell run={run} ws={ws} editing={editing} />
-                  <span className="face-mono text-right">{run.complete ? ft(run.telFt) : ""}</span>
-                  <span className="face-mono text-right">
+                  <span className="font-mono text-right">{run.complete ? ft(run.telFt) : ""}</span>
+                  <span className="font-mono text-right">
                     {run.complete ? pressure(run.knownInWg) : ""}
                   </span>
-                  <span className="face-mono text-right">
+                  <span className="font-mono text-right">
                     {run.residualInWg == null ? "" : pressure(run.residualInWg)}
                   </span>
                   <span
-                    className="face-mono text-right"
+                    className="font-mono text-right"
                     data-tone={run.overLegIds.length ? "alarm" : undefined}
                   >
                     {fpm(run.maxFpm)}
@@ -326,7 +323,7 @@ function SideTable({
 
 export function CalcBreakdown({ ws, editing }: { ws: Ws | null; editing: CalcBreakdownEditing }) {
   const doc = useContext(AttentionDocument) ?? "";
-  if (!ws) return <p className="t-small text-ink-2">Reading the calcBreakdown…</p>;
+  if (!ws) return <p className="text-small text-ink-2">Reading the calcBreakdown…</p>;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-calc-breakdown="">
       {/* Keyed by basis: a new sheet starts with its own critical runs open. */}

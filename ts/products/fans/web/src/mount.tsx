@@ -86,13 +86,11 @@ export function RosterBody({ ctx }: { ctx: CalcContext }) {
       <Roster
         props={{
           address: {
-            scope: "fans",
             search: authored.rosterSearch,
             sort: authored.rosterSort,
             onChange: (rosterSearch, rosterSort) => ctx.page.query({ rosterSearch, rosterSort }),
           },
           nameOf,
-          value: ctx.value,
           roster: roster,
           picked: pickedFans,
           open: open,

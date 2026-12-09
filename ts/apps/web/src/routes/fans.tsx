@@ -11,7 +11,7 @@ import {
 import { handle } from "@pe/agent-contracts/handle";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/fans-contract/fans";
 import { FAN_DETAIL_LIMIT } from "@pe/fans-contract/fans-read";
-import { fanEditPatches, product, type FansCalcEdits } from "@pe/fans-contract/product";
+import { fanEditPatches, type FansCalcEdits } from "@pe/fans-contract/product";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { cellMembers, selectedKeys } from "@pe/ducts-web/cell-focus";
@@ -19,8 +19,13 @@ import { ductElements } from "@pe/ducts-web/identity";
 import { presentLosses } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/fans-web/calc";
 import { LedgerBody, RosterBody } from "@pe/fans-web/mount";
-import { calc as calcRead, type FansDrawContext } from "@pe/fans-web/context";
-import { Pane, PaneFloorBoundary, PaneLoading, PaneSplit } from "@pe/kit/lang/pane";
+import {
+  calc as calcRead,
+  roster as rosterReadOf,
+  type FansDrawContext,
+} from "@pe/fans-web/context";
+import { Pane, Split, useWork as usePaneWork } from "@pe/ui/pane";
+import "#/ui.css";
 import type { TeachingLayout } from "@pe/kit/lang/teach";
 import { ReviewedCommandButton, useReviewedCommand } from "#/work/command-button";
 import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
@@ -38,9 +43,11 @@ const FanPicture = lazy(() =>
   import("@pe/fans-web/picture").then((module) => ({ default: module.FanPicture })),
 );
 
-const declared = product.routes.fans;
 type FansCalcData = NonNullable<z.output<typeof calcRead.output>["value"]>["data"];
 type FansWorkDoc = z.infer<typeof fansDocumentSchema>;
+
+/** The picture's chunk loads outside a pane, so it registers its own work with the route's owner. */
+const Loading = () => (usePaneWork(true, "loading 3D fan scene"), null);
 
 const FANS_TEACHING: TeachingLayout = {
   id: "fans-root",
@@ -113,11 +120,15 @@ function FansScreen({
   );
   const readOnly = recorded ? "Recorded snapshot is read-only" : null;
 
-  const rosterArgs = useMemo(() => ({ fan: { kind: "ids", ids: [] } }), []);
-  const calcArgs = useMemo(() => ({ fan: fanSubject.value }), [fanSubject.value]);
+  // The reads take the contract's `fan` ("all" or port codes), not the URL's open-set shape.
+  const rosterArgs = useMemo(() => ({ fan: "all" }), []);
+  const calcArgs = useMemo(
+    () => ({ fan: fanSubject.value.kind === "all" ? "all" : fanSubject.value.ids }),
+    [fanSubject.value],
+  );
 
   const rosterRead = useHostRead<FansCalcData>(
-    declared.reads.roster,
+    rosterReadOf,
     target || fixture ? rosterArgs : null,
     { target, fixture, watchWorks },
   );
@@ -199,7 +210,7 @@ function FansScreen({
     () =>
       new Map<string, typeof calc.reading>([
         [calcRead.key, calc.reading],
-        [declared.reads.roster.key, rosterRead.reading],
+        [rosterReadOf.key, rosterRead.reading],
       ]),
     [calc.reading, rosterRead.reading],
   );
@@ -315,65 +326,34 @@ function FansScreen({
       }
       subjectDoor={fanSubject.door}
     >
-      <PaneFloorBoundary>
-        <PaneSplit
-          id="fans-outer"
-          axis="horizontal"
-          grow
-          resize={{ target: "start", defaultSize: 420, minSize: 280 }}
-          start={
-            <PaneSplit
-              id="fans-left"
-              axis="vertical"
-              grow
-              resize={{ target: "end", defaultSize: 360, minSize: 180 }}
-              start={
-                <Pane title="Fans" scroll="auto" busy={rosterRead.loading}>
-                  <ProductPaneScope
-                    route="fans"
-                    documentKey={documentKey}
-                    value={rosterRead.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
-                  >
-                    <RosterBody ctx={rosterCtx} />
-                  </ProductPaneScope>
-                </Pane>
-              }
-              end={
-                <Pane title="Inputs" scroll="auto" busy={calc.loading}>
-                  <ProductPaneScope
-                    route="fans"
-                    documentKey={documentKey}
-                    value={calc.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
-                  >
-                    <Sheet
-                      slot={fansCalc}
-                      work={work}
-                      read={calc.value}
-                      reading={calc.reading}
-                      rows={fanSubject.ids}
-                      target={target}
-                      search={search}
-                      readOnly={readOnly}
-                      onWorkOutcome={(outcome) => setNotice(outcome.ok ? null : outcome.error)}
-                    />
-                  </ProductPaneScope>
-                </Pane>
-              }
-            />
-          }
-          end={
-            <PaneSplit
-              id="fans-right"
-              axis="vertical"
-              grow
-              resize={{ target: "start", defaultSize: 360, minSize: 200 }}
-              start={
+      <Split
+        id="fans-outer"
+        axis="row"
+        sized={{ side: "start", px: 420 }}
+        startSide={{ floor: 280 }}
+        start={
+          <Split
+            id="fans-left"
+            axis="column"
+            sized={{ side: "end", px: 360 }}
+            startSide={{ floor: 160 }}
+            endSide={{ floor: 180 }}
+            start={
+              <Pane title="Fans" scroll="auto" busy={rosterRead.loading}>
+                <ProductPaneScope
+                  route="fans"
+                  documentKey={documentKey}
+                  value={rosterRead.reading}
+                  selected={focusSelected}
+                  members={members}
+                  references={references}
+                >
+                  <RosterBody ctx={rosterCtx} />
+                </ProductPaneScope>
+              </Pane>
+            }
+            end={
+              <Pane title="Inputs" scroll="auto" busy={calc.loading}>
                 <ProductPaneScope
                   route="fans"
                   documentKey={documentKey}
@@ -382,44 +362,74 @@ function FansScreen({
                   members={members}
                   references={references}
                 >
-                  <Suspense fallback={<PaneLoading what="3D fan scene" />}>
-                    <FanPicture
-                      ctx={drawCtx}
-                      scope={{ kind: "subjects", refs: [] }}
-                      picture={(parts) => (
-                        <ModelPictureView
-                          doc={documentKey}
-                          name="Fans"
-                          page={pose.page}
-                          onPage={pose.setPage}
-                          parts={parts}
-                          compareDigests
-                          evaluation={calc.reading.publication?.evaluation ?? ""}
-                          current={calc.reading.state === "ready"}
-                        />
-                      )}
-                    />
-                  </Suspense>
+                  <Sheet
+                    slot={fansCalc}
+                    work={work}
+                    read={calc.value}
+                    reading={calc.reading}
+                    rows={fanSubject.ids}
+                    target={target}
+                    search={search}
+                    readOnly={readOnly}
+                    onWorkOutcome={(outcome) => setNotice(outcome.ok ? null : outcome.error)}
+                  />
                 </ProductPaneScope>
-              }
-              end={
-                <Pane title="Ledger" scroll="auto" busy={calc.loading}>
-                  <ProductPaneScope
-                    route="fans"
-                    documentKey={documentKey}
-                    value={calc.reading}
-                    selected={focusSelected}
-                    members={members}
-                    references={references}
-                  >
-                    <LedgerBody ctx={drawCtx} />
-                  </ProductPaneScope>
-                </Pane>
-              }
-            />
-          }
-        />
-      </PaneFloorBoundary>
+              </Pane>
+            }
+          />
+        }
+        end={
+          <Split
+            id="fans-right"
+            axis="column"
+            sized={{ side: "start", px: 360 }}
+            startSide={{ floor: 200 }}
+            start={
+              <ProductPaneScope
+                route="fans"
+                documentKey={documentKey}
+                value={calc.reading}
+                selected={focusSelected}
+                members={members}
+                references={references}
+              >
+                <Suspense fallback={<Loading />}>
+                  <FanPicture
+                    ctx={drawCtx}
+                    scope={{ kind: "subjects", refs: [] }}
+                    picture={(parts) => (
+                      <ModelPictureView
+                        doc={documentKey}
+                        name="Fans"
+                        page={pose.page}
+                        onPage={pose.setPage}
+                        parts={parts}
+                        compareDigests
+                        evaluation={calc.reading.publication?.evaluation ?? ""}
+                        current={calc.reading.state === "ready"}
+                      />
+                    )}
+                  />
+                </Suspense>
+              </ProductPaneScope>
+            }
+            end={
+              <Pane title="Ledger" scroll="auto" busy={calc.loading}>
+                <ProductPaneScope
+                  route="fans"
+                  documentKey={documentKey}
+                  value={calc.reading}
+                  selected={focusSelected}
+                  members={members}
+                  references={references}
+                >
+                  <LedgerBody ctx={drawCtx} />
+                </ProductPaneScope>
+              </Pane>
+            }
+          />
+        }
+      />
     </WorkRoute>
   );
 }

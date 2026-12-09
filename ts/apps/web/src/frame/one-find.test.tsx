@@ -10,13 +10,21 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
 vi.mock("#/frame/host-call", () => host);
 
-// jsdom has no layout; cmdk watches its list size.
+// jsdom has no layout: the list's scroller reports a height so its virtual rows draw.
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
   disconnect() {}
 };
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.hasAttribute("data-scroll") ? 600 : 0;
+  },
+});
 const { BareFind, OneFind, clearFindSnapshotCache } = await import("./one-find");
+const { emptyListSearch } = await import("@pe/agent-contracts/list-search");
+const level = { ...emptyListSearch(), keywords: "level" };
 
 const reads: Record<string, unknown> = {
   "revit.read.commands.list": {
@@ -100,14 +108,12 @@ async function shown() {
   render(<BareFind />);
   expect(posted).toContainEqual({ kind: "pe.find.ready" });
   await deliver({ kind: "pe.find.show", seq: 1, docKey: "doc-1", fence, session });
-  const field = screen.getByRole("combobox");
+  const field = screen.getByRole("searchbox");
   expect(document.activeElement).toBe(field);
   return { user, field };
 }
 const groupNames = () =>
-  [...document.querySelectorAll("[cmdk-group-heading]")].map((head) =>
-    (head.textContent ?? "").replace(/\d+$/, ""),
-  );
+  [...document.querySelectorAll(".pe-head .pe-title")].map((head) => head.textContent);
 const lastOp = () => posted.filter((message) => message.kind === "pe.op").at(-1);
 
 test("the empty query shows recent views; typing ranks the four Revit groups", async () => {
@@ -170,7 +176,7 @@ test("an exact element ID remains findable when the resolved label does not cont
   });
 });
 
-test("Enter runs each group's verb on the right door", async () => {
+test("Enter runs the top row; a pressed row runs its own group's verb on the right door", async () => {
   const { user, field } = await shown();
   await user.type(field, "level");
   await screen.findByText("Level mechanical unit");
@@ -180,10 +186,10 @@ test("Enter runs each group's verb on the right door", async () => {
     request: { commandId: "ID_LEVEL" },
   });
 
-  await user.keyboard("{ArrowDown}{Enter}");
+  await user.click(screen.getByText("Level 1 Plan"));
   expect(lastOp()).toMatchObject({ key: "revit.context.navigate", request: { viewId: 31 } });
 
-  await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  await user.click(screen.getByText("Level mechanical unit"));
   expect(lastOp()).toMatchObject({
     key: "revit.context.navigate",
     request: { elementIds: [1234] },
@@ -191,7 +197,7 @@ test("Enter runs each group's verb on the right door", async () => {
 
   // Placing a family writes the model: journaled on Host, and the overlay leaves first.
   posted = [];
-  await user.keyboard("{ArrowUp}{Enter}");
+  await user.click(screen.getByText("Level Head: 12in"));
   expect(host.admitOp).toHaveBeenCalledWith(
     "revit.apply.family.place",
     { symbolId: 77 },
@@ -230,9 +236,9 @@ test("a native refusal stays on the sheet", async () => {
       );
   };
   await user.keyboard("{Enter}");
-  const alert = await screen.findByRole("alert");
-  expect(alert.getAttribute("data-kind")).toBe("refused");
-  expect(alert.textContent).toContain("Revit holds Thin Lines right now.");
+  // A refusal is a status line, not an alert: it touched nothing.
+  const line = (await screen.findByText("Revit holds Thin Lines right now.")).closest("output");
+  expect(line?.getAttribute("data-outcome")).toBe("refused");
 });
 
 test("an unknown outcome renders as an error alert, not a refusal", async () => {
@@ -262,7 +268,7 @@ test("an unknown outcome renders as an error alert, not a refusal", async () => 
   };
   await user.keyboard("{Enter}");
   const alert = await screen.findByRole("alert");
-  expect(alert.getAttribute("data-kind")).toBe("error");
+  expect(alert.getAttribute("data-outcome")).toBe("error");
   expect(alert.textContent).toContain("Revit may have run the operation.");
 });
 
@@ -272,6 +278,7 @@ test("Esc posts pe.focus-return and never touches the URL", async () => {
   await user.keyboard("{Escape}");
   expect(posted.at(-1)).toEqual({ kind: "pe.focus-return" });
   posted = [];
+  await user.tab(); // the rows
   await user.tab();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Show only Commands");
   await user.keyboard("{Escape}");
@@ -292,10 +299,9 @@ test("W1-P1: reopening registered OneFind caches catalog reads for the same open
   const first = render(
     <OneFind
       label="Find across the app"
-      placeholder="Find"
       target={{ key: "doc-1", fence, session }}
       show={1}
-      query="level"
+      query={level}
       onQuery={() => {}}
       onEscape={() => {}}
       onDone={() => {}}
@@ -310,10 +316,9 @@ test("W1-P1: reopening registered OneFind caches catalog reads for the same open
   const second = render(
     <OneFind
       label="Find across the app"
-      placeholder="Find"
       target={{ key: "doc-1", fence, session }}
       show={2}
-      query="level"
+      query={level}
       onQuery={() => {}}
       onEscape={() => {}}
       onDone={() => {}}
@@ -328,10 +333,9 @@ test("W1-P1: reopening registered OneFind caches catalog reads for the same open
   render(
     <OneFind
       label="Find across the app"
-      placeholder="Find"
       target={{ key: "doc-1", fence: { ...fence, openId: "open-2" }, session }}
       show={3}
-      query="level"
+      query={level}
       onQuery={() => {}}
       onEscape={() => {}}
       onDone={() => {}}

@@ -7,6 +7,19 @@ import fixture from "@pe/ducts-web/fixtures/fan-sheet.json";
 import { espWarnings } from "../picture.tsx";
 import { Ledger, Roster } from "./view.tsx";
 
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+// Virtual rows measure their scroller; jsdom has no layout.
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.hasAttribute("data-scroll") ? 600 : 0;
+  },
+});
+
 afterEach(cleanup);
 
 test.each([true, false])("roster ESP names its source when complete=%s", (complete) => {

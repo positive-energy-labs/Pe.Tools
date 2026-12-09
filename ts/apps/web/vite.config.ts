@@ -168,6 +168,9 @@ const config = defineConfig(({ mode, command }) => {
       // its map share a debug id, sources are repo-relative, and no source text is embedded.
       // stage-web.ts moves every map out of the served client tree.
       sourcemap: "hidden",
+      // lightningcss 1.32 cannot parse `@container anchored(...)` (overlay's flip rule, Chromium 143+),
+      // and its error recovery would drop the rule. Ship the CSS as Tailwind emits it.
+      cssMinify: false,
       rolldownOptions: {
         output: {
           // Feedback notes name the picked component; minified names would read `p`.

@@ -35,6 +35,7 @@
     "@pe/fans-contract": "workspace:*",
     "@pe/fans-domain": "workspace:*",
     "@pe/kit": "workspace:*",
+    "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "react": "^19.2.0",
     "zod": "4.3.6"
