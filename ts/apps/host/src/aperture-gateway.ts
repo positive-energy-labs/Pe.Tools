@@ -20,8 +20,14 @@ import {
   type ApertureFamily,
   type ApertureStatus,
 } from "@pe/host-contracts/aperture";
+import type { HomeWrite } from "@pe/host-contracts/kinds";
 import { readTier } from "@pe/host-internal/settings-files";
-import { writeSettingTier } from "./tiered-settings.ts";
+import {
+  notifySettingWritten,
+  registerSettingReconciler,
+  watchSettingTiers,
+  writeSettingTier,
+} from "./tiered-settings.ts";
 
 /** The T3 plugin-host seam, as `t3code-pe` serves it: plain JSON, decoded on T3's side. */
 export interface T3ProviderInstances {
@@ -32,9 +38,16 @@ export interface T3ProviderInstances {
 // Process-scoped like T3's own plugin hooks: one T3 server mounts one Pe plugin. Routes reach the
 // seam here instead of threading it through every app layer; unbound means Pe runs outside T3.
 let t3: T3ProviderInstances | undefined;
+let lastReconciled: { seam: T3ProviderInstances; signature: string } | undefined;
 export function bindT3ProviderInstances(seam: T3ProviderInstances) {
   t3 = seam;
-  return () => void (t3 === seam && (t3 = undefined));
+  lastReconciled = undefined;
+  return () => {
+    if (t3 === seam) {
+      t3 = undefined;
+      lastReconciled = undefined;
+    }
+  };
 }
 
 // --- Wire: `GET <gateway>/v1/models`, decoded here (shape from the pre-Wave-3 gateway-models.ts).
@@ -228,29 +241,35 @@ const canonical = (value: unknown): string =>
   );
 
 /**
- * What T3 must change so its Aperture instances match the reading: an upsert per family whose
- * instance differs, and (when `remove` permits) a removal per Pe-owned instance the reading no
- * longer derives. Start-up refresh passes `remove: "none"` so a transient empty reading never
- * wipes lanes without a person in the loop; explicit saves remove stale lanes. Instances Pe does
- * not own are never named.
+ * What T3 must change so its Aperture instances match the reading (or `null` when off/unconfigured):
+ * an upsert per family whose instance differs, and (when `remove` permits) a removal per Pe-owned
+ * instance the reading no longer derives. Start-up refresh passes `remove: "none"` so a transient
+ * empty reading never wipes lanes without a person in the loop; explicit writes, clears, undos, and
+ * external edits remove stale lanes. Instances Pe does not own are never named.
  */
 export function planAperture(
-  gateway: string,
+  gateway: string | null,
   models: readonly GatewayModel[],
   current: Readonly<Record<string, unknown>>,
   options: { remove?: "all" | "other-gateways" | "none" } = {},
 ) {
   const remove = options.remove ?? "all";
-  const desired = new Map(
-    apertureFamilies.flatMap((family) => {
-      const ids = laneModels(models, family);
-      const id = apertureInstanceId(gateway, family);
-      return ids.length ? [[id, apertureInstance(gateway, family, ids, current[id])] as const] : [];
-    }),
-  );
-  const currentGatewayIds = new Set(
-    apertureFamilies.map((family) => apertureInstanceId(gateway, family)),
-  );
+  const desired =
+    gateway === null
+      ? new Map<string, Record<string, unknown>>()
+      : new Map(
+          apertureFamilies.flatMap((family) => {
+            const ids = laneModels(models, family);
+            const id = apertureInstanceId(gateway, family);
+            return ids.length
+              ? [[id, apertureInstance(gateway, family, ids, current[id])] as const]
+              : [];
+          }),
+        );
+  const currentGatewayIds =
+    gateway === null
+      ? new Set<string>()
+      : new Set(apertureFamilies.map((family) => apertureInstanceId(gateway, family)));
   return [
     ...[...desired]
       .filter(([id, instance]) => canonical(current[id]) !== canonical(instance))
@@ -275,21 +294,27 @@ function readGatewayValue(tier: "user" | "firm"): unknown {
   return json && typeof json === "object" && "gateway" in json ? json.gateway : undefined;
 }
 
+function gatewayValueOf(json: unknown): unknown {
+  return json && typeof json === "object" && "gateway" in json
+    ? (json as Record<string, unknown>).gateway
+    : undefined;
+}
+
 function parseOrigin(value: unknown): string | null {
   const parsed = apertureGatewaySchema.safeParse(value);
   return parsed.success ? parsed.data.replace(/\/$/, "") : null;
 }
 
-function savedGateway(): {
+type SavedGateway = {
   gateway: string | null;
   from: "user" | "firm" | null;
   firmGateway: string | null;
   off: boolean;
   bad: boolean;
-} {
-  const firmValue = readGatewayValue("firm");
+};
+
+function resolveSavedGateway(userValue: unknown, firmValue: unknown): SavedGateway {
   const firmGateway = parseOrigin(firmValue);
-  const userValue = readGatewayValue("user");
   if (userValue === false)
     return { gateway: null, from: "user", firmGateway, off: true, bad: false };
   if (userValue !== undefined && userValue !== null) {
@@ -304,6 +329,16 @@ function savedGateway(): {
       : { gateway: null, from: "firm", firmGateway: null, off: false, bad: true };
   }
   return { gateway: null, from: null, firmGateway: null, off: false, bad: false };
+}
+
+function savedGateway(): SavedGateway {
+  return resolveSavedGateway(readGatewayValue("user"), readGatewayValue("firm"));
+}
+
+function diskSignature(): string {
+  const userSha = readTier("user", "aperture", null).sha256 ?? "";
+  const firmSha = readTier("firm", "aperture", null).sha256 ?? "";
+  return `${userSha}:${firmSha}`;
 }
 
 function statusOf(
@@ -411,8 +446,132 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Probe, provision T3 first, and only after apply succeeds keep the URL at the user tier.
- * Passing `gateway: null` is an explicit clear: removes all Pe-owned lanes and clears the user tier. */
+type ReconcileCommitResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly status: 409 | 422; readonly message: string };
+
+type RemovePolicy = "all" | "other-gateways" | "none";
+
+type ReconcileApertureOptions = {
+  /** Override fetch for probing `GET <gateway>/v1/models` (defaults to `globalThis.fetch`). */
+  fetchImpl?: typeof fetch;
+  /** Removal policy: `"all"` (default), `"other-gateways"` (same-gateway refresh), or `"none"` (boot). */
+  remove?: RemovePolicy | ((savedBefore: SavedGateway) => RemovePolicy);
+  /** Pre-fetched reading (e.g. cached across boot retries for the same gateway). */
+  reading?: GatewayReading;
+  /**
+   * Optional transactional write: reconciles T3 against `target` first, and runs `commit` inside
+   * the aperture lock only after T3 apply succeeds (preserving P26: failed probe or T3 503 writes
+   * nothing to `Settings/aperture.json`).
+   */
+  transaction?: {
+    target: SavedGateway;
+    expectedTier?: "user" | "firm";
+    expectedSha256?: string | null;
+    commit: (savedBefore: SavedGateway) => ReconcileCommitResult | null;
+  };
+};
+
+/**
+ * Single idempotent owner that derives live T3 `aperture-*` provider instances from the Aperture
+ * gateway config state. Every path (Save, Clear, generic Undo/Redo, external file edit, and boot
+ * refresh) converges through this function.
+ */
+export async function reconcileAperture(
+  options: ReconcileApertureOptions = {},
+): Promise<ApertureStatus | ApertureRefusal> {
+  const { fetchImpl, transaction } = options;
+  if (!t3)
+    return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
+
+  let suppliedReading = options.reading;
+  for (let pass = 0; pass < 4; pass++) {
+    const target = transaction ? transaction.target : savedGateway();
+    if (target.bad)
+      return {
+        refused: true,
+        status: 422,
+        message: "The saved gateway is not an http(s) origin.",
+      };
+
+    const reading =
+      target.gateway === null
+        ? null
+        : (suppliedReading ?? (await readGatewayModels(target.gateway, fetchImpl)));
+    if (reading && !reading.ok) return { refused: true, status: 502, message: reading.problem };
+
+    const result = await withApertureLock(
+      async (): Promise<ApertureStatus | ApertureRefusal | "reread"> => {
+        const seam = t3;
+        if (!seam)
+          return {
+            refused: true,
+            status: 503,
+            message: "Pe is running outside T3: no T3 settings.",
+          };
+        const savedBefore = savedGateway();
+        if (transaction) {
+          if (
+            transaction.expectedTier !== undefined &&
+            transaction.expectedSha256 !== undefined &&
+            readTier(transaction.expectedTier, "aperture", null).sha256 !==
+              transaction.expectedSha256
+          ) {
+            return {
+              refused: true,
+              status: 409,
+              message: "The Aperture settings file changed while updating. Retry.",
+            };
+          }
+        } else if (
+          savedBefore.gateway !== target.gateway ||
+          savedBefore.off !== target.off ||
+          savedBefore.bad !== target.bad
+        ) {
+          return "reread";
+        }
+        const remove =
+          typeof options.remove === "function"
+            ? options.remove(savedBefore)
+            : (options.remove ?? "all");
+        let current: Readonly<Record<string, unknown>>;
+        try {
+          const existing = await seam.read();
+          const mutations = planAperture(
+            target.gateway,
+            reading?.ok ? reading.models : [],
+            existing,
+            { remove },
+          );
+          current = mutations.length ? await seam.apply(mutations) : existing;
+        } catch (error) {
+          return t3Unavailable(error);
+        }
+        if (transaction) {
+          const wrote = transaction.commit(savedBefore);
+          if (wrote && !wrote.ok)
+            return { refused: true, status: wrote.status, message: wrote.message };
+        }
+        lastReconciled = { seam, signature: diskSignature() };
+        return statusOf(savedGateway(), reading, current);
+      },
+    );
+
+    if (result !== "reread") return result;
+    suppliedReading = undefined;
+  }
+
+  return {
+    refused: true,
+    status: 409,
+    message: "Aperture gateway changed repeatedly while reconciling. Try again.",
+  };
+}
+
+/**
+ * Save or clear the Aperture gateway via `PUT /pe/aperture`: validates the request, then delegates
+ * provisioning/removal and user-tier commit to the single `reconcileAperture` owner.
+ */
 export async function saveApertureGateway(
   body: unknown,
   fetchImpl?: typeof fetch,
@@ -422,82 +581,101 @@ export async function saveApertureGateway(
     return { refused: true, status: 400, message: "Enter an http(s) address with no path." };
   if (!t3)
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
-  if (parsed.data.gateway === null) {
-    return withApertureLock(async () => {
-      const seam = t3;
-      if (!seam)
-        return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
-      let current: Readonly<Record<string, unknown>>;
-      try {
-        const existing = await seam.read();
-        const removals = Object.keys(existing)
-          .filter((id) => ownedId.test(id))
-          .toSorted()
-          .map((instanceId) => ({ operation: "remove", instanceId }));
-        current = removals.length ? await seam.apply(removals) : existing;
-      } catch (error) {
-        return t3Unavailable(error);
-      }
-      const user = readTier("user", "aperture", null);
-      const userGateway =
-        user.json !== null && typeof user.json === "object" && "gateway" in user.json
-          ? user.json.gateway
-          : undefined;
-      if (userGateway !== false) {
+
+  const nextValue: string | false =
+    parsed.data.gateway === null ? false : parsed.data.gateway.replace(/\/$/, "");
+  const target = resolveSavedGateway(nextValue, readGatewayValue("firm"));
+
+  return reconcileAperture({
+    fetchImpl,
+    remove:
+      nextValue === false
+        ? "all"
+        : (savedBefore) => (savedBefore.gateway !== target.gateway ? "all" : "other-gateways"),
+    transaction: {
+      target,
+      commit: (savedBefore) => {
+        const user = readTier("user", "aperture", null);
+        const userGateway = gatewayValueOf(user.json);
+        if (nextValue === false ? userGateway === false : savedBefore.gateway === target.gateway)
+          return null;
         const wrote = writeSettingTier(
           {
             owner: "aperture",
             tier: "user",
             path: ["gateway"],
-            value: false,
+            value: nextValue,
             expectedSha256: user.sha256,
           },
           { managedBy: "PUT /pe/aperture" },
         );
-        if (!wrote.ok)
-          return {
-            refused: true,
-            status: wrote.status === 409 ? 409 : 422,
-            message: wrote.message,
-          };
-      }
-      return statusOf(savedGateway(), null, current);
-    });
-  }
-  const gateway = parsed.data.gateway.replace(/\/$/, "");
-  const reading = await readGatewayModels(gateway, fetchImpl);
-  if (!reading.ok) return { refused: true, status: 502, message: reading.problem };
-  return withApertureLock(async () => {
-    const seam = t3;
-    if (!seam)
-      return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
-    const saved = savedGateway();
-    let current: Readonly<Record<string, unknown>>;
-    try {
-      const mutations = planAperture(gateway, reading.models, await seam.read(), {
-        remove: saved.gateway !== gateway ? "all" : "other-gateways",
-      });
-      current = mutations.length ? await seam.apply(mutations) : await seam.read();
-    } catch (error) {
-      return t3Unavailable(error);
-    }
-    if (saved.gateway !== gateway) {
-      const user = readTier("user", "aperture", null);
-      const wrote = writeSettingTier(
-        {
-          owner: "aperture",
-          tier: "user",
-          path: ["gateway"],
-          value: gateway,
-          expectedSha256: user.sha256,
-        },
-        { managedBy: "PUT /pe/aperture" },
-      );
-      if (!wrote.ok)
-        return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
-    }
-    return statusOf(savedGateway(), reading, current);
+        return wrote.ok
+          ? { ok: true }
+          : { ok: false, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
+      },
+    },
   });
+}
+
+// Register the single reconciler on `tiered-settings.ts` so generic Undo/Redo and external file
+// edits converge T3 provider instances through `reconcileAperture`.
+registerSettingReconciler("aperture", async (context) => {
+  if (!t3) {
+    const wrote = context.commit?.();
+    return { ok: true, wrote };
+  }
+  if (context.source === "external") {
+    if (
+      lastReconciled &&
+      lastReconciled.seam === t3 &&
+      lastReconciled.signature === diskSignature()
+    )
+      return { ok: true };
+    const result = await reconcileAperture({ remove: "all" });
+    if ("refused" in result) return { ok: false, message: result.message };
+    notifySettingWritten();
+    return { ok: true };
+  }
+  if (context.commit) {
+    const proposedGateway = gatewayValueOf(context.proposedJson);
+    const target = resolveSavedGateway(
+      context.tier === "user" ? proposedGateway : readGatewayValue("user"),
+      context.tier === "firm" ? proposedGateway : readGatewayValue("firm"),
+    );
+    let committed: HomeWrite | undefined;
+    const result = await reconcileAperture({
+      remove: "all",
+      transaction: {
+        target,
+        expectedTier: context.tier === "project" ? undefined : context.tier,
+        expectedSha256: context.expectedSha256,
+        commit: () => {
+          committed = context.commit!();
+          return committed.ok
+            ? { ok: true }
+            : {
+                ok: false,
+                status: 409,
+                message: "The Aperture settings file changed while undoing. Re-read the Timeline.",
+              };
+        },
+      },
+    });
+    if ("refused" in result) return { ok: false, message: result.message };
+    return { ok: true, wrote: committed };
+  }
+  const result = await reconcileAperture({ remove: "all" });
+  return "refused" in result ? { ok: false, message: result.message } : { ok: true };
+});
+
+/**
+ * Watch `Settings/aperture.json` on disk so external edits converge T3 provider instances through
+ * the registered Aperture reconciler even before Settings is opened.
+ */
+export function watchApertureSettings(): () => void {
+  const watcher = watchSettingTiers(() => {});
+  watcher.read("aperture");
+  return () => watcher.close();
 }
 
 /**
@@ -507,33 +685,28 @@ export async function saveApertureGateway(
  * a newer save in the boot window is never undone.
  */
 export async function refreshApertureOnStart(log: (line: string) => void) {
-  let cached: { gateway: string; models: GatewayModel[] } | null = null;
+  let cached: { gateway: string; reading: Extract<GatewayReading, { ok: true }> } | null = null;
   for (let attempt = 0; attempt < 30; attempt++) {
     const { gateway } = savedGateway();
     if (!gateway || !t3) return;
     if (!cached || cached.gateway !== gateway) {
       const reading = await readGatewayModels(gateway);
       if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
-      cached = { gateway, models: reading.models };
+      cached = { gateway, reading };
     }
-    const step = await withApertureLock(async () => {
-      const currentSaved = savedGateway();
-      const seam = t3;
-      if (!currentSaved.gateway || !seam) return "done" as const;
-      if (currentSaved.gateway !== cached!.gateway) return "reread" as const;
-      try {
-        const mutations = planAperture(currentSaved.gateway, cached!.models, await seam.read(), {
-          remove: "none",
-        });
-        if (mutations.length) await seam.apply(mutations);
-        log(`aperture: ${mutations.length} lane change(s) for ${currentSaved.gateway}`);
-        return "done" as const;
-      } catch {
-        return "retry" as const;
-      }
+    const result = await reconcileAperture({
+      remove: "none",
+      reading: cached.reading,
     });
-    if (step === "done") return;
-    if (step === "retry" && attempt + 1 < 30) {
+    if (!("refused" in result)) {
+      log(`aperture: reconciled ${result.lanes.length} lane(s) for ${result.gateway ?? "none"}`);
+      return;
+    }
+    if (result.status !== 503) {
+      log(`aperture: start reconcile stopped (${result.status}): ${result.message}`);
+      return;
+    }
+    if (attempt + 1 < 30) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

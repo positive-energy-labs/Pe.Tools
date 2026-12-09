@@ -3,13 +3,14 @@
  * the gateway address; T3's settings hold the provider instances it provisions. Standard
  * subscriptions stay in T3's own provider settings, linked here, never repeated.
  */
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
 import { Input, Label } from "@pe/kit/lang/input";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { peClient } from "#/host/pe-client";
+import { feed } from "#/work/feed-client";
 
 type ApertureStatus = z.output<(typeof httpRoutes)["aperture.get"]["output"]>;
 type Lane = ApertureStatus["lanes"][number];
@@ -27,21 +28,42 @@ export function ApertureCard({ refusal }: { refusal: string | null }) {
   const [gateway, setGateway] = useState("");
   const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
   const [pending, startTransition] = useTransition();
-  const show = (next: ApertureStatus) => {
+  const requestSeq = useRef(0);
+  const lastSavedGateway = useRef("");
+  const show = (next: ApertureStatus, syncInput = true) => {
     setStatus(next);
-    setGateway(next.gateway ?? "");
+    const nextGateway = next.gateway ?? "";
+    if (syncInput || nextGateway !== lastSavedGateway.current) {
+      lastSavedGateway.current = nextGateway;
+      setGateway(nextGateway);
+    }
   };
   useEffect(() => {
     setStatus(null);
     if (refusal) return;
     let stopped = false;
-    void peClient.call("aperture.get", {}).then(
-      (next) => !stopped && show(next),
-      (error: unknown) =>
-        !stopped && setSaid({ text: "Could not read the Aperture lane.", detail: message(error) }),
-    );
+    const load = (syncInput: boolean) => {
+      const seq = ++requestSeq.current;
+      void peClient.call("aperture.get", {}).then(
+        (next) => {
+          if (!stopped && seq === requestSeq.current) show(next, syncInput);
+        },
+        (error: unknown) => {
+          if (!stopped && seq === requestSeq.current)
+            setSaid({ text: "Could not read the Aperture lane.", detail: message(error) });
+        },
+      );
+    };
+    load(true);
+    const stopFeed = feed.subscribe({
+      fact: ({ event }) => {
+        if (event.kind === "reading" && event.key === "settings.machine") load(false);
+      },
+      gap: () => load(false),
+    });
     return () => {
       stopped = true;
+      stopFeed();
     };
   }, [refusal]);
   const save = () =>

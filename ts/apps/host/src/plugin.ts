@@ -19,6 +19,7 @@ import { startInstalledTray } from "./installed-tray.ts";
 import {
   bindT3ProviderInstances,
   refreshApertureOnStart,
+  watchApertureSettings,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
@@ -398,8 +399,10 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
   });
 
   const unbindAperture = bindT3ProviderInstances(host.providerInstances);
+  const stopApertureWatch = watchApertureSettings();
   void refreshApertureOnStart((line) => console.info(`pe-plugin: ${line}`));
   host.onShutdown(async () => {
+    stopApertureWatch();
     unbindAperture();
     await shutdownPlugin({ awaitClaim: true });
   });

@@ -16,7 +16,7 @@ import { existsSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/agent-contracts";
-import { homeWriteRowSchema } from "@pe/agent-contracts";
+import { homeWriteRowSchema, refuse } from "@pe/agent-contracts";
 import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -37,6 +37,53 @@ const tierFileKind = homeKind({
 export interface HomeWriteSource {
   rows(filter: { owner: string; homes: readonly string[] }): HomeWriteRow[];
   step(ref: { home: string; sha256: string }, by: Caller): HomeWrite;
+}
+
+type SettingChangeSource = "write" | "undo" | "redo" | "external";
+type SettingReconcileContext = {
+  readonly owner: string;
+  readonly tier: SettingTier;
+  readonly source: SettingChangeSource;
+  /** Parsed JSON that a transactional write/undo is about to commit to `tier`. */
+  readonly proposedJson?: unknown;
+  /** Expected current file SHA-256 for `tier`, checked before mutating derived state. */
+  readonly expectedSha256?: string | null;
+  /**
+   * Commit callback for transactional paths (Undo/Redo). When supplied, the reconciler runs
+   * `commit()` only after derived state converges; if reconciliation fails, `commit()` is not
+   * called and the setting file + ledger stay untouched.
+   */
+  readonly commit?: () => HomeWrite;
+};
+type SettingReconcileResult =
+  | { readonly ok: true; readonly wrote?: HomeWrite }
+  | { readonly ok: false; readonly message: string };
+type SettingReconciler = (context: SettingReconcileContext) => Promise<SettingReconcileResult>;
+
+const reconcilers = new Map<string, SettingReconciler>();
+
+/**
+ * Register the single derived-state reconciler for a setting owner so generic Undo/Redo and
+ * external file edits converge through the same owner as direct saves.
+ */
+export function registerSettingReconciler(
+  owner: string,
+  reconciler: SettingReconciler,
+): () => void {
+  reconcilers.set(owner, reconciler);
+  return () => {
+    if (reconcilers.get(owner) === reconciler) reconcilers.delete(owner);
+  };
+}
+
+/** Notify every registered setting reconciler that a tier root changed (e.g. firm home updated). */
+export async function reconcileAllSettingOwners(
+  tier: SettingTier,
+  source: SettingChangeSource,
+): Promise<void> {
+  for (const [owner, reconciler] of reconcilers) {
+    await reconciler({ owner, tier, source }).catch(() => {});
+  }
 }
 /** One saved home write (`pe.db` `home_write`), and when its undo landed. */
 type HomeWriteEvent = {
@@ -94,41 +141,61 @@ const undoRefusal = (row: HomeWriteRow): string | null => {
     return `${row.path} cannot be read. The file is kept.`;
   }
 };
+function prepareHomeUndo(ref: { home: string; sha256: string }, by: Caller) {
+  // StepRef.home identifies the file, as C2's second-source door requires, not just its root.
+  const log = events();
+  const active = new Set(activeWrites(log));
+  const found = log.findLast(
+    ({ row }) => active.has(row) && row.path === ref.home && row.sha256 === ref.sha256,
+  );
+  if (!found) throw Error("This home write is no longer available to undo. Re-read the Timeline.");
+  const { row } = found;
+  if (by.kind !== row.by.kind || (by.kind !== "human" && by.kind !== "pea"))
+    throw Error("Only the save's author can undo it.");
+  const refusal = undoRefusal(row);
+  if (refusal) throw Error(refusal);
+  const file = tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner);
+  if (file.path !== row.path)
+    throw Error("The home write path does not match its owner. The file is kept.");
+  const prior = row.priorSha256 === null ? null : rested(hostState(), row.priorSha256);
+  if (prior?.kind !== "ok")
+    throw Error("The prior bytes are unavailable or damaged. The file is kept.");
+  return { found, row, file, prior };
+}
+
+function commitHomeUndo(prepared: ReturnType<typeof prepareHomeUndo>, by: Caller): HomeWrite {
+  const { found, row, file, prior } = prepared;
+  const wrote = writeHome(file, prior.bytes, row.sha256);
+  if (wrote.ok) {
+    hostPeDb().transaction("home-undo", (tx) =>
+      tx
+        .update(homeWrite)
+        .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
+        .where(eq(homeWrite.seq, found.seq))
+        .run(),
+    );
+    notifySettingWritten();
+  }
+  return wrote;
+}
+
 export const homeWriteSource: HomeWriteSource = {
   rows: ({ owner, homes }) =>
     events()
       .map(({ row }) => row)
       .filter((row) => row.owner === owner && homes.includes(row.home)),
   step(ref, by) {
-    // StepRef.home identifies the file, as C2's second-source door requires, not just its root.
-    const log = events();
-    const active = new Set(activeWrites(log));
-    const found = log.findLast(
-      ({ row }) => active.has(row) && row.path === ref.home && row.sha256 === ref.sha256,
-    );
-    if (!found)
-      throw Error("This home write is no longer available to undo. Re-read the Timeline.");
-    const { row } = found;
-    if (by.kind !== row.by.kind || (by.kind !== "human" && by.kind !== "pea"))
-      throw Error("Only the save's author can undo it.");
-    const refusal = undoRefusal(row);
-    if (refusal) throw Error(refusal);
-    const file = tierFileKind.in(hostState().home({ root: row.home, tier: row.tier }), row.owner);
-    if (file.path !== row.path)
-      throw Error("The home write path does not match its owner. The file is kept.");
-    const prior = row.priorSha256 === null ? null : rested(hostState(), row.priorSha256);
-    if (prior?.kind !== "ok")
-      throw Error("The prior bytes are unavailable or damaged. The file is kept.");
-    const wrote = writeHome(file, prior.bytes, row.sha256);
+    const prepared = prepareHomeUndo(ref, by);
+    const wrote = commitHomeUndo(prepared, by);
     if (wrote.ok) {
-      hostPeDb().transaction("home-undo", (tx) =>
-        tx
-          .update(homeWrite)
-          .set({ undoneAt: new Date().toISOString(), undoneByJson: JSON.stringify(by) })
-          .where(eq(homeWrite.seq, found.seq))
-          .run(),
-      );
-      for (const listener of listeners) listener();
+      const reconciler = reconcilers.get(prepared.row.owner);
+      if (reconciler) {
+        void reconciler({
+          owner: prepared.row.owner,
+          tier: prepared.row.tier,
+          source: "undo",
+        }).catch(() => {});
+      }
     }
     return wrote;
   },
@@ -183,7 +250,27 @@ registerTimelineSource({
   },
   async step(direction, ref, caller) {
     if (direction !== "undo" || !("home" in ref)) throw Error("Home writes support undo only.");
-    return homeWriteSource.step(ref, caller);
+    const prepared = prepareHomeUndo(ref, caller);
+    const reconciler = reconcilers.get(prepared.row.owner);
+    if (!reconciler) return commitHomeUndo(prepared, caller);
+    let proposedJson: unknown;
+    try {
+      proposedJson = JSON.parse(prepared.prior.bytes.toString("utf8"));
+    } catch {
+      proposedJson = undefined;
+    }
+    const reconciled = await reconciler({
+      owner: prepared.row.owner,
+      tier: prepared.row.tier,
+      source: direction,
+      proposedJson,
+      expectedSha256: prepared.row.sha256,
+      commit: () => commitHomeUndo(prepared, caller),
+    });
+    if (!reconciled.ok) {
+      return refuse("refused", reconciled.message, "Retry once derived state can be updated.");
+    }
+    return reconciled.wrote ?? commitHomeUndo(prepared, caller);
   },
 });
 
@@ -204,6 +291,10 @@ export function watchSettingTiers(changed: () => void) {
           const next = JSON.stringify(readTier(tier.tier, owner, pointer));
           if (next === previous) return;
           previous = next;
+          const reconciler = reconcilers.get(owner);
+          if (reconciler) {
+            void reconciler({ owner, tier: tier.tier, source: "external" }).catch(() => {});
+          }
           changed();
         };
         const watcher = watch(base, { recursive: true, persistent: false }, (_event, file) => {
@@ -224,6 +315,10 @@ export function watchSettingTiers(changed: () => void) {
 }
 
 const listeners = new Set<() => void>();
+/** Notify listeners that a setting changed (read-graph invalidation and `/feed` refresh). */
+export function notifySettingWritten(): void {
+  for (const listener of listeners) listener();
+}
 /** A setting write on this host; the read graph invalidates its settings inputs on it. */
 export const onSettingWritten = (listener: () => void) => {
   listeners.add(listener);
@@ -373,7 +468,7 @@ export function writeSettingTier(
   });
   if (!wrote.ok)
     return { ok: false, status: 409, message: `${read.path} changed since it was read.` };
-  for (const listener of listeners) listener();
+  notifySettingWritten();
   return {
     ok: true,
     tier: request.tier,

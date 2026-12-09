@@ -1,8 +1,11 @@
+import { bindWork } from "@pe/agent-contracts";
 import { apertureGatewaySchema } from "@pe/host-contracts/aperture";
 import { readTier } from "@pe/host-internal/settings-files";
+import { memoryLanding, RouteWorkspace } from "@pe/runtime";
+import { withInvocationContext } from "@pe/runtime/context";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   apertureInstanceId,
@@ -11,10 +14,14 @@ import {
   laneModels,
   planAperture,
   readGatewayModels,
+  reconcileAperture,
   refreshApertureOnStart,
   saveApertureGateway,
+  watchApertureSettings,
 } from "../src/aperture-gateway.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
+import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { human } from "./callers.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
 
 const gateway = "https://aperture.example.ts.net";
@@ -586,5 +593,274 @@ test("clearing with a firm default stores an explicit user off that survives res
     globalThis.fetch = originalFetch;
     vi.unstubAllEnvs();
     rmSync(drive, { recursive: true, force: true });
+  }
+});
+
+function settingsTimelineHarness() {
+  const workspace = new RouteWorkspace({
+    registrations: [],
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
+  });
+  const noReceipts = async () => [];
+  const timeline = hostTimeline(workspace, noReceipts);
+  const routes = createPeRoutes({
+    workspace,
+    registrations: [],
+    timelineReceipts: noReceipts,
+  });
+  const works = [bindWork("settings", null)];
+  return {
+    read: () => timeline.read(works, "human"),
+    async undo(expected: unknown) {
+      const response = await withInvocationContext({ caller: human }, () =>
+        routes.fetch(
+          new Request("http://127.0.0.1/pe/route-state/settings/history", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ direction: "undo", works, expected }),
+          }),
+        ),
+      );
+      return response.json() as Promise<Record<string, unknown>>;
+    },
+  };
+}
+
+test("P46: generic Settings Undo after Save -> Clear re-provisions live T3 Aperture instances", async () => {
+  const userInstances = {
+    codex: { driver: "codex" },
+    "claude-work": { driver: "claudeAgent", displayName: "Work" },
+  };
+  const t3 = fakeProviderInstances(userInstances);
+  unbind = bindT3ProviderInstances(t3);
+  const userPath = readTier("user", "aperture", null).path;
+  if (userPath) rmSync(userPath, { force: true });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    const h = settingsTimelineHarness();
+
+    // 1. Save provisions both Aperture lanes.
+    const saved = await saveApertureGateway({ gateway }, answering(listing));
+    if ("refused" in saved) throw new Error(saved.message);
+    const saveSha = readTier("user", "aperture", null).sha256;
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "claude-work",
+        "codex",
+        apertureInstanceId(gateway, "messages"),
+        apertureInstanceId(gateway, "responses"),
+      ].toSorted(),
+    );
+
+    // 2. Clear removes Aperture lanes while preserving user providers.
+    const cleared = await saveApertureGateway({ gateway: null });
+    if ("refused" in cleared) throw new Error(cleared.message);
+    expect(await t3.read()).toEqual(userInstances);
+
+    // 3. Ordinary Settings Timeline offers Undo for the Clear write.
+    const beforeUndo = await h.read();
+    expect(beforeUndo.undo).toMatchObject({
+      home: userPath,
+      label: expect.stringContaining("aperture gateway at user"),
+    });
+
+    // 4. Generic Settings Undo restores the gateway file bytes AND re-provisions T3 instances.
+    const undone = await h.undo(beforeUndo.undo);
+    expect(undone).toMatchObject({ ok: true });
+    expect(readTier("user", "aperture", null).sha256).toBe(saveSha);
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "claude-work",
+        "codex",
+        apertureInstanceId(gateway, "messages"),
+        apertureInstanceId(gateway, "responses"),
+      ].toSorted(),
+    );
+    expect(await t3.read()).toMatchObject(userInstances);
+    const statusAfterUndo = await apertureStatus(answering(listing));
+    if ("refused" in statusAfterUndo) throw new Error(statusAfterUndo.message);
+    expect(statusAfterUndo.lanes.map((lane) => [lane.family, lane.state])).toEqual([
+      ["messages", "current"],
+      ["responses", "current"],
+    ]);
+
+    // 5. Clear after Undo removes the Aperture instances again.
+    const clearedAgain = await saveApertureGateway({ gateway: null });
+    if ("refused" in clearedAgain) throw new Error(clearedAgain.message);
+    expect(await t3.read()).toEqual(userInstances);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("generic Settings Undo converges across gateway switch and Save -> Clear -> Save -> Undo -> Undo", async () => {
+  const gatewayA = "https://undo-a.example.ts.net";
+  const gatewayB = "https://undo-b.example.ts.net";
+  const userInstances = { codex: { driver: "codex" } };
+  const t3 = fakeProviderInstances(userInstances);
+  unbind = bindT3ProviderInstances(t3);
+  const userPath = readTier("user", "aperture", null).path;
+  if (userPath) rmSync(userPath, { force: true });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  try {
+    const h = settingsTimelineHarness();
+
+    // Save A -> Save B -> Undo switches live T3 lanes from B back to A.
+    expect(await saveApertureGateway({ gateway: gatewayA }, answering(listing))).not.toHaveProperty(
+      "refused",
+    );
+    expect(await saveApertureGateway({ gateway: gatewayB }, answering(listing))).not.toHaveProperty(
+      "refused",
+    );
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "codex",
+        apertureInstanceId(gatewayB, "messages"),
+        apertureInstanceId(gatewayB, "responses"),
+      ].toSorted(),
+    );
+
+    const undoB = await h.read();
+    expect(await h.undo(undoB.undo)).toMatchObject({ ok: true });
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "codex",
+        apertureInstanceId(gatewayA, "messages"),
+        apertureInstanceId(gatewayA, "responses"),
+      ].toSorted(),
+    );
+
+    // Clear -> Save B -> Undo removes B (restoring off) -> Undo restores A!
+    expect(await saveApertureGateway({ gateway: null })).not.toHaveProperty("refused");
+    expect(await t3.read()).toEqual(userInstances);
+    expect(await saveApertureGateway({ gateway: gatewayB }, answering(listing))).not.toHaveProperty(
+      "refused",
+    );
+    expect(Object.keys(await t3.read())).toContain(apertureInstanceId(gatewayB, "messages"));
+
+    const undoToOff = await h.read();
+    expect(await h.undo(undoToOff.undo)).toMatchObject({ ok: true });
+    expect(
+      (readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway,
+    ).toBe(false);
+    expect(await t3.read()).toEqual(userInstances);
+
+    const undoToA = await h.read();
+    expect(await h.undo(undoToA.undo)).toMatchObject({ ok: true });
+    expect(
+      (readTier("user", "aperture", null).json as Record<string, unknown> | null)?.gateway,
+    ).toBe(gatewayA);
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "codex",
+        apertureInstanceId(gatewayA, "messages"),
+        apertureInstanceId(gatewayA, "responses"),
+      ].toSorted(),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("generic Settings Undo refuses atomically without desync when gateway is unreachable, then succeeds once reachable", async () => {
+  const userInstances = { codex: { driver: "codex" } };
+  const t3 = fakeProviderInstances(userInstances);
+  unbind = bindT3ProviderInstances(t3);
+  const userPath = readTier("user", "aperture", null).path;
+  if (userPath) rmSync(userPath, { force: true });
+
+  const originalFetch = globalThis.fetch;
+  try {
+    const h = settingsTimelineHarness();
+    expect(await saveApertureGateway({ gateway }, answering(listing))).not.toHaveProperty(
+      "refused",
+    );
+    const saveSha = readTier("user", "aperture", null).sha256;
+    expect(await saveApertureGateway({ gateway: null })).not.toHaveProperty("refused");
+    const clearSha = readTier("user", "aperture", null).sha256;
+    expect(await t3.read()).toEqual(userInstances);
+
+    // Gateway goes down: Undo must refuse without restoring file bytes or consuming the ledger row.
+    globalThis.fetch = refusing;
+    const before = await h.read();
+    expect(await h.undo(before.undo)).toMatchObject({
+      ok: false,
+      kind: "refused",
+    });
+    expect(readTier("user", "aperture", null).sha256).toBe(clearSha);
+    expect(await t3.read()).toEqual(userInstances);
+
+    // Once the gateway answers again, the same Undo succeeds and converges both file and T3.
+    globalThis.fetch = answering(listing);
+    const retry = await h.read();
+    expect(retry.undo).toEqual(before.undo);
+    expect(await h.undo(retry.undo)).toMatchObject({ ok: true });
+    expect(readTier("user", "aperture", null).sha256).toBe(saveSha);
+    expect(Object.keys(await t3.read()).toSorted()).toEqual(
+      [
+        "codex",
+        apertureInstanceId(gateway, "messages"),
+        apertureInstanceId(gateway, "responses"),
+      ].toSorted(),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("reconcileAperture is idempotent and external edits to Settings/aperture.json converge T3", async () => {
+  const externalGateway = "https://external-edit.example.ts.net";
+  const userInstances = { codex: { driver: "codex" } };
+  const t3 = fakeProviderInstances(userInstances);
+  let applyCalls = 0;
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: (mutations) => {
+      applyCalls += 1;
+      return t3.apply(mutations);
+    },
+  });
+  const userPath = readTier("user", "aperture", null).path;
+  if (!userPath) throw new Error("expected user aperture settings path");
+  rmSync(userPath, { force: true });
+  mkdirSync(dirname(userPath), { recursive: true });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering(listing);
+  const stopWatch = watchApertureSettings();
+  try {
+    // External write of a gateway URL converges T3 to that gateway's lanes.
+    writeFileSync(userPath, `${JSON.stringify({ gateway: externalGateway }, null, 2)}\n`);
+    await expect
+      .poll(async () => Object.keys(await t3.read()).toSorted())
+      .toEqual(
+        [
+          "codex",
+          apertureInstanceId(externalGateway, "messages"),
+          apertureInstanceId(externalGateway, "responses"),
+        ].toSorted(),
+      );
+
+    // Explicit reconcile again is a no-op (strictly idempotent: zero apply calls).
+    const beforeIdempotent = applyCalls;
+    const second = await reconcileAperture({ fetchImpl: answering(listing) });
+    expect(second).not.toHaveProperty("refused");
+    expect(applyCalls).toBe(beforeIdempotent);
+
+    // External write of `gateway: false` removes owned lanes while preserving user providers.
+    writeFileSync(userPath, `${JSON.stringify({ gateway: false }, null, 2)}\n`);
+    await expect.poll(() => t3.read()).toEqual(userInstances);
+  } finally {
+    stopWatch();
+    globalThis.fetch = originalFetch;
   }
 });

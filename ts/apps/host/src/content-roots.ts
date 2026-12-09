@@ -17,6 +17,7 @@ import {
 } from "@pe/host-contracts/product-paths";
 import { patchState } from "@pe/host-contracts/kinds";
 import { hostOwnership, hostState } from "./host-ownership.ts";
+import { reconcileAllSettingOwners } from "./tiered-settings.ts";
 
 export const contentRootsRefreshMs = 30_000;
 export const contentRootsResolveTimeoutMs = 5_000;
@@ -355,5 +356,6 @@ export async function writeHomesConfig(value: unknown): Promise<HomesStatus> {
   patchState(file, next);
   await reresolveContentRoots();
   refreshDiagnosticFirmHome();
+  void reconcileAllSettingOwners("firm", "external");
   return homesStatus();
 }
