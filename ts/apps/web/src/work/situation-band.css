@@ -1,12 +1,17 @@
-/* The situation band (situation-band.tsx) as a grid. Verbs, status and the Timeline share the row by
-   fractions with content-free minimums, so a landing outcome, a busy glyph or a refusal moves no
-   neighbour (S3: the flex verbs wrapper grew with its outcome and wrapped the Timeline). */
+/* The situation band (situation-band.tsx) as a grid. The context gives way first; the verbs keep
+   their buttons plus a fixed outcome slot, the status a few characters and the tape its floor; the
+   rest is shared by fractions. Every floor is content-free past the buttons, so a landing outcome,
+   a busy glyph or a refusal moves no neighbour (S3: the flex verbs wrapper grew with its outcome and
+   wrapped the Timeline). */
 .pe-band {
   container-type: inline-size;
 }
 .pe-band-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr) minmax(18rem, 4fr);
+  grid-template-columns: minmax(0, auto) minmax(min-content, 1.5fr) minmax(6ch, 1fr) minmax(
+      18rem,
+      4fr
+    );
   align-items: center;
   gap: var(--spacing-gutter);
   min-block-size: var(--spacing-row);
@@ -16,13 +21,17 @@
 .pe-band-row output {
   flex-wrap: nowrap;
 }
-/* A narrow band (the tool beside an open dock) gives the Timeline tape its own row; the steps alone
-   are a fixed width and keep their place. */
+/* The primary verb's outcome slot: a fixed width whatever it says (a longer one is cut and hinted). */
+.pe-band-row > :nth-child(2) > output {
+  contain: inline-size;
+  min-inline-size: 8ch;
+}
+/* A narrow band (the tool beside an open dock) gives the Timeline, tape or steps, its own row. */
 @container (width < 44rem) {
   .pe-band-row {
-    grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, auto) minmax(min-content, 1.5fr) minmax(6ch, 1fr);
   }
-  .pe-band-row > [data-slot="shell-timeline"] {
+  .pe-band-row > :nth-child(4) {
     grid-column: 1 / -1;
   }
 }
