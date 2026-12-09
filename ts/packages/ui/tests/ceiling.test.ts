@@ -14,9 +14,9 @@ const CEILINGS: Record<string, number> = {
   pane: 298,
   write: 520,
   teach: 298,
-  editor: 700,
+  editor: 444,
 };
-const TOTAL = 2892;
+const TOTAL = 2636;
 
 const src = join(import.meta.dirname, "..", "src");
 
