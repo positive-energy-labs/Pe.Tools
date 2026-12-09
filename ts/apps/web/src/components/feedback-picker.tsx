@@ -72,7 +72,8 @@ export function FeedbackPicker() {
       component: context.componentName,
       components: context.stack.map((f) => f.functionName).filter((n): n is string => !!n),
       html: context.htmlPreview.slice(0, 4000),
-      rect,
+      // react-grab's bounds carry borderRadius; the contract's rect is strict (four numbers).
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
       picture: picture.dataUrl,
       picture_error: picture.error,

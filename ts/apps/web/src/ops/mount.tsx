@@ -133,7 +133,7 @@ function OpsBody({
           <List
             of={list}
             label="Operation receipts"
-            search={{ label: "Search receipts" }}
+            search
             empty={
               <Empty story="scope" exit="Run a semantic command to create a receipt">
                 No receipts

@@ -56,17 +56,19 @@ export function OpForm({
   const first = problems[0];
   return (
     <ArtifactFrame
+      label="Request JSON"
       head={
         <>
-          <span className="caps text-ink-2">request</span>
           <span className="text-ink-2">{schemaJson ? "schema" : "no schema"}</span>
+          {/* Only the count rides the head: pane's Rail holds head children un-shrinkable
+              (tracer-gaps, ub-routes ops), so the first problem's words are its hint. */}
           <span
-            {...useHint(first?.message)}
-            className="ml-auto truncate font-mono"
+            {...useHint(first && `${first.path || "/"} ${first.message}`)}
+            className="font-mono"
             data-tone={first ? "alarm" : undefined}
           >
             {first
-              ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"} · ${first.path || "/"} ${first.message}`
+              ? `${problems.length} ${problems.length === 1 ? "problem" : "problems"}`
               : "valid"}
           </span>
         </>

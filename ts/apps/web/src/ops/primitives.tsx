@@ -73,7 +73,7 @@ export function TreeView({ nodes, label }: { nodes: TreeNode[]; label: string })
       <List
         of={of}
         label={label}
-        search={{ label: `Search ${label}` }}
+        search
         empty={
           <Empty story="scope" exit="run the operation on a richer document">
             no {label}
