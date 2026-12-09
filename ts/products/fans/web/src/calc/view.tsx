@@ -1,4 +1,5 @@
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
+import { useElementIndex } from "@pe/web-kernel/element-index";
 import { cellSource, espWord } from "@pe/agent-contracts/slots";
 /**
  * The fan sheet view of /ducts (`?stage=sheet`, the head's "Pricing fans" stage; protoui rounds 1 to 3, 2026-10-28, variant A "Ledger"
@@ -40,6 +41,7 @@ const FIELDS = [
 
 export function Roster({ props }: { props: RosterProps }) {
   const subject = useAdmittedSubject();
+  const elements = useElementIndex();
   const wait = props.busy || props.loading ? "Wait for the current read" : null;
   // A blank firm tag falls back to the unit's Mark or family.
   const nameOf = props.nameOf;
@@ -66,6 +68,8 @@ export function Roster({ props }: { props: RosterProps }) {
     selected,
     onPick: (key) => props.open(named.find((fan) => stableFanKey(fan) === key)!),
     refused: (fan) => subject?.toggleRefusal(stableFanKey(fan)) ?? wait,
+    // A row is its fan's Revit element: hover lights it here and in the picture (attention).
+    subject: (fan) => elements.keyOf(fan.unitId) ?? "",
   });
   return (
     <>

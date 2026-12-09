@@ -137,8 +137,9 @@ export function AttentionScope(p: {
   useEffect(() => {
     if (!host) return;
     const enrolled = new Map<Element, { ref: Ref; stop: () => void }>();
+    // A mark that names no document (a list row's `subject`) is this scope's document's.
     const refOf = (node: Element) => {
-      const [doc, key] = IDENTITY.map((name) => node.getAttribute(name));
+      const [doc, key] = IDENTITY.map((name, i) => node.getAttribute(name) ?? (i ? null : p.doc));
       return doc && key ? { doc, key: key as SubjectKey } : null;
     };
     const release = (node: Element) => (enrolled.get(node)?.stop(), enrolled.delete(node));
@@ -179,7 +180,7 @@ export function AttentionScope(p: {
       leave();
       enrolled.forEach((entry) => entry.stop());
     };
-  }, [host, registry]);
+  }, [host, registry, p.doc]);
   return (
     <AttentionDocument value={p.doc}>
       <div ref={setHost} className="contents">

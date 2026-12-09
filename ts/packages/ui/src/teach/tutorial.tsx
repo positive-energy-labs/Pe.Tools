@@ -133,7 +133,8 @@ export function Tutorial(p: {
         // Focus left in the closed sheet, or dropped to the body, goes back where it was.
         if (open || sheet.contains(at) || at === document.body) to?.focus({ preventScroll: true });
       }}
-      onKeyDown={(e) => e.key === "Escape" && e.currentTarget.hidePopover()}
+      // Capture: the sheet holding focus owns Escape before a page-wide binding (the stage's) eats it.
+      onKeyDownCapture={(e) => e.key === "Escape" && e.currentTarget.hidePopover()}
     >
       {open && ring && (
         <style>{`:is(${ring},[data-folded]:has(${ring})){outline:2px dashed var(--ink)}`}</style>

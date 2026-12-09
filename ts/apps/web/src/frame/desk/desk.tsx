@@ -133,7 +133,7 @@ export function Desk({ sheet, pane, floor }: { sheet: ReactNode; pane: number; f
           data-desk-sheet=""
           data-teach="tool"
           data-surface="sheet"
-          aria-label={active ? `${active.tool}, ${active.tell}` : "No tool is up"}
+          aria-label={active ? `${active.tool}, ${active.tell}` : "The tool"}
           {...piece("sheet", {
             travel: "reveal",
             hidden: !up,
