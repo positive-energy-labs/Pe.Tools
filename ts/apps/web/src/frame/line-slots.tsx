@@ -17,7 +17,6 @@ import { Button } from "@pe/ui/write";
 import { glyph } from "./desk/desk";
 import { piece } from "./move";
 import { useOpenRegisterRow } from "./register-rows";
-import { RouteControlsOutlet } from "#/navigation/route-controls";
 import { SHELL_REGIONS } from "#/route/teaching";
 import { SettingsHelpTrigger } from "#/machine/navigation";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -396,7 +395,6 @@ export function Dropped({
 export function LineActions() {
   return (
     <div data-line-doors="">
-      <RouteControlsOutlet />
       <span id="pe-feedback-cancel" />
       <SettingsHelpTrigger />
     </div>

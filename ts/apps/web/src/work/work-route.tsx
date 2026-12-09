@@ -85,7 +85,7 @@ export function WorkRoute({
         {!status?.says && (
           <span hidden aria-label="Route readiness" data-readiness={status?.readiness ?? "ready"} />
         )}
-        <RouteBand route={route}>
+        <RouteBand>
           <SituationBand
             context={
               <>

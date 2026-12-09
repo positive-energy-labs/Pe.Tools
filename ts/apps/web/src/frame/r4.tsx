@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { GraduationCap, Settings2 } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { routeManifest } from "@pe/agent-contracts/route-manifest";
-import { Scroll } from "@pe/ui/list";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
 import { Button, Chip, Empty, OutcomeDetails, useKeys } from "@pe/ui/write";
@@ -16,7 +15,6 @@ import { useThreadWorks } from "#/work/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
-import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
 import { DeskDoors, HELP_CHORD, useDeskDoor, useFace } from "./desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
@@ -105,9 +103,6 @@ function Page(props: FrameProps) {
   const parts = useDockParts(props);
   const navigation = useShellNavigation();
   const place = navigation?.active?.id;
-  const route = navigation?.route;
-  const settings = useSettingsProjection({ subject: route ?? undefined, appearance: false });
-  const hasSettingsFace = !!route && settings.sections.length > 0;
   const line = useShellLine();
   // A Place put up, or Pea's open of one, reveals a folded tools pane: the open asked for that
   // tool. With no tool the pane is the whole desk, so nothing folds it back.
@@ -179,14 +174,10 @@ function Page(props: FrameProps) {
             <Pane scroll="clip" body="flush" head={false}>
               <Desk
                 sheet={column(
-                  <ToolFaces
-                    settings={hasSettingsFace ? <SettingsProjection projection={settings} /> : null}
-                  >
-                    {parts.tools}
-                  </ToolFaces>,
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">{parts.tools}</div>,
                   parts.toolHead,
                   place,
-                  <FaceDoors hasSettingsFace={hasSettingsFace} />,
+                  <FaceDoors />,
                 )}
                 pane={dockSplit?.sizes[0] ?? 0}
                 floor={frame.minimums.end?.width ?? 0}
@@ -272,32 +263,8 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   };
 }
 
-/** The up tool's sheet shows its face: the tool or its own settings. The tool stays mounted under
- *  a face, so turning back loses nothing; the manual (`?facing=tutorial`) sits beside it. */
-function ToolFaces({ children, settings }: { children: ReactNode; settings: ReactNode }) {
-  const { face } = useFace();
-  const route = useShellNavigation()?.route;
-  const name = (route && manifestByKey.get(route)?.title) ?? "This tool";
-  const shown = route && face === "settings" && settings;
-  return (
-    <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={!!shown}>
-        {children}
-      </div>
-      {shown && (
-        <Scroll className="flex-1">
-          <div data-tool-settings="" className="flex flex-col gap-3 px-8 py-6">
-            <h1 className="t-title">{name} settings</h1>
-            {settings}
-          </div>
-        </Scroll>
-      )}
-    </>
-  );
-}
-
-/** The sheet's face doors: the manual opens beside the tool; settings replaces it while shown. */
-function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
+/** The sheet's face door: the manual opens beside the tool. */
+function FaceDoors() {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;
   if (!route) return null;
@@ -313,16 +280,6 @@ function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
         label={`${HELP_CHORD.label} (Alt+/)`}
         onPress={() => toggle("tutorial")}
       />
-      {hasSettingsFace && (
-        <Button
-          kind="quiet"
-          icon={glyph(Settings2)}
-          iconOnly
-          pressed={face === "settings"}
-          label={face === "settings" ? `Back to ${name}` : `${name} settings`}
-          onPress={() => toggle("settings")}
-        />
-      )}
     </span>
   );
 }

@@ -84,7 +84,7 @@ export function updateSaid(machine: Machine, checking = false): Said {
     }
     case "idle":
       return status.current && !machine.update.plan?.available
-        ? { text: `up to date ? ${status.current}` }
+        ? { text: `up to date · ${status.current}` }
         : { text: status.current ? "Update check needed" : "unread" };
   }
 }

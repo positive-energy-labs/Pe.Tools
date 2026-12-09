@@ -2,8 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import { Empty } from "@pe/ui/write";
-// The app's theme owner is still kit's (the Settings toggle writes it); this moves with that toggle.
-import { subscribeTheme } from "@pe/kit/theme";
+import { useScheme } from "@pe/ui/ground";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useDestination } from "#/navigation/state";
 import { browserAddress, openSeparateWindow, useAddressVisit } from "#/route/url";
@@ -48,11 +47,6 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
   return { environmentId: null, threadId: raw };
 }
 
-const themeNow = (): ToEmbed => ({
-  type: "pe:theme",
-  mode: document.documentElement.classList.contains("dark") ? "dark" : "light",
-});
-
 /** Pea's pane: T3's conversation in a same-origin frame, and the door to T3's own window. */
 export function T3Embed() {
   const { remote } = useEnvironmentAccess();
@@ -66,6 +60,8 @@ export function T3Embed() {
   const line = useShellLine();
   const face = useFace();
   const thread = useRouterState({ select: (state) => state.location.search.thread });
+  // Ground owns the theme; a toggle here or in another tab re-renders with the new scheme.
+  const scheme = useScheme();
 
   const post = (message: ToEmbed) => {
     if (ready.current) frame.current?.contentWindow?.postMessage(message, browserAddress().origin);
@@ -105,7 +101,7 @@ export function T3Embed() {
     if (!message) return;
     if (message.type === "pe:ready") {
       ready.current = true;
-      post(themeNow());
+      post({ type: "pe:theme", mode: scheme });
       if (thread) sendThread(thread);
     } else if (message.type === "pe:navigate") {
       // T3's embed bridge intercepts `/pe/*` links inside chat (t3code-pe AppRoot.tsx); Pe's own
@@ -116,20 +112,18 @@ export function T3Embed() {
     // Ctrl+K is the line's subject chord, Ctrl+Shift+K its find (frame/line.ts).
     else line.chord(message.shift ? "find" : "subject");
   });
-  const sendTheme = useEffectEvent(() => post(themeNow()));
   useEffect(() => {
     if (!remote) return;
     window.addEventListener("message", receive);
-    const stopTheme = subscribeTheme(sendTheme);
     return () => {
       window.removeEventListener("message", receive);
-      stopTheme();
       ready.current = false;
     };
   }, [remote]);
   useEffect(() => {
     if (thread) sendThread(thread);
   }, [thread]);
+  useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
 
   // A fixture window asks the host nothing, so it has no conversation to embed.
   if (!remote)
