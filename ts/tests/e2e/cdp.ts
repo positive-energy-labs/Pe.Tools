@@ -412,54 +412,6 @@ async function bindTarget(page: Page) {
   await page.click(new RegExp(`^${esc(doc)}${session ? `\\s+${esc(session)}$` : "(\\s|$)"}`));
 }
 
-export const PEA_PICKER = 'button[aria-label="Choose model"]';
-const PEA_MENU = '[data-list-popup][aria-label="Choose model"]';
-export const peaChoice = () => ({
-  provider: process.env.E2E_PROVIDER ?? "Codex",
-  model: process.env.E2E_MODEL ?? "5.6 Terra",
-  trait: process.env.E2E_TRAIT ?? "Low",
-});
-type PeaChoice = ReturnType<typeof peaChoice>;
-type PeaPage = Pick<Page, "count" | "clickAt" | "click" | "until" | "read">;
-const exactChoice = (word: string) =>
-  new RegExp(`^${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
-async function openPea(page: PeaPage) {
-  await page.until(async () => (await page.count(PEA_PICKER)) > 0, "the model picker", 30_000);
-  await page.clickAt(PEA_PICKER);
-}
-/** Read the ladder's selected crumbs, rather than the icon-only trigger. No Access rung exists. */
-export async function requirePea(page: PeaPage, choice: PeaChoice = peaChoice()) {
-  await openPea(page);
-  try {
-    await page.until(
-      async () => {
-        const words = await page.read<string[]>(
-          `[...document.querySelectorAll('${PEA_MENU} [data-list] > div:first-child button')].map(e => e.textContent.trim().toLowerCase())`,
-        );
-        return [choice.provider, choice.model, choice.trait].every(
-          (word, i) => words[i] === word.toLowerCase(),
-        );
-      },
-      `Pea = ${choice.provider} / ${choice.model} / ${choice.trait}`,
-      10_000,
-    );
-  } finally {
-    await page.clickAt(PEA_PICKER);
-  }
-}
-/** Select provider, model, then the first trait through the single ladder's real controls. */
-export async function setPea(page: PeaPage, choice: PeaChoice = peaChoice()) {
-  await openPea(page);
-  await page.clickAt(`${PEA_MENU} [data-list] > div:first-child > span:first-child > button`);
-  // Provider options append readiness (or the default's resolved provider) to their name.
-  await page.click(
-    new RegExp(`^${choice.provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`, "i"),
-    `${PEA_MENU} [role="listbox"]`,
-  );
-  await page.click(exactChoice(choice.model), `${PEA_MENU} [role="listbox"]`);
-  await page.click(exactChoice(choice.trait), `${PEA_MENU} [role="listbox"]`);
-}
-
 /** T3's composer editor, inside Pe's embed frame (composer-turn.ts names the frame's hooks). */
 const T3_FRAME = "document.querySelector('[data-t3-embed] iframe')?.contentDocument";
 const T3_EDITOR = `${T3_FRAME}?.querySelector('form[data-chat-composer-form] [data-testid="composer-editor"]')`;
@@ -493,12 +445,30 @@ export async function sendChat(page: Page, text: string, ms = 300_000) {
       });
   }
   // T3's editor sits in the frame: focus it there, then type trusted keys into what has focus.
-  await page.until(() => page.read<boolean>(`!!${T3_EDITOR}`), "T3's composer", 30_000);
+  await page
+    .until(() => page.read<boolean>(`!!${T3_EDITOR}`), "T3's composer", 30_000)
+    .catch(() => {
+      throw new Error("PRECONDITION: the embedded T3 composer did not mount");
+    });
   await page.read(`${T3_EDITOR}.focus()`);
   await page.type(text);
   const staged = await page.read<string>(`${T3_EDITOR}?.innerText.trim() ?? ""`);
   if (staged !== text)
     throw new Error(`ASSERT the composer takes the message: staged ${JSON.stringify(staged)}`);
+  await page
+    .until(
+      () =>
+        page.read<boolean>(
+          `!!${T3_FRAME}?.querySelector('form[data-chat-composer-form] button[type="submit"]:not(:disabled):not([aria-disabled="true"])')`,
+        ),
+      "T3's Send control to be available",
+      10_000,
+    )
+    .catch(() => {
+      throw new Error(
+        "PRECONDITION: T3 did not enable Send; check the default provider in the disposable workspace",
+      );
+    });
   await page.press("Enter");
   await page.until(
     () =>
