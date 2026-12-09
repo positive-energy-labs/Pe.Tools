@@ -113,7 +113,11 @@ function retirementDeclarationFailure(stepInput: { stepId?: string }, error: unk
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
-import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
+import {
+  bindActionDispatch,
+  type DispatchRefusal,
+  type NativeTerminal,
+} from "./action-dispatch.ts";
 import { readdir } from "node:fs/promises";
 import {
   stateKind,
@@ -122,10 +126,8 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { PeSqliteError, type PeDb } from "@pe/host-internal/sqlite";
-import {
-  verifiedEvidenceSha,
-  type VerifiedNativeEvidence,
-} from "@pe/host-internal/native-evidence";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
+import { verifiedEvidenceSha } from "./native-evidence-seal.ts";
 import { journalRows, writeJournal, pruneJournal } from "./journal-rows.ts";
 
 /** Whether a SQLite commit abort was caused by missing native terminal evidence (CHECK or trigger). */
@@ -547,12 +549,12 @@ const ownerIdentity = (row: ActionReceipt, parent?: string): RequestIdentityData
 };
 /** A step whose effect returned but whose `check` threw; live and recovery reads share it (K1b). */
 export const checkFailure = (error: unknown, result: unknown): DispatchFailure =>
-  error instanceof StepFailure && error.outcome !== "refused"
+  error instanceof StepFailure && error.outcome !== "refused" && error.outcome !== "unknown"
     ? failure(error)
     : {
         state: "failed",
         error: messageOf(error),
-        status: 409,
+        status: error instanceof StepFailure && error.outcome === "unknown" ? error.status : 409,
         evidence: { result: structuredClone(result) },
       };
 /** The bridge answers a cancelled request 499 (BridgeOperationExceptions.CancelledStatusCode). */
@@ -805,6 +807,8 @@ export class ActionJournal implements ReceiptReader {
   private readonly stepAction = new Map<string, string>();
   /** Out-of-band verified wire evidence tokens keyed by step.id; never serialized into receipt JSON. */
   private readonly stepEvidence = new Map<string, VerifiedNativeEvidence>();
+  /** Late-terminal dispatch hooks kept for steps that exited unknown while bridge GET reconciliation continues. */
+  private readonly lateDispatches = new Map<string, () => void>();
   /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
   private readonly interrupted = new Set<string>();
   /** Mapping keys minted since the last commit, and since this journal loaded. */
@@ -1963,6 +1967,7 @@ export class ActionJournal implements ReceiptReader {
           row = next;
         });
       const releaseDispatch: (() => void)[] = [];
+      const pendingLateTerminals = new Map<string, NativeTerminal>();
       const journal = this;
       const execution: ActionExecution = {
         get prepared() {
@@ -2060,8 +2065,19 @@ export class ActionJournal implements ReceiptReader {
                       const {
                         transport: _transport,
                         wireEvidence: _wire,
+                        outcome: lateOutcome,
                         ...bridgeFields
                       } = receipt;
+                      if (lateOutcome && receipt.wireEvidence) {
+                        const existing = journal.rows
+                          .get(row.id)
+                          ?.steps.find((held) => held.id === step.id);
+                        if (existing?.state === "unknown") {
+                          await journal.settleLateBridgeTerminal(row.id, step.id, receipt);
+                          return;
+                        }
+                        pendingLateTerminals.set(step.id, receipt);
+                      }
                       await save((current) => ({
                         ...current,
                         steps: current.steps.map((held): ActionStep => {
@@ -2353,6 +2369,25 @@ export class ActionJournal implements ReceiptReader {
           this.readOwners.delete(row.id);
           releaseRun();
           releaseDispatch.forEach((release) => release());
+          const latest = this.rows.get(requestId);
+          if (latest && !this.flushed && !this.closing) {
+            for (const s of latest.steps) {
+              if (s.kind !== "native" || s.state !== "unknown" || s.transport !== "bridge")
+                continue;
+              const pending = pendingLateTerminals.get(s.id);
+              if (pending) {
+                void this.settleLateBridgeTerminal(requestId, s.id, pending);
+                continue;
+              }
+              const releaseLate = bindActionDispatch(s.id, {
+                refusal: () => null,
+                validate: async () => null,
+                dispatched: async () => false,
+                terminal: (receipt) => this.settleLateBridgeTerminal(requestId, s.id, receipt),
+              });
+              this.lateDispatches.set(s.id, releaseLate);
+            }
+          }
         });
       };
       // Rule 10, durable command: the attempt is forked into the journal's scope under the
@@ -2542,6 +2577,103 @@ export class ActionJournal implements ReceiptReader {
     const publication = await work.publish(key, route, patches, current.revision, row.id);
     if (!publication.ok) throw new ActionIncomplete("Work retirement did not land", publication);
     return { retired, revision: publication.revision, patches, fulfilled: [...paths] };
+  }
+  /**
+   * Settle an open native bridge step when the reconciling `GET /op/<id>` delivers a late valid
+   * terminal reply with wire-minted `VerifiedNativeEvidence` after the live attempt exited unknown.
+   */
+  private async settleLateBridgeTerminal(
+    actionId: string,
+    stepId: string,
+    receipt: NativeTerminal,
+  ): Promise<void> {
+    if (
+      this.flushed ||
+      receipt.transport !== "bridge" ||
+      !receipt.outcome ||
+      receipt.bridgeReply === "invalid-touched" ||
+      verifiedEvidenceSha(stepId, receipt.wireEvidence, "bridge") === null
+    )
+      return;
+    const wireEvidence = receipt.wireEvidence!;
+    const { transport: _transport, wireEvidence: _wire, outcome, ...bridgeFields } = receipt;
+    const settledRow = await this.serial(async () => {
+      const current = this.rows.get(actionId);
+      if (!current || (current.state !== "unknown" && current.state !== "incomplete"))
+        return undefined;
+      const held = current.steps.find((s) => s.id === stepId);
+      if (!held || held.kind !== "native" || held.state !== "unknown") return undefined;
+      const candidate = actionStepSchema.parse({
+        id: held.id,
+        key: held.key,
+        kind: held.kind,
+        input: held.input,
+        ...(held.process ? { process: held.process } : {}),
+        ...(held.dispatchedAt ? { dispatchedAt: held.dispatchedAt } : {}),
+        transport: "bridge",
+        ...bridgeFields,
+        ...outcome,
+      });
+      const nextStep = reconstructRecoveredStep(held, candidate);
+      let nextRow: ActionReceipt = {
+        ...current,
+        steps: current.steps.map((s) => (s.id === stepId ? nextStep : s)),
+      };
+      const executor = this.environment?.resolve(current.key);
+      if (current.retirements !== "none" && provenOutcomes([nextStep]).length) {
+        const admitted = this.receipts.get(this.actionReceipt.get(actionId) ?? "")?.stamp;
+        const active = this.stamp();
+        let error: unknown = Error(noRetirementRecord);
+        if (
+          executor &&
+          active &&
+          admitted?.build === active.build &&
+          admitted.commit === active.commit
+        ) {
+          try {
+            nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
+            error = undefined;
+          } catch (thrown) {
+            error = thrown ?? Error(noRetirementRecord);
+          }
+        }
+        if (error !== undefined) {
+          if (!Array.isArray(current.retirements)) nextRow.retirements = "unrecorded";
+          else nextRow.steps.push(retirementDeclarationFailure({ stepId }, error));
+        }
+      }
+      const allAnswered = nextRow.steps.length > 0 && !nextRow.steps.some(unanswered);
+      const settled =
+        (nextRow.retirements === "unrecorded"
+          ? { state: "incomplete" as const, error: noRetirementRecord, status: 503, result: null }
+          : settle(true, nextRow.steps, { kind: "recovered" })) ??
+        (allAnswered
+          ? {
+              state: "incomplete" as const,
+              error: nextRow.retirements === "undecided" ? noRetirementRecord : retirementPending,
+              status: 503,
+              result: null,
+            }
+          : null);
+      if (settled) nextRow = { ...unsettled(nextRow), ...settled } as ActionReceipt;
+      nextRow = actionReceiptSchema.parse(nextRow);
+      try {
+        await this.commit([nextRow], [], new Map([[stepId, wireEvidence]]));
+      } catch (error) {
+        if (!isNativeEvidenceConstraintError(error)) throw error;
+        return undefined;
+      }
+      this.lateDispatches.get(stepId)?.();
+      this.lateDispatches.delete(stepId);
+      this.notify();
+      return structuredClone(nextRow);
+    });
+    if (settledRow && this.owesRetirement(settledRow)) {
+      // effect-edge: als-crossing
+      await withInvocationContext({ caller: settledRow.caller }, () =>
+        this.retireDeclared(actionId, "recovery"),
+      );
+    }
   }
   /** One SDK read per row at a time: a second caller (boot beside a connect) awaits the first. */
   private readonly recovering = new Map<string, Promise<ActionReceipt>>();
@@ -2785,6 +2917,8 @@ export class ActionJournal implements ReceiptReader {
       await Promise.all(fibers.map(([, fiber]) => joined(fiber)));
     await this.serial(async () => {
       this.flushed = true;
+      for (const release of this.lateDispatches.values()) release();
+      this.lateDispatches.clear();
     });
   }
   /** The journal's one write lock. Never await the bridge inside it: the bridge journals through it. */

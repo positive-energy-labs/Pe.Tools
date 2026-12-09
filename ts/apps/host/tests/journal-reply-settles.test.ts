@@ -17,6 +17,7 @@ import {
 } from "@pe/agent-contracts";
 import { command, refused, type CommandExecutor } from "@pe/host-internal/command-executor";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
+import { readNativeReceipt } from "../src/native-receipts.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { settle } from "./effect-test.ts";
 import { fixtureNative } from "./fixture-native.ts";
@@ -78,6 +79,48 @@ const lost = (over: Record<string, unknown> = {}) =>
     step({ state: "unknown", error: "lost", status: 503, ...over }),
   ]);
 
+const recoveryProcess = {
+  pid: 42,
+  processStartUtc: "2026-11-17T20:00:00.000Z",
+  executable: "C:/Revit.exe",
+};
+
+/**
+ * Decode a simulated `pe-revit op result` wire reply through production `readNativeReceipt` so
+ * recovery mocks supply real wire-minted `VerifiedNativeEvidence` (P29-CONTRACT.md C5).
+ */
+async function recoverViaWire(asked: ActionStep, next: ActionStep) {
+  if (
+    next.kind !== "native" ||
+    (next.state !== "succeeded" && next.state !== "failed" && next.state !== "cancelled")
+  )
+    return undefined;
+  const proc = asked.process ?? recoveryProcess;
+  const verdict = next.state === "succeeded" ? "ok" : next.state;
+  const envelope = JSON.parse(replay("op-result")) as { result: Record<string, unknown> };
+  envelope.result = {
+    requestId: asked.id,
+    state: verdict,
+    receipt: {
+      requestId: asked.id,
+      key: asked.key,
+      pid: proc.pid,
+      processStartUtc: proc.processStartUtc,
+      verdict,
+    },
+    response:
+      next.state === "succeeded"
+        ? { payload: next.result ?? null, touched: next.touched ?? wrote }
+        : {
+            error: next.error,
+            statusCode: next.status,
+            touched: next.touched ?? wrote,
+          },
+  };
+  const decoded = await readNativeReceipt(asked, proc, async () => JSON.stringify(envelope));
+  return decoded.wireEvidence;
+}
+
 /** A journal over one stored row; `dir` reopens an earlier one, which is one host boot. */
 async function journalWith(
   value: object,
@@ -110,10 +153,15 @@ async function journalWith(
     await settle(Layer.buildWithScope(ActionJournalService.live(null, stateFixture(dir)), host)),
     ActionJournalService,
   );
-  const recover = vi.fn(async (asked: ActionStep) => ({
-    step: actionStepSchema.parse(answer(asked)),
-    evidence: { sdk: "op result" },
-  }));
+  // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
+  const recover = vi.fn(async (asked: ActionStep) => {
+    const next = actionStepSchema.parse(answer(asked));
+    return {
+      step: next,
+      evidence: { sdk: "op result" },
+      wireEvidence: await recoverViaWire(asked, next),
+    };
+  });
   const target = vi.fn(async () => {});
   const ran: string[] = [];
   let definitions = 0;
@@ -271,10 +319,15 @@ test("P0-15: a restored fenced human write never re-enters, so it is never refus
   } as const;
   const executor = command(definition, z.unknown(), {
     bind: async () => ({ effects: [] }),
-    recover: async (asked: ActionStep) => ({
-      step: actionStepSchema.parse(succeeded(asked)),
-      evidence: { sdk: "op result" },
-    }),
+    // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
+    recover: async (asked: ActionStep) => {
+      const next = actionStepSchema.parse(succeeded(asked));
+      return {
+        step: next,
+        evidence: { sdk: "op result" },
+        wireEvidence: await recoverViaWire(asked, next),
+      };
+    },
     // The act is asked for before any step, as an executor that builds its native target does.
     run: (ctx, execution) =>
       Effect.suspend(() => {
@@ -524,10 +577,15 @@ const answeredEveryStep =
   "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
 test("I: a step answered at boot whose session never returns settles incomplete, once, without a re-run", async () => {
   // b3b3c878: the boot read answered "wrote", the session then ended, so the re-entry cannot run.
-  const reads = vi.fn(async (asked: ActionStep) => ({
-    step: actionStepSchema.parse(succeeded(asked)),
-    evidence: {},
-  }));
+  // P29-CONTRACT.md C5: recovered native terminals require wire-minted evidence from real wire bytes.
+  const reads = vi.fn(async (asked: ActionStep) => {
+    const next = actionStepSchema.parse(succeeded(asked));
+    return {
+      step: next,
+      evidence: {},
+      wireEvidence: await recoverViaWire(asked, next),
+    };
+  });
   const executor: CommandExecutor = {
     ...command(
       {

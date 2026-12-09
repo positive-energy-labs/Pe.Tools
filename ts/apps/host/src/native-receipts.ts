@@ -18,11 +18,8 @@ import {
   type OpStateResult,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { ActionStep } from "@pe/agent-contracts";
-import {
-  combineVerifiedEvidence,
-  mintVerifiedNativeEvidence,
-  type VerifiedNativeEvidence,
-} from "@pe/host-internal/native-evidence";
+import type { VerifiedNativeEvidence } from "@pe/host-internal/native-evidence";
+import { combineTransportEvidence, mintTransportEvidence } from "./native-evidence-seal.ts";
 import { readSdk, runSdkBoundary } from "./sdk-session.ts";
 import { sdkWireEnvelope } from "./sdk-dispatch.ts";
 import { SdkBridgeDiscovery } from "./sdk-bridge-discovery.ts";
@@ -91,7 +88,7 @@ async function recoverBridgeObservation(
   if (saved.terminal !== "recorded") return unresolved("The SDK still owes a terminal receipt");
   const response = sdkOpFrame.safeParse(saved.response.value).data;
   let frame = response && matchingSdkFrame(response, step.id, step.key);
-  let liveWire: string | undefined;
+  let liveWire: Uint8Array | undefined;
   // beta.239 op result reads the immutable original attempt. Its live GET attaches the eventual
   // receipt. Re-resolve only the exact original process, with the SDK's full-precision start time.
   if (
@@ -153,8 +150,8 @@ async function recoverBridgeObservation(
     };
   const wireEvidence =
     liveWire !== undefined
-      ? combineVerifiedEvidence(step.id, "bridge", opResultWire, liveWire)
-      : mintVerifiedNativeEvidence(step.id, "bridge", opResultWire);
+      ? combineTransportEvidence(step.id, "bridge", opResultWire, liveWire)
+      : mintTransportEvidence(step.id, "bridge", opResultWire);
   if (frame.verdict === "ok")
     return {
       step: { ...intent, state: "succeeded" as const, result: frame.result ?? null },
@@ -278,7 +275,7 @@ export async function readNativeReceipt(
   };
   const unchanged = () => ({ step, evidence, observation });
   const wireTransport = step.transport === "sdk" ? "sdk" : "bridge";
-  const singleWireEvidence = () => mintVerifiedNativeEvidence(step.id, wireTransport, opResultWire);
+  const singleWireEvidence = () => mintTransportEvidence(step.id, wireTransport, opResultWire);
   const intent = {
     id: step.id,
     key: step.key,

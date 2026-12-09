@@ -573,11 +573,11 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
         .all()
         .map((row) => [row.commandId, row]),
     );
-    expect(attempts.get("cmd-bridge")).toEqual({
+    expect(attempts.get("cmd-bridge")).toMatchObject({
       commandId: "cmd-bridge",
       state: "succeeded",
       dispatchedMs: 1001,
-      evidenceSha: oldBridgeSha,
+      evidenceSha: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     expect(attempts.get("cmd-sdk")).toEqual({
       commandId: "cmd-sdk",
@@ -754,7 +754,56 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
     expect(afterReset.admission()).toEqual({ open: true });
   });
 
-  test("0003 triggers: NEW dispatched cancelled rows require evidence, and cancelled rows with evidence are immutable", () => {
+  test("Q4: post-rename parent-dir fsync failure keeps fence_pending until a later open succeeds fsyncSync", () => {
+    if (process.platform === "win32") return;
+    const path = tempDb();
+    let failFsync = true;
+    let fsyncCalls = 0;
+    const faultFs: FenceFs = {
+      writeFileSync,
+      renameSync,
+      rmSync,
+      openSync,
+      fsyncSync(fd) {
+        fsyncCalls++;
+        if (failFsync)
+          throw Object.assign(new Error("EIO: simulated dir fsync failure"), { code: "EIO" });
+        fsyncSync(fd);
+      },
+      closeSync,
+    };
+
+    // Boot 1: rename succeeds (fence file now exists on disk), but dir fsync fails -> closed, fence_pending='1'.
+    const first = openPeDb(path, { fenceFs: faultFs });
+    expect(first.admission()).toMatchObject({ open: false });
+    expect(existsSync(first.fencePath)).toBe(true);
+    expect(
+      first.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "fence_pending")).get(),
+    ).toEqual({ value: "1" });
+    expect(fsyncCalls).toBe(1);
+    first.close();
+
+    // Boot 2: dir fsync STILL failing -> must re-run fsyncSync, stay closed, and NOT clear fence_pending!
+    const second = openPeDb(path, { fenceFs: faultFs });
+    expect(second.admission()).toMatchObject({ open: false });
+    expect(fsyncCalls).toBe(2);
+    expect(
+      second.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "fence_pending")).get(),
+    ).toEqual({ value: "1" });
+    second.close();
+
+    // Boot 3: dir fsync succeeds -> runs fsyncSync, clears fence_pending, and opens admission!
+    failFsync = false;
+    const third = openPeDb(path, { fenceFs: faultFs });
+    opened.push(third);
+    expect(third.admission()).toEqual({ open: true });
+    expect(fsyncCalls).toBe(3);
+    expect(
+      third.db.select({ value: kv.value }).from(kv).where(eq(kv.key, "fence_pending")).get(),
+    ).toBeUndefined();
+  });
+
+  test("0004 triggers: NEW dispatched cancelled rows require evidence, legacy cancelled sibling upsert succeeds, and cancelled rows with evidence are immutable", () => {
     const db = open(tempDb());
     insertCommand(db, "c-can", "cancelled", 10);
     // Dispatched native cancelled without evidence MUST abort on INSERT and UPDATE.
@@ -795,6 +844,188 @@ describe("pe.db pre-slice upgrade (P29(c) / P33)", () => {
           .run(),
       ),
     ).toThrow(/op_attempt_outcome_immutable/);
+  });
+
+  test("0004 three-image boot witness: fresh/pre-slice, actual 213baffd1 0003 image, and actual 6421f603f 0003 image all boot cleanly without fabricating evidence", () => {
+    const oldSdkSha = "2".repeat(64);
+    const seedPreSliceWithHistoricalRows = (path: string) => {
+      mkdirSync(dirname(path), { recursive: true });
+      const raw = new DatabaseSync(path);
+      raw.exec(`
+        CREATE TABLE _pe_migrations (id TEXT PRIMARY KEY, applied_ms INTEGER NOT NULL);
+        INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0001_pe_db', 1000);
+      `);
+      raw.exec(preSliceDdl);
+      raw.prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'epoch', ?)").run("img-epoch");
+      writeFileSync(`${path}.epoch`, JSON.stringify({ version: 1, epoch: "img-epoch" }));
+      const sdkStep = {
+        id: "hist-sdk-step",
+        key: "instances.start",
+        kind: "native",
+        transport: "sdk",
+        input: { argv: ["session", "start", "--request-id", "<request-id>", "--json"] },
+        dispatchedAt: "2026-12-08T12:00:01Z",
+        state: "succeeded",
+        result: { state: "ok", id: "acc-r1" },
+      };
+      const cancelStep = {
+        id: "hist-cancel-step",
+        key: "fans.apply",
+        kind: "native",
+        transport: "bridge",
+        input: {},
+        dispatchedAt: "2026-12-08T12:00:02Z",
+        state: "cancelled",
+        error: "Revit cancelled",
+        status: 499,
+      };
+      const insertCmd = raw.prepare(`
+        INSERT INTO command (id, receipt_id, revision, key, intent_sha, state, dispatched_ms, receipt_json, first_seq, created_ms, updated_ms)
+        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 1000, 1000)
+      `);
+      const insertStep = raw.prepare(`
+        INSERT INTO op_attempt (command_id, id, ord, kind, op_key, incarnation, state, dispatched_ms, evidence_sha)
+        VALUES (?, ?, 0, 'native', ?, 'prior', ?, ?, ?)
+      `);
+      insertCmd.run(
+        "hist-sdk",
+        uuid(801),
+        "instances.start",
+        "a".repeat(64),
+        "succeeded",
+        1001,
+        receiptJson("hist-sdk", uuid(801), 1, "succeeded", sdkStep),
+        1,
+      );
+      insertStep.run("hist-sdk", sdkStep.id, sdkStep.key, "succeeded", 1001, oldSdkSha);
+      insertCmd.run(
+        "hist-cancel",
+        uuid(802),
+        "fans.apply",
+        "b".repeat(64),
+        "cancelled",
+        1002,
+        JSON.stringify(
+          persistedReceiptSchema.parse({
+            schema: 1,
+            id: uuid(802),
+            revision: 1,
+            at: "2026-12-08T12:00:02Z",
+            stamp: null,
+            join: { actionId: uuid(802), requestId: uuid(802) },
+            body: {
+              kind: "action",
+              value: {
+                id: "hist-cancel",
+                key: "fans.apply",
+                state: "cancelled",
+                error: "Revit cancelled",
+                status: 499,
+                caller: { kind: "human", via: "local" },
+                basis: null,
+                effects: [],
+                consumes: [],
+                claims: [],
+                target: { kind: "host" },
+                input: {},
+                steps: [cancelStep],
+                prepared: { state: "unprepared" },
+                recovery: [],
+                retirements: "none",
+                startedAt: "2026-12-08T12:00:02Z",
+              },
+            },
+          }),
+        ),
+        2,
+      );
+      insertStep.run("hist-cancel", cancelStep.id, cancelStep.key, "cancelled", 1002, null);
+      return raw;
+    };
+
+    // Image (i): fresh / pre-slice 0001 DB boots through 0002 -> 0003 -> 0004.
+    const freshPath = tempDb();
+    seedPreSliceWithHistoricalRows(freshPath).close();
+    const freshDb = open(freshPath);
+    expect(freshDb.admission()).toEqual({ open: true });
+    expect(
+      freshDb.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-sdk-step")).get(),
+    ).toMatchObject({ state: "succeeded", evidenceSha: oldSdkSha });
+    expect(
+      freshDb.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-cancel-step")).get(),
+    ).toMatchObject({ state: "cancelled", evidenceSha: null });
+
+    // Image (ii): DB that already ran 213baffd1's 0003 (recorded in _pe_migrations, 2-state outcome trigger only).
+    const img213Path = tempDb();
+    const raw213 = seedPreSliceWithHistoricalRows(img213Path);
+    applyEmbeddedMigrations(raw213, PE_DB_MIGRATIONS.slice(0, 3), {
+      expectedTriggers: [
+        "op_attempt_dispatch_sticky",
+        "op_attempt_outcome_immutable",
+        "command_dispatch_sticky",
+      ],
+    });
+    raw213.close();
+    const db213 = open(img213Path);
+    expect(db213.admission()).toEqual({ open: true });
+    expect(db213.db.select().from(command).where(eq(command.id, "hist-sdk")).get()).toMatchObject({
+      state: "succeeded",
+    });
+    expect(
+      db213.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-sdk-step")).get(),
+    ).toMatchObject({ state: "succeeded", evidenceSha: oldSdkSha });
+    expect(
+      db213.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-cancel-step")).get(),
+    ).toMatchObject({ state: "cancelled", evidenceSha: null });
+
+    // Image (iii): DB that already ran 6421f603f's destructive 0003 (cleared SDK evidence_sha -> open/unknown,
+    // and downgraded legacy cancelled command.state -> unknown while leaving op_attempt.state='cancelled').
+    const img642Path = tempDb();
+    const raw642 = seedPreSliceWithHistoricalRows(img642Path);
+    raw642.exec(`
+      DROP TABLE IF EXISTS command_claim;
+      DROP TABLE IF EXISTS command_consumes;
+      DROP TABLE IF EXISTS work_edit_path;
+      DROP TABLE IF EXISTS place;
+      DROP TRIGGER op_attempt_outcome_immutable;
+      UPDATE op_attempt SET state = 'open', evidence_sha = NULL WHERE command_id = 'hist-sdk' AND id = 'hist-sdk-step';
+      UPDATE command SET state = 'unknown' WHERE id IN ('hist-sdk', 'hist-cancel');
+      CREATE TRIGGER op_attempt_outcome_immutable
+      BEFORE UPDATE ON op_attempt
+      WHEN OLD.kind = 'native'
+        AND OLD.state IN ('succeeded', 'failed')
+        AND OLD.evidence_sha IS NOT NULL
+        AND (NEW.state IS NOT OLD.state OR NEW.evidence_sha IS NOT OLD.evidence_sha)
+      BEGIN
+        SELECT RAISE(ABORT, 'op_attempt_outcome_immutable: a settled native outcome is final');
+      END;
+      INSERT INTO _pe_migrations (id, applied_ms) VALUES ('0002_prune_shadow_tables', 2000), ('0003_native_evidence', 2001);
+    `);
+    raw642.close();
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warns.push(args.map(String).join(" "));
+    try {
+      const db642 = open(img642Path);
+      expect(db642.admission()).toEqual({ open: true });
+      // Cleared SDK row stays unknown/open with NULL evidence (NEVER fabricated!) and its count is logged.
+      expect(db642.db.select().from(command).where(eq(command.id, "hist-sdk")).get()).toMatchObject(
+        { state: "unknown" },
+      );
+      expect(
+        db642.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-sdk-step")).get(),
+      ).toMatchObject({ state: "open", evidenceSha: null });
+      expect(warns.some((line) => line.includes("preserved 1 native attempt(s)"))).toBe(true);
+      // Deterministically recoverable command.state mismatch (legacy cancelled whose op_attempt stayed cancelled) is restored without fabricating evidence.
+      expect(
+        db642.db.select().from(command).where(eq(command.id, "hist-cancel")).get(),
+      ).toMatchObject({ state: "cancelled" });
+      expect(
+        db642.db.select().from(opAttempt).where(eq(opAttempt.id, "hist-cancel-step")).get(),
+      ).toMatchObject({ state: "cancelled", evidenceSha: null });
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });
 

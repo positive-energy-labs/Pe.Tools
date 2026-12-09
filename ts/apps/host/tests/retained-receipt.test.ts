@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
 import { ActionJournal } from "../src/action-journal.ts";
-import { journalRows, writeJournal } from "../src/journal-rows.ts";
-import { peDbFixture } from "./storage.ts";
+import { journalRows } from "../src/journal-rows.ts";
+import { readNativeReceipt } from "../src/native-receipts.ts";
+import { peDbFixture, seedJournal } from "./storage.ts";
+import { replay } from "./sdk-replay.ts";
 import {
   actionAdmissionSchema,
   actionReceiptSchema,
@@ -59,23 +61,36 @@ for (const touched of [
               throw Error("No fresh bind");
             },
             run: () => Effect.die("No fresh effect"),
-            recover: async (step) => ({
-              step: {
-                ...step,
+            // P29-CONTRACT.md A1/A3/A5/C5/D: recovered native terminals require wire-minted evidence.
+            recover: async (step) => {
+              const wireEnvelope = JSON.parse(replay("op-result")) as {
+                result: Record<string, unknown>;
+              };
+              wireEnvelope.result = {
+                requestId: step.id,
                 state: "failed",
-                error: "family 3 threw",
-                status: 500,
-                touched,
-                opReceipt: {
+                receipt: {
                   requestId: step.id,
                   key: step.key,
                   pid: process.pid,
                   processStartUtc: process.processStartUtc,
                   verdict: "failed",
                 },
-              },
-              evidence: {},
-            }),
+                response: {
+                  error: "family 3 threw",
+                  statusCode: 500,
+                  touched,
+                },
+              };
+              const decoded = await readNativeReceipt(step, process, async () =>
+                JSON.stringify(wireEnvelope),
+              );
+              return {
+                step: decoded.step,
+                evidence: {},
+                wireEvidence: decoded.wireEvidence,
+              };
+            },
           }),
         });
         const observed = yield* Effect.tryPromise(() => f.owner.recover(id));
@@ -174,20 +189,17 @@ const envelope = (value: ReturnType<typeof action>) =>
     join: { actionId: uuid(1), requestId: uuid(2) },
     body: { kind: "action", value },
   });
-/** Seed a `pe.db` with one stored receipt and its identity mappings, as a past host left it. */
-const seed = async (dir: string, stored: ReturnType<typeof envelope>[]) => {
-  const db = peDbFixture(dir);
-  await writeJournal(db, {
-    mappings: [
+/** Seed a `pe.db` with one stored receipt and its identity mappings, as a past host left it (P29-CONTRACT.md A1/A3/A5/D). */
+const seed = (dir: string, stored: ReturnType<typeof envelope>[]) =>
+  seedJournal(
+    dir,
+    stored,
+    [
       [JSON.stringify(["action", id]), uuid(1)],
       [JSON.stringify(["action-request", id]), uuid(2)],
     ],
-    receipts: stored.map((value) => ({ receipt: projectReceipt(value), stored: value })),
-    incarnation: "past-host",
-    now: Date.parse("2026-11-16T18:00:00Z"),
-  });
-  return db;
-};
+    Date.parse("2026-11-16T18:00:00Z"),
+  );
 const storedJson = (dir: string) =>
   (
     peDbFixture(dir).raw.prepare("SELECT receipt_json FROM command WHERE id = ?").get(id) as {
@@ -377,9 +389,23 @@ test("historical unknown recovery queries only original native evidence and cann
           original.prepared.state === "ready" ? original.prepared.value : undefined,
         );
         expect(target).toEqual({ kind: "unavailable-original", original: original.target });
+        // P29-CONTRACT.md A1/A3/A5/C5/D: recovered native terminals require wire-minted evidence.
+        const wireEnvelope = JSON.parse(replay("op-result")) as {
+          result: Record<string, unknown>;
+        };
+        wireEnvelope.result = {
+          requestId: step.id,
+          state: "ok",
+          receipt: sdkProof.opReceipt,
+          response: { payload: { confirmed: true }, touched: sdkProof.touched },
+        };
+        const decoded = await readNativeReceipt(step, process, async () =>
+          JSON.stringify(wireEnvelope),
+        );
         return {
-          step: { ...step, ...sdkProof, state: "succeeded", result: { confirmed: true } },
+          step: decoded.step,
           evidence: { requestId: step.id, process },
+          wireEvidence: decoded.wireEvidence,
         };
       },
     }),
