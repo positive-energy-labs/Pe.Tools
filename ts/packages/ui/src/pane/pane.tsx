@@ -74,14 +74,15 @@ type PaneProps = {
   children: ReactNode;
 } & Partial<Record<"id" | "title" | "help", string>>;
 
-/** A sheet with one rail and one body: a work owner, a suspense boundary and a fault boundary. */
+/** A sheet with one rail and one body: a work owner, a suspense boundary and a fault boundary.
+ *  Its `id` and `help` make it a region of the Foldout manual (teach reads `data-teach`). */
 export function Pane(p: PaneProps) {
   const [attrs, add] = useOwner(p.busy);
   const body = `min-h-0 flex-1 ${p.body === "flush" ? "" : "p-gutter"}`;
   return (
     <section
       data-ground={p.ground ?? "page"}
-      aria-label={p.title}
+      {...{ "aria-label": p.title, "data-teach": p.id, "aria-description": p.help }}
       {...attrs}
       className="pe-pane relative flex min-h-0 min-w-0 flex-1 flex-col"
     >

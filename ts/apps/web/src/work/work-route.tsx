@@ -32,7 +32,8 @@ export function WorkRoute({
   children,
 }: {
   readonly route: string;
-  readonly teaching: TeachingLayout;
+  /** Optional since ub-frame: a ported route declares its regions as `Pane` `id`/`help` instead. */
+  readonly teaching?: TeachingLayout;
   readonly documentKey: DocumentKey | null;
   readonly revision?: number;
   readonly context?: ReactNode;
