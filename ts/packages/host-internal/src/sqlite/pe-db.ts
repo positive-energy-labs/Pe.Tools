@@ -35,7 +35,7 @@ export interface PeDb {
 }
 
 /** Sibling of the directory containing pe.db, keyed by directory and database filename. */
-function peDbFencePath(path: string): string {
+export function peDbFencePath(path: string): string {
   const resolved = resolve(path);
   const dir = dirname(resolved);
   return join(dirname(dir), `${basename(dir)}.${basename(resolved)}.epoch`);
