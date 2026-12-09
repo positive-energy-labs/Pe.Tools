@@ -259,6 +259,17 @@
   --rv-shadow: rgb(0 0 0 / 25%);
 }
 
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+[data-pe][data-theme="dark"],
+[data-pe].dark {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+[data-pe][data-theme="light"] {
+  color-scheme: light;
+}
+
 /* The tray's compact scale (owner verdict S2, 2026-10-14). surface-host marks <html data-shell>.
    The app top bar keeps its own pixel sizes on purpose. */
 [data-shell="tray"] {
@@ -297,18 +308,6 @@
   }
 
   /* Scrollbar law: thin, no track, thumb visible only while the pointer is inside its scroller. */
-  [data-pe] {
-    color-scheme: light dark;
-  }
-  :root:has(> head > meta[name="color-scheme"][content="dark"]),
-  [data-pe].dark {
-    color-scheme: dark;
-  }
-  :root:has(> head > meta[name="color-scheme"][content="light"]),
-  [data-pe][data-theme="light"] {
-    color-scheme: light;
-  }
-
   /* `scrollbar-width` does not inherit, so every scroller declares it; `:where()` keeps
      specificity zero so `no-scrollbar` still wins. */
   :where([data-pe], [data-pe] *) {
