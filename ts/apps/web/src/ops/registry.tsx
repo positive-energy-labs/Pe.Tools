@@ -1,15 +1,11 @@
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/ui/write";
 
-export function UnrecognizedShape() {
-  return (
-    <OutcomeLine
-      kind="error"
-      label="unrecognized response shape"
-      says="this curated view cannot narrow the payload — see the raw response below"
-    />
-  );
-}
-
+export const UnrecognizedShape = () => (
+  <OutcomeLine
+    kind="error"
+    text="unrecognized response shape: this curated view cannot narrow the payload; see the raw response below"
+  />
+);
 export type OpViewProps = {
   data: unknown;
   opKey: string;
@@ -46,3 +42,14 @@ export function text(value: unknown): string {
   if (typeof value === "object") return JSON.stringify(value);
   return String(value as string | number | boolean);
 }
+
+/** The host's issues, one line each; anything above Info wears caution. */
+export const Issues = ({ issues }: { issues: unknown }) =>
+  asRecords(issues).map((issue, i) => (
+    <p
+      key={i}
+      {...(issue.severity === "Info" ? { className: "text-ink-2" } : { "data-tone": "caution" })}
+    >
+      {text(issue.severity).toLowerCase()} {text(issue.code)}: {text(issue.message)}
+    </p>
+  ));

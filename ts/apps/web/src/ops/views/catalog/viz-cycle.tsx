@@ -1,8 +1,8 @@
-import { token } from "@pe/kit/lib/token";
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
 import { type TreeNode, TreeView } from "#/ops/primitives";
 import {
+  Issues,
   type OpViewProps,
   UnrecognizedShape,
   asNumber,
@@ -21,28 +21,6 @@ export function pageNote(data: Record<string, unknown>): string | undefined {
   return truncated
     ? `${returned} of ${total} returned — truncated by budget`
     : `${returned} of ${total} returned`;
-}
-
-export function IssuesNote({ data }: { data: Record<string, unknown> }) {
-  const issues = asRecords(data.issues);
-  if (issues.length === 0) return null;
-  return (
-    <div className="mt-1.5 space-y-0.5">
-      {issues.map((issue, i) => {
-        const severity = asString(issue.severity) ?? "Info";
-        return (
-          <div key={`${asString(issue.code) ?? "issue"}-${i}`}>
-            <span
-              className=""
-              style={{ color: severity === "Info" ? token("ink-2") : token("caution") }}
-            >
-              {severity.toLowerCase()} {asString(issue.code)}: {asString(issue.message)}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 export function insertPath(
@@ -195,9 +173,9 @@ export function ProjectIndexView({ data }: OpViewProps) {
 
   if (nodes.length === 0)
     return (
-      <EmptyState story="scope" exit="request at least one section, or open a richer document">
+      <Empty story="scope" exit="request at least one section, or open a richer document">
         project index returned no sections
-      </EmptyState>
+      </Empty>
     );
   return (
     <Section label="Project Index">
@@ -206,7 +184,7 @@ export function ProjectIndexView({ data }: OpViewProps) {
         {summary.truncated === true ? "index truncated by budget · " : ""}
         {pageNote(record) ?? "counts are index-time observations, not live proof"}
       </Provenance>
-      <IssuesNote data={record} />
+      <Issues issues={record.issues} />
     </Section>
   );
 }

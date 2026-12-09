@@ -8,10 +8,9 @@ import { captureUrl } from "@pe/agent-contracts";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 
-import { FactChip } from "@pe/kit/lang/chip";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { revitTarget } from "@pe/kit/lang/revit-target";
-import { Provenance, Section } from "@pe/kit/lang/section";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Chip, OutcomeLine } from "@pe/ui/write";
+import { revitTarget } from "@pe/web-kernel/revit/element-target";
 import { type OpViewProps, UnrecognizedShape, asRecord } from "#/ops/registry";
 
 export function ViewImageView({ data }: OpViewProps) {
@@ -23,8 +22,7 @@ export function ViewImageView({ data }: OpViewProps) {
       <Section label={res.view.label ?? "view"}>
         <OutcomeLine
           kind="refused"
-          label="Picture refused"
-          says="No requested element can be drawn in this view."
+          text="Picture refused: no requested element can be drawn in this view."
         />
         {res.notDrawn.map((item) => (
           <div key={item.elementId} {...revitTarget([item.elementId])}>
@@ -34,11 +32,7 @@ export function ViewImageView({ data }: OpViewProps) {
           </div>
         ))}
         {res.restore && !res.restore.held ? (
-          <OutcomeLine
-            kind="error"
-            label="View restore failed"
-            says={res.restore.left.join(", ")}
-          />
+          <OutcomeLine kind="error" text={`View restore failed: ${res.restore.left.join(", ")}`} />
         ) : null}
       </Section>
     );
@@ -57,23 +51,23 @@ export function ViewImageView({ data }: OpViewProps) {
       label={res.view.label ?? "view"}
       aside={
         <>
-          <FactChip title="The delivered PNG's measured width and height.">
+          <Chip hint="The delivered PNG's measured width and height.">
             {res.width} × {res.height}px
-          </FactChip>
-          {res.viewScale ? <FactChip title="The view's scale.">1:{res.viewScale}</FactChip> : null}
+          </Chip>
+          {res.viewScale ? <Chip hint="The view's scale.">1:{res.viewScale}</Chip> : null}
           {res.sheetNumber ? (
-            <FactChip title="The sheet the picture was taken from.">{res.sheetNumber}</FactChip>
+            <Chip hint="The sheet the picture was taken from.">{res.sheetNumber}</Chip>
           ) : null}
-          <FactChip
+          <Chip
             tone={sha ? undefined : "caution"}
-            title={
+            hint={
               sha
                 ? "Revit registered the picture: model corners place its pixels under geometry."
                 : `No registration: ${res.registrationRefusal ?? "no reason given"}.`
             }
           >
             {sha ? `registered ${sha.slice(0, 8)}` : "unregistered"}
-          </FactChip>
+          </Chip>
         </>
       }
     >

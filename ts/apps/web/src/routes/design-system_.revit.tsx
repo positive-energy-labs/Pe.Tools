@@ -12,6 +12,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import "#/ui.css";
 import { Revit, RevitCompare, set } from "#/revit";
 import type { Dialog, Note, Palette, Piece, Ribbon, Task } from "#/revit";
 
@@ -558,7 +559,7 @@ const routingPreferences: Dialog = {
 function Specimen(props: { title: string; id?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2" data-specimen={props.id}>
-      <h2 className="t-title">{props.title}</h2>
+      <h2 className="text-title">{props.title}</h2>
       {props.children}
     </div>
   );
@@ -566,7 +567,7 @@ function Specimen(props: { title: string; id?: string; children: ReactNode }) {
 
 function RevitSpecimens() {
   return (
-    <div className="flex flex-col gap-8 p-6" data-surface="page">
+    <div className="flex flex-col gap-8 p-6" data-ground="page">
       <Specimen title="ASHRAE Table Settings · View All off vs on (compare, with notes)">
         <RevitCompare
           a={ashraeA}

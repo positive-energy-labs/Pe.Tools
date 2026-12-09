@@ -7,11 +7,10 @@ import {
 import { nameOf, subjectCode } from "@pe/agent-contracts/subject-ref";
 import { useMemo, useState } from "react";
 import type { z } from "zod";
-import { useList } from "@pe/kit/lang/list";
-import { ListView } from "@pe/kit/lang/list";
-import { Code, stringify } from "@pe/kit/lang/code";
-import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Code, stringify } from "@pe/ui/editor";
+import { List, Scroll, useCollection } from "@pe/ui/list";
+import { ArtifactFrame } from "@pe/ui/pane";
+import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { useHostValue } from "#/route/host-value";
 import { PlainRoute } from "#/route/plain-route";
 import { useRouteFields } from "#/route/route-fields";
@@ -100,12 +99,20 @@ function OpsBody({
   const [failure, setFailure] = useState<string | null>(null);
   // Receipt controls are not journaled commands: the send door picks their transport from the handle.
   const control = useCommand(submitCommand);
-  const list = useList({
-    items: actionStatusSchema.array().parse(data.receipts),
-    keyOf: (row) => row.id,
-    search: (row) => ({ text: [row.key, row.state, row.id] }),
-    select: "single",
-    onPick: (row) => onReceipt(row.id),
+  const receipts = useMemo(
+    () =>
+      actionStatusSchema
+        .array()
+        .parse(data.receipts)
+        .map((item) => ({ key: item.id, item })),
+    [data.receipts],
+  );
+  const list = useCollection({
+    nodes: receipts,
+    text: (row) => `${row.key} ${row.state} ${row.id}`,
+    selection: "one",
+    selected: useMemo(() => new Set(actionId ? [actionId] : []), [actionId]),
+    onPick: onReceipt,
   });
   const receipt = actionReceiptSchema
       .array()
@@ -113,7 +120,7 @@ function OpsBody({
       .find((row) => row.id === actionId),
     Output = receipt ? outputRenderers[receipt.key] : undefined;
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 gap-(--gutter) min-[1100px]:grid-cols-2">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-gutter min-[1100px]:grid-cols-2">
       <Operation
         catalog={data.catalog}
         op={op}
@@ -121,42 +128,50 @@ function OpsBody({
         refusal={refusal}
         onRan={onChanged}
       />
-      <div className="flex min-h-0 flex-col gap-(--gutter)">
-        <ListView
-          list={list}
-          aria-label="Operation receipts"
-          empty={{
-            message: "No receipts",
-            exit: "Run a semantic command to create a receipt",
-          }}
-          row={(row) => ({ label: row.key, meta: row.state, sub: row.startedAt, title: row.id })}
-        />
-        {failure && <OutcomeLine kind="refused" label="Receipt control refused" says={failure} />}
+      <div className="flex min-h-0 flex-col gap-gutter">
+        <Scroll className="max-h-80">
+          <List
+            of={list}
+            label="Operation receipts"
+            search
+            empty={
+              <Empty story="scope" exit="Run a semantic command to create a receipt">
+                No receipts
+              </Empty>
+            }
+            row={(row) => ({ title: row.key, meta: row.state, sub: row.startedAt })}
+          />
+        </Scroll>
         {receipt ? (
           <>
-            <p>
+            <p className="text-title">
               {receipt.key} / {receipt.state}
             </p>
             {Output && "result" in receipt ? (
               <Output data={receipt.result} opKey={receipt.key} request={receipt.input} />
             ) : null}
-            <Code code={stringify(receipt)} lang="json" />
-            {receiptControls.map((key) => (
-              <Button
-                kind="quiet"
-                key={key}
-                label={key}
-                busy={control.pending}
-                onClick={() =>
-                  void control.run({ key }, HOST, { id: receipt.id }).then((outcome) => {
-                    setFailure(outcome.kind === "failed" ? outcome.error : null);
-                    onChanged();
-                  })
-                }
-              >
-                {key}
-              </Button>
-            ))}
+            <ArtifactFrame>
+              <Code code={stringify(receipt)} lang="json" title="receipt" />
+            </ArtifactFrame>
+            <div className="flex min-h-row items-center gap-1">
+              {receiptControls.map((key) => (
+                <Button
+                  kind="quiet"
+                  key={key}
+                  label={key}
+                  busy={control.pending}
+                  onPress={() =>
+                    void control.run({ key }, HOST, { id: receipt.id }).then((outcome) => {
+                      setFailure(outcome.kind === "failed" ? outcome.error : null);
+                      onChanged();
+                    })
+                  }
+                />
+              ))}
+              {failure && (
+                <OutcomeLine kind="refused" text={`Receipt control refused: ${failure}`} />
+              )}
+            </div>
           </>
         ) : (
           <p>Choose an action receipt</p>

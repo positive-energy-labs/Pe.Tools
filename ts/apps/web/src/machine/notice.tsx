@@ -20,7 +20,11 @@ import { peClient } from "#/host/pe-client";
 import { followNotices, type Due } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
 
+// The WebView2 bridge's type is the app's (kit's `theme.ts` declared the same `chrome` until ADR 0069).
 declare global {
+  interface Window {
+    chrome?: PeBrowserChrome;
+  }
   interface PeBrowserChrome {
     webview?: NativeWebView & {
       postMessage(

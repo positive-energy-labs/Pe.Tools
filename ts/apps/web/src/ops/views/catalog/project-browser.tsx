@@ -1,7 +1,8 @@
-import { EmptyState } from "@pe/kit/lang/empty";
-import { Provenance, Section } from "@pe/kit/lang/section";
+import { Provenance, Section } from "@pe/ui/pane";
+import { Empty } from "@pe/ui/write";
 import { type TreeNode, TreeView } from "#/ops/primitives";
 import {
+  Issues,
   type OpViewProps,
   UnrecognizedShape,
   asNumber,
@@ -9,7 +10,7 @@ import {
   asRecords,
   asString,
 } from "#/ops/registry";
-import { IssuesNote, insertPath, pageNote } from "./viz-cycle";
+import { insertPath, pageNote } from "./viz-cycle";
 
 /** I1: a handle's element id is never printed; it rides the row for the element menu. */
 const idsOf = (handle: Record<string, unknown> | undefined) => {
@@ -95,9 +96,9 @@ export function ProjectBrowserView({ data }: OpViewProps) {
 
   if (roots.length === 0)
     return (
-      <EmptyState story="scope" exit="open a document with a populated Project Browser">
+      <Empty story="scope" exit="open a document with a populated Project Browser">
         no browser organization returned
-      </EmptyState>
+      </Empty>
     );
   return (
     <Section label="Project Browser">
@@ -105,9 +106,9 @@ export function ProjectBrowserView({ data }: OpViewProps) {
       <Provenance>
         view={asString(record.view) ?? "?"} · folder counts are indexed at snapshot time
         {pageNote(record) ? ` · ${pageNote(record)}` : ""} · snapshot{" "}
-        <span className="face-mono">{asString(record.browserSnapshotId) ?? "∅"}</span>
+        <span className="font-mono">{asString(record.browserSnapshotId) ?? "∅"}</span>
       </Provenance>
-      <IssuesNote data={record} />
+      <Issues issues={record.issues} />
     </Section>
   );
 }

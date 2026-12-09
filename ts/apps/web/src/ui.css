@@ -37,6 +37,14 @@
 @source "../../../products/ducts/web/src/screen/go-to.tsx";
 @source "../../../products/duct-systems/web/src/screen/{bar,screen,inbox,inbox-write,picture,rules,rules-pane,rulings,run-detail,settings,tree-sidebar,fan-sections,words,rule-assignment,pressure-equivalent}.tsx";
 @source "../../../products/duct-systems/web/src/leader-diagram.tsx";
+@source "./ops/{mount,workspace,form,primitives,coverage-bar,registry}.tsx";
+@source "./ops/views";
+@source "./components/{failure-note,feedback-picker}.tsx";
+@source "./components/lang/hotkey-command.tsx";
+@source "./design-system/mount.tsx";
+@source "./route/{plain-route,loading-context}.tsx";
+@source "./router.tsx";
+@source "./routes/{change-picture,design-system_.revit}.tsx";
 
 /* Both builds emit `border-line*` (and `text-ink*`, whose values kit never remaps); this copy loads
    second and so paints kit's DOM too. Kit dims its hairlines on these planes; ground's follow. */
