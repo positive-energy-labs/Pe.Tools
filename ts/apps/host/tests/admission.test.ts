@@ -14,9 +14,7 @@ const local = { host: "127.0.0.1:5180", ...serviceHeaders() };
 test.each(
   Object.entries(peRoutes).filter(
     ([, route]) =>
-      route.method !== "GET" &&
-      route.permission !== "read" &&
-      route.permission !== "operation",
+      route.method !== "GET" && route.permission !== "read" && route.permission !== "operation",
   ),
 )("access-041/085: anonymous declared write %s is refused before routing", async (_id, route) => {
   const path = route.path.replace(/:[\w]+/g, "fixture");

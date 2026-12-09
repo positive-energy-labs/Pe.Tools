@@ -98,7 +98,7 @@ it("dynamic callers can consume declared assets without JSON decoding", async ()
 it("the server refuses invalid input before dispatch and invalid output before publication", async () => {
   let called = false;
   const invalid = await servePeRoute(
-    new Request("http://host/pe/agent-sessions/send", { method: "POST", body: "{}" }),
+    new Request("http://host/pe/plugins/pod:sample", { method: "PUT", body: "{}" }),
     async () => {
       called = true;
       return Response.json({ ok: true });
@@ -111,41 +111,6 @@ it("the server refuses invalid input before dispatch and invalid output before p
   );
   expect(output.status).toBe(500);
   expect(await output.json()).toMatchObject({ error: { code: "route.output" } });
-});
-
-it("the send door requires a delivery choice and a destination", async () => {
-  const fields = { draftRevision: "draft", text: "hello", attachments: [], context: {} };
-  const model = { lane: "codex-lane", model: "fixture" };
-  const handle = async () => Response.json({ ok: true, value: { session: "thread" } });
-  for (const [destination, status] of [
-    [{ delivery: { kind: "send" } }, 400],
-    [{ session: "thread", model, delivery: { kind: "send" } }, 400],
-    [{ model }, 400],
-    [{ model, delivery: { kind: "queue" } }, 400],
-    [{ model, delivery: { kind: "send" } }, 200],
-    [{ model: { instanceId: "codex", model: "fixture" }, delivery: { kind: "send" } }, 400],
-    [{ session: "thread" }, 400],
-    [{ session: "thread", delivery: { kind: "send" } }, 200],
-    [{ session: "thread", delivery: { kind: "queue" } }, 200],
-    [{ session: "thread", delivery: { kind: "interrupt" } }, 400],
-    [
-      {
-        session: "thread",
-        delivery: {
-          kind: "interrupt",
-          run: { thread: "thread", turn: "turn" },
-          attempt: "attempt",
-        },
-      },
-      200,
-    ],
-  ] as const) {
-    const request = new Request("http://host/pe/agent-sessions/send", {
-      method: "POST",
-      body: JSON.stringify({ ...fields, ...destination }),
-    });
-    expect((await servePeRoute(request, handle)).status).toBe(status);
-  }
 });
 
 it("every action control is in the HTTP contract", async () => {

@@ -14,7 +14,8 @@
     "attach": "vp exec node --import jiti/register src/dev.ts",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
     "build:plugin": "node scripts/build-plugin.ts",
-    "build:payload": "pnpm run build && pnpm --filter @pe/kit build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
+    "build:payload": "pnpm run build && pnpm run build:plugin && pnpm --filter @pe/kit build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.mjs && node scripts/stage-tray.mjs",
+    "t3-pe": "node scripts/run-t3-pe.ts",
     "test": "vp test",
     "test:browser": "vp test run --mode browser --maxWorkers=1",
     "check": "vp check"
@@ -50,7 +51,6 @@
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "jsdom": "^28.1.0",
-    "playwright-core": "catalog:",
     "typescript": "^6.0.3",
     "vite-plus": "catalog:",
     "ws": "catalog:"

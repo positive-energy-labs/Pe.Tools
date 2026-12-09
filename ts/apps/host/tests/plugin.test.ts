@@ -1,127 +1,21 @@
 import { reveal } from "@pe/host-contracts/credential-read";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
 import { claimServiceHost } from "@pe/host-contracts/pe-service-host";
+import { peRoutes } from "@pe/mcps/product-catalog";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Duplex } from "node:stream";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
-import WebSocket, { WebSocketServer } from "ws";
+import WebSocket from "ws";
 import { hostOwnership, hostState } from "../src/host-ownership.ts";
-import {
-  claimsPeHttpPath,
-  claimsPeWsPath,
-  type T3PluginAuthResult,
-  type T3PluginHost,
-} from "../src/plugin.ts";
+import { claimsPeHttpPath, claimsPeWsPath, type T3PluginAuthResult } from "../src/plugin.ts";
+import { createMockPluginServer, loadBundledPlugin, pluginBundlePath } from "./plugin-harness.ts";
 
 const execFileAsync = promisify(execFile);
-const pluginBundlePath = resolve(import.meta.dirname, "../dist/pe-plugin.mjs");
 const mcpProtocolVersion = "2025-11-25";
-
-type PluginModule = {
-  default: (host: T3PluginHost) => Promise<void> | void;
-};
-
-let cachedPluginModule: Promise<PluginModule> | undefined;
-function loadBundledPlugin(): Promise<PluginModule> {
-  expect(
-    existsSync(pluginBundlePath),
-    `Run 'pnpm --dir ts --filter @pe/host build:plugin' before testing (${pluginBundlePath})`,
-  ).toBe(true);
-  cachedPluginModule ??= import(pathToFileURL(pluginBundlePath).href).then((mod) => {
-    expect(typeof (mod as PluginModule).default).toBe("function");
-    return mod as PluginModule;
-  });
-  return cachedPluginModule;
-}
-
-function createMockPluginServer(getAuth: (req: IncomingMessage) => T3PluginAuthResult) {
-  const httpHandlers: Array<(req: IncomingMessage, res: ServerResponse) => boolean> = [];
-  const wsHandlers: Array<(req: IncomingMessage, socket: Duplex, head: Buffer) => boolean> = [];
-  const listeningCbs: Array<(info: { host: string; port: number }) => void> = [];
-  const shutdownCbs: Array<() => void | Promise<void>> = [];
-  const authSeen: string[] = [];
-  let shutdownRequested = 0;
-
-  const host: T3PluginHost = {
-    registerHttpHandler: (handler) => void httpHandlers.push(handler),
-    registerWsUpgrade: (handler) => void wsHandlers.push(handler),
-    authenticateRequest: async (req) => {
-      authSeen.push(req.url ?? "");
-      return getAuth(req);
-    },
-    onListening: (cb) => void listeningCbs.push(cb),
-    onShutdown: (cb) => void shutdownCbs.push(cb),
-    requestShutdown: () => {
-      shutdownRequested += 1;
-    },
-  };
-
-  const t3Wss = new WebSocketServer({ noServer: true });
-  t3Wss.on("connection", (ws) => {
-    ws.send(JSON.stringify({ owner: "t3-ws" }));
-  });
-
-  const server = createServer((req, res) => {
-    for (const handler of httpHandlers) {
-      if (handler(req, res)) return;
-    }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ owner: "t3-host", url: req.url }));
-  });
-  server.on("upgrade", (req, socket, head) => {
-    for (const handler of wsHandlers) {
-      if (handler(req, socket, head)) return;
-    }
-    if (req.url === "/ws") {
-      t3Wss.handleUpgrade(req, socket, head, (ws) => t3Wss.emit("connection", ws, req));
-      return;
-    }
-    socket.destroy();
-  });
-
-  let shutdownDone = false;
-  const closeAll = async () => {
-    if (shutdownDone) return;
-    shutdownDone = true;
-    for (const cb of shutdownCbs) await cb();
-    for (const client of t3Wss.clients) client.terminate();
-    await new Promise<void>((resolve) => t3Wss.close(() => resolve()));
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  };
-
-  return {
-    host,
-    server,
-    httpHandlers,
-    wsHandlers,
-    listeningCbs,
-    shutdownCbs,
-    authSeen,
-    get shutdownRequested() {
-      return shutdownRequested;
-    },
-    async listen() {
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      const address = server.address();
-      if (!address || typeof address === "string") throw Error("Expected TCP loopback address");
-      return { port: address.port, base: `http://127.0.0.1:${address.port}` };
-    },
-    fireListening(port: number) {
-      for (const cb of listeningCbs) cb({ host: "127.0.0.1", port });
-    },
-    closeAll,
-  };
-}
 
 function probeWs(
   url: string,
@@ -173,6 +67,8 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/family/readings",
     "/schedules/readings",
     "/feed",
+    "/feed?after=12",
+    "/pe/reading",
     "/fans",
     "/duct-systems",
     "/duct-loss",
@@ -191,6 +87,13 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/unknown-host-endpoint",
   ]) {
     expect(claimsPeHttpPath(path), `expected Pe NOT to claim ${path}`).toBe(false);
+  }
+  // Every declared Pe route rides the plugin: a route added to the contract is claimed or this fails.
+  for (const [id, route] of Object.entries(peRoutes)) {
+    // Commands carry no address of their own: they ride `/call`.
+    if (!("path" in route)) continue;
+    const path = route.path.replace(/:\w+/g, "x");
+    expect(claimsPeHttpPath(path), `expected Pe to claim ${id} at ${path}`).toBe(true);
   }
   expect(claimsPeWsPath("/pe/bridge")).toBe(true);
   expect(claimsPeWsPath("/pe/bridge?token=1")).toBe(true);
@@ -251,6 +154,26 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     const localFeatures = await fetch(`${base}/pe/features`);
     expect(localFeatures.status).toBe(200);
     await localFeatures.body?.cancel();
+
+    // The one change door (ADR 0067, Contract 3) rides the plugin: the `/feed?after=<seq>` SSE
+    // stream answers with its first frame, and `POST /pe/reading` answers a snapshot.
+    const feed = await fetch(`${base}/feed?after=0`);
+    expect(feed.status).toBe(200);
+    expect(feed.headers.get("content-type")).toContain("text/event-stream");
+    const feedReader = feed.body!.getReader();
+    expect(new TextDecoder().decode((await feedReader.read()).value)).toContain("event: ");
+    await feedReader.cancel();
+    // The machine publishes shortly after boot; until then the door answers a named refusal.
+    await expect
+      .poll(async () => {
+        const reading = await fetch(`${base}/pe/reading`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "machine" }),
+        });
+        return { status: reading.status, ...((await reading.json()) as object) };
+      })
+      .toMatchObject({ status: 200, ok: true });
 
     // 3. Verify T3 paths fall through untouched (explicit prefix ownership).
     for (const t3Path of ["/_t3/health", "/api/threads", "/pair", "/.well-known/t3/info"]) {

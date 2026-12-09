@@ -24,7 +24,7 @@ const SHELL_LAYOUT = {
   end: SHELL_REGIONS.workspace,
 } as const satisfies TeachingLayout;
 
-export const STARTUP_TEACHING = declaredTeaching(SHELL_LAYOUT);
+const STARTUP_TEACHING = declaredTeaching(SHELL_LAYOUT);
 
 const manifestByPath = new Map<string, (typeof routeManifest)[number]>(
   routeManifest.map((entry) => [entry.path, entry]),

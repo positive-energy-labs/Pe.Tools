@@ -5,7 +5,7 @@ import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/pane";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
-import { referenceTeaching, STARTUP_TEACHING } from "#/route/teaching";
+import { referenceTeaching } from "#/route/teaching";
 import { PaneFaultProvider } from "@pe/kit/lang/pane";
 import { reportFault } from "#/host/diagnostics";
 import {
@@ -21,6 +21,7 @@ import { lazy, Suspense } from "react";
 
 import { appAtomRegistry } from "#/state/atom-registry";
 import { AppUtilities } from "../route/app-chrome";
+import { LoadingContext } from "#/route/loading-context";
 import { NoticeShell } from "#/machine/notice-shell";
 import { RouteControlsProvider } from "#/navigation/route-controls";
 import { surfaceMountsPath, SurfaceHostProvider, useSurfaceHost } from "#/navigation/surface-host";
@@ -172,7 +173,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     setHydrated(true);
     window.dispatchEvent(new Event("pe:hydrated"));
   }, []);
-  const reference = hydrated ? referenceTeaching(pathname) : STARTUP_TEACHING;
   // The notice card, One Find's overlay page and the absent-T3 note mount without the app shell.
   const bare = useRouterState({
     select: ({ location }) =>
@@ -192,14 +192,19 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           <PaneFaultProvider onFault={(error) => reportFault({ code: "pane.failed" }, error)}>
             <ElementActionSubmission value={submitAction}>
               <WorkOwner owner="root" className="contents">
-                {bare ? (
+                {/* The app draws in the browser only. The prerendered page is its loading shell, the
+                    same for every address (it is prerendered once), which the startup watch
+                    reports into. */}
+                {!hydrated ? (
+                  <LoadingContext name="Positive Energy Tools" says="Opening Tools…" />
+                ) : bare ? (
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
                   <SurfaceHostProvider>
                     <OpenControlsFactory value={OpenControls}>
                       <TooltipProvider>
                         <TeachTarget value={pathname}>
-                          <TeachReference value={reference}>
+                          <TeachReference value={referenceTeaching(pathname)}>
                             {children}
                             <AppUtilities />
                           </TeachReference>

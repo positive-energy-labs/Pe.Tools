@@ -328,6 +328,19 @@ There is no separate T3 sidecar executable or staging script (`bin/t3/t3.exe` / 
 retired). `Pe.Host.Tray.exe` attaches to the single server's service receipt and uses
 `POST /admin/shutdown` to request graceful process exit and update handoff.
 
+To run the single server from a checkout, build the plugin and a web app that names this checkout's
+host, then start T3 with both loaded:
+
+```bash
+pnpm --dir ts --filter @pe/host build:plugin
+PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build   # PowerShell: $env:PE_WEB_CHECKOUT_HOST = "1" first
+node ts/apps/host/scripts/run-t3-pe.ts --t3-dir <t3code-pe checkout> [--port <n>] [--base-dir <dir>] [--dev <url>]
+```
+
+A built web app names the one host it talks to (`dist/client/pe-web-build.json`), and that host
+refuses any other name. A plain `@pe/web` build names the installed host; `PE_WEB_CHECKOUT_HOST=1` names the
+checkout's. The launcher builds nothing and refuses a web build made for another host.
+
 Package outputs:
 
 - Desktop bundle: `.artifacts/packages/bundles/Pe.App.bundle.zip`

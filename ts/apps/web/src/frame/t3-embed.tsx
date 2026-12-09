@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useRef } from "react";
-import { ArrowUpRight } from "lucide-react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
 import { Button } from "@pe/kit/lang/button";
@@ -103,7 +102,6 @@ export function T3Embed() {
       <div className="flex shrink-0 items-center justify-end px-1 hairline-b">
         <Button
           kind="quiet"
-          icon={ArrowUpRight}
           label="Open T3 in its own window"
           href={T3_FULL}
           onPress={() => void openSeparateWindow(new URL(T3_FULL, browserAddress().origin).href)}
@@ -130,7 +128,10 @@ export function T3Embed() {
 export function T3Absent() {
   return (
     <div className="grid h-dvh place-content-center p-(--gutter)">
-      <EmptyState story="scope" exit="start the single server: node ts/apps/host/scripts/run-t3-pe.ts">
+      <EmptyState
+        story="scope"
+        exit="start the single server: node ts/apps/host/scripts/run-t3-pe.ts"
+      >
         Pea’s conversation is served by T3, which is not running here
       </EmptyState>
     </div>

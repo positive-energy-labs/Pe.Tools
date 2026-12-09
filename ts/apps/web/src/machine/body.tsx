@@ -4,14 +4,7 @@ import { Accordion, type AccordionGroup } from "@pe/kit/lang/section";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
 import { attention } from "@pe/agent-contracts";
-import {
-  autoOpen,
-  disconnected,
-  hhmm,
-  machineOf,
-  revitState,
-  type GroupKey,
-} from "./model";
+import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
@@ -122,11 +115,7 @@ export function SettingsBody({
           ),
         },
       ]
-    : [
-        unread("revit", "Revit"),
-        unread("update", "Update"),
-        unread("host", "Host"),
-      ];
+    : [unread("revit", "Revit"), unread("update", "Update"), unread("host", "Host")];
   const groups: AccordionGroup[] = [
     ...machineGroups,
     ...(shell === "tray"

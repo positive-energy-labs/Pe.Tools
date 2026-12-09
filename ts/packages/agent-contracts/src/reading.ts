@@ -122,7 +122,7 @@ export type HoldingsReadingResult =
 
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
-const legacyReadingRequest = z.discriminatedUnion("kind", [
+export const readingRequestSchema = z.discriminatedUnion("kind", [
   /** Every thread's remembered documents and unfinished Work, one owner-backed batch. */
   z.strictObject({ kind: z.literal("thread-work") }),
   z.strictObject({ kind: z.literal("machine") }),
@@ -245,7 +245,6 @@ export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSche
  * product adds nothing here by hand.
  */
 export interface ProductReadings {}
-export const readingRequestSchema = legacyReadingRequest;
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
   | ProductReadings[keyof ProductReadings];
