@@ -189,6 +189,7 @@ export class History {
   }
 
   async pose(address: DocumentKey, raw: unknown) {
+    if (!this.writer) throw fail("History capture is off");
     await this.drain();
     const pose = historyPoseSchema.parse(raw);
     if (
@@ -202,8 +203,8 @@ export class History {
 
   /** Snapshot the ledger now, before queued IO can observe a later publication. */
   private snapshot(address: DocumentKey, reason: RecordingPointReason): RecordingPoint {
-    if (!this.writer || this.writer.capture.truncated())
-      throw fail("History storage is full or unavailable");
+    if (!this.writer) throw fail("History capture is off");
+    if (this.writer.capture.truncated()) throw fail("History storage is full or unavailable");
     const live = this.openPublications().filter((p) => p.address === address);
     // With no live pane, an explicit capture keeps the last recorded evidence; it runs no read.
     const slots = live.length
@@ -236,8 +237,8 @@ export class History {
     };
   }
   capture(address: DocumentKey, reason: RecordingPointReason = { kind: "captured" }) {
-    if (!this.writer || this.writer.capture.truncated())
-      throw fail("History storage is full or unavailable");
+    if (!this.writer) throw fail("History capture is off");
+    if (this.writer.capture.truncated()) throw fail("History storage is full or unavailable");
     const write = this.pending.then(async () => {
       await this.run(this.writer!.flush);
       const point = this.snapshot(address, reason);
@@ -300,6 +301,7 @@ export class History {
       points: points.sort((a, b) => b.at - a.at),
       unavailable,
       problem: this.stopped() ?? this.problem,
+      capturing: Boolean(this.writer && !this.writer.capture.truncated()),
     };
   }
   async get(id: string) {

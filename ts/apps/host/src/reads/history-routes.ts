@@ -43,7 +43,9 @@ export const historyRoutes = (history?: History) =>
               const point = await owner().get(z.uuid().parse(id));
               return { point, work: await owner().work(id) };
             }
-            return owner().list(documentKeySchema.parse(query.get("document")));
+            const document = documentKeySchema.parse(query.get("document"));
+            if (!history) return { points: [], unavailable: [], problem: null, capturing: false };
+            return history.list(document);
           }),
         ).pipe(Effect.map(HttpServerResponse.jsonUnsafe)),
       );
@@ -60,11 +62,17 @@ export const historyRoutes = (history?: History) =>
           const body = yield* request.json;
           return yield* run(async () => {
             const input = historyRecordSchema.parse(body);
+            if (!history)
+              throw new InvalidRead({
+                message: "History capture is off",
+                status: 409,
+                problem: "history.unavailable",
+              });
             if (input.kind === historyPoseKind) {
-              await owner().pose(input.document, input.pose);
+              await history.pose(input.document, input.pose);
               return { ok: true };
             }
-            return owner().capture(input.document);
+            return history.capture(input.document);
           }).pipe(Effect.map(HttpServerResponse.jsonUnsafe));
         }),
       );

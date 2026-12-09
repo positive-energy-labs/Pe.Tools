@@ -155,6 +155,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   if (!recorded && (!live || !options.store))
     return yield* Effect.die(Error("Live input graph needs its real live inputs and Work store"));
   const writer = lane.kind === "live" ? lane.captureStore : undefined;
+  const historyReader =
+    lane.kind === "live" ? (lane.captureStore ?? lane.historyReader) : lane.recordingStore;
   const store = yield* Effect.serviceOption(CaptureStore);
   const captureStore = () =>
     Option.getOrThrowWith(store, () => Error("Observation store is unavailable"));
@@ -231,31 +233,32 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const publications = new Publications();
   const history = writer
     ? new History(writer, run, writer, publications)
-    : recorded
-      ? new History(lane.recordingStore, run)
+    : historyReader
+      ? new History(historyReader, run)
       : undefined;
   if (history) {
     // Optional: the recording lane's inputs are built before host-program opens the journal.
     const journal = yield* Effect.serviceOption(ActionJournalService);
-    const stop = Option.isSome(journal)
-      ? journal.value.subscribe({ kinds: ["action"] }, (receipt) => {
-          if (receipt.body.kind !== "action") return;
-          const row = receipt.body.value;
-          if (
-            row.state === "succeeded" &&
-            row.target.kind === "document" &&
-            row.steps.some(
-              (s) =>
-                s.state === "succeeded" &&
-                (s.kind !== "native" ||
-                  s.transport !== "bridge" ||
-                  !s.touched ||
-                  ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
+    const stop =
+      writer && Option.isSome(journal)
+        ? journal.value.subscribe({ kinds: ["action"] }, (receipt) => {
+            if (receipt.body.kind !== "action") return;
+            const row = receipt.body.value;
+            if (
+              row.state === "succeeded" &&
+              row.target.kind === "document" &&
+              row.steps.some(
+                (s) =>
+                  s.state === "succeeded" &&
+                  (s.kind !== "native" ||
+                    s.transport !== "bridge" ||
+                    !s.touched ||
+                    ["wrote", "unauthorized", "unknown", "restoreFailed"].includes(s.touched.kind)),
+              )
             )
-          )
-            history.afterWrite(row.target.key, row.id);
-        })
-      : () => {};
+              history.afterWrite(row.target.key, row.id);
+          })
+        : () => {};
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
         stop();

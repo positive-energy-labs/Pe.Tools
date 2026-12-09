@@ -3,6 +3,7 @@ import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { Button } from "@pe/kit/lang/button";
+import { FactChip } from "@pe/kit/lang/chip";
 import { ListView, listOf, useList } from "@pe/kit/lang/list";
 import { useAddressVisit, type Visit } from "#/route/url";
 import {
@@ -96,6 +97,7 @@ export function RecordedPoints({
     error: string;
   } | null>(null);
   const reading = loaded?.document === document ? loaded : null;
+  const captureOff = reading?.state === "ready" && !reading.observation.capturing;
   const captureProblem = captureFailure?.document === document ? captureFailure.error : undefined;
   const problem =
     captureProblem ??
@@ -193,6 +195,13 @@ export function RecordedPoints({
   if (isHistoryDisabled()) return null;
   return (
     <div>
+      {captureOff && (
+        <div className="mb-1">
+          <FactChip title="History capture is off by default; existing recorded points stay readable">
+            Capture off
+          </FactChip>
+        </div>
+      )}
       <ListView
         list={list}
         aria-label="Recorded points"
@@ -212,7 +221,14 @@ export function RecordedPoints({
           meta: new Date(item.point.at).toLocaleString(),
           sub: item.refusal ? `Unavailable: ${item.refusal}` : undefined,
         })}
-        empty={{ message: "No recorded points", exit: "Capture a point" }}
+        empty={
+          captureOff
+            ? {
+                message: "History capture is off",
+                exit: "Start host with --capture-recording to record new points",
+              }
+            : { message: "No recorded points", exit: "Capture a point" }
+        }
       />
       {snapshot ? (
         <>
@@ -247,7 +263,7 @@ export function RecordedPoints({
         <Button
           kind="quiet"
           label="Capture point"
-          refusal={document ? null : "Choose a document"}
+          refusal={!document ? "Choose a document" : captureOff ? "History capture is off" : null}
           onClick={() => void capture()}
         >
           Capture

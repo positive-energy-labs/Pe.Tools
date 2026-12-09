@@ -280,6 +280,8 @@ export type HostInputLane =
   | (Extract<InputLane<RecordingWriter>, { kind: "live" }> & {
       /** Automatic capture that never opened its store: live input, truncated before any taking. */
       readonly captureSetup?: Truncation;
+      /** Read-only handle to existing on-disk History when live capture is off (dormant). */
+      readonly historyReader?: RecordingReader;
     })
   | Extract<InputLane<never>, { kind: "fixture" }>
   | (Extract<InputLane<RecordingReader>, { kind: "recording" }> & {

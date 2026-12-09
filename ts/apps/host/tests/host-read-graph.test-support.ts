@@ -85,6 +85,7 @@ export async function fixture(
     read?: (input: NativeReadInput) => unknown;
     inventory?: BridgeSessionsListData;
     freshness?: () => string;
+    inputs?: HostInputContext["Service"];
   } = {},
 ) {
   const native =
@@ -134,20 +135,22 @@ export async function fixture(
       };
     },
   });
-  const inputs = await settle(
-    HostInputContext.pipe(
-      Effect.provide(
-        HostInputContext.layer({
-          kind: "live",
-          captureStore: capture
-            ? await settle(
-                openRecordingWriter(stateFixture(join(dir, "recording")), identity, bounds),
-              )
-            : undefined,
-        }),
+  const inputs =
+    recorded.inputs ??
+    (await settle(
+      HostInputContext.pipe(
+        Effect.provide(
+          HostInputContext.layer({
+            kind: "live",
+            captureStore: capture
+              ? await settle(
+                  openRecordingWriter(stateFixture(join(dir, "recording")), identity, bounds),
+                )
+              : undefined,
+          }),
+        ),
       ),
-    ),
-  );
+    ));
   const timelineLog = hostFactsFixture(join(dir, "timeline-log"));
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
   let reads!: Effect.Success<ReturnType<typeof makeReadOwner>>;

@@ -14,7 +14,12 @@ import { requireHostMount } from "./command-registry.ts";
 import { bindT3Runs, type T3McpSession, type T3RunLifecycleEvent } from "./control.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
-import { hostInputs, hostUpdateLifecycle, openJournal } from "./host-program.ts";
+import {
+  defaultHostInputSelection,
+  hostInputs,
+  hostUpdateLifecycle,
+  openJournal,
+} from "./host-program.ts";
 import { startInstalledTray } from "./installed-tray.ts";
 import {
   bindT3ProviderInstances,
@@ -229,7 +234,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
 
   const boot = Effect.gen(function* () {
     const stamps = admittedReceiptStamps();
-    const inputs = yield* hostInputs(stamps.host, { kind: "live", capture: "automatic" });
+    const inputs = yield* hostInputs(stamps.host, defaultHostInputSelection);
     const journalCtx = yield* openJournal(stamps.host);
     Context.get(journalCtx, ActionJournalService).bindInputContext(inputs);
     // Open pe.db WAL eagerly at plugin boot so the DB handle is verified alive before serving.
