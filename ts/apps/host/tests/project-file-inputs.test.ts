@@ -17,7 +17,7 @@ import { HostNativeRead } from "@pe/host-internal/native-read";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
+import { RetainedReadings } from "@pe/host-internal/sqlite";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import { settle } from "./effect-test.ts";

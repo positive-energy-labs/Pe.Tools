@@ -1,4 +1,4 @@
-import type { ObservationFiles } from "@pe/host-internal/observation-files";
+import type { CacheReadings } from "@pe/host-internal/sqlite";
 import { observeWorkReceipts } from "./work-receipt-feed.ts";
 import { invocationContext, hostFetch as fetch } from "@pe/runtime/context";
 import {
@@ -38,7 +38,7 @@ import {
   retainedReadings,
   retainedRequest,
   retainedScope,
-} from "@pe/host-internal/retained-readings";
+} from "@pe/host-internal/sqlite";
 
 /**
  * The host's own HTTP surface, read by the host on the host's clock. A one-shot Reading gets one
@@ -230,7 +230,7 @@ export const markReadings =
 export function hostResourceObserver(
   bridge?: RevitBridge["Service"],
   journal?: () => ActionJournal,
-  captures: () => ObservationFiles = () => {
+  captures: () => CacheReadings = () => {
     throw Error("Captures are unavailable: pass the host's CaptureStore.");
   },
   origin = "http://127.0.0.1",

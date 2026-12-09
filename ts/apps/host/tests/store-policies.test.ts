@@ -1,4 +1,4 @@
-import { ObservationFiles } from "@pe/host-internal/observation-files";
+import { CacheReadings } from "@pe/host-internal/sqlite";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -45,12 +45,6 @@ const kinds: Kind[] = [
     file: () => shareKind.in(stateTree(root)).path,
     read: () => shareIntentFile(stateTree(root)).load(),
   },
-  {
-    name: "a retained schedule reading",
-    place: "Captures",
-    file: () => join(root, "captures", "schedules", `${HEX}.json`),
-    read: () => captures().scheduleHistory("any-workspace"),
-  },
 ];
 const updates = (path: string) =>
   createUpdateReader({
@@ -62,7 +56,7 @@ const updates = (path: string) =>
     pid: 1,
   });
 const captures = () =>
-  new ObservationFiles(
+  new CacheReadings(
     stateFixture(join(root, "captures")),
     join(root, "aps.json"),
     () => "2026-11-11T00:00:00Z",
@@ -122,20 +116,23 @@ describe("corrupt saved files read as empty", () => {
     expect(await journalAt(path, Date.now).actionJoin("first-action")).toEqual(join_);
   });
 
-  test("captures read by id: a corrupt one reads as missing on each read", async () => {
+  test("captures read by id: a missing or corrupt CAS blob reads as missing on each read", async () => {
     const store = captures();
-    const family = seed(join(root, "captures", "family", `${HEX}.json`), CORRUPT);
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
+    const corruptBlob = seed(
+      join(root, "captures", "blobs", "sha256", HEX.slice(0, 2), HEX),
+      CORRUPT,
+    );
+    store.db.raw
+      .prepare(
+        `INSERT INTO reading (id, kind, scope_key, blob_sha, state, captured_at, completed_at, metadata_json)
+         VALUES (?, 'family', 'scope', ?, 'ready', '2026-11-11T00:00:00Z', '2026-11-11T00:00:00Z', '{}')`,
+      )
+      .run(HEX, HEX);
     await expect(store.family(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(readFileSync(family, "utf8")).toBe(CORRUPT);
-
-    const families = seed(join(root, "captures", "families", `${HEX}.json`), WRONG_SHAPE);
-    await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(readFileSync(families, "utf8")).toBe(WRONG_SHAPE);
-
-    const progress = seed(join(root, "captures", "families", "progress", `${HEX}.json`), CORRUPT);
-    await expect(store.families(HEX)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(readFileSync(progress, "utf8")).toBe(CORRUPT);
+    expect(readFileSync(corruptBlob, "utf8")).toBe(CORRUPT);
+    await store.close();
   });
 });
 
@@ -155,9 +152,9 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
   expect((await record()).source).toEqual({ kind: "live", capturing: true });
   const recordings = join(hostOwnership.rootPath, "state", "recordings");
   const bundle = readdirSync(recordings, { recursive: true, withFileTypes: true }).find(
-    (entry) => entry.isFile() && entry.name === "manifest.json",
+    (entry) => entry.isFile() && entry.name === "cache.db",
   )!.parentPath;
-  writeFileSync(join(bundle, "takings.jsonl"), '{"torn', { flag: "a" });
+  writeFileSync(join(bundle, "cache.db"), CORRUPT);
 
   let thrown = 0;
   // What `host-program.ts`, `app.ts` and `pe-routes.ts` read while the host starts, in their order.
@@ -182,7 +179,6 @@ test("host start throws 0 times over corrupt devices, a torn journal, a torn upd
   // A second reader derives the same closed replay policy.
   await expect(updates(update).refresh(false)).resolves.toBeDefined();
   expect(inputs!.source).toMatchObject({ kind: "live", capturing: true });
-  expect(readFileSync(join(bundle, "takings.jsonl"), "utf8")).toBe('{"torn');
   expect((await record()).source).toMatchObject({ capturing: true });
 });
 

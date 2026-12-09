@@ -1,8 +1,11 @@
+import { productPathNames } from "@pe/host-contracts/contracts";
+import type { StateDirectory } from "@pe/host-contracts/kinds";
 import { toldHome } from "@pe/host-contracts/product-paths";
 import { join } from "node:path";
 import { stateTree, type HostLane } from "@pe/host-contracts/service-identity";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import type { HostOffer } from "@pe/host-internal/product";
+import { CaptureStore } from "@pe/host-internal/sqlite";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 
@@ -54,6 +57,17 @@ export const hostOffer = <C extends HostOffer["captures"]>(
  * minted from (`kind.in(hostState(), ...)`; `hostState().home(home)` binds a home to this machine).
  */
 export const hostState = () => stateTree(hostOwnership.rootPath);
+
+/** Default `CaptureStore` layer backed by `cache.db` + CAS under the host's state root. */
+export const hostCaptureStoreLayer = (
+  directory: StateDirectory = hostState().directory("host", hostOwnership.serviceName, "cache"),
+  apsCachePath = join(
+    hostOwnership.rootPath,
+    productPathNames.stateDirectoryName,
+    productPathNames.globalDirectoryName,
+    "parameters-service-cache.json",
+  ),
+) => CaptureStore.layer(directory, apsCachePath);
 
 function resolveHostCapabilities(argv: readonly string[] = process.argv): PeaRuntimeCapabilities {
   return { revit: !argv.includes(NO_REVIT_ARGUMENT) };

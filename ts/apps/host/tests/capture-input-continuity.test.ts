@@ -26,7 +26,7 @@ import { HostInputContext } from "../src/input-context.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { HostDocumentMarks, hostMarks } from "../src/document-marks.ts";
 import { HostSessionInventory } from "../src/session-inventory.ts";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
+import { RetainedReadings } from "@pe/host-internal/sqlite";
 import { FIRM_SEED } from "@pe/ducts-host/ducts-inputs";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { mintBrowserContext } from "../src/control.ts";
@@ -69,7 +69,10 @@ async function setup(mode = "normal") {
       layer(lane, { ...defaultReadSetLimits, metadataBytesPerRoot: 1 }),
     );
   }
-  if (mode === "io") await writeFile(join(dir, "bundle", "read-sets"), "blocked-directory");
+  if (mode === "io") {
+    await rm(join(dir, "bundle", "cache.db"), { force: true });
+    await mkdir(join(dir, "bundle", "cache.db"));
+  }
   const inputs = await settle(
     HostInputContext.pipe(
       Effect.provide(HostInputContext.layer({ kind: "live", captureStore: writer })),

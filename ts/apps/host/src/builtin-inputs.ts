@@ -14,17 +14,17 @@ import { join } from "node:path";
 import { admitNativeCaller } from "./native-read-policy.ts";
 import { captureInput, replayInput, type RecordedInput } from "@pe/host-internal/input-recording";
 import { nativeInputIdentity } from "@pe/host-internal/input-recording";
-import { CaptureStore } from "./observation-store.ts";
 import { HomeFiles, isProductHome } from "@pe/host-internal/home-files";
-import { createRetainedBasis } from "@pe/host-internal/retained-basis";
 import {
+  CaptureStore,
   RETAINED_FRAME,
   RetainedReadings,
+  createRetainedBasis,
   retainedReadingOf,
   retainedNative,
   retainedReadings,
   retainedRequest,
-} from "@pe/host-internal/retained-readings";
+} from "@pe/host-internal/sqlite";
 import { bindWork, type RetainedReadingEnvelope } from "@pe/agent-contracts";
 import { productFiles } from "./product-executors.generated.ts";
 import { readLocal } from "./local-inputs.ts";

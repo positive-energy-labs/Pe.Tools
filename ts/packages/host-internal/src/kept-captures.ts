@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync, unlinkSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
@@ -6,6 +7,9 @@ import type { z } from "zod";
 import type { DocumentKey } from "@pe/agent-contracts";
 import { read as readStoredFile, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
 import { staleBy, type RevitBridge } from "./bridge.ts";
+import type { CasStore } from "./cas/index.ts";
+import { recordBlobRow } from "./sqlite/cache-db.ts";
+import type { OpenedSqliteDatabase } from "./sqlite/open.ts";
 import { writeArtifact } from "./write-artifact.ts";
 
 type Kept = { readonly id: string };
@@ -59,6 +63,8 @@ export class KeptCaptures<T extends Kept> {
     private readonly kind: string,
     private readonly schema: z.ZodType<T>,
     private readonly live: Live,
+    private readonly db?: OpenedSqliteDatabase,
+    private readonly cas?: CasStore,
   ) {
     // Captures rejected by the current decoder read as missing after reset (ADR 0065).
     this.files = stateKind({
@@ -66,6 +72,9 @@ export class KeptCaptures<T extends Kept> {
       place: (_id: string) => "Captures",
       segments: (id: string) => [kind, `${id}.json`],
     });
+  }
+  private get readingKind() {
+    return `kept:${this.kind}`;
   }
   private path(id: string) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
@@ -132,6 +141,32 @@ export class KeptCaptures<T extends Kept> {
   });
 
   async saved(id: string): Promise<T> {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
+    if (this.db && this.cas) {
+      const row = this.db.raw
+        .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = ?`)
+        .get(`${this.readingKind}:${id}`, this.readingKind) as
+        | { readonly blob_sha: string | null }
+        | undefined;
+      if (!row?.blob_sha) {
+        throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
+          code: "ENOENT",
+        });
+      }
+      const bytes = this.cas.getBytes(row.blob_sha);
+      if (!bytes) {
+        throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
+          code: "ENOENT",
+        });
+      }
+      const parsed = this.schema.safeParse(JSON.parse(bytes.toString("utf8")));
+      if (!parsed.success) {
+        throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
+          code: "ENOENT",
+        });
+      }
+      return parsed.data;
+    }
     const path = this.path(id);
     const stored = readStoredFile(this.files.in(this.storage, id));
     if (stored.kind === "unavailable") throw stored.error;
@@ -141,10 +176,44 @@ export class KeptCaptures<T extends Kept> {
   }
   /** Return exact stored bytes after validating the id, including malformed JSON. */
   async savedText(id: string): Promise<{ path: string; text: string }> {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
+    if (this.db && this.cas) {
+      const row = this.db.raw
+        .prepare(`SELECT blob_sha FROM reading WHERE id = ? AND kind = ?`)
+        .get(`${this.readingKind}:${id}`, this.readingKind) as
+        | { readonly blob_sha: string | null }
+        | undefined;
+      if (!row?.blob_sha) {
+        throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
+          code: "ENOENT",
+        });
+      }
+      const bytes = this.cas.getBytes(row.blob_sha);
+      if (!bytes) {
+        throw Object.assign(Error(`ENOENT: no readable capture '${this.kind}/${id}'`), {
+          code: "ENOENT",
+        });
+      }
+      return { path: this.cas.pathOf(row.blob_sha), text: bytes.toString("utf8") };
+    }
     const path = this.path(id);
     return { path, text: await readFile(path, "utf8") };
   }
   async list(): Promise<T[]> {
+    if (this.db && this.cas) {
+      const rows = this.db.raw
+        .prepare(`SELECT blob_sha FROM reading WHERE kind = ? ORDER BY completed_at DESC`)
+        .all(this.readingKind) as { readonly blob_sha: string | null }[];
+      const out: T[] = [];
+      for (const row of rows) {
+        if (!row.blob_sha) continue;
+        const bytes = this.cas.getBytes(row.blob_sha);
+        if (!bytes) continue;
+        const parsed = this.schema.safeParse(JSON.parse(bytes.toString("utf8")));
+        if (parsed.success) out.push(parsed.data);
+      }
+      return out;
+    }
     // ponytail: directory scan for this bounded capture store; index if measured volume demands it.
     const files = await readdir(join(this.storage.path, this.kind)).catch(
       (error: NodeJS.ErrnoException) => {
@@ -163,6 +232,47 @@ export class KeptCaptures<T extends Kept> {
   private async keep(value: Omit<T, "id">): Promise<T> {
     const id = createHash("sha256").update(JSON.stringify(value)).digest("hex");
     const capture = this.schema.parse({ id, ...value });
+    if (this.db && this.cas) {
+      const payload = Buffer.from(JSON.stringify(capture), "utf8");
+      let put = this.cas.putBytes(payload);
+      if (put.existed) {
+        const current = readFileSync(put.path);
+        if (!current.equals(payload)) {
+          let validExisting = false;
+          try {
+            validExisting = this.schema.safeParse(JSON.parse(current.toString("utf8"))).success;
+          } catch {
+            validExisting = false;
+          }
+          if (validExisting) {
+            throw Object.assign(
+              Error(`ContentAddressCorruption: conflicting valid capture at ${put.path}`),
+              { code: "ContentAddressCorruption" },
+            );
+          }
+          unlinkSync(put.path);
+          put = this.cas.putBytes(payload);
+        }
+      }
+      const stamp = new Date().toISOString();
+      const nowMs = Date.now();
+      this.db.raw.exec("BEGIN IMMEDIATE");
+      try {
+        recordBlobRow(this.db.raw, put.sha256, "capture", put.sizeBytes, nowMs);
+        this.db.raw
+          .prepare(
+            `INSERT INTO reading (id, kind, scope_key, blob_sha, state, captured_at, completed_at, metadata_json)
+             VALUES (?, ?, ?, ?, 'ready', ?, ?, '{}')
+             ON CONFLICT(id) DO UPDATE SET blob_sha = excluded.blob_sha, completed_at = excluded.completed_at`,
+          )
+          .run(`${this.readingKind}:${id}`, this.readingKind, this.kind, put.sha256, stamp, stamp);
+        this.db.raw.exec("COMMIT");
+      } catch (error) {
+        this.db.raw.exec("ROLLBACK");
+        throw error;
+      }
+      return capture;
+    }
     await writeArtifact(
       join(this.storage.path, this.kind),
       this.files.in(this.storage, id),
@@ -175,11 +285,15 @@ export class KeptCaptures<T extends Kept> {
 /** Every declared kind of one store, each with one live state for the store's life. */
 export class CaptureKinds {
   private readonly kinds = new Map<string, Live>();
-  constructor(private readonly storage: StateDirectory) {}
+  constructor(
+    private readonly storage: StateDirectory,
+    private readonly db?: OpenedSqliteDatabase,
+    private readonly cas?: CasStore,
+  ) {}
   of<T extends Kept>(kind: string, schema: z.ZodType<T>): KeptCaptures<T> {
     const live = this.kinds.get(kind) ?? new Live();
     this.kinds.set(kind, live);
-    return new KeptCaptures(this.storage, kind, schema, live);
+    return new KeptCaptures(this.storage, kind, schema, live, this.db, this.cas);
   }
   clear() {
     for (const live of this.kinds.values()) live.clear();
