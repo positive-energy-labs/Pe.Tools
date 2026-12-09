@@ -21,21 +21,21 @@ import {
   RouteActivity,
   RouteVisibility,
   type RouteActivityScope,
-} from "@pe/web-kernel/route/activity";
+} from "@pe/web-kernel/shell/activity";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { shellReadings } from "#/host/resource-stream";
 import { publicRoutes } from "#/route/route-discovery";
 import { currentLocation, rawQuery } from "#/route/url";
 import { AdmissionScope } from "./admission-port";
 import { createShellKernel, type PlacePublication, type RouteHandle } from "./kernel";
-import { KernelContext } from "./kernel-scope";
+import { KernelContext } from "#/frame/kernel-scope";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
 import { localPlaces } from "./local-places";
 import { placeOf, PublishedPlace, readHostPlaceTicket, sendHostPlace } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "@pe/web-kernel/shell/browser-address";
 import type { AdmittedAddressPort } from "./typed-address";
 
-export { useKernelFrame, useKernelRouteTarget } from "./kernel-scope";
+export { useKernelFrame, useKernelRouteTarget } from "#/frame/kernel-scope";
 export { ShellNavigation, useShellNavigation } from "./places-navigation";
 
 /** A `?fixture=` window is isolated from the host: it keeps its own Places (`localPlaces`). */

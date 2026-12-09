@@ -43,7 +43,7 @@ import {
 } from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
 import { SentenceLine } from "#/frame/line-sentence";
-import { ShellLineScope } from "./line-scope";
+import { ShellLineScope } from "#/frame/line-scope";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { appAtomRegistry } from "./owner";
 import type { TypedMount } from "./typed-mount";

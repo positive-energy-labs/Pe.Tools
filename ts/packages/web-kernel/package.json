@@ -51,6 +51,7 @@
     "./scene/surfaces": "./src/scene/surfaces.ts",
     "./scene/types": "./src/scene/types.ts",
     "./scene/use-plane-viewport": "./src/scene/use-plane-viewport.ts",
+    "./shell/activity": "./src/shell/activity.tsx",
     "./shell/browser-address": "./src/shell/browser-address.ts",
     "./shell/fixture-name": "./src/shell/fixture-name.ts",
     "./shell/subject-set": "./src/shell/subject-set.ts",

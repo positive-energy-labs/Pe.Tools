@@ -9,25 +9,46 @@ import {
   routeOf,
   placePolicy,
   shellWorkSchema,
+  oneName,
   type Place,
 } from "@pe/agent-contracts";
+import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { move } from "@pe/kit/lang/pane";
 import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
-import { oneName } from "@pe/agent-contracts";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { noRevitConnection } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
-import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
-import { linkOf, useShellNavigation, type Landing } from "./places-navigation";
+import { linkOf, useShellNavigation, type Landing } from "#/shell/places-navigation";
+import { stagesOf, tabTitle } from "#/shell/places";
 import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
-import { stagesOf, tabTitle } from "./places";
+
+const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
+  routeManifest.map((entry) => [entry.key, entry]),
+);
+
+type ToolRow = {
+  readonly route: NonNullable<ReturnType<typeof routeOf>>;
+  readonly name: string;
+  readonly needs: "nothing" | "project" | "document" | "family";
+};
+
+/** Static tool list from `@pe/agent-contracts/route-manifest` (never Route-Kernel declarations). */
+const manifestTools: readonly ToolRow[] = routeManifest.flatMap((entry): ToolRow[] => {
+  const route = routeOf(entry.key);
+  return route &&
+    placePolicy(route) !== "none" &&
+    entry.listed !== false &&
+    entry.exposure === "Main"
+    ? [{ route, name: entry.title, needs: entry.needs }]
+    : [];
+});
 
 const LineContext = createContext<ReturnType<typeof useLineValue> | null>(null);
 export function useShellLine() {
@@ -62,9 +83,8 @@ function useLineValue(compact: boolean) {
   useEffect(() => send({ kind: "address" }), [location.href]);
 
   const route = nav?.route ?? null;
-  const spec = route ? publicRoutes.typed(route)?.spec : null;
-  const decl = route ? publicRoutes.declaration(route) : null;
-  const needs = spec?.optionalTarget ?? spec?.needs;
+  const manifest = route ? (manifestByKey.get(route) ?? null) : null;
+  const needs = manifest?.needs;
   const stages = route ? stagesOf(route) : [];
   const stage = rawQuery(router).get("stage") ?? stages[0]?.id;
   const subject = route ? subjectPicker(route) : null;
@@ -91,7 +111,7 @@ function useLineValue(compact: boolean) {
   const picked = documents.find((doc) => doc.key === key);
   const choose = documents.filter(
     (doc) =>
-      ((needs !== "project" && needs !== "family") || doc.family === (needs === "family")) &&
+      (needs !== "project" || !doc.family) &&
       documents.filter((other) => other.key === doc.key).length === 1,
   );
   const revits = sessions.map((session) => ({
@@ -143,15 +163,15 @@ function useLineValue(compact: boolean) {
                     ? "No document open"
                     : noConnection,
             },
-    tool: decl
+    tool: manifest
       ? {
-          name: decl.name,
+          name: manifest.title,
           page: stages.length > 1 ? (stages.find((item) => item.id === stage)?.word ?? null) : null,
-          subject: decl.subject
+          subject: subject
             ? {
                 name: "subject",
                 state: label ? "held" : "unset",
-                word: label || "Which " + decl.subject.noun + "?",
+                word: label || "Which " + subject.noun + "?",
               }
             : null,
         }
@@ -173,15 +193,7 @@ function useLineValue(compact: boolean) {
         : null,
   });
 
-  const allTools = publicRoutes.entries().flatMap(({ manifest }) => {
-    const route = routeOf(manifest.key);
-    return route &&
-      placePolicy(route) !== "none" &&
-      manifest.directory?.listed !== false &&
-      manifest.directory?.exposure === "Main"
-      ? [{ route, name: manifest.name, needs: manifest.needs }]
-      : [];
-  });
+  const allTools = manifestTools;
   const tools = allTools.filter(({ route }) => !nav?.tabs.some((tab) => tab.route === route));
   const places = [...(nav?.tabs ?? [])]
     .sort(
@@ -328,7 +340,7 @@ function useLineValue(compact: boolean) {
     ) => {
       const needs = allTools.find((tool) => tool.route === route)?.needs;
       const binding =
-        page || needs === "document" || needs === "project" || needs === "family"
+        page || needs === "project"
           ? { target: target ?? (source === "plus" || page ? undefined : picked?.key) }
           : {};
       const visit = captureVisit(historyOf(router));

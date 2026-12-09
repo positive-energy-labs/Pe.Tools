@@ -5,7 +5,7 @@ import {
   PopoverTrigger,
   SubjectPopoverContent as PopoverContent,
 } from "@pe/kit/lang/popover";
-import { useRouteSearchSlice } from "@pe/web-kernel/route/activity";
+import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { fansLink } from "@pe/fans-contract/link";
 import { useHoveredIssue } from "@pe/web-kernel/attention";
 import { ductElements } from "@pe/ducts-web/identity";

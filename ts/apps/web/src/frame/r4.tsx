@@ -3,22 +3,19 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
-import { GraphLayoutView } from "@pe/kit";
+import { routeManifest } from "@pe/agent-contracts/route-manifest";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
-import { PaneFloorBoundary } from "@pe/kit/lang/pane";
-import { piece } from "@pe/kit/lang/pane";
-import { paneFrame } from "@pe/web-kernel/route/body";
+import { Pane, PaneFloorBoundary, PaneSplit, piece } from "@pe/kit/lang/pane";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useShellNavigation } from "#/shell/kernel-root";
-import { ShellLineScope, useShellLine } from "#/shell/line-scope";
-import { publicRoutes } from "#/route/route-discovery";
+import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { dockChatAddress } from "#/workbench/hosted-route";
@@ -29,7 +26,7 @@ import { SHELL_REGIONS } from "#/route/teaching";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
 import { SettingsProjection, useSettingsProjection } from "#/navigation/options";
 import { useScopeKeys } from "@pe/kit/keys";
-import { DeskDoors, useDeskDoor, useFace } from "#/shell/desk";
+import { DeskDoors, useDeskDoor, useFace } from "./desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
@@ -40,10 +37,9 @@ import { SHEETS } from "./sheets";
 import "./frame.css";
 import "./r4.css";
 
-const PANES = {
-  end: { label: "tools", purpose: "Retained tool routes", draws: [], verbs: [] },
-  start: { label: "pea", purpose: "Conversation", draws: [], verbs: [] },
-};
+const manifestByKey = new Map<string, (typeof routeManifest)[number]>(
+  routeManifest.map((entry) => [entry.key, entry]),
+);
 
 type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => ReactNode };
 
@@ -144,6 +140,20 @@ function Page(props: FrameProps) {
       </div>
     </div>
   );
+  const dockSplit = frame.solution.splits["route-dock"];
+  const dockFolded = frame.solution.folded.includes("end")
+    ? ("start" as const)
+    : frame.solution.folded.includes("start")
+      ? ("end" as const)
+      : null;
+  const dockSolved = dockSplit
+    ? ({
+        mode: dockFolded ? "rail" : dockSplit.mode === "stack" ? "stack" : "fit",
+        size: dockSplit.sizes[1],
+        floor: dockSplit.minimums[1],
+        folded: dockFolded,
+      } as const)
+    : undefined;
   return (
     <div
       data-r4-desk=""
@@ -156,41 +166,53 @@ function Page(props: FrameProps) {
         aria-label={SHELL_REGIONS.workspace.label}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <GraphLayoutView
-          layout={SHEETS}
-          panes={PANES}
-          active={() => true}
-          frame={{ ...frame, ground: "desk", resizeReveal: "interaction" }}
-          bodies={{
-            // The tools pane is the desk: it draws the desk ground, and the up tool lies on it as a
-            // sheet beside the rail or sidebar.
-            end: (body) =>
-              body(
-                <Desk
-                  sheet={column(
-                    <ToolFaces
-                      settings={
-                        hasSettingsFace ? <SettingsProjection projection={settings} /> : null
-                      }
-                    >
-                      {parts.tools}
-                    </ToolFaces>,
-                    parts.toolHead,
-                    place,
-                    <FaceDoors hasSettingsFace={hasSettingsFace} />,
-                  )}
-                  pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
-                  floor={frame.minimums.end?.width ?? 0}
-                />,
-                { ...paneFrame("fill"), ground: "desk", head: false },
-              ),
-            start: (body) =>
-              body(column(parts.pea, parts.peaHead), {
-                ...paneFrame("fill"),
-                ground: "sheet",
-                head: false,
-              }),
+        <PaneSplit
+          id="route-dock"
+          axis="horizontal"
+          grow
+          ground="desk"
+          resizeReveal="interaction"
+          solved={dockSolved}
+          resize={{
+            target: "end",
+            defaultSize: SHEETS.kind === "split" ? SHEETS.size : 420,
+            minSize: SHEETS.kind === "split" ? (SHEETS.minSize ?? 320) : 320,
+            minOtherSize: SHEETS.kind === "split" ? SHEETS.minOtherSize : 420,
+            size: dockSplit?.sizes[1],
+            onSizeChange: (size) => frame.dispatch({ kind: "size", split: "route-dock", size }),
+            collapse: {
+              start: { title: "tools", collapseBelow: 420 },
+              end: { title: "pea" },
+              collapsed: dockFolded,
+              onCollapsedChange: (side) => {
+                const leaf = (side ?? dockFolded) === "start" ? "end" : "start";
+                frame.dispatch({ kind: side ? "fold" : "expand", leaf });
+              },
+            },
           }}
+          start={
+            <Pane scroll="clip" flush ground="desk" head={false}>
+              <Desk
+                sheet={column(
+                  <ToolFaces
+                    settings={hasSettingsFace ? <SettingsProjection projection={settings} /> : null}
+                  >
+                    {parts.tools}
+                  </ToolFaces>,
+                  parts.toolHead,
+                  place,
+                  <FaceDoors hasSettingsFace={hasSettingsFace} />,
+                )}
+                pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
+                floor={frame.minimums.end?.width ?? 0}
+              />
+            </Pane>
+          }
+          end={
+            <Pane scroll="clip" flush ground="sheet" head={false}>
+              {column(parts.pea, parts.peaHead)}
+            </Pane>
+          }
         />
       </div>
     </div>
@@ -234,21 +256,17 @@ function useDockParts({ children, renderRoute }: FrameProps) {
       ?.availability !== "open"
       ? closed
       : null;
-  const needs = tabs.route ? publicRoutes.typed(tabs.route)?.spec.needs : undefined;
+  const needs = tabs.route ? manifestByKey.get(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
   const missingDocument =
     !standalone &&
     !reconnect &&
-    !!needs &&
-    needs !== "browser" &&
-    needs !== "host" &&
+    needs === "project" &&
     (noRevit || !tabs.document.busy) &&
     !tabs.document.bound &&
     !tabs.target &&
     !tabs.currentWork &&
-    !allDocuments.some((doc) =>
-      needs === "project" ? !doc.family : needs === "family" ? doc.family : true,
-    );
+    !allDocuments.some((doc) => !doc.family);
   return {
     pea:
       tabs.route || pea ? (
@@ -289,7 +307,7 @@ function ToolFaces({ children, settings }: { children: ReactNode; settings: Reac
   const { face } = useFace();
   const route = useShellNavigation()?.route;
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const name = (route && publicRoutes.declaration(route)?.name) ?? "This tool";
+  const name = (route && manifestByKey.get(route)?.title) ?? "This tool";
   const shown = route && (face !== "settings" || settings) ? face : "tool";
   return (
     <>
@@ -317,7 +335,7 @@ function FaceDoors({ hasSettingsFace }: { hasSettingsFace: boolean }) {
   const { face, toggle } = useFace();
   const route = useShellNavigation()?.route;
   if (!route) return null;
-  const name = publicRoutes.declaration(route)?.name ?? "this tool";
+  const name = manifestByKey.get(route)?.title ?? "this tool";
   return (
     <span data-face-doors="" role="group" aria-label={`${name} views`}>
       <Button

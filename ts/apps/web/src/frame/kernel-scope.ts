@@ -11,8 +11,8 @@ import {
 } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
 import { parseTarget } from "#/route/target-codec";
-import { useOwned } from "./owner";
-import type { createShellKernel, ShellFrame } from "./kernel";
+import { useOwned } from "#/shell/owner";
+import type { createShellKernel, ShellFrame } from "#/shell/kernel";
 
 type ShellKernel = ReturnType<typeof createShellKernel>;
 type KernelScope = ShellKernel & {

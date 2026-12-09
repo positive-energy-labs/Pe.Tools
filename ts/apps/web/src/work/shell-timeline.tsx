@@ -28,7 +28,6 @@ import {
   routeAddress,
   type ActionStatus,
   type DocumentKey,
-  type ShellTimeline,
   type ShellTimelineEvent,
 } from "@pe/agent-contracts";
 import { isActiveRun } from "@pe/agent-contracts/pea-session";
@@ -36,11 +35,11 @@ import { PendingEdits } from "./pending-edits";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {
   activityTime,
-  openShellTimeline,
   timelineDestination,
   timelineHitWidth,
   timelineOffset,
   timelinePositions,
+  useShellTimeline,
 } from "./timeline";
 import "./shell-timeline.css";
 
@@ -213,22 +212,11 @@ export function ShellTimelineBand({
   owner: TimelineOwner;
   recorded?: ReactNode;
 }) {
-  const [{ value, reason }, setReading] = useState<{
-    value: ShellTimeline | null;
-    reason: string | null;
-  }>({
-    value: null,
-    reason: "Reading Timeline",
-  });
+  const { value, reason } = useShellTimeline(document);
   const [now, setNow] = useState(Date.now);
-  useEffect(
-    () =>
-      openShellTimeline(document, (value, reason) => {
-        setReading({ value, reason });
-        if (!reason) setNow(Date.now());
-      }),
-    [document],
-  );
+  useEffect(() => {
+    if (value && !reason) setNow(Date.now());
+  }, [value, reason]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
@@ -274,11 +262,11 @@ export function HistoryControls({
     () =>
       owner.commandStatuses()?.subscribe(
         (frame) => {
-          if (frame.kind === "ready") {
+          if (frame.kind === "ready" && "receipts" in frame) {
             setCommands(
               new Map(frame.receipts.rows.filter(stoppable).map((status) => [status.id, status])),
             );
-          } else if (frame.kind === "receipt") {
+          } else if (frame.kind === "receipt" && "receipt" in frame) {
             const { receipt } = frame;
             setCommands((prior) => {
               if (stoppable(receipt)) return new Map(prior).set(receipt.id, receipt);

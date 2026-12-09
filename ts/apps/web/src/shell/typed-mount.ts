@@ -54,7 +54,7 @@ import {
   type TimelineClient,
 } from "./work-feed-client";
 import { createFixtureWorkDoor } from "./fixture-work-door";
-import { publicationPose, recordedWorkDoor } from "./history";
+import { publicationPose, recordedWorkDoor } from "#/work/history";
 import { settleWork } from "./work-door-observation";
 import { freezePage } from "./freeze-page";
 import type { PlaceInput } from "./typed-address";

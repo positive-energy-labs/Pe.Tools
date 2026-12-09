@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 const host = vi.hoisted(() => ({ admitOp: vi.fn(), readOp: vi.fn() }));
-vi.mock("#/shell/host-call", () => host);
+vi.mock("#/frame/host-call", () => host);
 const submitAction = vi.hoisted(() => vi.fn());
 vi.mock("@pe/mcps/actions", () => ({ submitAction }));
 
@@ -133,7 +133,7 @@ test("a write with no document refuses before any door", async () => {
 
 test("admitOp submits the exact document lifetime and session", async () => {
   const { admitOp } =
-    await vi.importActual<typeof import("#/shell/host-call")>("#/shell/host-call");
+    await vi.importActual<typeof import("#/frame/host-call")>("#/frame/host-call");
   await admitOp("revit.apply.family.place", { symbolId: 7 }, documentTarget);
   expect(submitAction).toHaveBeenCalledWith(
     expect.objectContaining({

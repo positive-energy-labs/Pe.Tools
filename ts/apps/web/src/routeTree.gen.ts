@@ -14,10 +14,17 @@ import { Route as RouteRouteImport } from "./routes/$route";
 import { Route as ChangePictureRouteImport } from "./routes/change-picture";
 import { Route as DesignSystemRouteImport } from "./routes/design-system";
 import { Route as DuctLossRouteImport } from "./routes/duct-loss";
+import { Route as DuctSystemsRouteImport } from "./routes/duct-systems";
+import { Route as FamiliesRouteImport } from "./routes/families";
+import { Route as FansRouteImport } from "./routes/fans";
 import { Route as FindRouteImport } from "./routes/find";
 import { Route as OpsRouteImport } from "./routes/ops";
 import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
+import { Route as PodsRouteImport } from "./routes/pods";
+import { Route as RoomsRouteImport } from "./routes/rooms";
+import { Route as SettingsRouteImport } from "./routes/settings";
+import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
 import { Route as VersionsRouteImport } from "./routes/versions";
 import { Route as DesignSystemRevitRouteImport } from "./routes/design-system_.revit";
 
@@ -46,6 +53,21 @@ const DuctLossRoute = DuctLossRouteImport.update({
   path: "/duct-loss",
   getParentRoute: () => rootRouteImport,
 } as any);
+const DuctSystemsRoute = DuctSystemsRouteImport.update({
+  id: "/duct-systems",
+  path: "/duct-systems",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const FamiliesRoute = FamiliesRouteImport.update({
+  id: "/families",
+  path: "/families",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const FansRoute = FansRouteImport.update({
+  id: "/fans",
+  path: "/fans",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const FindRoute = FindRouteImport.update({
   id: "/find",
   path: "/find",
@@ -66,6 +88,26 @@ const PeaRoute = PeaRouteImport.update({
   path: "/pea",
   getParentRoute: () => rootRouteImport,
 } as any);
+const PodsRoute = PodsRouteImport.update({
+  id: "/pods",
+  path: "/pods",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const RoomsRoute = RoomsRouteImport.update({
+  id: "/rooms",
+  path: "/rooms",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const SettingsRoute = SettingsRouteImport.update({
+  id: "/settings",
+  path: "/settings",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const TakeoffsRoute = TakeoffsRouteImport.update({
+  id: "/takeoffs",
+  path: "/takeoffs",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const VersionsRoute = VersionsRouteImport.update({
   id: "/versions",
   path: "/versions",
@@ -83,10 +125,17 @@ export interface FileRoutesByFullPath {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
   "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
@@ -96,10 +145,17 @@ export interface FileRoutesByTo {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
   "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system/revit": typeof DesignSystemRevitRoute;
 }
@@ -110,10 +166,17 @@ export interface FileRoutesById {
   "/change-picture": typeof ChangePictureRoute;
   "/design-system": typeof DesignSystemRoute;
   "/duct-loss": typeof DuctLossRoute;
+  "/duct-systems": typeof DuctSystemsRoute;
+  "/families": typeof FamiliesRoute;
+  "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
   "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
+  "/pods": typeof PodsRoute;
+  "/rooms": typeof RoomsRoute;
+  "/settings": typeof SettingsRoute;
+  "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
   "/design-system_/revit": typeof DesignSystemRevitRoute;
 }
@@ -125,10 +188,17 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
     | "/find"
     | "/ops"
     | "/page"
     | "/pea"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
     | "/versions"
     | "/design-system/revit";
   fileRoutesByTo: FileRoutesByTo;
@@ -138,10 +208,17 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
     | "/find"
     | "/ops"
     | "/page"
     | "/pea"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
     | "/versions"
     | "/design-system/revit";
   id:
@@ -151,10 +228,17 @@ export interface FileRouteTypes {
     | "/change-picture"
     | "/design-system"
     | "/duct-loss"
+    | "/duct-systems"
+    | "/families"
+    | "/fans"
     | "/find"
     | "/ops"
     | "/page"
     | "/pea"
+    | "/pods"
+    | "/rooms"
+    | "/settings"
+    | "/takeoffs"
     | "/versions"
     | "/design-system_/revit";
   fileRoutesById: FileRoutesById;
@@ -165,10 +249,17 @@ export interface RootRouteChildren {
   ChangePictureRoute: typeof ChangePictureRoute;
   DesignSystemRoute: typeof DesignSystemRoute;
   DuctLossRoute: typeof DuctLossRoute;
+  DuctSystemsRoute: typeof DuctSystemsRoute;
+  FamiliesRoute: typeof FamiliesRoute;
+  FansRoute: typeof FansRoute;
   FindRoute: typeof FindRoute;
   OpsRoute: typeof OpsRoute;
   PageRoute: typeof PageRoute;
   PeaRoute: typeof PeaRoute;
+  PodsRoute: typeof PodsRoute;
+  RoomsRoute: typeof RoomsRoute;
+  SettingsRoute: typeof SettingsRoute;
+  TakeoffsRoute: typeof TakeoffsRoute;
   VersionsRoute: typeof VersionsRoute;
   DesignSystemRevitRoute: typeof DesignSystemRevitRoute;
 }
@@ -210,6 +301,27 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof DuctLossRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/duct-systems": {
+      id: "/duct-systems";
+      path: "/duct-systems";
+      fullPath: "/duct-systems";
+      preLoaderRoute: typeof DuctSystemsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/families": {
+      id: "/families";
+      path: "/families";
+      fullPath: "/families";
+      preLoaderRoute: typeof FamiliesRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/fans": {
+      id: "/fans";
+      path: "/fans";
+      fullPath: "/fans";
+      preLoaderRoute: typeof FansRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/find": {
       id: "/find";
       path: "/find";
@@ -238,6 +350,34 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PeaRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/pods": {
+      id: "/pods";
+      path: "/pods";
+      fullPath: "/pods";
+      preLoaderRoute: typeof PodsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/rooms": {
+      id: "/rooms";
+      path: "/rooms";
+      fullPath: "/rooms";
+      preLoaderRoute: typeof RoomsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/settings": {
+      id: "/settings";
+      path: "/settings";
+      fullPath: "/settings";
+      preLoaderRoute: typeof SettingsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/takeoffs": {
+      id: "/takeoffs";
+      path: "/takeoffs";
+      fullPath: "/takeoffs";
+      preLoaderRoute: typeof TakeoffsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/versions": {
       id: "/versions";
       path: "/versions";
@@ -261,10 +401,17 @@ const rootRouteChildren: RootRouteChildren = {
   ChangePictureRoute: ChangePictureRoute,
   DesignSystemRoute: DesignSystemRoute,
   DuctLossRoute: DuctLossRoute,
+  DuctSystemsRoute: DuctSystemsRoute,
+  FamiliesRoute: FamiliesRoute,
+  FansRoute: FansRoute,
   FindRoute: FindRoute,
   OpsRoute: OpsRoute,
   PageRoute: PageRoute,
   PeaRoute: PeaRoute,
+  PodsRoute: PodsRoute,
+  RoomsRoute: RoomsRoute,
+  SettingsRoute: SettingsRoute,
+  TakeoffsRoute: TakeoffsRoute,
   VersionsRoute: VersionsRoute,
   DesignSystemRevitRoute: DesignSystemRevitRoute,
 };

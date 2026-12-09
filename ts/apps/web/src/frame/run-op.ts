@@ -13,7 +13,7 @@ import type {
   OpResponseOf,
 } from "@pe/host-contracts/operation-types";
 import { z } from "zod";
-import { admitOp, readOp } from "#/shell/host-call";
+import { admitOp, readOp } from "./host-call";
 
 /**
  * What an op attempt settled to, whichever door answered:

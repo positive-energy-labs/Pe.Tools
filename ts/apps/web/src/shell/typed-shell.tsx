@@ -27,8 +27,8 @@ import {
   publicationPose,
   subscribeHistoryDisabled,
   type HistorySnapshot,
-} from "./history";
-import { HistoryBoundary, RecordedPoints } from "./history-rail";
+} from "#/work/history";
+import { HistoryBoundary, RecordedPoints } from "#/work/history-rail";
 import { useRouteAddress } from "./kernel-root";
 import { appAtomRegistry } from "./owner";
 import { useShellNavigation } from "./places-navigation";

@@ -1,7 +1,7 @@
 import { workElementId } from "@pe/ducts-domain/work-subject";
 import { ductElements } from "@pe/ducts-web/identity";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
-import { useRouteSearchSlice } from "@pe/web-kernel/route/activity";
+import { useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
 import type { FansCalcEdits } from "@pe/fans-contract/product";

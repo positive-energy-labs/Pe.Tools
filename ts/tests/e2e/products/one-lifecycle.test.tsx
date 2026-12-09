@@ -2,7 +2,7 @@ import { contract } from "@pe/agent-contracts/handle";
 // @vitest-environment jsdom
 import { expect, test, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
-import { historySnapshotSchema } from "../../../apps/web/src/shell/history.ts";
+import { historySnapshotSchema } from "../../../apps/web/src/work/history.ts";
 import { direct, mountTypedRoute, planned } from "../../../apps/web/src/shell/typed-mount.ts";
 import { patched, withView } from "../../../apps/web/src/shell/typed-address.ts";
 import {

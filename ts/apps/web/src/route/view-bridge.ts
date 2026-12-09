@@ -12,7 +12,7 @@ import {
 import { peClient } from "#/host/pe-client";
 import { reportFault } from "#/host/diagnostics";
 import { followBeat } from "#/host/resource-stream";
-import { useRouteCurrent, useRouteSearchSlice } from "@pe/web-kernel/route/activity";
+import { useRouteCurrent, useRouteSearchSlice } from "@pe/web-kernel/shell/activity";
 
 /**
  * Whether the host leases this typed route's view (`ViewDeliveryBroker.leasesView`), decided the host's

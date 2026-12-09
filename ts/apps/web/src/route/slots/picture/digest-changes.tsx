@@ -4,7 +4,7 @@ import { Input } from "@pe/kit/lang/input";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
 import { instanceBounds } from "@pe/web-kernel/scene/geometry";
 import type { PictureLayer } from "@pe/web-kernel/scene/picture/content";
-import { compareElementDigests } from "#/shell/host-call";
+import { compareElementDigests } from "#/frame/host-call";
 import { markLayer } from "./marks.ts";
 
 type Changes = Awaited<ReturnType<typeof compareElementDigests>>;
