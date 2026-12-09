@@ -10,15 +10,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 const TS = join(import.meta.dirname, "..", "..", "..");
 const ROOTS = [
-  "packages/kit/src",
   "packages/ui/src",
+  "packages/ui/page",
   "packages/web-kernel/src",
   "apps/web/src/frame",
   "apps/web/src/design-system",
   "apps/web/src/components",
   "apps/web/src/routes",
   "apps/web/src/work",
-  "apps/web/src/ui.css",
   "products/duct-systems/web/src",
   "products/ducts/web/src",
   "products/fans/web/src",
@@ -27,8 +26,9 @@ const ROOTS = [
 // work and the ui.css seam, which the strangler's glue lives in. Before that: 40_214 (main 12b020395)
 // + 2_541 (@pe/ui's ceiling total) as coexistence headroom. Lowered 2026-12-09 at the close of
 // ub-routes (c2fc9690d): measured 50_601 with every route on @pe/ui and kit still present.
-// Re-measure once more when kit is deleted (drop its root, no headroom); never raise it.
-const BASELINE = 50_601;
+// Re-measured 2026-12-09 at ub-delete-kit: kit's root and the ui.css seam dropped, packages/ui/page
+// (the Pages door that replaced kit's browser.ts) added; 35_390, no headroom. Never raise it.
+const BASELINE = 35_390;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -64,7 +64,7 @@ function codeLines(path: string): number {
 }
 
 describe("net UI code never grows", () => {
-  it(`kit + ui + web-kernel + frame + product web ≤ ${BASELINE}`, () => {
+  it(`ui + web-kernel + frame + product web ≤ ${BASELINE}`, () => {
     const perRoot = ROOTS.map(
       (root) =>
         [root, files(join(TS, root)).reduce((sum, path) => sum + codeLines(path), 0)] as const,
