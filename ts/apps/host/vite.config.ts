@@ -3,6 +3,7 @@ import { browserGuardianPlugin } from "@pe/browser/build";
 import { liteParseNativePlugin } from "@pe/mcps/build";
 import { join } from "node:path";
 import { receiptBuildDefines } from "./src/build-stamp.ts";
+import { localMaxWorkers } from "../../tests/local-workers.ts";
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
@@ -90,7 +91,7 @@ export default defineConfig(({ mode }) => ({
                 name: "host",
                 include: hostTestFiles,
                 exclude: [...browserTestFiles, ...serialTestFiles],
-                maxWorkers: 4,
+                ...localMaxWorkers(),
               },
             },
             {

@@ -339,6 +339,30 @@ def wire_git_hooks(root, fix):
     return Wiring("Git hooks", "fixed", f"set core.hooksPath = {hooks} ({said})")
 
 
+def ensure_hook_modes(root, windows=os.name == "nt"):
+    # A checkout that lost mode bits (WSL, zip extract) makes git skip hooks silently.
+    if windows:
+        return
+    hooks = Path(root) / "tools" / "git-hooks"
+    if not hooks.is_dir():
+        return
+    for hook in hooks.iterdir():
+        if hook.is_file() and hook.stat().st_mode & 0o111 != 0o111:
+            hook.chmod(hook.stat().st_mode | 0o111)
+
+
+def hide_artifacts_from_search(root, windows=os.name == "nt"):
+    # Best effort: stop Windows Search indexing build/sandbox output. No admin needed; never fatal.
+    if not windows:
+        return
+    artifacts = Path(root) / ".artifacts"
+    try:
+        artifacts.mkdir(exist_ok=True)
+        subprocess.run(["attrib.exe", "+I", str(artifacts)], check=False, capture_output=True)
+    except OSError as error:
+        print(f"Setup: .artifacts index opt-out skipped: {error}", file=sys.stderr)
+
+
 def is_link(path):
     return os.path.islink(path) or os.path.isjunction(path)
 
@@ -715,6 +739,9 @@ def setup():
     for wired in clone_wiring(fix=True):
         if wired.state != "ok":
             print(f"Setup: {wired.check}: {wired.detail}", flush=True)
+
+    ensure_hook_modes(ROOT)
+    hide_artifacts_from_search(ROOT)
 
     failed = run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
     if BROWSER.is_dir() and not chromium_launches():

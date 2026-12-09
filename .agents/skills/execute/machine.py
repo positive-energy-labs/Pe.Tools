@@ -1,13 +1,9 @@
 """The machine: what holds it, whether a heavy step may start, and a receipted stop.
 
-usage: python machine.py admit <kind> [--json]   ADMIT, HOLD, or REFUSE (suite in a delegated child that does not own one); exit 0, 3 or 4
-       python machine.py run <kind> [--wait 60] [--owns-suite] -- <command> [args...]
-           atomic memory admission and CPU-safe local worker cap for commands that stay on this desk
-           leftover job members are reported and stopped on coordinator exit
-           suites, codegen and headless browser runs default to Blacksmith (--owns-suite is local-desk only)
-           --plan prints the placement decision, --here selects this desk, --needs <need> overrides the kind's default
-           --allow-untracked permits omitted source/test files, --force bypasses passing receipt reuse
-           --collect <glob> returns matching checkout-relative files from Blacksmith (repeatable)
+usage: python machine.py admit <kind> [--need <capability>] [--json]   ADMIT, HOLD, REFUSE or NEEDS; exit 0, 3, 4 or 5
+       python machine.py run <kind> [--wait 60] [--owns-suite] [--here] [--need <capability>] -- <command> [args...]
+           atomic memory admission and CPU-safe local worker cap (PE_LOCAL_MAX_WORKERS) on this host
+           a suite waits for any other suite on this host; leftover job members are stopped on coordinator exit
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first
        python machine.py stop <pid> [<pid>...]    stop processes `who` marks stoppable; refuses the rest; writes a receipt
@@ -16,13 +12,20 @@ usage: python machine.py admit <kind> [--json]   ADMIT, HOLD, or REFUSE (suite i
 kinds: light (one package tsc, touched tests, one C# build, a guard)
        codegen (route-graphs or a multi-package tsc; measured ~2 GiB per run, so the suite floor; children may run it)
        suite (full vitest or workspace tsc, a whole C# test project)
-       revit-test (pe-revit test, one Revit, no host)
+       revit-test (pe-revit test, one Revit, no host)                     needs windows-desk
        browser (dev host + web + one Chrome, no Revit)
-       revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)
+       revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)  needs windows-desk
+
+capabilities: windows-desk (an interactive Windows session that can run Revit), linux.
+       A host that lacks the capability prints one stdout line and exits 5:
+       NEEDS {"capability": "...", "ref": "<HEAD sha>", "argv": [...]}
+       That line is the complete cross-host request: replay argv at ref on a host that has the capability.
+       PE_HOST_ROLE=appliance sends suite and codegen out as NEEDS linux unless --here is passed.
 
 Floors come from the 2026-11-03 machine budget: measured footprint plus about 2 GiB headroom.
        revit-test 6 and revit-drive 8 are the owner ruling of 2026-11-23 ("10 GiB is enough"), down from 8 and 14.
-`stop` never touches Revit (pe-revit session owns it), the installed product host, T3, Claude, Codex, or Helium.
+`stop` never touches Revit (pe-revit session owns it), the installed product host, agent hosts,
+       or any process named in PE_PROTECTED_PROCS (comma-separated process names or command-line fragments).
 `admit` is diagnostic only: a snapshot cannot reserve capacity. Use `run` for a bounded command.
 admit-only: revit-test, revit-drive; pe-revit session owns SDK lifetimes, outside run's kill-on-close job.
 Pruning editors and bystander apps is explicit; admission never stops someone else's work.
@@ -44,18 +47,21 @@ REVIT_CAP = 3  # owner, 2026-11-10: "3 is probably a reasonable limit for normal
 STOP_GIB = 4  # below this, finish the in-flight step and start nothing
 DESK_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RECEIPTS = os.path.join(DESK_ROOT, ".artifacts", "machine", "stops.jsonl")
+NEEDS_EXIT = 5
+KIND_NEEDS = {"revit-test": "windows-desk", "revit-drive": "windows-desk"}
+CAPABILITIES = ("windows-desk", "linux")
+APPLIANCE_KINDS = ("suite", "codegen")  # an appliance host keeps its CPU for interactive work
 
 # kind, stoppable, and the test on (name, command line). First match wins.
 KINDS = [
     ("revit", False, lambda n, c: n in ("revit", "revitworker", "revitbrowsersubprocess")),
-    ("agent-host", False, lambda n, c: n in ("claude", "codex", "t3 code (nightly)", "t3 code", "muse", "t3") or "\\.codex\\" in c or "/.codex/" in c or "\\raycast" in c),
+    ("agent-host", False, lambda n, c: n in ("claude", "codex", "t3 code (nightly)", "t3 code", "muse", "t3") or "\\.codex\\" in c or "/.codex/" in c),
     ("editor", True, lambda n, c: n in ("zed", "code") or "tsserver" in c or "vtsls" in c or "\\zed\\" in c or "/zed/" in c or "language-service" in c),
     ("installed-host", False, lambda n, c: n == "pe.host" and "positive energy" in c and "pe.tools" in c and "bin" in c),
     ("test-worker", True, lambda n, c: n == "node" and "vitest" in c),
     ("codegen", True, lambda n, c: n == "node" and ("route-graphs" in c or "codegen" in c)),
     ("dev-server", True, lambda n, c: n in ("pe.host",) or (n == "node" and ("dev-web.ts" in c or "src/dev.ts" in c or "jiti src/index.ts" in c or "jiti-cli.mjs\" src/index.ts" in c or ("vite-plus\\bin\\vp" in c or "vite-plus/bin/vp" in c) and " dev" in c or "/vp exec jiti" in c))),
     ("build-server", True, lambda n, c: n in ("vbcscompiler", "msbuild") or (n == "dotnet" and ("build-server" in c or "msbuild" in c or "vbcscompiler" in c))),
-    ("helium", False, lambda n, c: n == "chrome" and "\\helium\\" in c),
     ("agent-browser", True, lambda n, c: n in ("chrome", "chromium", "chrome-headless-shell") and ("--remote-debugging-port" in c or "\\.artifacts\\" in c or "/.artifacts/" in c or "pea-browser" in c or "ms-playwright" in c)),
     ("bystander", True, lambda n, c: n in ("chrome", "msedge", "chatgpt")),
     ("webview", False, lambda n, c: n == "msedgewebview2"),  # hosts other apps' windows, so its owner is unknown
@@ -172,9 +178,16 @@ def processes():
 PRUNE_KINDS = ("editor", "bystander")
 
 
+def protected_procs():
+    return [t.strip().lower() for t in os.environ.get("PE_PROTECTED_PROCS", "").split(",") if t.strip()]
+
+
 def classify(name, cmd):
+    cmd = cmd.lower()
+    if any(t == name or t in cmd for t in protected_procs()):
+        return "protected", False
     for k, s, test in KINDS:
-        if test(name, cmd.lower()):
+        if test(name, cmd):
             return k, s
     return "other", False
 
@@ -189,6 +202,64 @@ def prune(dry):
         return 0
     # taskkill /T takes each tree by its root, so a child already gone is "not running", not a failure
     return stop([p["pid"] for p in sorted(victims, key=lambda p: -p["gib"])])
+
+
+def head_ref():
+    res = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=DESK_ROOT)
+    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, cwd=DESK_ROOT).stdout.strip()
+    if dirty:
+        print("NEEDS carries HEAD only; uncommitted changes stay on this host", file=sys.stderr)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def windows_session_zero():
+    session = ctypes.c_ulong()
+    ok = ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    return bool(ok) and session.value == 0
+
+
+def has_capability(capability):
+    if capability == "windows-desk":
+        return os.name == "nt" and not windows_session_zero()
+    if capability == "linux":
+        return sys.platform.startswith("linux")
+    raise ValueError(f"unknown capability {capability}; capabilities: {', '.join(CAPABILITIES)}")
+
+
+def take_need(argv):
+    """Remove --need <capability> / --need=<capability> from argv before the command separator."""
+    split = argv.index("--") if "--" in argv else len(argv)
+    head, tail, need = list(argv[:split]), argv[split:], None
+    for i, a in enumerate(head):
+        if a.startswith("--need="):
+            need = a.split("=", 1)[1]
+            del head[i]
+            break
+        if a == "--need" and i + 1 < len(head):
+            need = head[i + 1]
+            del head[i:i + 2]
+            break
+    return need, head + tail
+
+
+def needs(capability, argv):
+    """The complete cross-host request: one machine-readable stdout line, exit 5."""
+    request = {"capability": capability, "ref": head_ref(),
+               "argv": ["python", ".agents/skills/execute/machine.py", *argv]}
+    print("NEEDS " + json.dumps(request), flush=True)
+    return NEEDS_EXIT
+
+
+def missing_capability(kind, need, running=False, here=False):
+    """None when this host may run the kind; otherwise the capability another host must provide."""
+    if need is not None and need not in CAPABILITIES:
+        raise ValueError(f"unknown capability {need}; capabilities: {', '.join(CAPABILITIES)}")
+    wanted = need or KIND_NEEDS.get(kind)
+    if wanted and not has_capability(wanted):
+        return wanted
+    if running and not here and kind in APPLIANCE_KINDS and os.environ.get("PE_HOST_ROLE") == "appliance":
+        return "linux"
+    return None
 
 
 def safe_admit(kind, as_json):
@@ -331,11 +402,14 @@ def main():
     argv = sys.argv[1:]
     if argv and argv[0] == "run":
         import sqlite3
-        import place
         try:
-            plan_exit, local_argv = place.route(argv[1:])
-            if plan_exit is not None:
-                return plan_exit
+            need, run_argv = take_need(argv[1:])
+            split = run_argv.index("--") if "--" in run_argv else len(run_argv)
+            local_argv = [a for a in run_argv[:split] if a != "--here"] + run_argv[split:]
+            missing = missing_capability(local_argv[0] if local_argv else "", need, running=True,
+                                         here="--here" in run_argv[:split])
+            if missing:
+                return needs(missing, argv)
             from reservation import run
             return run(local_argv)
         except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
@@ -346,8 +420,22 @@ def main():
         return 0
     as_json = "--json" in argv
     show_all = "--all" in argv
+    try:
+        need, argv = take_need(argv)
+    except ValueError as error:
+        print(error)
+        return 2
     args = [a for a in argv if not a.startswith("--")]
     verb = args[0] if args else "admit"
+    if verb == "admit" or verb in FLOORS_GIB:
+        kind = (args[1] if len(args) > 1 else "suite") if verb == "admit" else verb
+        try:
+            missing = missing_capability(kind, need)
+        except ValueError as error:
+            print(error)
+            return 2
+        if missing:
+            return needs(missing, sys.argv[1:])
     if verb == "admit" or verb in FLOORS_GIB:
         from reservation import own_job
         # Only this diagnostic and its children: interpreter exit/timeout closes the job, never SDK services.
@@ -365,8 +453,18 @@ def main():
     if verb == "prune":
         return prune("--dry" in argv)
     if verb == "selftest":
-        helium = r'"C:\Program Files\imput\Helium\Application\chrome.exe" --type=renderer'
-        assert classify("chrome", helium) == ("helium", False)
+        with_env = dict(os.environ)
+        os.environ["PE_PROTECTED_PROCS"] = "browserx, \\appdock\\"
+        try:
+            assert classify("chrome", r'"C:\Program Files\BrowserX\chrome.exe" --type=renderer') == ("protected", False)
+            assert classify("browserx", "") == ("protected", False)
+            assert classify("node", r"C:\Tools\AppDock\node.exe") == ("protected", False)
+            assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"') == ("bystander", True)
+        finally:
+            os.environ.clear()
+            os.environ.update(with_env)
+        assert take_need(["admit", "--need", "linux", "--json"]) == ("linux", ["admit", "--json"])
+        assert take_need(["suite", "--need=windows-desk", "--", "x", "--need", "y"]) == ("windows-desk", ["suite", "--", "x", "--need", "y"])
         assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=0') == ("agent-browser", True)
         assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"') == ("bystander", True)
         assert classify("chatgpt", "") == ("bystander", True) and classify("zed", "") == ("editor", True)

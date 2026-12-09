@@ -59,7 +59,6 @@ test("GitHub Actions jobs use Blacksmith and isolate NuGet restore credentials",
 // Agents push branches only to move work between machines, so a wildcard push trigger bills every
 // handoff (Dec 2026: $319 in six days). Only these push-dispatched lanes may match a pattern.
 const WILDCARD_PUSH_ALLOWLIST: Record<string, string[]> = {
-  "place.yml": ["offload/**"],
   "installer-candidate.yml": ["candidate/installer/**"],
 };
 

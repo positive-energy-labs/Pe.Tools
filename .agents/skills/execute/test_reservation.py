@@ -1,4 +1,4 @@
-"""Lightweight real Windows child-process falsifiers; never use shared reservation state."""
+"""Lightweight real child-process falsifiers (Windows job objects, POSIX suite lock); never use shared reservation state."""
 import json
 import copy
 from contextlib import closing
@@ -120,6 +120,7 @@ def until(predicate, timeout=8):
     raise AssertionError("bounded observation expired")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows job-object admission")
 class ReservationTests(unittest.TestCase):
     def setUp(self):
         self.budgets = patch.object(R,'BUDGETS',{kind:1/16 for kind in R.BUDGETS})
@@ -381,7 +382,7 @@ except (ValueError,OSError) as error:
             db.execute('UPDATE reservations SET body=? WHERE id=1',(json.dumps([{**row,'budget':-1}]),))
             db.commit()
         marker=self.home/'bad.json'
-        result=subprocess.run([sys.executable,str(HERE/'machine.py'),'run','codegen','--home',str(self.home),'--wait','0','--',sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).touch()',str(marker)],capture_output=True,text=True,timeout=6)
+        result=subprocess.run([sys.executable,str(HERE/'machine.py'),'run','codegen','--here','--home',str(self.home),'--wait','0','--',sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).touch()',str(marker)],capture_output=True,text=True,timeout=6)
         self.assertEqual(result.returncode,3,result.stderr)
         self.assertIn('invalid reservation',result.stderr)
         self.assertFalse(marker.exists())
@@ -441,6 +442,69 @@ finally:
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout),arguments)
         self.assertFalse(marker.exists())
+
+
+class WorkerCapTests(unittest.TestCase):
+    def test_cap_is_half_the_cpus_bounded_by_memory_and_never_under_two(self):
+        self.assertEqual(R.worker_cap(16, 62, env={}), 8)
+        self.assertEqual(R.worker_cap(8, 16, env={}), 4)
+        self.assertEqual(R.worker_cap(8, 8, env={}), 2)
+        self.assertEqual(R.worker_cap(2, 4, env={}), 2)
+        self.assertEqual(R.worker_cap(64, 512, env={}), 32)
+
+    def test_env_override_wins_and_zero_is_uncapped(self):
+        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "3"}), 3)
+        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "0"}), 0)
+        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "lots"}), 8)
+        self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "-1"}), 8)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX runner")
+class PosixRunTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="pe-reservation-posix-")
+        self.home = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def machine(self, *args, timeout=20):
+        return subprocess.run([sys.executable, str(HERE / 'machine.py'), 'run', *args], capture_output=True, text=True, timeout=timeout)
+
+    def test_light_passthrough_exports_the_cap_and_keeps_argv_literal(self):
+        arguments = ['literal>x', 'a|b', '"quoted"', '$HOME']
+        result = self.machine('light', '--', sys.executable, '-c',
+                              'import json,os,sys; print(json.dumps([os.environ["PE_LOCAL_MAX_WORKERS"], sys.argv[1:]]))', *arguments)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cap, argv = json.loads(result.stdout)
+        self.assertEqual((int(cap), argv), (R.worker_cap(), arguments))
+        self.assertEqual(self.machine('light', '--', sys.executable, '-c', 'raise SystemExit(7)').returncode, 7)
+
+    def test_concurrent_suites_serialize_on_the_host_lock(self):
+        child = 'import json,sys,time; from pathlib import Path; s=time.monotonic(); time.sleep(.8); Path(sys.argv[1]).write_text(json.dumps([s,time.monotonic()]))'
+        runs = [subprocess.Popen([sys.executable, str(HERE / 'machine.py'), 'run', 'suite', '--home', str(self.home), '--wait', '10',
+                                  '--', sys.executable, '-c', child, str(self.home / f'{n}.json')], stderr=subprocess.PIPE, text=True)
+                for n in range(2)]
+        for p in runs:
+            _, err = p.communicate(timeout=20)
+            self.assertEqual(p.returncode, 0, err)
+        (a0, a1), (b0, b1) = sorted(json.loads((self.home / f'{n}.json').read_text()) for n in range(2))
+        self.assertLessEqual(a1, b0)
+
+    def test_a_held_suite_lock_holds_the_second_suite_without_launching(self):
+        marker = self.home / 'launched'
+        with R.suite_lock(self.home / 'suite.lock', time.monotonic() + 1):
+            result = self.machine('suite', '--home', str(self.home), '--wait', '0.5', '--', sys.executable, '-c',
+                                  'import sys; from pathlib import Path; Path(sys.argv[1]).touch()', str(marker))
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn('another suite holds', result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.machine('suite', '--home', str(self.home), '--wait', '1', '--', sys.executable, '-c', 'pass').returncode, 0)
+
+    def test_memory_floor_counts_the_kind_budget(self):
+        with patch.object(R, 'capacity', return_value=(R.HEADROOM + 3 * R.GIB,) * 2), patch('builtins.print'):
+            options = type('O', (), {'kind': 'codegen', 'wait': 0, 'home': self.home})()
+            self.assertEqual(R.run_posix(options, [sys.executable, '-c', 'raise SystemExit(9)']), 3)
 
 
 if __name__ == '__main__':

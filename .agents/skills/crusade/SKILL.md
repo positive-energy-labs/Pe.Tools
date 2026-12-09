@@ -30,7 +30,7 @@ Passed by absolute path in every brief (see `## This repo` for location):
 
 ## Waves, writers, and landing
 
-- **Stance table at launch:** Before launching partners, `root` computes one compact staffing table from `delegate` + `meter.py` (each standing role + child tier: model, effort ≤ `high`, and why) for owner approval.
+- **Stance table at launch:** Before launching partners, `root` computes one compact staffing table from `delegate` (each standing role + child tier: model, effort ≤ `high`, and why) for owner approval.
 - **Map lines:** `Wave: <n> <branches>`, `Wave-Status: <n> ACTIVE|CLOSED`, and `Estimate: <branch> <hours>h <lines>L <sign>` (`-` shrink, `+` grow, `0` neutral; calibrate later waves from `wave/<n>.md` actuals, and never drop data-integrity guards to chase a `-` line target).
 - **Parallel writers by default:** Up to 8 writers per wave (an orchestrator attention cap, not machine RAM—parallel `implementor`s may run across genuinely disjoint tracks) on disjoint file sets, each in its own worktree cut from `crusade/<run>`. Land shared contracts on a base commit first, include the 5-Line Seam Contract (`delegate`) for slices touching shared state/lifecycle/contracts, and share settled contracts verbatim in every affected brief.
 - **Writer proof bar:** Typecheck + touched tests + the repo guards (`ts/tests/repo-guards`) locally in the writer's worktree (plus tests/guards of importers on deletes/renames). No full suites, no mutants. Brief sets time/line box (`2×` estimated hours). Report must include commit SHA + last test output, plus concise structured receipt (`Outcome`, `Did`, `Ran -> saw`, `Not verified`, `Blocked`, `Where`). Never cherry-pick.
@@ -50,6 +50,6 @@ For signature-driven campaigns without full 5-role staffing, freeze a declaratio
 ## This repo
 
 - Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default role staffing: `root`/`implementor`/`purger` on Opus or Neon; `driver`/`integrator` on Sol (`medium`–`high`, capped at `high`).
-- Root the run in the Linux/WSL checkout when one is linked (`execute` → "Cross-OS placement"): writers' worktrees then land on `ext4`, and only Revit rows cross to the Windows desk. Started on Windows with a Linux checkout linked? Before creating a run directory or partners, call `t3_thread_handoff` to that environment with a `continuationPrompt` (the owner confirms one card and the thread arrives there with its conversation; an owner-requested move was proven 2026-12-07), unless the owner said to stay.
+- Root the run on a Linux checkout on `ext4` (`execute` → "Capabilities and placement"): writers' worktrees land there, and only `windows-desk` rows (Revit, WPF, MSI) leave as exit-5 `NEEDS` requests. Started on Windows? Re-root to a Linux host through your environment's dispatcher when one is available, before creating a run directory or partners, unless the owner said to stay.
 - Run directories live under `.artifacts/runs/<run>-<yyyymmdd>/`; remove worktrees/scratch dirs with `python tools/clean.py <path>`.
-- Runbook mechanics (Revit custody, `machine.py` admission, `tools/acceptance.py`) live in `execute`; run scripts (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; model routing and `meter.py` live in `delegate`.
+- Runbook mechanics (Revit custody, `machine.py` admission, `tools/acceptance.py`) live in `execute`; run scripts (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; model routing lives in `delegate`.

@@ -1,4 +1,7 @@
-"""Windows heavy-command admission. One user/machine namespace across all checkouts.
+"""Heavy-command admission. One user/machine namespace across all checkouts.
+
+POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
+Windows, below:
 
 The caller joins a kill-on-close Job BEFORE spawning. Never use this for SDK
 sessions or persistent services: their lifecycle authority is elsewhere.
@@ -8,7 +11,7 @@ Only migrated launchers participate. Envelopes are admission estimates, not OS
 memory limits; unmanaged work or a job exceeding its envelope can exhaust RAM.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import ctypes as c
 import json
 import math
@@ -28,7 +31,8 @@ GIB = 2**30
 BUDGETS = {"codegen": 4, "suite": 4, "browser": 4}
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
-LOCAL_MAX_WORKERS = 4  # CPU-safe cap for local desk Vitest runs (2026-12-03: 23-worker web run pinned CPU at 100%)
+DEFAULT_WORKERS = 4  # only when the host's CPUs or memory cannot be read
+SUITE_LOCK = Path.home() / ".local" / "state" / "pe-tools" / "suite.lock"
 
 if os.name == "nt":
     from ctypes import wintypes as w
@@ -270,18 +274,42 @@ def fits(free, commit, rows, budget, headroom=HEADROOM):
     return free - physical_debt >= budget + headroom and commit - commit_debt >= budget + headroom
 
 
+def host_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count()
+
+
+def host_mem_gib():
+    if os.name == "nt":
+        m = Memory()
+        m.length = c.sizeof(m)
+        checked(memory_status(c.byref(m)))
+        return m.total / GIB
+    if hasattr(os, "sysconf") and "SC_PHYS_PAGES" in os.sysconf_names:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / GIB
+    return None
+
+
+def worker_cap(cpus=None, mem_gib=None, env=None):
+    """The one local Vitest worker cap: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
+    half the CPUs bounded by one worker per 4 GiB, never under 2 (2026-12-03: 23 workers pinned a desk CPU)."""
+    raw = (os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS", "").strip()
+    if raw.isdigit():
+        return int(raw)
+    cpus = host_cpus() if cpus is None else cpus
+    mem_gib = host_mem_gib() if mem_gib is None else mem_gib
+    if not cpus or not mem_gib:
+        return DEFAULT_WORKERS
+    return max(2, min(cpus // 2, int(mem_gib // 4)))
+
+
 def cap_local_workers(command, env):
-    """Bound local desk Vitest worker concurrency so memory-admitted runs cannot saturate CPU."""
+    """Export the worker cap every Vite config reads, and pass it to a direct Vitest call."""
     env = dict(env)
-    raw = env.get("PE_LOCAL_MAX_WORKERS")
-    if raw is None:
-        cap = LOCAL_MAX_WORKERS
-        env["PE_LOCAL_MAX_WORKERS"] = str(cap)
-    else:
-        try:
-            cap = int(raw)
-        except ValueError:
-            cap = LOCAL_MAX_WORKERS
+    cap = worker_cap(env=env)
+    env["PE_LOCAL_MAX_WORKERS"] = str(cap)
     if cap <= 0:
         return list(command), env
     cmd = list(command)
@@ -442,29 +470,49 @@ def run(argv):
                 "peak_private_bytes": peak_commit}), encoding="utf-8")
 
 
-def run_posix(options, command):
-    """POSIX heavy-command runner: checks available RAM, caps local workers, and cleans up the child process group."""
-    deadline = time.monotonic() + options.wait
-    floor = HEADROOM
-    while True:
-        free, _ = capacity()
-        if free >= floor:
-            break
-        if time.monotonic() >= deadline:
-            print(f"HOLD: free memory {free / GIB:.1f} GiB under {floor / GIB:.1f} GiB headroom", file=sys.stderr)
-            return 3
-        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-    capped, capped_env = cap_local_workers(command, os.environ)
-    child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
-    try:
-        return child.wait()
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    finally:
+@contextmanager
+def suite_lock(path, deadline):
+    """One host-wide suite at a time on POSIX; the OS drops the lock when its holder dies."""
+    import fcntl
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"another suite holds {path}; no process launched") from None
+                time.sleep(0.25)
         try:
-            os.killpg(child.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def run_posix(options, command):
+    """POSIX heavy-command runner: serializes suites, checks the kind's memory floor, caps workers, cleans the process group."""
+    deadline = time.monotonic() + options.wait
+    floor = HEADROOM + BUDGETS[options.kind] * GIB
+    lock = suite_lock(options.home / "suite.lock" if options.home else SUITE_LOCK, deadline) if options.kind == "suite" else nullcontext()
+    with lock:
+        while True:
+            free, _ = capacity()
+            if free >= floor:
+                break
+            if time.monotonic() >= deadline:
+                print(f"HOLD: free memory {free / GIB:.1f} GiB under the {options.kind} floor {floor / GIB:.1f} GiB", file=sys.stderr)
+                return 3
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+        capped, capped_env = cap_local_workers(command, os.environ)
+        child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
+        try:
+            return child.wait()
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
 
 if __name__ == "__main__":

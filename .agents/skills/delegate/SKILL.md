@@ -10,7 +10,7 @@ Keep the main thread clear for judgment, synthesis, and discussion. Delegate sus
 
 ## Sizing: reasoning effort first
 
-Lower reasoning on a strong model usually beats higher reasoning on a weaker model at similar cost, and avoids cross-provider guesswork. **Hard ceiling: never above `high`.**
+Lower reasoning on a strong model usually beats higher reasoning on a weaker model at similar cost, and avoids cross-provider guesswork. **Default ceiling: `high`.**
 
 - **`low` (default for quick bounded children):** targeted reads, single-module edits, focused checks, straightforward tasks with a clear brief.
 - **`medium`:** grinding execution, multi-file design, nuanced reviews, complex debugging, or work requiring real taste.
@@ -27,18 +27,17 @@ Lower reasoning on a strong model usually beats higher reasoning on a weaker mod
 - **Parallel-first DAG launch with contract-first forking.** On any multi-part request, map disjoint leaves upfront and launch all unblocked worktrees in the same turn. Land any shared contract (types, schema, or 5-Line Seam Contract) on a base commit first, cut every writer's worktree from that exact SHA with a disjoint file set, and share settled contracts verbatim. Never cherry-pick a child's work—merge cleanly.
 - **One focused ask per follow-up.** Reuse a primed thread for follow-ups on the same terrain; start a fresh thread for independent readings or checks.
 - **Primary sources for research.** Read official docs, specs, or locally cloned source; cite concrete paths/lines.
+- **Handoffs (delegate reporting back to parent):** A subagent started as a child will wake the parent with a closing response. Rely on this as the primary communication channel rather than sending messages. A partial progress update or a report send before ending generation is noise.
 - **Handoffs (passing a session across threads):** Produce a copyable block with only the goal, hard facts, **active worktree path(s), repo scope, latest dated owner rulings, existing artifacts**, exact pointers (paths, SHAs, ledger lines), first command, and open questions—no opinions of your own, in the owner's voice when requested, and redact secrets.
-- **Handoffs (delegate reporting back to parent):** A subagent started as a child will wake the parent with a closing response. Rely on this as the primary communication channel raather than sending messages. A partial progress update or a report send before ending generation is noise.
 
 ## This repo
 
 - **Model routing:**
-  - **Neon** (`gemini-4-neon`), **Opus** (`claude-opus-5-5`), or **Muse Wonder Full** (`muse-wonder-full-1.0`): everyday taste, everyday writing, judgment, opinion, and UI (prefer Opus for UI). Use a second provider when you want a genuinely independent reading. 
-  - **Fable** (`claude-fable-5-2`): **rationed**—reserve for complex first scaffolds, high-taste UI, perspective zoom outs, or cutting through deep ambiguity. Start at `low`/`medium` effort, prefer a fresh thread over an hour-idle one, justify each spend in one line, and confirm when the owner is present (never hang an unattended run).
-  -  **Neon xhigh** (not rationed): execellent at zomming out, doubting the premise, and identifying root cause. Also good at conducting the scientific method and avoiding confounded signal. 
-  - **Sol** (`gpt-6.2-sol`, typically `medium`–`high` for heavy grinding, `low` for light reads): research, runtime driving, merge/integration, censuses, grueling or frozen-shape execution. Never solo `muse`, UI, more than one review, or open taste work—the brief supplies the shape. **Translate Sol's overly technical register into plain English before reporting to the owner or forwarding to another agent.** 
-    - For better and worse, OpenAI models lack restraint and big picture common sense. Harness this wisely, but  **Astra** is banned bc its cost outweighs the useful sweetspot. 
-- At minimum, 1/4 of inference must be a provider that is not you. (2026-12-8) $200/mo Anthropic and Antigravity subscriptions. Codex $200/mo and Muse Code $50/mo expire around December 24.
-- Resolve exact model IDs from the live tool catalog. Check usage before large fan-outs with `python .agents/skills/execute/meter.py`. Assume codex has usage credits the meter hides. 
+  - **Sol** (`gpt-6.2-sol`, typically `medium`–`high` for heavy grinding, `low` for light reads): research, reviews, censuses, and grueling or frozen-shape execution. Never solo `muse`, UI, or open taste work—the brief supplies the shape. **Translate Sol's overly technical register into plain English before reporting to the owner or forwarding to another agent.**
+  - **Opus** (`claude-opus-5-5`), **Neon** (`gemini-4-neon`), or **Muse Wonder Full** (`muse-wonder-full-1.0`): everyday taste, judgment, writing, opinion, UI (prefer Opus for UI), and perspective zoom-outs. Use a second provider when you want a genuinely independent reading. Neon at `xhigh` is the rare exception to the ceiling: zooming out, root cause, and scientific-method debugging.
+  - **Fable** (`claude-fable-5-2`): **rationed**—reserve for complex first scaffolds, high-taste UI, or cutting through deep ambiguity. Start at `low`/`medium` effort, prefer a fresh thread over an hour-idle one, justify each spend in one line, and confirm when the owner is present (never hang an unattended run).
+  - **Cheaper tiers (Sonnet / Haiku / Terra):** optional when the parent knows the sweet spot (e.g., Claude spawning Sonnet for small bounded work, or Terra for pure table extraction). Never force a weak tier across providers—lower reasoning effort on a frontier model instead.
+  - **Astra** is banned.
+- Resolve exact model IDs from the live tool catalog.
 - Dispatch subagents through T3 `delegate_task` (`mode: "async"` default; `mode: "wait"` only when blocking the current turn) and rely on completion wakes—never poll or post wait-log chatter (`execute`). For autonomous multi-role campaigns, use `crusade`.
-- **Cross-OS delegation (T3 Linked Environments):** Work that needs the other machine (Revit tests, `tools/acceptance.py` drives, WPF, MSI packaging, Windows foreground/DPI on the Windows desk; worktree fan-outs and suites on the Linux workbench) crosses by pushed commit plus a `delegate_task` subagent there (`target.environmentId`). The subagent makes its own sibling worktree when it writes code, because T3 rejects `isolation: "worktree"` on another machine. `execute` → "Crossing machines" holds the brief lines. Start a top-level worktree thread only when the owner wants to watch or drive the work in T3.
+- **OS and desktop capabilities this host lacks** (`windows-desk` for Revit, WPF, MSI): hand off the committed SHA through your environment's remote dispatcher, or report the exit-5 `NEEDS` line (`execute`).

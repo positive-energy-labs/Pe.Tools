@@ -354,6 +354,36 @@ def rows_of(machine, user, lookup):
     return {name.removeprefix("PATH "): (state, detail) for name, state, detail in rows}
 
 
+class SetupHousekeepingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    @unittest.skipIf(os.name == "nt", "Windows NTFS does not store POSIX execute bits")
+    def test_posix_setup_restores_hook_executable_bits(self):
+        hooks = self.root / "tools" / "git-hooks"
+        hooks.mkdir(parents=True)
+        hook = hooks / "pre-commit"
+        hook.write_text("#!/bin/sh\n", encoding="utf-8")
+        hook.chmod(0o644)
+        workstation.ensure_hook_modes(self.root, windows=False)
+        self.assertEqual(0o111, hook.stat().st_mode & 0o111)
+
+    def test_windows_setup_creates_artifacts_and_opts_out_of_indexing(self):
+        with patch.object(workstation.subprocess, "run") as run:
+            workstation.hide_artifacts_from_search(self.root, windows=True)
+        self.assertTrue((self.root / ".artifacts").is_dir())
+        run.assert_called_once()
+        self.assertEqual(["attrib.exe", "+I", str(self.root / ".artifacts")], run.call_args.args[0])
+
+    def test_posix_setup_leaves_artifacts_alone(self):
+        with patch.object(workstation.subprocess, "run") as run:
+            workstation.hide_artifacts_from_search(self.root, windows=False)
+        run.assert_not_called()
+        self.assertFalse((self.root / ".artifacts").exists())
+
+
 class SavedPathTests(unittest.TestCase):
     def test_shim_wins(self):
         rows = rows_of(r"C:\Windows\system32", SHIMS, fake_lookup(SHIM_FILES, {}))

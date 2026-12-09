@@ -59,8 +59,8 @@ jobs:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python .agents/skills/execute/place.py sdk-feed
-          # Stage the committed source in the host payload, as the offload workflow does.
+          python tools/ci_setup.py sdk-feed
+          # Stage the committed source in the host payload.
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
           dotnet restore build/Build.csproj

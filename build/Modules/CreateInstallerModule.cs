@@ -74,7 +74,7 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         );
         // Install once before the parallel payload builds can race to populate a fresh workspace.
         await context.Shell.Command.ExecuteCommandLineTool(
-            new GenericCommandLineToolOptions("vp") {
+            new GenericCommandLineToolOptions(ResolveTsTool(rootDirectory.Path, "vp")) {
                 Arguments = ["i", "--frozen-lockfile", "--prefer-offline"]
             },
             new CommandExecutionOptions { WorkingDirectory = Path.Combine(rootDirectory.Path, "ts") },
@@ -377,12 +377,22 @@ public sealed class CreateInstallerModule(IOptions<BuildOptions> buildOptions) :
         throw new InvalidOperationException($"No VersionedApp payload named '{payloadName}' in {manifestPath}.");
     }
 
+    /// <summary>
+    ///     Resolves a workspace-local tool (for example <c>vp</c>) from <c>ts/node_modules/.bin</c>, so a plain
+    ///     shell works without pre-activating that folder on PATH. Falls back to the bare name for PATH lookup.
+    /// </summary>
+    private static string ResolveTsTool(string root, string tool) {
+        var bin = Path.Combine(root, "ts", "node_modules", ".bin");
+        string[] candidates = OperatingSystem.IsWindows() ? [$"{tool}.cmd", $"{tool}.exe"] : [tool];
+        return candidates.Select(name => Path.Combine(bin, name)).FirstOrDefault(System.IO.File.Exists) ?? tool;
+    }
+
     /// <summary>Runs the payload's manifest build command from the checkout root, where its paths are rooted.</summary>
     private static Task RunPayloadBuildAsync(IModuleContext context, Folder rootDirectory, VersionedApp payload, CancellationToken cancellationToken) {
         // ponytail: space split; the manifest build commands carry no quoted arguments.
         var parts = payload.Build.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return context.Shell.Command.ExecuteCommandLineTool(
-            new GenericCommandLineToolOptions(parts[0]) { Arguments = parts[1..] },
+            new GenericCommandLineToolOptions(ResolveTsTool(rootDirectory.Path, parts[0])) { Arguments = parts[1..] },
             new CommandExecutionOptions { WorkingDirectory = rootDirectory.Path },
             cancellationToken
         );

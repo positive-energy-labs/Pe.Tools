@@ -10,6 +10,7 @@ import {
   readHostCheckout,
 } from "./dev-proxy.ts";
 import { receiptBuildDefines } from "../host/src/build-stamp.ts";
+import { localMaxWorkers } from "../../tests/local-workers.ts";
 import { devFrontendPort, hostProcessIdentity } from "@pe/host-contracts/service-identity";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -199,8 +200,7 @@ const config = defineConfig(({ mode, command }) => {
       // A picture embeds these bytes as document content, so tests need the real styles.
       css: { include: /\/(?:base|revit)\.css\?raw$/ },
       testTimeout: 15_000,
-      // Cap local desk workers (matching host's maxWorkers: 4) so web runs cannot saturate CPU; CI keeps runner defaults.
-      ...(process.env.CI ? {} : { maxWorkers: Number(process.env.PE_LOCAL_MAX_WORKERS) || 4 }),
+      ...localMaxWorkers(),
       globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     },
   };
