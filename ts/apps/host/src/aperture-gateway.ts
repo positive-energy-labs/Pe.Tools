@@ -201,14 +201,18 @@ const canonical = (value: unknown): string =>
 
 /**
  * What T3 must change so its Aperture instances match the reading: an upsert per family whose
- * instance differs, and a removal per Pe-owned instance the reading no longer derives (another
- * gateway's, or a family that lost its models). Instances Pe does not own are never named.
+ * instance differs, and (when `remove` permits) a removal per Pe-owned instance the reading no
+ * longer derives. Start-up refresh passes `remove: "none"` so a transient empty reading never
+ * wipes lanes without a person in the loop; explicit saves remove stale lanes. Instances Pe does
+ * not own are never named.
  */
 export function planAperture(
   gateway: string,
   models: readonly GatewayModel[],
   current: Readonly<Record<string, unknown>>,
+  options: { remove?: "all" | "other-gateways" | "none" } = {},
 ) {
+  const remove = options.remove ?? "all";
   const desired = new Map(
     apertureFamilies.flatMap((family) => {
       const ids = laneModels(models, family);
@@ -216,14 +220,24 @@ export function planAperture(
       return ids.length ? [[id, apertureInstance(gateway, family, ids, current[id])] as const] : [];
     }),
   );
+  const currentGatewayIds = new Set(
+    apertureFamilies.map((family) => apertureInstanceId(gateway, family)),
+  );
   return [
     ...[...desired]
       .filter(([id, instance]) => canonical(current[id]) !== canonical(instance))
       .map(([instanceId, instance]) => ({ operation: "upsert", instanceId, instance })),
-    ...Object.keys(current)
-      .filter((id) => ownedId.test(id) && !desired.has(id))
-      .toSorted()
-      .map((instanceId) => ({ operation: "remove", instanceId })),
+    ...(remove === "none"
+      ? []
+      : Object.keys(current)
+          .filter(
+            (id) =>
+              ownedId.test(id) &&
+              !desired.has(id) &&
+              (remove === "all" || !currentGatewayIds.has(id)),
+          )
+          .toSorted()
+          .map((instanceId) => ({ operation: "remove", instanceId }))),
   ];
 }
 
@@ -356,7 +370,9 @@ export async function saveApertureGateway(
       return { refused: true, status: wrote.status === 409 ? 409 : 422, message: wrote.message };
   }
   try {
-    const mutations = planAperture(gateway, reading.models, await seam.read());
+    const mutations = planAperture(gateway, reading.models, await seam.read(), {
+      remove: saved.gateway !== gateway ? "all" : "other-gateways",
+    });
     const current = mutations.length ? await seam.apply(mutations) : await seam.read();
     return statusOf(savedGateway(), reading, current);
   } catch (error) {
@@ -367,6 +383,8 @@ export async function saveApertureGateway(
 /**
  * On plugin start: bring T3 in line with the saved gateway (a firm default provisions without a
  * click). T3's settings come up after the plugin loads, so a not-ready seam is retried briefly.
+ * Boot refresh only upserts and never removes, so an empty reading during an outage or key
+ * rotation cannot strip existing lanes.
  */
 export async function refreshApertureOnStart(log: (line: string) => void) {
   const { gateway } = savedGateway();
@@ -376,7 +394,9 @@ export async function refreshApertureOnStart(log: (line: string) => void) {
   if (!reading.ok) return log(`aperture: ${gateway} unreachable at start: ${reading.problem}`);
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
-      const mutations = planAperture(gateway, reading.models, await seam.read());
+      const mutations = planAperture(gateway, reading.models, await seam.read(), {
+        remove: "none",
+      });
       if (mutations.length) await seam.apply(mutations);
       return log(`aperture: ${mutations.length} lane change(s) for ${gateway}`);
     } catch {

@@ -7,6 +7,7 @@ import {
   laneModels,
   planAperture,
   readGatewayModels,
+  refreshApertureOnStart,
   saveApertureGateway,
 } from "../src/aperture-gateway.ts";
 import { fakeProviderInstances } from "./plugin-harness.ts";
@@ -176,4 +177,33 @@ test("T3 settings not loaded yet answer 503 and write nothing", async () => {
     status: 503,
   });
   expect(await t3.read()).toEqual({});
+});
+
+test("start-up refresh never removes owned lanes when the gateway answers an empty model list", async () => {
+  const t3 = fakeProviderInstances({ codex: { driver: "codex" } });
+  const applied: unknown[][] = [];
+  unbind = bindT3ProviderInstances({
+    read: () => t3.read(),
+    apply: (mutations) => {
+      applied.push([...mutations]);
+      return t3.apply(mutations);
+    },
+  });
+  const saved = await saveApertureGateway({ gateway }, answering(listing));
+  if ("refused" in saved) throw new Error(saved.message);
+  const before = await t3.read();
+  applied.length = 0;
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = answering({ object: "list", data: [] });
+  try {
+    await refreshApertureOnStart(() => {});
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(
+    applied.flat().filter((m) => (m as { operation?: string }).operation === "remove"),
+  ).toEqual([]);
+  expect(await t3.read()).toEqual(before);
 });
