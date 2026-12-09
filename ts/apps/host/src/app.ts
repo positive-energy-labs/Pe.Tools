@@ -56,7 +56,11 @@ import { nativeViews } from "./page-native-view.ts";
 import { pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer } from "./pe-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
-import { requestIdentityLayer, type T3PluginAuthResult } from "./request-identity.ts";
+import {
+  requestIdentityLayer,
+  type IdentityOptions,
+  type T3PluginAuthResult,
+} from "./request-identity.ts";
 import { logHttpResponse } from "./request-log.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { RunRegistry } from "./run-registry.ts";
@@ -299,6 +303,8 @@ export interface HttpLiveOptions {
   readonly nodeServer?: Server;
   /** Delegated auth callback from `T3PluginHost.authenticateRequest` when mounted as a plugin. */
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  /** A T3 thread bearer at `/pe/mcp` as Pea's caller of its live turn, when mounted as a plugin. */
+  readonly resolvePeaBearer?: IdentityOptions["resolvePeaBearer"];
   /** Browser origin of the separately owned dev frontend. API requests stay here. */
   readonly webUrl?: Deferred.Deferred<string>;
   /** Boot-scoped shutdown latch + service token, injected by the launch root. */
@@ -356,6 +362,7 @@ export function makePeAppLayer(options: HttpLiveOptions, port: () => number) {
     Effect.map(ReceiptExport, (telemetry) =>
       requestIdentityLayer({
         authenticateRequest: options.authenticateRequest,
+        resolvePeaBearer: options.resolvePeaBearer,
         port,
         telemetry,
         webBuild: hostOwnership.lane === "installed" ? telemetry.stamps.web?.build : undefined,

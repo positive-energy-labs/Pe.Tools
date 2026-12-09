@@ -1,7 +1,6 @@
 import { type Caller, type DocumentActTarget } from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
-  HOST_ENGINE_CALL_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   productPathNames,
 } from "@pe/host-contracts/contracts";
@@ -21,20 +20,23 @@ import {
 import {
   admitCrossing,
   admitScript,
+  assertRunAdmission,
   bindControl,
+  bindT3Runs,
   callerOf,
   mintBrowserContext,
-  mintContext,
   mintPageDoor,
   mintPageLoad,
   mintT3RunContext,
   originOf,
   pageLoadOf,
   readsOnly,
-  retireContext,
+  type T3McpSession,
+  type T3RunLifecycleEvent,
   validateFootprintCaller,
   writeTerminalContext,
 } from "../src/control.ts";
+import { testRegistry } from "./effect-test.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 
 const docA: DocumentActTarget = {
@@ -148,6 +150,7 @@ const refusal = (run: () => unknown) => {
 
 afterEach(() => {
   bindControl({
+    runs: undefined,
     acquired: () => null,
     acquiredSession: () => null,
   });
@@ -181,37 +184,76 @@ test("a retiring host leaves the terminal context another host wrote since", asy
   }
 });
 
-test("an engine's call id names a call only inside a T3 run's own context", () => {
+test("a T3 turn's Pea caller is built per request, and Pe mints no token for it", () => {
   const run = { thread: "t1", turn: "r1" };
-  const open = { isOpen: () => true };
-  const t3 = mintT3RunContext({ kind: "pea", thread: "t1", run }, open);
-  const other = mintContext({ kind: "pea", thread: "t1", run });
-  try {
-    const call = (token: ReturnType<typeof mintContext>) =>
-      callerOf(
-        { kind: "local" },
-        { [HOST_CONTEXT_HEADER]: reveal(token), [HOST_ENGINE_CALL_HEADER]: "c9" },
-      );
-    expect(call(t3)).toEqual({
-      caller: {
-        kind: "pea",
-        context: expect.any(String),
-        thread: "t1",
-        run: { ...run, engineCallId: "c9" },
-      },
-    });
-    expect(call(other)).not.toHaveProperty("caller.run.engineCallId");
-    // Run identity and admission never see the call id.
-    const named = call(t3);
-    expect("caller" in named && originOf(named.caller)).toMatchObject({ run, root: run });
-    expect("caller" in named && originOf(named.caller).run).not.toHaveProperty("engineCallId");
-    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: reveal(t3) })).not.toHaveProperty(
-      "caller.run.engineCallId",
-    );
-  } finally {
-    retireContext(t3);
-    retireContext(other);
-  }
+  const root = { thread: "t0", turn: "r0" };
+  const before = currentDiagnosticSecrets().size;
+  const caller = mintT3RunContext({ kind: "pea", run, root });
+  expect(caller).toEqual({ kind: "pea", context: "t3:t1:r1", thread: "t1", run, root });
+  expect(Object.isFrozen(caller) && Object.isFrozen(caller.run)).toBe(true);
+  // No second bearer: T3's per-thread bearer is the credential and nothing new is revealed.
+  expect(currentDiagnosticSecrets().size).toBe(before);
+  expect(originOf(caller)).toMatchObject({ run, root });
+});
+
+/** The T3 seam as Pe sees it: a bearer names a thread's live turn; Stop and turn end arrive. */
+const t3Seam = () => {
+  const sessions = new Map<string, T3McpSession>();
+  let emit: (event: T3RunLifecycleEvent) => void = () => {};
+  const resolve = bindT3Runs({
+    resolveMcpSession: async (bearer) => sessions.get(bearer),
+    onRunLifecycle: (cb) => void (emit = cb),
+  });
+  return { sessions, emit: (event: T3RunLifecycleEvent) => emit(event), resolve };
+};
+const admission = (caller: Caller | undefined) =>
+  refusal(() => assertRunAdmission(originOf(caller!)));
+
+test("a T3 Stop closes the turn's run before a racing write, and a subagent stops with its root", async () => {
+  const runs = testRegistry();
+  bindControl({ runs });
+  const { sessions, emit, resolve } = t3Seam();
+  const root = { thread: "T", turn: "R1" };
+  const child = { thread: "S", turn: "C1" };
+  sessions.set("root-bearer", { ...root, stopRequested: false, ancestors: [] });
+  sessions.set("child-bearer", { ...child, stopRequested: false, ancestors: [root] });
+  expect(await resolve("nobody")).toBeUndefined();
+
+  const parent = await resolve("root-bearer");
+  const sub = await resolve("child-bearer");
+  expect(parent).toMatchObject({ kind: "pea", thread: "T", run: root, root });
+  expect(sub).toMatchObject({ kind: "pea", thread: "S", run: child, root });
+  expect(admission(parent)).toBe("admitted");
+  expect(admission(sub)).toBe("admitted");
+
+  // Stop on the root arrives synchronously: both writes racing it are refused, never half-applied.
+  emit({ type: "stop-requested", ...root });
+  expect(admission(parent)).toBe("run.closed");
+  expect(admission(sub)).toBe("run.closed");
+  expect(() => runs.checkpoint(originOf(sub!))).toThrow(/run\.stopped/);
+});
+
+test("a T3 turn that ends closes its run; between turns Pea has no run to write under", async () => {
+  const runs = testRegistry();
+  bindControl({ runs });
+  const { sessions, emit, resolve } = t3Seam();
+  const turn = { thread: "T", turn: "R1" };
+  sessions.set("bearer", { ...turn, stopRequested: false, ancestors: [] });
+  const live = await resolve("bearer");
+  expect(admission(live)).toBe("admitted");
+  emit({ type: "ended", ...turn, reason: "completed" });
+  expect(admission(live)).toBe("run.closed");
+  // The thread's next turn is the bearer's live turn now; the old one stays closed.
+  sessions.set("bearer", { thread: "T", turn: "R2", stopRequested: false, ancestors: [] });
+  expect(admission(await resolve("bearer"))).toBe("admitted");
+  expect(admission(live)).toBe("run.closed");
+  sessions.set("bearer", { thread: "T", turn: null, stopRequested: false, ancestors: [] });
+  const idle = await resolve("bearer");
+  expect(idle).toEqual({ kind: "pea", context: "t3:T", thread: "T" });
+  expect(admission(idle)).toBe("run.none");
+  // A turn T3 already marked stopped is never admitted, even if Pe hears it first by resolution.
+  sessions.set("bearer", { thread: "T", turn: "R3", stopRequested: true, ancestors: [] });
+  expect(admission(await resolve("bearer"))).toBe("run.closed");
 });
 
 test("a page native read keeps only its minted door through request admission", () => {

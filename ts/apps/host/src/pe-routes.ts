@@ -100,7 +100,7 @@ import { podIconResponse, type AdmittedPackage } from "./packages.ts";
 import { PackageDiscoveryExceeded } from "./pod-capture.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
-import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
+import { type ReceiptExporter } from "./receipt-export.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
 
@@ -143,8 +143,6 @@ export interface PeRoutesOptions {
       requestId?: string;
     },
   ) => void;
-  /** The running turn and harness behind a thread, for an agent report's stamps. */
-  reportContext?: (thread: string) => AgentReportContext | null;
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
@@ -686,13 +684,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const parsed = agentFeedbackSchema.safeParse(await body());
       if (!parsed.success) return json({ error: "invalid agent feedback" }, 400);
       const thread = callerThread(caller);
+      // The turn is the one T3's bearer named for this call (control.ts `bindT3Runs`); the harness
+      // is T3's to know, so Pe stamps none.
+      const run = caller.kind === "pea" ? caller.run : undefined;
       try {
         return json(
           await telemetryOf(options).submitAgentFeedback(
             parsed.data,
             caller.kind,
             thread,
-            thread ? (options.reportContext?.(thread) ?? null) : null,
+            run ? { turnId: run.turn, provider: null, model: null } : null,
           ),
         );
       } catch {

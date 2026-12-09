@@ -460,7 +460,9 @@ export async function setPea(page: PeaPage, choice: PeaChoice = peaChoice()) {
   await page.click(exactChoice(choice.trait), `${PEA_MENU} [role="listbox"]`);
 }
 
-const COMPOSER = 'textarea[aria-label="Message"]';
+/** T3's composer editor, inside Pe's embed frame (composer-turn.ts names the frame's hooks). */
+const T3_FRAME = "document.querySelector('[data-t3-embed] iframe')?.contentDocument";
+const T3_EDITOR = `${T3_FRAME}?.querySelector('form[data-chat-composer-form] [data-testid="composer-editor"]')`;
 /**
  * A provider's credit, quota or auth refusal: the lane is BLOCKED, not the product. Matches the
  * phrases providers actually send ("insufficient_quota", "exceeded your current quota", "credit
@@ -484,17 +486,26 @@ export async function sendChat(page: Page, text: string, ms = 300_000) {
     await page
       .until(async () => !(await working()), "the running turn to settle", 60_000)
       .catch(async () => {
-        await page.click("stop", "[data-composer-send]");
+        await page.read(
+          `${T3_FRAME}?.querySelector('form[data-chat-composer-form] button[aria-label="Stop generation"]')?.click()`,
+        );
         await page.until(async () => !(await working()), "cancel to settle", 30_000);
       });
   }
-  await page.clickAt(COMPOSER);
-  // Focus and read-back, not blind keys: a stray focus once staged "DDuct" for "Duct".
-  const typed = await page.gestures.type(COMPOSER, text);
-  if (typed.outcome !== "done")
-    throw new Error(`ASSERT the composer takes the message: ${JSON.stringify(typed)}`);
+  // T3's editor sits in the frame: focus it there, then type trusted keys into what has focus.
+  await page.until(() => page.read<boolean>(`!!${T3_EDITOR}`), "T3's composer", 30_000);
+  await page.read(`${T3_EDITOR}.focus()`);
+  await page.type(text);
+  const staged = await page.read<string>(`${T3_EDITOR}?.innerText.trim() ?? ""`);
+  if (staged !== text)
+    throw new Error(`ASSERT the composer takes the message: staged ${JSON.stringify(staged)}`);
   await page.press("Enter");
-  await page.waitText(text, 30_000);
+  await page.until(
+    () =>
+      page.read<boolean>(`(${T3_FRAME}?.body.innerText ?? "").includes(${JSON.stringify(text)})`),
+    `the sent message "${text}"`,
+    30_000,
+  );
   const end = await page.until(
     async () => {
       const turn = await observed();

@@ -11,6 +11,7 @@ import type { Duplex } from "node:stream";
 import { prepareAgentDirectory } from "./agent-directory.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { requireHostMount } from "./command-registry.ts";
+import { bindT3Runs, type T3McpSession, type T3RunLifecycleEvent } from "./control.ts";
 import { acquireHostServiceClaim, HostLifecycle } from "./host-lifecycle.ts";
 import { hostCapabilities, hostOwnership, hostPeDb, hostState } from "./host-ownership.ts";
 import { hostInputs, hostUpdateLifecycle, openJournal } from "./host-program.ts";
@@ -22,17 +23,22 @@ import {
 } from "./aperture-gateway.ts";
 import { admittedReceiptStamps, ReceiptExport } from "./receipt-export.ts";
 import { ActionJournalService } from "./receipt-services.ts";
-import type { T3PluginAuthResult } from "./request-identity.ts";
+import { normalizePePath, signInNext } from "./pe-path.ts";
+import { isDirectLoopback, type T3PluginAuthResult } from "./request-identity.ts";
 import { logHttpResponse } from "./request-log.ts";
+import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 
 export type { T3PluginAuthResult } from "./request-identity.ts";
+export type { T3McpSession, T3RunLifecycleEvent, T3RunRef } from "./control.ts";
 
 /**
- * Frozen single-server plugin contract shared verbatim with the T3 host server.
- * Pe registers explicit prefix HTTP and WS handlers, delegates authentication through
- * `authenticateRequest`, writes the `schemaVersion 3` service receipt on `onListening`,
- * cleanly closes `pe.db`, `cache.db`, bridge, and MCP sessions on `onShutdown`, and can
- * ask the outer server to shut down via `requestShutdown` on `/admin/shutdown` or claim refusal.
+ * The single-server plugin contract, shared verbatim with the T3 server
+ * (`apps/server/src/t3pe/PluginHost.ts` in t3code-pe); Pe imports nothing else of T3's. Pe claims
+ * its paths and `/pe/bridge`, asks T3 who a browser request is (`authenticateRequest`) and who a
+ * `/pe/mcp` bearer is (`resolveMcpSession`), hears Stop and turn end (`onRunLifecycle`), adds its
+ * `pea` MCP server beside `t3-code` (`registerMcpServer`), mints the local person's T3 session at
+ * its sign-in door (`issueDesktopSession`), writes the service receipt on `onListening`, closes
+ * `pe.db`, `cache.db`, bridge and MCP sessions on `onShutdown`, and may `requestShutdown`.
  */
 export interface T3PluginHost {
   registerHttpHandler: (handler: (req: IncomingMessage, res: ServerResponse) => boolean) => void;
@@ -40,6 +46,10 @@ export interface T3PluginHost {
     handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   ) => void;
   authenticateRequest: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  registerMcpServer: (spec: { readonly name: string; readonly path: string }) => void;
+  resolveMcpSession: (bearer: string) => Promise<T3McpSession | undefined>;
+  onRunLifecycle: (cb: (event: T3RunLifecycleEvent) => void) => void;
+  issueDesktopSession: (req: IncomingMessage) => Promise<ReadonlyArray<string> | undefined>;
   onListening: (cb: (info: { host: string; port: number }) => void) => void;
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
@@ -50,7 +60,6 @@ export interface T3PluginHost {
 const PE_HTTP_EXACT_PATHS = new Set([
   "/",
   "/find",
-  "/mcp",
   "/call",
   "/feed",
   "/ops",
@@ -80,33 +89,19 @@ const PE_HTTP_PREFIXES = [
   "/design-system",
 ] as const;
 
-const ROOT_STATIC_ASSET = /^\/[^/]+\.(?:ico|svg|png|webmanifest|txt)$/i;
+// `/apple-touch-icon*.png` is T3's: its own pages name it, and an iOS home-screen shortcut asks for it.
+const ROOT_STATIC_ASSET = /^\/(?!apple-touch-icon)[^/]+\.(?:ico|svg|png|webmanifest|txt)$/i;
 
 const PE_UI_ROUTE_PREFIXES = ROUTE_DIRECTORY.map((route) => route.path).filter(
   (path) => path.length > 1,
 );
-
-function normalizePathname(rawUrl: string | undefined): string | null {
-  if (!rawUrl) return null;
-  const query = rawUrl.indexOf("?");
-  const rawPath = query >= 0 ? rawUrl.slice(0, query) : rawUrl;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(rawPath);
-  } catch {
-    return null;
-  }
-  const collapsed = decoded.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
-  if (!collapsed.startsWith("/")) return null;
-  return collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
-}
 
 /**
  * Explicit prefix ownership for Pe HTTP routes. NEVER hard-codes T3 exclusions:
  * any path not explicitly claimed by Pe returns `false` so the host server handles it.
  */
 export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
-  const pathname = normalizePathname(rawUrl);
+  const pathname = normalizePePath(rawUrl);
   if (!pathname) return false;
   if (PE_HTTP_EXACT_PATHS.has(pathname)) return true;
   if (ROOT_STATIC_ASSET.test(pathname)) return true;
@@ -122,7 +117,57 @@ export function claimsPeHttpPath(rawUrl: string | undefined): boolean {
 
 /** Explicit WebSocket upgrade ownership: Pe claims ONLY `/pe/bridge`. */
 export function claimsPeWsPath(rawUrl: string | undefined): boolean {
-  return normalizePathname(rawUrl) === "/pe/bridge";
+  return normalizePePath(rawUrl) === "/pe/bridge";
+}
+
+const flatHeaders = (req: IncomingMessage) =>
+  Object.fromEntries(
+    Object.entries(req.headers).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? value.join(", ") : value,
+    ]),
+  );
+
+/**
+ * Pe's sign-in door. Only the local person's own page load is let through: a GET navigation from
+ * this page or the address bar, on the direct loopback (`isDirectLoopback`: loopback peer, no
+ * forwarding header, Host exactly `127.0.0.1:<port>`), with no other origin. That request gets T3's
+ * owner session as a `SameSite=Strict` cookie on the redirect and nothing else: no token in the
+ * URL, body or `Location`. Anything else lands on the same page without one, and pairs there.
+ */
+export async function signInDoor(
+  host: Pick<T3PluginHost, "authenticateRequest" | "issueDesktopSession">,
+  req: IncomingMessage,
+  res: ServerResponse,
+  port: number,
+): Promise<void> {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { allow: "GET, HEAD", "cache-control": "no-store" });
+    res.end();
+    return;
+  }
+  const next = signInNext(new URL(req.url ?? "/", "http://pe.invalid").searchParams.get("next"));
+  const headers = flatHeaders(req);
+  const local =
+    req.method === "GET" &&
+    isDirectLoopback(headers, req.socket.remoteAddress, port) &&
+    (headers["sec-fetch-site"] === "same-origin" || headers["sec-fetch-site"] === "none") &&
+    headers["sec-fetch-mode"] === "navigate" &&
+    (headers.origin === undefined || headers.origin === `http://127.0.0.1:${port}`);
+  let cookies: ReadonlyArray<string> | undefined;
+  if (local) {
+    const held = await host.authenticateRequest(req).catch(() => undefined);
+    // An owner session already rides this request: nothing new to mint.
+    if (held?.kind !== "authenticated" || held.role !== "owner")
+      cookies = await host.issueDesktopSession(req).catch(() => undefined);
+  }
+  res.writeHead(303, {
+    location: next,
+    "cache-control": "no-store",
+    ...(cookies?.length ? { "set-cookie": [...cookies] } : {}),
+    ...(local ? {} : { "x-pe-refusal": "sign-in.not-local" }),
+  });
+  res.end();
 }
 
 const fallbackFindRoute = HttpRouter.add(
@@ -140,12 +185,15 @@ const fallbackFindRoute = HttpRouter.add(
 );
 
 /**
- * Mount the full Pe Host Effect runtime (`pe.db`, `cache.db` + CAS, `@pe/mcps` at `/pe/mcp` & `/mcp`,
+ * Mount the full Pe Host Effect runtime (`pe.db`, `cache.db` + CAS, `@pe/mcps` at `/pe/mcp`,
  * `WS /pe/bridge`, `/host/status`, `/find`, Pe API & SPA) onto `T3PluginHost`.
  */
 export default async function registerPePlugin(host: T3PluginHost): Promise<void> {
   linkedCatalog();
   prepareAgentDirectory();
+  // Before T3 serves: every provider session T3 opens from now on carries `pea` beside `t3-code`.
+  host.registerMcpServer({ name: "pea", path: PE_MCP_PATH });
+  const resolvePeaBearer = bindT3Runs(host);
 
   const pluginScope = Scope.makeUnsafe();
   const requestScope = Scope.forkUnsafe(pluginScope, "parallel");
@@ -217,6 +265,7 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
         port: 0,
         capabilities: hostCapabilities,
         authenticateRequest: host.authenticateRequest,
+        resolvePeaBearer,
         lifecycle,
         updateReader: updates?.reader,
         receipts: telemetry,
@@ -295,6 +344,13 @@ export default async function registerPePlugin(host: T3PluginHost): Promise<void
     if (!boundPort && req.socket.localPort) {
       const detected = req.socket.localPort;
       activePort = () => boundPort || detected;
+    }
+    if (normalizePePath(req.url) === PE_SIGN_IN_PATH) {
+      signInDoor(host, req, res, activePort(req)).catch(() => {
+        if (!res.headersSent) res.writeHead(500, { "cache-control": "no-store" });
+        res.end();
+      });
+      return true;
     }
     runtime.requestHandler(req, res);
     return true;

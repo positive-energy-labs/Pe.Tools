@@ -338,3 +338,137 @@ test("L3: missing peer remoteAddress fails closed and is never treated as loopba
     refusal: { code: "identity.host" },
   });
 });
+
+const T3_PORT = 5180;
+const loopback = { host: `127.0.0.1:${T3_PORT}` };
+/** Admission behind a T3 server whose verdict and bearer table the test names. */
+const behindT3 = (
+  auth: import("../src/request-identity.ts").T3PluginAuthResult,
+  bearers: Record<string, import("@pe/agent-contracts").Caller> = {},
+) => ({
+  port: () => T3_PORT,
+  frontendOrigin: undefined,
+  authenticateRequest: async () => auth,
+  resolvePeaBearer: async (bearer: string) => bearers[bearer],
+});
+const admit = (
+  headers: Record<string, string>,
+  path: string,
+  options: ReturnType<typeof behindT3>,
+  method = "GET",
+  peer = "127.0.0.1",
+) =>
+  readRequestIdentity(
+    headers,
+    path,
+    options,
+    method,
+    false,
+    peer,
+    {} as import("node:http").IncomingMessage,
+  );
+
+test("a T3 thread bearer is Pea on the loopback only, and carries the engine's call name", async () => {
+  const pea = {
+    kind: "pea" as const,
+    context: "t3:T:R1",
+    thread: "T",
+    run: { thread: "T", turn: "R1" },
+    root: { thread: "T", turn: "R1" },
+  };
+  const options = behindT3({ kind: "absent" }, { live: pea });
+  const bearer = { ...loopback, authorization: "Bearer live" };
+  expect(await admit(bearer, "/pe/mcp", options, "POST")).toMatchObject({
+    principal: { kind: "local" },
+    caller: pea,
+    headers: { authorization: "Bearer live" },
+  });
+  expect(
+    await admit({ ...bearer, "x-pe-engine-call": "toolu_9" }, "/pe/mcp", options, "POST"),
+  ).toMatchObject({
+    caller: { run: { thread: "T", turn: "R1", engineCallId: "toolu_9" } },
+    headers: { "x-pe-engine-call": "toolu_9" },
+  });
+  // Refused: unknown to T3, forwarded, off the loopback, from a browser, under another Host name.
+  for (const [why, headers, peer, code] of [
+    ["unknown", { ...loopback, authorization: "Bearer forged" }, "127.0.0.1", "context.unknown"],
+    ["forwarded", { ...bearer, "x-forwarded-for": "1.2.3.4" }, "127.0.0.1", "identity.local-only"],
+    [
+      "tailscale serve",
+      { ...bearer, "tailscale-user-login": "x" },
+      "127.0.0.1",
+      "identity.local-only",
+    ],
+    ["network peer", bearer, "100.64.0.5", "identity.local-only"],
+    ["localhost", { ...bearer, host: `localhost:${T3_PORT}` }, "127.0.0.1", "identity.local-only"],
+    [
+      "browser",
+      { ...bearer, origin: `http://127.0.0.1:${T3_PORT}` },
+      "127.0.0.1",
+      "context.unknown",
+    ],
+  ] as const) {
+    const result = await admit(headers, "/pe/mcp", options, "POST", peer);
+    expect(result, why).toMatchObject({ refusal: { code } });
+  }
+  expect(
+    await admit({ ...loopback, authorization: "Bearer forged" }, "/pe/mcp", options, "POST"),
+  ).toMatchObject({ status: 401 });
+});
+
+test("roles: guest and rejected are refused, a client reads only, the local person and an owner act", async () => {
+  const write = ["/actions", "POST"] as const;
+  // A client reads and is never handed a caller context or Pe's browser write cookie.
+  const client = behindT3({ kind: "authenticated", role: "client" });
+  const remote = { host: "pe.example", "x-forwarded-for": "100.64.0.5" };
+  const navigation = {
+    accept: "text/html",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "none",
+  };
+  const read = await admit({ ...remote, ...navigation }, "/fans", client);
+  expect(read).toMatchObject({ caller: { kind: "anonymous" } });
+  expect(read).not.toHaveProperty("setCookie");
+  expect(await admit(remote, write[0], client, write[1])).toMatchObject({
+    refusal: { code: "context.missing" },
+  });
+  expect(await admit(remote, "/pe/mcp", client, "POST")).toMatchObject({
+    refusal: { code: "identity.host" },
+  });
+  // A guest, or a credential T3 rejected, is refused even on the loopback.
+  for (const auth of [{ kind: "authenticated", role: "guest" }, { kind: "rejected" }] as const) {
+    expect(await admit(loopback, "/pe/features", behindT3(auth))).toMatchObject({
+      refusal: { code: "identity.host" },
+    });
+    expect(await admit(remote, "/pe/features", behindT3(auth))).toMatchObject({
+      refusal: { code: "identity.host" },
+    });
+  }
+  // A remote owner session holds Pe's browser write context; the local person needs no session.
+  const owner = await admit(
+    { ...remote, ...navigation },
+    "/fans",
+    behindT3({ kind: "authenticated", role: "owner", sessionKind: "tailnet" }),
+  );
+  expect(owner).toMatchObject({ principal: { kind: "tailnet", login: "owner:tailnet" } });
+  expect(owner).toHaveProperty("setCookie");
+  expect(await admit(loopback, "/pe/features", behindT3({ kind: "absent" }))).toMatchObject({
+    principal: { kind: "local" },
+  });
+});
+
+test("one normalizer: a dot segment never reaches Pe as a Pe path", async () => {
+  const options = behindT3({ kind: "absent" });
+  for (const path of ["/pe/../api/auth/session", "/pe/%2e%2e/api/auth/session"])
+    expect(await admit(loopback, path, options)).not.toHaveProperty(
+      "refusal.code",
+      "identity.path",
+    );
+  const { normalizePePath } = await import("../src/pe-path.ts");
+  expect(normalizePePath("/pe/../api/auth/session")).toBe("/api/auth/session");
+  expect(normalizePePath("/pe/%2e%2e/api/auth/session")).toBe("/api/auth/session");
+  expect(normalizePePath("/pe\\..\\api")).toBe("/api");
+  expect(normalizePePath("//pe/mcp")).toBe("/pe/mcp");
+  expect(normalizePePath("http://evil/pe")).toBeNull();
+  expect(normalizePePath("/a%ZZ")).toBeNull();
+});

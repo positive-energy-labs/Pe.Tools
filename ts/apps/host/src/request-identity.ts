@@ -7,8 +7,10 @@ import {
 } from "@pe/agent-contracts";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_ENGINE_CALL_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
+  PE_MCP_PATH,
 } from "@pe/host-contracts/contracts";
 import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { Refused } from "@pe/host-internal/refused";
@@ -35,15 +37,26 @@ import {
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { loadOffItsPage, opaqueAdmitted, pageCors, pagePreflight } from "./page-identity.ts";
+import { normalizePePath, signInLocation } from "./pe-path.ts";
 import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { readSessionScope } from "./sdk-session.ts";
 
-export interface T3PluginAuthResult {
-  readonly authenticated: boolean;
-  readonly role?: "owner" | "client" | "guest";
-  readonly sessionKind?: string;
-}
+/**
+ * T3's verdict on a request's own T3 credential (`T3PluginHost.authenticateRequest`). `rejected`
+ * is a credential T3 refused and is never read as `absent`, the local person on the loopback.
+ * Roles: `owner` (desktop bootstrap or administrative pairing), `client` (any other pairing:
+ * read-only on Pe), `guest` (Guest Share: refused everywhere on Pe). Pea is not a browser role:
+ * it is a T3 thread bearer at `/pe/mcp`, resolved by `resolvePeaBearer`.
+ */
+export type T3PluginAuthResult =
+  | { readonly kind: "absent" }
+  | { readonly kind: "rejected" }
+  | {
+      readonly kind: "authenticated";
+      readonly role: "owner" | "client" | "guest";
+      readonly sessionKind?: string;
+    };
 
 export type IdentityResult =
   | {
@@ -56,11 +69,18 @@ export type IdentityResult =
   | {
       readonly refusal: { readonly code: AdmissionRefusalCode; readonly detail: string };
       readonly status?: 401 | 403;
+      /** The local person's own page load with a stale T3 session: re-enter through sign-in. */
+      readonly signIn?: true;
     };
 
 export interface IdentityOptions {
   /** Delegated server authentication from `T3PluginHost.authenticateRequest`, when mounted as a plugin. */
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  /**
+   * A T3 per-thread bearer as the Pea caller of its live turn (`T3PluginHost.resolveMcpSession`),
+   * or undefined when T3 does not know it. Absent when no T3 server is in front of this host.
+   */
+  readonly resolvePeaBearer?: (bearer: string) => Promise<Caller | undefined>;
   /** Where refusals are counted; the host's own receipt export when absent. */
   readonly telemetry?: ReceiptExporter;
   readonly webBuild?: string;
@@ -72,26 +92,33 @@ export interface IdentityOptions {
 const isLoopbackPeer = (peerAddress: string | undefined) =>
   peerAddress !== undefined && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
 
-const FORWARDING_HEADERS = new Set([
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "forwarded",
-]);
+/** Any header a proxy, tunnel or Tailscale Serve adds: such a request is never the local person. */
+const FORWARDING_HEADERS = new Set(["forwarded", "via", "x-real-ip"]);
+const FORWARDING_PREFIXES = ["x-forwarded-", "tailscale-user-"];
 
 const hasForwardingHeaders = (headers: Readonly<Record<string, string | undefined>>) =>
-  Object.entries(headers).some(
-    ([key, value]) => value !== undefined && FORWARDING_HEADERS.has(key.toLowerCase()),
-  );
+  Object.entries(headers).some(([key, value]) => {
+    const name = key.toLowerCase();
+    return (
+      value !== undefined &&
+      (FORWARDING_HEADERS.has(name) || FORWARDING_PREFIXES.some((p) => name.startsWith(p)))
+    );
+  });
 
-const isLoopbackHost = (hostHeader: string, port: number) => {
-  const normalized = hostHeader.trim().toLowerCase();
-  return (
-    normalized === `127.0.0.1:${port}` ||
-    normalized === `[::1]:${port}` ||
-    normalized === `localhost:${port}`
-  );
-};
+/**
+ * The one local-person predicate (Pe's sign-in door and every role check): a loopback peer, no
+ * forwarding header, and Host exactly `127.0.0.1:<port>`. A rebinding name or `localhost` is not it.
+ */
+export const isDirectLoopback = (
+  headers: Readonly<Record<string, string | undefined>>,
+  peerAddress: string | undefined,
+  port: number,
+) =>
+  isLoopbackPeer(peerAddress) &&
+  !hasForwardingHeaders(headers) &&
+  headers.host?.trim().toLowerCase() === `127.0.0.1:${port}`;
+
+const BEARER = /^Bearer\s+(\S+)$/i;
 
 const isUnauthenticatedPublicPath = (
   pathname: string,
@@ -139,18 +166,12 @@ export async function readRequestIdentity(
   // EventSource cannot set headers: caller admission consumes the same owner evidence, validated above.
   if (expectedService === undefined && queryServices.length)
     headers = { ...headers, [HOST_RUNTIME_SERVICE_HEADER]: queryServices[0] };
-  let pathname: string;
-  try {
-    pathname =
-      new URL(
-        decodeURIComponent(new URL(path, "http://127.0.0.1").pathname)
-          .replaceAll("\\", "/")
-          .replace(/\/{2,}/g, "/"),
-        "http://127.0.0.1",
-      ).pathname.replace(/\/$/, "") || "/";
-  } catch {
+  // The platform hands an absolute URL; its pathname keeps the request's own encoding.
+  const pathname = URL.canParse(path, "http://127.0.0.1")
+    ? normalizePePath(new URL(path, "http://127.0.0.1").pathname)
+    : null;
+  if (pathname === null)
     return { refusal: { code: "identity.path", detail: "Request path cannot be normalized." } };
-  }
   const host = headers.host ?? "";
   const permission = requestPermission(pathname, method);
   const origin = headers.origin;
@@ -165,7 +186,7 @@ export async function readRequestIdentity(
 
   const localPeer = isLoopbackPeer(peerAddress);
   const forwarded = hasForwardingHeaders(headers);
-  const directLoopback = localPeer && !forwarded && isLoopbackHost(host, options.port());
+  const directLoopback = isDirectLoopback(headers, peerAddress, options.port());
 
   const { browser, navigation, staticResource } = browserFetch(headers, pathname, method);
   const browserWebBuild = headers["x-pe-web-build"];
@@ -199,84 +220,108 @@ export async function readRequestIdentity(
     return null;
   };
 
-  // Delegate authentication to T3PluginHost:
-  // - Remote or forwarded requests (including any forwarding header on loopback) ALWAYS require
-  //   `authenticated: true` AND `role: "owner"` — even on public fast paths (/find, /host/status,
-  //   /pages/*, /assets/*). Remote callers are NEVER promoted to `principal: { kind: "local" }`.
-  // - Direct loopback requests (127.0.0.1 / ::1, zero forwarding headers, valid loopback Host)
-  //   allow local Pe.App / CLI / MCP callbacks without a T3 browser cookie, while still refusing
-  //   any authenticated non-owner (e.g. Guest Share) session presented over loopback.
+  // Four principals, decided here and nowhere else:
+  // - pea: a T3 thread bearer, honored only on the direct loopback and never from a browser. It
+  //   is the Pea caller of the thread's live turn; a bearer T3 does not know is refused, never
+  //   read as an external MCP client.
+  // - owner: the local person (direct loopback, no T3 credential, or an owner session), or a
+  //   remote owner session. Remote is never promoted to `principal: { kind: "local" }`.
+  // - client: any other paired T3 session, read-only on Pe; it never mints a browser context.
+  // - guest: a Guest Share visitor, or any credential T3 rejected: refused on every Pe path.
   let result: IdentityResult;
-  if (directLoopback) {
-    const browserRefusal = checkBrowserAdmission();
-    if (browserRefusal) return browserRefusal;
-    if (
-      options.authenticateRequest &&
-      rawRequest &&
-      !isUnauthenticatedPublicPath(pathname, method, serviceAuthorized)
-    ) {
-      let auth: T3PluginAuthResult | null = null;
-      try {
-        auth = await options.authenticateRequest(rawRequest);
-      } catch {
-        auth = null;
-      }
-      if (auth?.authenticated && auth.role !== "owner")
-        return refuse("identity.host", "Host owner role is required for Pe access.", 403);
-    }
-    const normalizedHost = host.trim().toLowerCase();
-    result =
-      origin !== undefined &&
-      origin !== `http://${normalizedHost}` &&
-      origin !== `http://127.0.0.1:${options.port()}` &&
-      origin !== options.frontendOrigin &&
-      !opaqueAdmitted(headers, path, method)
-        ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
-        : {
-            principal: { kind: "local" },
-            headers: origin ? { origin } : {},
-            caller: { kind: "anonymous" },
-          };
-  } else if (options.authenticateRequest) {
-    if (!rawRequest)
-      return refuse(
-        "identity.host",
-        "Request cannot be authenticated without an underlying transport request.",
-        401,
-      );
-    let auth: T3PluginAuthResult;
-    try {
-      auth = await options.authenticateRequest(rawRequest);
-    } catch {
-      return refuse("identity.host", "Request authentication failed.", 401);
-    }
-    if (!auth.authenticated)
-      return refuse("identity.host", "Request was not authenticated by the host server.", 401);
-    if (auth.role !== "owner")
-      return refuse("identity.host", "Host owner role is required for remote Pe access.", 403);
-    const browserRefusal = checkBrowserAdmission();
-    if (browserRefusal) return browserRefusal;
-    const remoteAuthority =
-      headers["x-forwarded-host"]?.split(",")[0]?.trim() || host || peerAddress || "remote";
+  let pea: Caller | undefined;
+  let readOnly = false;
+  const bearer = options.resolvePeaBearer ? headers.authorization?.match(BEARER)?.[1] : undefined;
+  if (bearer) {
+    if (!directLoopback)
+      return refuse("identity.local-only", "A T3 thread bearer is honored only on the loopback.");
+    if (origin !== undefined || headers["sec-fetch-site"] !== undefined)
+      return refuse("context.unknown", "A browser request cannot present a T3 thread bearer.");
+    const resolved = await options.resolvePeaBearer!(bearer).catch(() => undefined);
+    if (resolved?.kind !== "pea")
+      return refuse("context.unknown", "T3 does not know this bearer, or its thread ended.", 401);
+    // T3's bearer proves the run; the engine's call id only names a call inside it.
+    const engineCallId = resolved.run ? headers[HOST_ENGINE_CALL_HEADER] : undefined;
+    pea =
+      engineCallId && resolved.run
+        ? Object.freeze({ ...resolved, run: Object.freeze({ ...resolved.run, engineCallId }) })
+        : resolved;
     result = {
-      principal: {
-        kind: "tailnet",
-        login: auth.sessionKind ? `owner:${auth.sessionKind}` : "owner",
-        authority: remoteAuthority,
+      principal: { kind: "local" },
+      // Nested hops from Pea's tools carry the same bearer, so each resolves the live turn again.
+      headers: {
+        authorization: headers.authorization!,
+        ...(engineCallId ? { [HOST_ENGINE_CALL_HEADER]: engineCallId } : {}),
       },
-      headers: origin ? { origin } : {},
-      caller: { kind: "anonymous" },
+      caller: pea,
     };
   } else {
-    result = refuse(
-      "identity.host",
-      localPeer
-        ? forwarded
-          ? "Forwarded requests are not admitted without host authentication."
-          : "Host is not the canonical loopback authority."
-        : "A network peer is never admitted.",
-      403,
-    );
+    const publicPath = isUnauthenticatedPublicPath(pathname, method, serviceAuthorized);
+    let auth: T3PluginAuthResult = { kind: "absent" };
+    if (options.authenticateRequest && rawRequest && (!directLoopback || !publicPath))
+      auth = await options
+        .authenticateRequest(rawRequest)
+        .catch(() => ({ kind: "rejected" }) as const);
+    if (auth.kind === "rejected") {
+      const refused = refuse("identity.host", "The host server refused this request's credential.");
+      return directLoopback && navigation && method === "GET"
+        ? { ...refused, signIn: true }
+        : refused;
+    }
+    if (auth.kind === "authenticated" && auth.role === "guest")
+      return refuse("identity.host", "Guest Share visitors have no Pe access.", 403);
+    readOnly = auth.kind === "authenticated" && auth.role === "client";
+    // An MCP session is an external caller context: a client is never promoted to one.
+    if (readOnly && permission === "mcp")
+      return refuse("identity.host", "A client session reads Pe; it cannot open an MCP session.");
+    if (directLoopback) {
+      const browserRefusal = checkBrowserAdmission();
+      if (browserRefusal) return browserRefusal;
+      const normalizedHost = host.trim().toLowerCase();
+      result =
+        origin !== undefined &&
+        origin !== `http://${normalizedHost}` &&
+        origin !== options.frontendOrigin &&
+        !opaqueAdmitted(headers, path, method)
+          ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
+          : {
+              principal: { kind: "local" },
+              headers: origin ? { origin } : {},
+              caller: { kind: "anonymous" },
+            };
+    } else if (options.authenticateRequest) {
+      if (!rawRequest)
+        return refuse(
+          "identity.host",
+          "Request cannot be authenticated without an underlying transport request.",
+          401,
+        );
+      if (auth.kind !== "authenticated")
+        return refuse("identity.host", "Request was not authenticated by the host server.", 401);
+      const browserRefusal = checkBrowserAdmission();
+      if (browserRefusal) return browserRefusal;
+      const remoteAuthority =
+        headers["x-forwarded-host"]?.split(",")[0]?.trim() || host || peerAddress || "remote";
+      result = {
+        principal: {
+          kind: "tailnet",
+          login: `${auth.role}${auth.sessionKind ? `:${auth.sessionKind}` : ""}`,
+          authority: remoteAuthority,
+        },
+        headers: origin ? { origin } : {},
+        caller: { kind: "anonymous" },
+      };
+    } else {
+      result = refuse(
+        "identity.host",
+        localPeer
+          ? forwarded
+            ? "Forwarded requests are not admitted without host authentication."
+            : "Host is not the canonical loopback authority."
+          : "A network peer is never admitted.",
+        403,
+      );
+    }
   }
 
   if ("refusal" in result) return result;
@@ -289,10 +334,14 @@ export async function readRequestIdentity(
       );
   }
 
-  const minted =
+  const minted: ReturnType<typeof callerOf> =
     serviceAuthorized && directLoopback
       ? { caller: { kind: "service", service: hostOwnership.serviceName } as Caller }
-      : callerOf(result.principal, headers);
+      : pea
+        ? { caller: pea }
+        : readOnly
+          ? { caller: { kind: "anonymous" } }
+          : callerOf(result.principal, headers);
   const offPage = "caller" in minted ? loadOffItsPage(minted.caller, pathname) : null;
   if (offPage) return refuse("page.use-page-door", offPage);
 
@@ -318,7 +367,7 @@ export async function readRequestIdentity(
     return refuse(error.refusal.code, error.refusal.reason);
   }
 
-  const selected = browserContextHeaders(result.principal, headers);
+  const selected = pea || readOnly ? {} : browserContextHeaders(result.principal, headers);
   result = {
     ...result,
     headers: {
@@ -332,7 +381,8 @@ export async function readRequestIdentity(
   // or link reads the page as the anonymous caller it arrived as.
   const ownNavigation =
     navigation && ["same-origin", "none", undefined].includes(headers["sec-fetch-site"]);
-  if (directLoopback && ownNavigation && !pathname.startsWith("/pages"))
+  // The local person and a remote owner session hold Pe's browser write context; a client never.
+  if (!pea && !readOnly && ownNavigation && !pathname.startsWith("/pages"))
     result = { ...result, setCookie: mintBrowserContext(result.principal, headers) };
   return result;
 }
@@ -344,7 +394,7 @@ function requestPermission(path: string, method: string): RoutePermission {
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (path === "/mcp" || path === "/pe/mcp") return "mcp";
+  if (path === PE_MCP_PATH) return "mcp";
   if (path === "/admin/shutdown" || path === "/admin/window") return "service";
   if (method === "POST" && (path === "/host/update" || path === "/host/update/automatic"))
     return "admin";
@@ -445,6 +495,11 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         );
         if ("refusal" in identity) {
           countRefusal(options.telemetry, identity.refusal.code);
+          if (identity.signIn)
+            return HttpServerResponse.empty({
+              status: 303,
+              headers: { location: signInLocation(request.url), "cache-control": "no-store" },
+            });
           return HttpServerResponse.jsonUnsafe(
             { refusal: identity.refusal },
             {
@@ -475,12 +530,16 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
           Effect.provideService(
             ResourceConnectionOwner,
-            (identity.headers.cookie ?? identity.headers[HOST_CONTEXT_HEADER])
+            (identity.headers.cookie ??
+              identity.headers[HOST_CONTEXT_HEADER] ??
+              identity.headers.authorization)
               ? createHash("sha256")
                   .update(
                     JSON.stringify([
                       identity.principal,
-                      identity.headers.cookie ?? identity.headers[HOST_CONTEXT_HEADER],
+                      identity.headers.cookie ??
+                        identity.headers[HOST_CONTEXT_HEADER] ??
+                        identity.headers.authorization,
                     ]),
                   )
                   .digest("hex")

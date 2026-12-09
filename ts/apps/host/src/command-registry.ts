@@ -133,7 +133,6 @@ function localMounts() {
     { method: "POST", path: "/api/revit/receipts", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
     { method: "GET", path: "/find", kind: "Reading" },
-    { method: "*", path: "/mcp", kind: "Command" },
     { method: "*", path: "/pe/mcp", kind: "Command" },
     { method: "GET", path: "/pe/bridge", kind: "Reading" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
