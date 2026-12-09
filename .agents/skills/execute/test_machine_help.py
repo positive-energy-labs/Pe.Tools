@@ -31,7 +31,11 @@ class HelpTests(unittest.TestCase):
         run.assert_called_once_with(args)
 
     def test_cap_local_workers_bounds_vitest_and_sets_env(self):
-        with patch.object(reservation, "host_cpus", return_value=16), patch.object(reservation, "host_mem_gib", return_value=62):
+        with (patch.object(reservation, "host_cpus", return_value=16),
+              patch.object(reservation, "host_mem_gib", return_value=62),
+              patch.object(reservation, "read_linux_cpu_psi", return_value=(0.0, 0.0)),
+              patch.object(reservation, "read_loadavg", return_value=(0.0, 0.0, 0.0)),
+              patch.object(reservation, "held_slots", return_value=[])):
             cmd, env = reservation.cap_local_workers(["vp.exe", "test", "run"], {})
         self.assertEqual(cmd, ["vp.exe", "test", "run", "--maxWorkers=8"])
         self.assertEqual(env["PE_LOCAL_MAX_WORKERS"], "8")

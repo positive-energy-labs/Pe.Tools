@@ -12,7 +12,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { ensureHeavySlot } from "../tests/local-workers.ts";
 import { modelCheckInputHash, modelCheckInputs } from "./model-check-inputs.ts";
+
+// Acquire one host-wide heavy slot before starting Xvfb or any nested stage (gate, TLC, package suites).
+ensureHeavySlot("verify");
 
 // Browser tests open visible windows. A Linux machine with no display (a server, CI) runs the whole
 // check under a virtual one, so no caller has to remember to.

@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
+import { ensureHeavySlot } from "../../../tests/local-workers.ts";
 
 const PACKAGE = resolve(import.meta.dirname, "..");
 const ROOT = resolve(PACKAGE, "../../..");
@@ -102,8 +103,15 @@ if (import.meta.main) {
     ? stampSchema.safeParse(JSON.parse(readFileSync(STAMP, "utf8"))).data
     : undefined;
   const source = sourceDigest();
-  if (process.argv.includes("--force") || !existsSync(CATALOG) || stamp?.source !== source)
-    run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
+  const needExport =
+    process.argv.includes("--force") || !existsSync(CATALOG) || stamp?.source !== source;
+  const needProject =
+    needExport ||
+    stamp?.projection !== projectionDigest() ||
+    !outputs.every((file) => existsSync(file));
+  // Only a stale/cold export or projection takes a heavy slot; warm no-ops stay instantaneous.
+  if (needExport || needProject) ensureHeavySlot("codegen");
+  if (needExport) run("export the C# op catalog", "pnpm", ["run", "codegen:export"]);
   const projection = projectionDigest();
   if (stamp?.projection !== projection || !outputs.every((file) => existsSync(file)))
     run("project the catalog into TypeScript", process.execPath, [GENERATOR, "--catalog", CATALOG]);

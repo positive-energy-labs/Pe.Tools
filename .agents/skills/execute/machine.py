@@ -2,8 +2,8 @@
 
 usage: python machine.py admit <kind> [--need <capability>] [--json]   ADMIT, HOLD, REFUSE or NEEDS; exit 0, 3, 4 or 5
        python machine.py run <kind> [--wait 60] [--owns-suite] [--here] [--need <capability>] -- <command> [args...]
-           atomic memory admission and CPU-safe local worker cap (PE_LOCAL_MAX_WORKERS) on this host
-           a suite waits for any other suite on this host; leftover job members are stopped on coordinator exit
+           atomic memory admission, host-wide heavy slots (PE_HEAVY_SLOTS), and pressure-aware PE_LOCAL_MAX_WORKERS
+           heavy runs wait when slots are full; nested calls inherit PE_HEAVY_GRANT; leftovers stop on exit
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first
        python machine.py stop <pid> [<pid>...]    stop processes `who` marks stoppable; refuses the rest; writes a receipt

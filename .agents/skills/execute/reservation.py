@@ -1,6 +1,7 @@
 """Heavy-command admission. One user/machine namespace across all checkouts.
 
-POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
+POSIX: a kind memory floor, host-wide heavy-suite slots (flock, PE_HEAVY_SLOTS), live worker
+sizing from CPU pressure, and the process group stopped on exit.
 Windows, below:
 
 The caller joins a kill-on-close Job BEFORE spawning. Never use this for SDK
@@ -13,12 +14,13 @@ memory limits; unmanaged work or a job exceeding its envelope can exhaust RAM.
 import argparse
 from contextlib import contextmanager, nullcontext
 import ctypes as c
+import datetime as dt
 import json
 import math
 import os
 from pathlib import Path
-import shutil
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -29,10 +31,15 @@ import uuid
 GIB = 2**30
 # Existing floors minus the four-GiB stop headroom. These are envelopes, not caps.
 BUDGETS = {"codegen": 4, "suite": 4, "browser": 4}
+SLOT_KINDS = ("suite", "codegen", "verify", "guards", "tlc")
+HEAVY_KINDS = frozenset(SLOT_KINDS)
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
 DEFAULT_WORKERS = 4  # only when the host's CPUs or memory cannot be read
+DEFAULT_SLOT_WAIT = 600.0
+MAX_WAIT = 3600.0
 SUITE_LOCK = Path.home() / ".local" / "state" / "pe-tools" / "suite.lock"
+_UNSET = object()
 
 if os.name == "nt":
     from ctypes import wintypes as w
@@ -293,7 +300,7 @@ def host_mem_gib():
 
 
 def worker_cap(cpus=None, mem_gib=None, env=None):
-    """The one local Vitest worker cap: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
+    """Static worker ceiling: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
     half the CPUs bounded by one worker per 4 GiB, never under 2 (2026-12-03: 23 workers pinned a desk CPU)."""
     raw = (os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS", "").strip()
     if raw.isdigit():
@@ -305,10 +312,205 @@ def worker_cap(cpus=None, mem_gib=None, env=None):
     return max(2, min(cpus // 2, int(mem_gib // 4)))
 
 
-def cap_local_workers(command, env):
+def heavy_slots(cpus=None, env=None):
+    """Host-wide concurrent heavy-suite slots: PE_HEAVY_SLOTS if positive integer, else max(1, cpus // 8)."""
+    raw = (os.environ if env is None else env).get("PE_HEAVY_SLOTS", "").strip()
+    if raw.isdigit() and int(raw) >= 1:
+        return int(raw)
+    cpus = host_cpus() if cpus is None else cpus
+    return max(1, (cpus or 8) // 8)
+
+
+def read_linux_cpu_psi(path=Path("/proc/pressure/cpu")):
+    """Return (some avg10, some avg60) percentages from Linux PSI, or None if unavailable."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("some "):
+            fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
+            try:
+                return float(fields["avg10"]), float(fields["avg60"])
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def read_loadavg():
+    """Return POSIX (1m, 5m, 15m) load averages, or None on platforms without getloadavg."""
+    if not hasattr(os, "getloadavg"):
+        return None
+    try:
+        return os.getloadavg()
+    except OSError:
+        return None
+
+
+def pressure_scale(platform=None, cpus=None, psi=_UNSET, loadavg=_UNSET):
+    """Return (scale_factor in [0.25, 1.0], psi_cpu_avg10 or None). Deterministic and zero-sleep."""
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return 1.0, None
+    if plat.startswith("linux"):
+        reading = read_linux_cpu_psi() if psi is _UNSET else psi
+        if reading is not None:
+            avg10, avg60 = reading
+            pressure = max(avg10, avg60)
+            if pressure <= 10.0:
+                factor = 1.0
+            elif pressure >= 40.0:
+                factor = 0.25
+            else:
+                factor = 1.0 - 0.75 * (pressure - 10.0) / 30.0
+            return factor, round(avg10, 2)
+    loads = read_loadavg() if loadavg is _UNSET else loadavg
+    eff_cpus = host_cpus() if cpus is None else cpus
+    if loads is not None and eff_cpus:
+        ratio = max(loads[0], loads[1]) / eff_cpus
+        if ratio <= 0.5:
+            factor = 1.0
+        elif ratio >= 1.5:
+            factor = 0.25
+        else:
+            factor = 1.0 - 0.75 * (ratio - 0.5)
+        return factor, None
+    return 1.0, None
+
+
+def slot_home(home=None, env=None):
+    if home is not None:
+        return Path(home)
+    configured = (os.environ if env is None else env).get("PE_RESERVATION_HOME", "").strip()
+    return Path(configured) if configured else SUITE_LOCK.parent
+
+
+def slot_path(home, index):
+    return Path(home) / ("suite.lock" if index == 0 else f"suite-{index}.lock")
+
+
+def _read_slot_holder(path):
+    """Return holder metadata dict if `path` is flock-held by a live process, else None."""
+    if os.name == "nt":
+        return None
+    import fcntl
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            try:
+                raw = os.read(fd, 8192).decode("utf-8", errors="replace").strip()
+                data = json.loads(raw) if raw else {}
+                return data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                return {}
+        else:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return None
+    finally:
+        os.close(fd)
+
+
+def held_slots(home=None, env=None, *, skip_index=None):
+    """Return [(slot_index, holder_meta), ...] for currently held POSIX heavy slots."""
+    if os.name == "nt":
+        return []
+    root = slot_home(home, env=env)
+    if not root.is_dir():
+        return []
+    total = heavy_slots(env=env)
+    indices = list(range(total))
+    for path in sorted(root.glob("suite-*.lock")):
+        m = re.fullmatch(r"suite-(\d+)\.lock", path.name)
+        if m:
+            idx = int(m.group(1))
+            if idx not in indices:
+                indices.append(idx)
+    held = []
+    for idx in indices:
+        if idx == skip_index:
+            continue
+        meta = _read_slot_holder(slot_path(root, idx))
+        if meta is not None:
+            held.append((idx, meta))
+    return held
+
+
+def granted_workers(
+    cpus=None,
+    mem_gib=None,
+    env=None,
+    *,
+    platform=None,
+    psi=_UNSET,
+    loadavg=_UNSET,
+    active_heavy=None,
+    holds_slot=False,
+    home=None,
+):
+    """Live-sized worker count bounded by worker_cap(). PE_LOCAL_MAX_WORKERS always wins (0 = uncapped).
+    Linux scales by CPU PSI and active heavy suites; macOS falls back to loadavg; Windows is unchanged."""
+    environ = os.environ if env is None else env
+    raw = environ.get("PE_LOCAL_MAX_WORKERS", "").strip()
+    if raw.isdigit():
+        return int(raw)
+    ceiling = worker_cap(cpus=cpus, mem_gib=mem_gib, env=environ)
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return ceiling
+    eff_cpus = host_cpus() if cpus is None else cpus
+    active = len(held_slots(home=home, env=environ)) if active_heavy is None else active_heavy
+    concurrent = max(1, active if holds_slot else active + 1)
+    factor, _ = pressure_scale(platform=plat, cpus=eff_cpus, psi=psi, loadavg=loadavg)
+    return max(1, min(ceiling, int(math.floor((ceiling / concurrent) * factor))))
+
+
+def grant_reading(
+    home=None,
+    env=None,
+    *,
+    holds_slot=False,
+    platform=None,
+    cpus=None,
+    mem_gib=None,
+    psi=_UNSET,
+    loadavg=_UNSET,
+    active_heavy=None,
+):
+    """Single-read live sizing snapshot for `reservation.py grant --json`."""
+    environ = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    eff_cpus = host_cpus() if cpus is None else cpus
+    raw = environ.get("PE_LOCAL_MAX_WORKERS", "").strip()
+    override = raw.isdigit()
+    ceiling = worker_cap(cpus=eff_cpus, mem_gib=mem_gib, env={})
+    active = len(held_slots(home=home, env=environ)) if active_heavy is None else active_heavy
+    factor, psi_avg10 = pressure_scale(platform=plat, cpus=eff_cpus, psi=psi, loadavg=loadavg)
+    if override:
+        workers = int(raw)
+    elif plat == "win32":
+        workers = ceiling
+    else:
+        concurrent = max(1, active if holds_slot else active + 1)
+        workers = max(1, min(ceiling, int(math.floor((ceiling / concurrent) * factor))))
+    return {
+        "workers": workers,
+        "ceiling": ceiling,
+        "slots_total": heavy_slots(cpus=eff_cpus, env=environ),
+        "slots_held": active,
+        "psi_cpu_avg10": psi_avg10,
+        "override": override,
+    }
+
+
+def cap_local_workers(command, env, *, workers=None, home=None, holds_slot=False):
     """Export the worker cap every Vite config reads, and pass it to a direct Vitest call."""
     env = dict(env)
-    cap = worker_cap(env=env)
+    cap = granted_workers(env=env, home=home, holds_slot=holds_slot) if workers is None else workers
     env["PE_LOCAL_MAX_WORKERS"] = str(cap)
     if cap <= 0:
         return list(command), env
@@ -322,11 +524,186 @@ def cap_local_workers(command, env):
     return cmd, env
 
 
+def _utc_now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _git_sha(cwd):
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _checkout_label(cwd):
+    path = Path(cwd).resolve()
+    for candidate in (path, *path.parents):
+        if (candidate / ".git").exists():
+            return candidate.name
+    return path.name or str(path)
+
+
+def _format_holder(index, meta):
+    kind = meta.get("kind")
+    pid = meta.get("pid")
+    checkout = meta.get("checkout")
+    if kind and pid:
+        return f"{kind} pid {pid} ({checkout})" if checkout else f"{kind} pid {pid}"
+    if pid:
+        return f"pid {pid}"
+    return f"slot {index}"
+
+
+def _pid_alive(pid):
+    if type(pid) is not int or pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            return identity(pid) is not None
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def make_heavy_grant(*, kind, slot, home, workers, pid=None):
+    return json.dumps(
+        {
+            "id": uuid.uuid4().hex,
+            "pid": os.getpid() if pid is None else pid,
+            "kind": kind,
+            "slot": slot,
+            "home": str(Path(home).resolve()),
+            "workers": workers,
+        },
+        separators=(",", ":"),
+    )
+
+
+def inherited_heavy_grant(home, env=None):
+    """Return parsed PE_HEAVY_GRANT when its owner PID is alive and namespace matches `home`."""
+    raw = (os.environ if env is None else env).get("PE_HEAVY_GRANT", "").strip()
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    pid = data.get("pid")
+    grant_home = data.get("home")
+    workers = data.get("workers")
+    if not _pid_alive(pid) or not isinstance(grant_home, str) or not Path(grant_home).is_absolute():
+        return None
+    if type(workers) is not int or workers < 0:
+        return None
+    if home is not None and Path(grant_home).resolve() != Path(home).resolve():
+        return None
+    return data
+
+
+def write_check_receipt(
+    *,
+    kind,
+    argv,
+    exit_code,
+    start_utc,
+    end_utc,
+    wall_s,
+    wait_s,
+    workers_granted,
+    psi_cpu_avg10_at_start,
+    cwd=None,
+    git_sha=None,
+    env=None,
+):
+    """Append one atomic JSON line to PE_CHECK_RECEIPT_LOG when set; no-op otherwise."""
+    environ = os.environ if env is None else env
+    log_path = environ.get("PE_CHECK_RECEIPT_LOG", "").strip()
+    if not log_path:
+        return
+    cwd_str = str(Path.cwd() if cwd is None else cwd)
+    sha = _git_sha(cwd_str) if git_sha is None else git_sha
+    record = {
+        "start_utc": start_utc,
+        "end_utc": end_utc,
+        "wall_s": round(max(0.0, float(wall_s)), 3),
+        "wait_s": round(max(0.0, float(wait_s)), 3),
+        "kind": kind,
+        "argv": [str(a)[:256] for a in list(argv)[:6]],
+        "exit": int(exit_code),
+        "workers_granted": int(workers_granted),
+        "psi_cpu_avg10_at_start": psi_cpu_avg10_at_start,
+        "cwd": cwd_str,
+        "git_sha": sha,
+        "host_role": environ.get("PE_HOST_ROLE", ""),
+    }
+    thread_id = environ.get("T3CODE_THREAD_ID", "").strip()
+    if thread_id:
+        record["T3CODE_THREAD_ID"] = thread_id
+    payload = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+    target = Path(log_path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(target, flags, 0o644)
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+    except OSError as error:
+        print(f"receipt log write failed ({target}): {error}", file=sys.stderr)
+
+
+def _default_slot_wait(env=None):
+    raw = (os.environ if env is None else env).get("PE_HEAVY_WAIT", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if 0 <= value <= MAX_WAIT:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_SLOT_WAIT
+
+
+def _resolve_command(command):
+    cmd = list(command)
+    # Strip Windows .exe suffix on POSIX so cross-OS scripts (e.g. ts/package.json codegen) work unmodified.
+    if os.name != "nt" and cmd[0].lower().endswith(".exe") and Path(cmd[0]).name == cmd[0]:
+        cmd[0] = cmd[0][:-4]
+    # Executable argv only: list2cmdline cannot escape cmd.exe shell syntax.
+    executable = shutil.which(cmd[0])
+    if executable is None:
+        raise FileNotFoundError(cmd[0])
+    cmd[0] = executable
+    # TODO: T-MACH: this refuses `npx <tool>`, the form a writer reaches for first (npx is a .cmd on Windows).
+    # The words name pnpm only. Name the direct form for a package bin too (node node_modules/<pkg>/bin/<tool>).
+    if executable.lower().endswith((".cmd", ".bat")):
+        raise ValueError("batch forwarding is unsupported; invoke an executable or node <pnpm.cjs> directly")
+    return cmd
+
+
 def run(argv):
     parser = argparse.ArgumentParser(description=__doc__, epilog="admit-only: " + ", ".join(ADMIT_ONLY)
                                      + "; pe-revit session owns SDK lifetimes, outside this kill-on-close job")
     parser.add_argument("kind", choices=["light", *BUDGETS, *ADMIT_ONLY])
-    parser.add_argument("--wait", type=float, default=60, help="queue deadline in seconds, 0..600")
+    parser.add_argument("--wait", type=float, default=60, help=f"queue deadline in seconds, 0..{int(MAX_WAIT)}")
     parser.add_argument("--owns-suite", action="store_true")
     parser.add_argument("--home", type=Path)
     parser.add_argument("--receipt", type=Path)
@@ -335,29 +712,18 @@ def run(argv):
     if options.kind in ADMIT_ONLY:
         print(f"REFUSE {options.kind}: admit-only; pe-revit session owns SDK lifetimes, outside this kill-on-close job", file=sys.stderr)
         return 4
-    command = argv[split + 1:]
-    if not command or not 0 <= options.wait <= 600:
-        parser.error("needs -- command and a wait between 0 and 600 seconds")
+    raw_command = argv[split + 1:]
+    if not raw_command or not 0 <= options.wait <= MAX_WAIT:
+        parser.error(f"needs -- command and a wait between 0 and {int(MAX_WAIT)} seconds")
     if options.kind == "suite" and not options.owns_suite and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:"):
         print("REFUSE suite: a delegated child runs a full suite only when its brief names it the owner, and then passes --owns-suite", file=sys.stderr)
         return 4
-    # Strip Windows .exe suffix on POSIX so cross-OS scripts (e.g. ts/package.json codegen) work unmodified.
-    if os.name != "nt" and command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
-        command[0] = command[0][:-4]
-    # Executable argv only: list2cmdline cannot escape cmd.exe shell syntax.
-    executable = shutil.which(command[0])
-    if executable is None:
-        raise FileNotFoundError(command[0])
-    command[0] = executable
-    # TODO: T-MACH: this refuses `npx <tool>`, the form a writer reaches for first (npx is a .cmd on Windows).
-    # The words name pnpm only. Name the direct form for a package bin too (node node_modules/<pkg>/bin/<tool>).
-    if executable.lower().endswith((".cmd", ".bat")):
-        raise ValueError("batch forwarding is unsupported; invoke an executable or node <pnpm.cjs> directly")
+    command = _resolve_command(raw_command)
     if options.kind == "light":
-        capped, capped_env = cap_local_workers(command, os.environ)
+        capped, capped_env = cap_local_workers(command, os.environ, home=options.home, holds_slot=False)
         return subprocess.call(capped, env=capped_env)
     if os.name != "nt":
-        return run_posix(options, command)
+        return run_posix(options, command, raw_argv=raw_command)
     inherited = os.environ.get("PE_MACHINE_RESERVATION_JOB")
     if inherited:
         inherited_home = os.environ.get("PE_MACHINE_RESERVATION_HOME")
@@ -399,6 +765,8 @@ def run(argv):
     job = own_job(row["job"])
     setup_done = time.monotonic()
     admitted = None
+    admitted_utc = None
+    workers_granted = worker_cap(env=os.environ)
     peak_ws = peak_commit = 0
     result = 3
     command_finished = False
@@ -419,16 +787,20 @@ def run(argv):
                     next(r for r in rows if r["id"] == row["id"])["running"] = True
                     row["running"] = True
                     admitted = time.monotonic()
+                    admitted_utc = _utc_now()
             if admitted is not None:
                 break
             if time.monotonic() >= deadline:
                 print("HOLD: queue deadline expired; no process launched", file=sys.stderr)
                 return 3
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        grant_str = make_heavy_grant(kind=options.kind, slot=0, home=options.home, workers=workers_granted)
         capped, capped_env = cap_local_workers(
             command,
             {**os.environ, "PE_MACHINE_RESERVATION_JOB": row["job"],
-             "PE_MACHINE_RESERVATION_HOME": str(options.home)},
+             "PE_MACHINE_RESERVATION_HOME": str(options.home),
+             "PE_HEAVY_GRANT": grant_str},
+            workers=workers_granted,
         )
         child = subprocess.Popen(capped, env=capped_env)
         while True:
@@ -459,6 +831,18 @@ def run(argv):
         if command_finished or job_read(row["job"])[0] <= 1:
             with state(options.home, time.monotonic() + 2) as rows:
                 rows[:] = [r for r in rows if r["id"] != row["id"]]
+        if admitted is not None:
+            write_check_receipt(
+                kind=options.kind,
+                argv=raw_command,
+                exit_code=result,
+                start_utc=admitted_utc or _utc_now(),
+                end_utc=_utc_now(),
+                wall_s=finished - admitted,
+                wait_s=admitted - started,
+                workers_granted=workers_granted,
+                psi_cpu_avg10_at_start=None,
+            )
         if options.receipt:
             options.receipt.parent.mkdir(parents=True, exist_ok=True)
             ended = time.monotonic()
@@ -472,52 +856,355 @@ def run(argv):
 
 @contextmanager
 def suite_lock(path, deadline):
-    """One host-wide suite at a time on POSIX; the OS drops the lock when its holder dies."""
+    """Acquire one POSIX flock file; the OS drops the lock when its holder dies."""
     import fcntl
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as handle:
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"another suite holds {path}; no process launched") from None
                 time.sleep(0.25)
         try:
-            yield
+            yield fd
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
-def run_posix(options, command):
-    """POSIX heavy-command runner: serializes suites, checks the kind's memory floor, caps workers, cleans the process group."""
-    deadline = time.monotonic() + options.wait
-    floor = HEADROOM + BUDGETS[options.kind] * GIB
-    lock = suite_lock(options.home / "suite.lock" if options.home else SUITE_LOCK, deadline) if options.kind == "suite" else nullcontext()
-    with lock:
-        while True:
-            free, _ = capacity()
-            if free >= floor:
-                break
-            if time.monotonic() >= deadline:
-                print(f"HOLD: free memory {free / GIB:.1f} GiB under the {options.kind} floor {floor / GIB:.1f} GiB", file=sys.stderr)
-                return 3
-            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-        capped, capped_env = cap_local_workers(command, os.environ)
+@contextmanager
+def heavy_slot_lock(home, deadline, *, kind="suite", argv=(), env=None):
+    """Acquire one of PE_HEAVY_SLOTS host-wide POSIX flocks. Queues visibly; raises TimeoutError on deadline."""
+    import fcntl
+    root = slot_home(home, env=env)
+    root.mkdir(parents=True, exist_ok=True)
+    total = heavy_slots(env=env)
+    wait_started = time.monotonic()
+    announced = False
+    cwd = str(Path.cwd())
+    meta = {
+        "pid": os.getpid(),
+        "kind": kind,
+        "cwd": cwd,
+        "checkout": _checkout_label(cwd),
+        "argv": [str(a)[:128] for a in list(argv)[:6]],
+        "thread": (os.environ if env is None else env).get("T3CODE_THREAD_ID", ""),
+        "started_utc": _utc_now(),
+    }
+    payload = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+    while True:
+        for idx in range(total):
+            path = slot_path(root, idx)
+            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+                continue
+            except BaseException:
+                os.close(fd)
+                raise
+            try:
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, payload)
+                wait_s = time.monotonic() - wait_started
+                active = 1 + len(held_slots(home=root, env=env, skip_index=idx))
+                yield idx, wait_s, active
+            finally:
+                try:
+                    os.ftruncate(fd, 0)
+                except OSError:
+                    pass
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+            return
+        holders = held_slots(home=root, env=env)
+        held_count = len(holders)
+        if held_count < total and time.monotonic() < deadline:
+            time.sleep(0.02)
+            continue
+        shown = max(held_count, total)
+        summary = ", ".join(_format_holder(i, m) for i, m in holders) or f"{shown} holder(s)"
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"heavy slots full ({shown}/{total} held by {summary}); no process launched") from None
+        if not announced:
+            print(f"waiting for heavy slot ({shown}/{total} held by {summary})", file=sys.stderr, flush=True)
+            announced = True
+        time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
+
+
+def _wait_posix_floor(kind, floor, deadline):
+    while True:
+        free, _ = capacity()
+        if free >= floor:
+            return True
+        if time.monotonic() >= deadline:
+            print(f"HOLD: free memory {free / GIB:.1f} GiB under the {kind} floor {floor / GIB:.1f} GiB", file=sys.stderr)
+            return False
+        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+
+
+def run_posix(options, command, *, raw_argv=None):
+    """POSIX heavy-command runner: host-wide heavy slots, memory floor, live worker sizing, receipts, pg cleanup."""
+    home = slot_home(options.home)
+    argv_label = list(command if raw_argv is None else raw_argv)
+    if options.kind in HEAVY_KINDS:
+        grant = inherited_heavy_grant(home, os.environ)
+        if grant is not None:
+            env = dict(os.environ)
+            workers = None if env.get("PE_LOCAL_MAX_WORKERS", "").strip().isdigit() else grant["workers"]
+            capped, capped_env = cap_local_workers(command, env, workers=workers, home=home, holds_slot=True)
+            child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
+            try:
+                return child.wait()
+            finally:
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+    wait_started = time.monotonic()
+    deadline = wait_started + options.wait
+    floor = HEADROOM + BUDGETS.get(options.kind, 4) * GIB
+    takes_slot = options.kind in HEAVY_KINDS
+    lock = heavy_slot_lock(home, deadline, kind=options.kind, argv=argv_label) if takes_slot else nullcontext((None, 0.0, None))
+    with lock as (slot_idx, _slot_wait, active_count):
+        if not _wait_posix_floor(options.kind, floor, deadline):
+            return 3
+        start_mono = time.monotonic()
+        start_utc = _utc_now()
+        wait_s = start_mono - wait_started
+        psi = read_linux_cpu_psi() if sys.platform.startswith("linux") else None
+        psi_avg10 = round(psi[0], 2) if psi is not None else None
+        workers = granted_workers(
+            env=os.environ,
+            psi=psi if sys.platform.startswith("linux") else _UNSET,
+            active_heavy=active_count,
+            holds_slot=takes_slot,
+            home=home,
+        )
+        run_env = dict(os.environ)
+        if takes_slot:
+            run_env["PE_HEAVY_GRANT"] = make_heavy_grant(
+                kind=options.kind, slot=slot_idx, home=home, workers=workers
+            )
+        capped, capped_env = cap_local_workers(command, run_env, workers=workers)
+        exit_code = 130
+        prev_sigterm = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
         try:
-            return child.wait()
+            exit_code = child.wait()
+            return exit_code
+        except KeyboardInterrupt:
+            exit_code = 130
+            raise
+        except SystemExit as exc:
+            exit_code = exc.code if isinstance(exc.code, int) else 143
+            raise
         finally:
+            signal.signal(signal.SIGTERM, prev_sigterm)
             try:
                 os.killpg(child.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+            write_check_receipt(
+                kind=options.kind,
+                argv=argv_label,
+                exit_code=exit_code,
+                start_utc=start_utc,
+                end_utc=_utc_now(),
+                wall_s=time.monotonic() - start_mono,
+                wait_s=wait_s,
+                workers_granted=workers,
+                psi_cpu_avg10_at_start=psi_avg10,
+            )
+
+
+def cmd_grant(argv):
+    parser = argparse.ArgumentParser(prog="reservation.py grant")
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    parser.add_argument("--home", type=Path)
+    parser.add_argument("--holds-slot", action="store_true")
+    options = parser.parse_args(argv)
+    reading = grant_reading(home=options.home, holds_slot=options.holds_slot)
+    print(json.dumps(reading) if options.as_json else str(reading["workers"]))
+    return 0
+
+
+def cmd_slot(argv):
+    """Direct heavy-slot wrapper for package scripts, verify, gate, codegen, and TLC (never refuses delegated threads)."""
+    parser = argparse.ArgumentParser(prog="reservation.py slot")
+    parser.add_argument("kind", choices=[*SLOT_KINDS, "browser"])
+    parser.add_argument("--wait", type=float, default=_default_slot_wait())
+    parser.add_argument("--home", type=Path)
+    split = argv.index("--") if "--" in argv else len(argv)
+    options = parser.parse_args(argv[:split])
+    raw_command = argv[split + 1:]
+    if not raw_command or not 0 <= options.wait <= MAX_WAIT:
+        parser.error(f"needs -- command and a wait between 0 and {int(MAX_WAIT)} seconds")
+    command = _resolve_command(raw_command)
+    if os.name != "nt":
+        return run_posix(options, command, raw_argv=raw_command)
+    # Windows keeps today's direct-run behaviour: inherit outer grant if present, export static cap, write receipt.
+    win_home = (options.home or Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+                / "Positive Energy" / "Pe.Tools" / "machine-reservations-v1").resolve()
+    if os.environ.get("PE_MACHINE_RESERVATION_JOB") or inherited_heavy_grant(win_home, os.environ):
+        capped, capped_env = cap_local_workers(command, os.environ)
+        return subprocess.call(capped, env=capped_env)
+    workers = worker_cap(env=os.environ)
+    grant_str = make_heavy_grant(kind=options.kind, slot=0, home=win_home, workers=workers)
+    capped, capped_env = cap_local_workers(command, {**os.environ, "PE_HEAVY_GRANT": grant_str}, workers=workers)
+    start_mono = time.monotonic()
+    start_utc = _utc_now()
+    exit_code = 130
+    try:
+        exit_code = subprocess.call(capped, env=capped_env)
+        return exit_code
+    finally:
+        write_check_receipt(
+            kind=options.kind,
+            argv=raw_command,
+            exit_code=exit_code,
+            start_utc=start_utc,
+            end_utc=_utc_now(),
+            wall_s=time.monotonic() - start_mono,
+            wait_s=0.0,
+            workers_granted=workers,
+            psi_cpu_avg10_at_start=None,
+        )
+
+
+def cmd_hold(argv):
+    """Hold one heavy slot until stdin closes (used by Vitest globalSetup for direct vp test runs)."""
+    parser = argparse.ArgumentParser(prog="reservation.py hold")
+    parser.add_argument("kind", choices=[*SLOT_KINDS, "browser"])
+    parser.add_argument("--wait", type=float, default=_default_slot_wait())
+    parser.add_argument("--home", type=Path)
+    parser.add_argument("--argv-json", default="[]")
+    options = parser.parse_args(argv)
+    if not 0 <= options.wait <= MAX_WAIT:
+        parser.error(f"wait must be between 0 and {int(MAX_WAIT)} seconds")
+    try:
+        caller_argv = json.loads(options.argv_json)
+        if not isinstance(caller_argv, list):
+            caller_argv = []
+    except ValueError:
+        caller_argv = []
+    home = slot_home(options.home) if os.name != "nt" else (
+        options.home or Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        / "Positive Energy" / "Pe.Tools" / "machine-reservations-v1"
+    ).resolve()
+    grant = inherited_heavy_grant(home, os.environ)
+    if grant is not None:
+        print(json.dumps({"grant": os.environ["PE_HEAVY_GRANT"], "workers": grant["workers"],
+                          "slot": grant.get("slot"), "inherited": True}), flush=True)
+        sys.stdin.readline()
+        return 0
+    if os.name == "nt":
+        workers = worker_cap(env=os.environ)
+        grant_str = make_heavy_grant(kind=options.kind, slot=None, home=home, workers=workers)
+        start_mono = time.monotonic()
+        start_utc = _utc_now()
+        exit_code = 1
+        print(json.dumps({"grant": grant_str, "workers": workers, "slot": None, "inherited": False}), flush=True)
+        try:
+            raw_line = sys.stdin.readline()
+            text = raw_line.strip()
+            if re.fullmatch(r"-?\d+", text):
+                exit_code = int(text)
+            elif raw_line == "":
+                exit_code = 1
+            else:
+                exit_code = 0
+            return 0
+        finally:
+            write_check_receipt(
+                kind=options.kind, argv=caller_argv or ["vitest"], exit_code=exit_code,
+                start_utc=start_utc, end_utc=_utc_now(), wall_s=time.monotonic() - start_mono,
+                wait_s=0.0, workers_granted=workers, psi_cpu_avg10_at_start=None,
+            )
+    wait_started = time.monotonic()
+    deadline = wait_started + options.wait
+    floor = HEADROOM + BUDGETS.get(options.kind, 4) * GIB
+    takes_slot = options.kind in HEAVY_KINDS
+    lock = heavy_slot_lock(home, deadline, kind=options.kind, argv=caller_argv or ["vitest"]) if takes_slot else nullcontext((None, 0.0, None))
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        with lock as (slot_idx, _slot_wait, active_count):
+            if not _wait_posix_floor(options.kind, floor, deadline):
+                return 3
+            start_mono = time.monotonic()
+            start_utc = _utc_now()
+            wait_s = start_mono - wait_started
+            psi = read_linux_cpu_psi() if sys.platform.startswith("linux") else None
+            psi_avg10 = round(psi[0], 2) if psi is not None else None
+            workers = granted_workers(
+                env=os.environ,
+                psi=psi if sys.platform.startswith("linux") else _UNSET,
+                active_heavy=active_count,
+                holds_slot=takes_slot,
+                home=home,
+            )
+            grant_str = make_heavy_grant(kind=options.kind, slot=slot_idx, home=home, workers=workers)
+            print(json.dumps({"grant": grant_str, "workers": workers, "slot": slot_idx, "inherited": False}), flush=True)
+            exit_code = 1
+            try:
+                line = sys.stdin.readline()
+                text = line.strip()
+                if re.fullmatch(r"-?\d+", text):
+                    exit_code = int(text)
+                elif line == "":
+                    # Parent closed stdin without sending an exit status (crash or abrupt kill).
+                    exit_code = 1
+                else:
+                    exit_code = 0
+                return 0
+            except KeyboardInterrupt:
+                exit_code = 130
+                return 130
+            except SystemExit as exc:
+                exit_code = exc.code if isinstance(exc.code, int) else 143
+                return exit_code
+            finally:
+                write_check_receipt(
+                    kind=options.kind,
+                    argv=caller_argv or ["vitest"],
+                    exit_code=exit_code,
+                    start_utc=start_utc,
+                    end_utc=_utc_now(),
+                    wall_s=time.monotonic() - start_mono,
+                    wait_s=wait_s,
+                    workers_granted=workers,
+                    psi_cpu_avg10_at_start=psi_avg10,
+                )
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args and args[0] == "grant":
+        return cmd_grant(args[1:])
+    if args and args[0] == "slot":
+        return cmd_slot(args[1:])
+    if args and args[0] == "hold":
+        return cmd_hold(args[1:])
+    return run(args)
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(run(sys.argv[1:]))
+        sys.exit(main())
     except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
         print(f"HOLD: {error}", file=sys.stderr)
         sys.exit(3)

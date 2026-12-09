@@ -10,10 +10,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, homedir, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { ensureHeavySlot, tlcWorkers } from "../../tests/local-workers.ts";
 import { locateToolchain } from "./toolchain.ts";
 
 const suiteDir = dirname(fileURLToPath(import.meta.url));
@@ -276,18 +277,15 @@ async function main() {
 
   const checks = selectChecks(names, values.mutants ?? false);
   if (!checks.length) throw new Error("No TLC configs found");
+  if (process.env.PE_TLA_WORKERS !== undefined) tlcWorkers(process.env);
+  ensureHeavySlot("tlc");
   const sdkModelsDir = resolveSdkModelsDir();
   const hostWorldModelsDir = resolve(suiteDir, "../host-world/models");
   const libDirs = [modelsDir, hostWorldModelsDir, sdkModelsDir].filter(
     (dir) => dir !== undefined && existsSync(dir),
   );
   const libraryFlag = `-DTLA-Library=${libDirs.join(delimiter)}`;
-  const requestedWorkers = Number(
-    process.env.PE_TLA_WORKERS ?? Math.min(24, availableParallelism()),
-  );
-  if (!Number.isSafeInteger(requestedWorkers) || requestedWorkers < 1) {
-    throw new Error("PE_TLA_WORKERS must be a positive integer");
-  }
+  const requestedWorkers = tlcWorkers(process.env);
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
   const logPath = process.env.PE_TLA_LOG || join(artifactsDir, "tla-runs.jsonl");
   mkdirSync(dirname(logPath), { recursive: true });

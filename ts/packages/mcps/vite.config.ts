@@ -1,4 +1,5 @@
 import { defineConfig } from "vite-plus";
+import { localMaxWorkers } from "../../tests/local-workers.ts";
 
 export default defineConfig({
   pack: {
@@ -21,6 +22,7 @@ export default defineConfig({
     testTimeout: 15_000,
     globalSetup: ["../../tests/isolated-home/global-setup.ts"],
     setupFiles: ["../../tests/isolated-home/setup.ts"],
+    ...localMaxWorkers(),
   },
   fmt: {},
 });

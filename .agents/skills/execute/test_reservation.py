@@ -4,6 +4,7 @@ import copy
 from contextlib import closing
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sqlite3
 import sys
@@ -458,6 +459,138 @@ class WorkerCapTests(unittest.TestCase):
         self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "lots"}), 8)
         self.assertEqual(R.worker_cap(16, 62, env={"PE_LOCAL_MAX_WORKERS": "-1"}), 8)
 
+    def test_heavy_slots_default_and_override(self):
+        self.assertEqual(R.heavy_slots(16, env={}), 2)
+        self.assertEqual(R.heavy_slots(8, env={}), 1)
+        self.assertEqual(R.heavy_slots(4, env={}), 1)
+        self.assertEqual(R.heavy_slots(32, env={}), 4)
+        self.assertEqual(R.heavy_slots(16, env={"PE_HEAVY_SLOTS": "3"}), 3)
+        self.assertEqual(R.heavy_slots(16, env={"PE_HEAVY_SLOTS": "1"}), 1)
+        self.assertEqual(R.heavy_slots(16, env={"PE_HEAVY_SLOTS": "0"}), 2)
+        self.assertEqual(R.heavy_slots(16, env={"PE_HEAVY_SLOTS": "bad"}), 2)
+
+    def test_read_linux_cpu_psi_parses_some_line_and_handles_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            psi = Path(tmp) / "cpu"
+            psi.write_text(
+                "some avg10=28.50 avg60=19.25 avg300=12.00 total=12345\n"
+                "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(R.read_linux_cpu_psi(psi), (28.5, 19.25))
+            psi.write_text("malformed line\n", encoding="utf-8")
+            self.assertIsNone(R.read_linux_cpu_psi(psi))
+            self.assertIsNone(R.read_linux_cpu_psi(Path(tmp) / "missing"))
+
+    def test_live_sizing_linux_psi_and_active_slots(self):
+        # Calm host: full ceiling solo, split across concurrent heavy slots.
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(3.0, 5.0), active_heavy=1, holds_slot=True), 8)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(3.0, 5.0), active_heavy=2, holds_slot=True), 4)
+        # Unslotted caller alongside 1 heavy suite counts itself too (concurrent = 2).
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(3.0, 5.0), active_heavy=1, holds_slot=False), 4)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(3.0, 5.0), active_heavy=0, holds_slot=False), 8)
+        # Elevated PSI shrinks granted workers monotonically; avg60 provides hysteresis.
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(20.0, 15.0), active_heavy=1, holds_slot=True), 6)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(28.0, 20.0), active_heavy=1, holds_slot=True), 4)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(28.0, 20.0), active_heavy=2, holds_slot=True), 2)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(60.0, 28.0), active_heavy=1, holds_slot=True), 2)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(60.0, 28.0), active_heavy=2, holds_slot=True), 1)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=(4.0, 30.0), active_heavy=1, holds_slot=True), 4)
+        # Missing PSI on Linux falls back cleanly to loadavg.
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="linux", psi=None, loadavg=(24.0, 20.0, 16.0), active_heavy=1, holds_slot=True), 2)
+
+    def test_live_sizing_macos_loadavg_and_windows_unchanged(self):
+        # macOS falls back to loadavg normalized by CPUs, plus active heavy slots.
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="darwin", loadavg=(4.0, 4.0, 4.0), active_heavy=1, holds_slot=True), 8)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="darwin", loadavg=(16.0, 12.0, 8.0), active_heavy=1, holds_slot=True), 5)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="darwin", loadavg=(16.0, 12.0, 8.0), active_heavy=2, holds_slot=True), 2)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="darwin", loadavg=(24.0, 24.0, 16.0), active_heavy=1, holds_slot=True), 2)
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="darwin", loadavg=(24.0, 24.0, 16.0), active_heavy=2, holds_slot=True), 1)
+        # Windows keeps static worker_cap() exactly.
+        self.assertEqual(R.granted_workers(16, 62, env={}, platform="win32", psi=(90.0, 90.0), active_heavy=4, holds_slot=True), 8)
+
+    def test_explicit_worker_override_always_wins_across_platforms(self):
+        for plat in ("linux", "darwin", "win32"):
+            with self.subTest(platform=plat):
+                self.assertEqual(R.granted_workers(16, 62, env={"PE_LOCAL_MAX_WORKERS": "3"}, platform=plat, psi=(80.0, 80.0), loadavg=(32.0, 32.0, 32.0), active_heavy=4, holds_slot=True), 3)
+                self.assertEqual(R.granted_workers(16, 62, env={"PE_LOCAL_MAX_WORKERS": "0"}, platform=plat, psi=(80.0, 80.0), loadavg=(32.0, 32.0, 32.0), active_heavy=4, holds_slot=True), 0)
+
+    def test_grant_cli_json_is_cheap_and_honors_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "PE_LOCAL_MAX_WORKERS": "3", "PE_HEAVY_SLOTS": "4"}
+            res = subprocess.run([sys.executable, str(HERE / "reservation.py"), "grant", "--json", "--home", tmp],
+                                 capture_output=True, text=True, env=env, timeout=10)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            data = json.loads(res.stdout)
+            self.assertEqual(data["workers"], 3)
+            self.assertEqual(data["slots_total"], 4)
+            self.assertTrue(data["override"])
+            self.assertGreaterEqual(data["ceiling"], 2)
+
+    def test_receipt_log_noop_when_unset_and_atomic_fields_when_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "receipts.jsonl"
+            # Unset env var writes nothing.
+            R.write_check_receipt(
+                kind="suite", argv=["vp", "test"], exit_code=0,
+                start_utc="2026-12-09T17:00:00.000Z", end_utc="2026-12-09T17:00:01.000Z",
+                wall_s=1.0, wait_s=0.0, workers_granted=4, psi_cpu_avg10_at_start=5.5,
+                cwd=tmp, git_sha="abc123", env={},
+            )
+            self.assertFalse(log_file.exists())
+
+            # Set without T3CODE_THREAD_ID omits that key; argv keeps first 6 items.
+            R.write_check_receipt(
+                kind="verify", argv=["a", "b", "c", "d", "e", "f", "g", "h"], exit_code=2,
+                start_utc="2026-12-09T17:00:00.000Z", end_utc="2026-12-09T17:00:02.500Z",
+                wall_s=2.5, wait_s=0.75, workers_granted=4, psi_cpu_avg10_at_start=12.34,
+                cwd=tmp, git_sha="abc123", env={"PE_CHECK_RECEIPT_LOG": str(log_file), "PE_HOST_ROLE": "worker"},
+            )
+            # Set with T3CODE_THREAD_ID includes it.
+            R.write_check_receipt(
+                kind="tlc", argv=["node", "run-tlc.ts"], exit_code=0,
+                start_utc="2026-12-09T17:00:03.000Z", end_utc="2026-12-09T17:00:04.000Z",
+                wall_s=1.0, wait_s=0.0, workers_granted=2, psi_cpu_avg10_at_start=None,
+                cwd=tmp, git_sha="def456",
+                env={"PE_CHECK_RECEIPT_LOG": str(log_file), "T3CODE_THREAD_ID": "thread:test-1", "PE_HOST_ROLE": ""},
+            )
+            lines = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            first, second = json.loads(lines[0]), json.loads(lines[1])
+            self.assertEqual(first["argv"], ["a", "b", "c", "d", "e", "f"])
+            self.assertEqual(first["kind"], "verify")
+            self.assertEqual(first["exit"], 2)
+            self.assertEqual(first["wall_s"], 2.5)
+            self.assertEqual(first["wait_s"], 0.75)
+            self.assertEqual(first["workers_granted"], 4)
+            self.assertEqual(first["psi_cpu_avg10_at_start"], 12.34)
+            self.assertEqual(first["cwd"], tmp)
+            self.assertEqual(first["git_sha"], "abc123")
+            self.assertEqual(first["host_role"], "worker")
+            self.assertNotIn("T3CODE_THREAD_ID", first)
+            self.assertEqual(second["T3CODE_THREAD_ID"], "thread:test-1")
+            self.assertIsNone(second["psi_cpu_avg10_at_start"])
+
+    def test_concurrent_receipt_appends_stay_atomic_valid_jsonl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "concurrent.jsonl"
+            env = {**os.environ, "PE_CHECK_RECEIPT_LOG": str(log_file)}
+            writer = (
+                f"import sys; sys.path.insert(0, {str(HERE)!r}); import reservation as R; "
+                "idx = int(sys.argv[1]); "
+                "[R.write_check_receipt(kind='suite', argv=['cmd', str(idx), str(i)], exit_code=0, "
+                "start_utc='2026-12-09T17:00:00.000Z', end_utc='2026-12-09T17:00:01.000Z', "
+                "wall_s=1.0, wait_s=0.0, workers_granted=2, psi_cpu_avg10_at_start=1.0, "
+                "cwd=sys.argv[2], git_sha='abc') for i in range(5)]"
+            )
+            procs = [subprocess.Popen([sys.executable, "-c", writer, str(n), tmp], env=env) for n in range(4)]
+            for p in procs:
+                self.assertEqual(p.wait(timeout=10), 0)
+            lines = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 20)
+            parsed = [json.loads(line) for line in lines]
+            self.assertEqual(len({(r["argv"][1], r["argv"][2]) for r in parsed}), 20)
+
 
 @unittest.skipIf(os.name == "nt", "POSIX runner")
 class PosixRunTests(unittest.TestCase):
@@ -468,38 +601,295 @@ class PosixRunTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def machine(self, *args, timeout=20):
-        return subprocess.run([sys.executable, str(HERE / 'machine.py'), 'run', *args], capture_output=True, text=True, timeout=timeout)
+    def clean_env(self, **extra):
+        env = dict(os.environ)
+        for key in ("PE_LOCAL_MAX_WORKERS", "PE_HEAVY_SLOTS", "PE_HEAVY_GRANT", "PE_CHECK_RECEIPT_LOG",
+                    "PE_HOST_ROLE", "T3CODE_THREAD_ID", "PE_RESERVATION_HOME", "CI"):
+            env.pop(key, None)
+        env.update(extra)
+        return env
+
+    def machine(self, *args, timeout=20, env=None):
+        return subprocess.run(
+            [sys.executable, str(HERE / 'machine.py'), 'run', *args],
+            capture_output=True, text=True, timeout=timeout, env=self.clean_env() if env is None else env,
+        )
+
+    def reservation(self, *args, timeout=20, env=None):
+        return subprocess.run(
+            [sys.executable, str(HERE / 'reservation.py'), *args],
+            capture_output=True, text=True, timeout=timeout, env=self.clean_env() if env is None else env,
+        )
 
     def test_light_passthrough_exports_the_cap_and_keeps_argv_literal(self):
         arguments = ['literal>x', 'a|b', '"quoted"', '$HOME']
-        result = self.machine('light', '--', sys.executable, '-c',
+        result = self.machine('light', '--home', str(self.home), '--', sys.executable, '-c',
                               'import json,os,sys; print(json.dumps([os.environ["PE_LOCAL_MAX_WORKERS"], sys.argv[1:]]))', *arguments)
         self.assertEqual(result.returncode, 0, result.stderr)
         cap, argv = json.loads(result.stdout)
-        self.assertEqual((int(cap), argv), (R.worker_cap(), arguments))
-        self.assertEqual(self.machine('light', '--', sys.executable, '-c', 'raise SystemExit(7)').returncode, 7)
+        self.assertGreaterEqual(int(cap), 1)
+        self.assertLessEqual(int(cap), R.worker_cap(env={}))
+        self.assertEqual(argv, arguments)
+        self.assertEqual(self.machine('light', '--home', str(self.home), '--', sys.executable, '-c', 'raise SystemExit(7)').returncode, 7)
 
-    def test_concurrent_suites_serialize_on_the_host_lock(self):
+    def test_concurrent_suites_serialize_when_heavy_slots_is_one(self):
         child = 'import json,sys,time; from pathlib import Path; s=time.monotonic(); time.sleep(.8); Path(sys.argv[1]).write_text(json.dumps([s,time.monotonic()]))'
+        env = self.clean_env(PE_HEAVY_SLOTS="1")
         runs = [subprocess.Popen([sys.executable, str(HERE / 'machine.py'), 'run', 'suite', '--home', str(self.home), '--wait', '10',
-                                  '--', sys.executable, '-c', child, str(self.home / f'{n}.json')], stderr=subprocess.PIPE, text=True)
+                                  '--', sys.executable, '-c', child, str(self.home / f'{n}.json')],
+                                 stderr=subprocess.PIPE, text=True, env=env)
                 for n in range(2)]
+        stderrs = []
         for p in runs:
             _, err = p.communicate(timeout=20)
             self.assertEqual(p.returncode, 0, err)
+            stderrs.append(err)
         (a0, a1), (b0, b1) = sorted(json.loads((self.home / f'{n}.json').read_text()) for n in range(2))
         self.assertLessEqual(a1, b0)
+        self.assertTrue(any("waiting for heavy slot (1/1 held by " in err for err in stderrs), stderrs)
 
-    def test_a_held_suite_lock_holds_the_second_suite_without_launching(self):
+    def test_heavy_slots_allow_two_concurrent_and_queue_third_visibly(self):
+        child = (
+            'import json,os,sys,time; from pathlib import Path; '
+            's=time.monotonic(); time.sleep(.9); '
+            'Path(sys.argv[1]).write_text(json.dumps([s, time.monotonic(), int(os.environ["PE_LOCAL_MAX_WORKERS"])]))'
+        )
+        env = self.clean_env(PE_HEAVY_SLOTS="2")
+        commands = [
+            [sys.executable, str(HERE / 'machine.py'), 'run', 'suite', '--home', str(self.home), '--wait', '15',
+             '--', sys.executable, '-c', child, str(self.home / '0.json')],
+            [sys.executable, str(HERE / 'reservation.py'), 'slot', 'codegen', '--home', str(self.home), '--wait', '15',
+             '--', sys.executable, '-c', child, str(self.home / '1.json')],
+            [sys.executable, str(HERE / 'reservation.py'), 'slot', 'tlc', '--home', str(self.home), '--wait', '15',
+             '--', sys.executable, '-c', child, str(self.home / '2.json')],
+        ]
+        runs = [subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env=env) for cmd in commands]
+        stderrs = []
+        for p in runs:
+            _, err = p.communicate(timeout=25)
+            self.assertEqual(p.returncode, 0, err)
+            stderrs.append(err)
+        windows = sorted(json.loads((self.home / f'{n}.json').read_text()) for n in range(3))
+        # First two overlap; third starts only after the earliest finishes.
+        self.assertLess(windows[1][0], windows[0][1])
+        self.assertGreaterEqual(windows[2][0], min(windows[0][1], windows[1][1]) - 0.05)
+        self.assertTrue(any("waiting for heavy slot (2/2 held by " in err for err in stderrs), stderrs)
+
+    def test_held_slots_time_out_with_hold_without_launching(self):
         marker = self.home / 'launched'
-        with R.suite_lock(self.home / 'suite.lock', time.monotonic() + 1):
+        env = self.clean_env(PE_HEAVY_SLOTS="2")
+        with R.suite_lock(self.home / 'suite.lock', time.monotonic() + 1), \
+                R.suite_lock(self.home / 'suite-1.lock', time.monotonic() + 1):
             result = self.machine('suite', '--home', str(self.home), '--wait', '0.5', '--', sys.executable, '-c',
-                                  'import sys; from pathlib import Path; Path(sys.argv[1]).touch()', str(marker))
+                                  'import sys; from pathlib import Path; Path(sys.argv[1]).touch()', str(marker), env=env)
         self.assertEqual(result.returncode, 3, result.stderr)
-        self.assertIn('another suite holds', result.stderr)
+        self.assertIn('waiting for heavy slot (2/2 held by ', result.stderr)
+        self.assertIn('HOLD:', result.stderr)
         self.assertFalse(marker.exists())
-        self.assertEqual(self.machine('suite', '--home', str(self.home), '--wait', '1', '--', sys.executable, '-c', 'pass').returncode, 0)
+        self.assertEqual(self.machine('suite', '--home', str(self.home), '--wait', '1', '--', sys.executable, '-c', 'pass', env=env).returncode, 0)
+
+    def test_nested_slot_and_hold_inherit_parent_grant_without_deadlock(self):
+        receipts = self.home / 'receipts.jsonl'
+        env = self.clean_env(
+            PE_HEAVY_SLOTS="1",
+            PE_LOCAL_MAX_WORKERS="3",
+            PE_CHECK_RECEIPT_LOG=str(receipts),
+            PE_HOST_ROLE="worker",
+            T3CODE_THREAD_ID="thread:nested-test",
+        )
+        nested = (
+            'import json,os,subprocess,sys; '
+            'res_py, home = sys.argv[1], sys.argv[2]; '
+            'r1 = subprocess.run([sys.executable, res_py, "slot", "suite", "--home", home, "--wait", "1", "--", '
+            'sys.executable, "-c", "import os; print(os.environ[\'PE_LOCAL_MAX_WORKERS\'])"], capture_output=True, text=True, check=True); '
+            'p = subprocess.Popen([sys.executable, res_py, "hold", "guards", "--home", home, "--wait", "1"], '
+            'stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True); '
+            'line = p.stdout.readline(); p.stdin.write("0\\n"); p.stdin.close(); p.wait(timeout=5); '
+            'print(json.dumps({"inner_workers": int(r1.stdout.strip()), "hold": json.loads(line), "hold_rc": p.returncode}))'
+        )
+        res = self.reservation('slot', 'verify', '--home', str(self.home), '--wait', '5',
+                               '--', sys.executable, '-c', nested, str(HERE / 'reservation.py'), str(self.home), 'extra1', 'extra2', env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out["inner_workers"], 3)
+        self.assertTrue(out["hold"]["inherited"])
+        self.assertEqual(out["hold_rc"], 0)
+        # Only the top-level admitted heavy run writes a receipt.
+        rows = [json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["kind"], "verify")
+        self.assertEqual(row["exit"], 0)
+        self.assertEqual(row["workers_granted"], 3)
+        self.assertEqual(row["host_role"], "worker")
+        self.assertEqual(row["T3CODE_THREAD_ID"], "thread:nested-test")
+        self.assertEqual(len(row["argv"]), 6)
+        self.assertTrue(row["start_utc"].endswith("Z") and row["end_utc"].endswith("Z"))
+        self.assertGreaterEqual(row["wall_s"], 0.0)
+        self.assertGreaterEqual(row["wait_s"], 0.0)
+        self.assertTrue(row["git_sha"])
+        if sys.platform.startswith("linux") and Path("/proc/pressure/cpu").is_file():
+            self.assertIsInstance(row["psi_cpu_avg10_at_start"], float)
+
+    def test_slot_allows_delegated_thread_while_machine_suite_still_refuses(self):
+        env = self.clean_env(T3CODE_THREAD_ID="thread:delegated-task:abc", PE_HEAVY_SLOTS="1")
+        refused = self.machine('suite', '--home', str(self.home), '--wait', '1', '--', sys.executable, '-c', 'pass', env=env)
+        self.assertEqual(refused.returncode, 4)
+        self.assertIn('REFUSE suite', refused.stderr)
+        admitted = self.reservation('slot', 'suite', '--home', str(self.home), '--wait', '2', '--', sys.executable, '-c', 'pass', env=env)
+        self.assertEqual(admitted.returncode, 0, admitted.stderr)
+
+    def test_hold_acquires_slot_releases_on_eof_and_writes_receipt(self):
+        receipts = self.home / 'hold-receipts.jsonl'
+        env = self.clean_env(PE_HEAVY_SLOTS="1", PE_CHECK_RECEIPT_LOG=str(receipts))
+        holder = subprocess.Popen(
+            [sys.executable, str(HERE / 'reservation.py'), 'hold', 'guards', '--home', str(self.home),
+             '--wait', '2', '--argv-json', json.dumps(["vp", "test", "run"])],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        )
+        try:
+            grant_line = holder.stdout.readline()
+            granted = json.loads(grant_line)
+            self.assertFalse(granted["inherited"])
+            self.assertEqual(granted["slot"], 0)
+            # While held, a second caller times out with HOLD.
+            blocked = self.reservation('slot', 'suite', '--home', str(self.home), '--wait', '0',
+                                       '--', sys.executable, '-c', 'pass', env=env)
+            self.assertEqual(blocked.returncode, 3, blocked.stderr)
+            self.assertIn('HOLD:', blocked.stderr)
+            holder.stdin.write("0\n")
+            holder.stdin.close()
+            self.assertEqual(holder.wait(timeout=5), 0)
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait(timeout=5)
+            holder.stdout.close()
+            holder.stderr.close()
+        # Slot is free again and one receipt was recorded.
+        after = self.reservation('slot', 'suite', '--home', str(self.home), '--wait', '1',
+                                 '--', sys.executable, '-c', 'pass', env=self.clean_env(PE_HEAVY_SLOTS="1"))
+        self.assertEqual(after.returncode, 0, after.stderr)
+        rows = [json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "guards")
+        self.assertEqual(rows[0]["argv"], ["vp", "test", "run"])
+        self.assertEqual(rows[0]["exit"], 0)
+
+    def test_node_ts_bridge_local_workers_slot_and_hold(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        repo_root = HERE.parents[2]
+        local_workers = repo_root / "ts" / "tests" / "local-workers.ts"
+        receipts = self.home / "ts-receipts.jsonl"
+        env = self.clean_env(
+            PE_HEAVY_SLOTS="1",
+            PE_RESERVATION_HOME=str(self.home),
+            PE_CHECK_RECEIPT_LOG=str(receipts),
+        )
+        script = (
+            f'import {{ localMaxWorkers, acquireHeavySlotHold }} from {json.dumps(local_workers.as_uri())}; '
+            'const override = localMaxWorkers({ PE_LOCAL_MAX_WORKERS: "2" }); '
+            'const uncapped = localMaxWorkers({ PE_LOCAL_MAX_WORKERS: "0" }); '
+            'const ci = localMaxWorkers({ CI: "1", PE_LOCAL_MAX_WORKERS: "2" }); '
+            'const live = localMaxWorkers({}); '
+            'const release = await acquireHeavySlotHold("suite"); '
+            'const nestedRelease = await acquireHeavySlotHold("guards"); '
+            'await nestedRelease(); '
+            'const grantedEnv = Boolean(process.env.PE_HEAVY_GRANT); '
+            'await release(); '
+            'console.log(JSON.stringify({ override, uncapped, ci, live, grantedEnv }));'
+        )
+        res = subprocess.run([node, "--input-type=module", "-e", script],
+                             capture_output=True, text=True, env=env, timeout=15)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out["override"], {"maxWorkers": 2})
+        self.assertEqual(out["uncapped"], {})
+        self.assertEqual(out["ci"], {})
+        self.assertIsInstance(out["live"]["maxWorkers"], int)
+        self.assertGreaterEqual(out["live"]["maxWorkers"], 1)
+        self.assertTrue(out["grantedEnv"])
+        rows = [json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "suite")
+        self.assertEqual(rows[0]["exit"], 0)
+
+    def test_with_slot_script_acquires_slot_and_nested_inherits(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        repo_root = HERE.parents[2]
+        with_slot = repo_root / "ts" / "scripts" / "with-slot.ts"
+        receipts = self.home / "with-slot-receipts.jsonl"
+        env = self.clean_env(
+            PE_HEAVY_SLOTS="1",
+            PE_LOCAL_MAX_WORKERS="2",
+            PE_RESERVATION_HOME=str(self.home),
+            PE_CHECK_RECEIPT_LOG=str(receipts),
+        )
+        # Nested with-slot under PE_HEAVY_SLOTS=1 must inherit without deadlocking and emit 1 receipt.
+        res = subprocess.run(
+            [node, str(with_slot), "verify", "--", node, str(with_slot), "suite", "--",
+             node, "-e", 'console.log(JSON.stringify({ w: process.env.PE_LOCAL_MAX_WORKERS, g: Boolean(process.env.PE_HEAVY_GRANT) }))'],
+            capture_output=True, text=True, env=env, timeout=15,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out, {"w": "2", "g": True})
+        rows = [json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["kind"], "verify")
+        self.assertEqual(rows[0]["workers_granted"], 2)
+
+    def test_tlc_workers_and_unbypassable_entrypoints_block_when_slot_held(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not on PATH")
+        repo_root = HERE.parents[2]
+        local_workers = repo_root / "ts" / "tests" / "local-workers.ts"
+        env = self.clean_env(PE_HEAVY_SLOTS="1", PE_RESERVATION_HOME=str(self.home), PE_HEAVY_WAIT="0")
+        # Pure tlcWorkers precedence: PE_TLA_WORKERS > PE_LOCAL_MAX_WORKERS > live grant (0/CI uncapped).
+        script = (
+            f'import {{ tlcWorkers }} from {json.dumps(local_workers.as_uri())}; '
+            'let bad = false; try { tlcWorkers({ PE_TLA_WORKERS: "0" }); } catch { bad = true; } '
+            'console.log(JSON.stringify({'
+            '  fromCap: tlcWorkers({ PE_LOCAL_MAX_WORKERS: "3" }),'
+            '  fromTla: tlcWorkers({ PE_TLA_WORKERS: "5", PE_LOCAL_MAX_WORKERS: "2" }),'
+            '  uncapped: tlcWorkers({ PE_LOCAL_MAX_WORKERS: "0" }),'
+            '  live: tlcWorkers({}),'
+            '  bad,'
+            '}));'
+        )
+        res = subprocess.run([node, "--input-type=module", "-e", script],
+                             capture_output=True, text=True, env=env, timeout=15)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertEqual(out["fromCap"], 3)
+        self.assertEqual(out["fromTla"], 5)
+        self.assertGreaterEqual(out["uncapped"], 1)
+        self.assertLessEqual(out["uncapped"], 24)
+        self.assertGreaterEqual(out["live"], 1)
+        self.assertLessEqual(out["live"], 24)
+        self.assertTrue(out["bad"])
+
+        # Holding the lone slot blocks with-slot.ts, run-tlc.ts (and verify.ts/gate.ts when deps installed) with exit 3 HOLD.
+        targets = [
+            ("with-slot", [node, str(repo_root / "ts/scripts/with-slot.ts"), "suite", "--", node, "-e", "process.exit(99)"]),
+            ("run-tlc", [node, str(repo_root / "ts/tools/kernel-tla/run-tlc.ts"), "check", "ShellReadings"]),
+        ]
+        if (repo_root / "ts/node_modules").is_dir():
+            targets.extend([
+                ("verify", [node, str(repo_root / "ts/scripts/verify.ts")]),
+                ("gate", [node, str(repo_root / "ts/scripts/gate.ts")]),
+            ])
+        with R.suite_lock(self.home / "suite.lock", time.monotonic() + 1):
+            for label, cmd in targets:
+                with self.subTest(entry=label):
+                    blocked = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=15)
+                    self.assertEqual(blocked.returncode, 3, blocked.stdout + blocked.stderr)
+                    self.assertIn("HOLD:", blocked.stderr)
 
     def test_memory_floor_counts_the_kind_budget(self):
         with patch.object(R, 'capacity', return_value=(R.HEADROOM + 3 * R.GIB,) * 2), patch('builtins.print'):

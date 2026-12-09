@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tsrs from "tsrs/package.json" with { type: "json" };
+import { ensureHeavySlot } from "../tests/local-workers.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const fast = process.argv.includes("--fast");
@@ -35,6 +36,8 @@ if (process.argv.includes("--fmt")) {
   } else console.log("gate --fmt: no changed files under ts");
   process.exit();
 }
+// Full gate runs type-aware lint, tsrs, and repo guards; acquire one heavy slot (nested calls inherit).
+if (!fast) ensureHeavySlot("guards");
 type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
 const steps: Step[] = [
   // The ignored native catalog projections every later step resolves; a no-op when current.

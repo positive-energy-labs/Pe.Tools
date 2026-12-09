@@ -34,7 +34,7 @@ TLC's fingerprint-set RMI listener binds only to loopback.
 
 CI uses the pinned Temurin JDK from `JAVA_HOME` when `PE_TLA_USE_JAVA_HOME=1`.
 
-The default caps TLC at 24 workers. Set `PE_TLA_WORKERS` to measure on another machine.
+The default caps TLC at `PE_LOCAL_MAX_WORKERS` (live-sized by `reservation.py`, ceiling 24); set `PE_TLA_WORKERS` to override.
 ViewLease is covered by a seeded epoch check in
 [route-view-store.test.ts](../../packages/runtime/src/route-view-store.test.ts).
 

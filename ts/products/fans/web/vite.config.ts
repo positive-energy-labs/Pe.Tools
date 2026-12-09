@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
+import { localMaxWorkers } from "../../../tests/local-workers.ts";
 
 export default defineConfig({
   define: {
@@ -14,5 +15,6 @@ export default defineConfig({
     ],
     globalSetup: ["../../../tests/isolated-home/global-setup.ts"],
     testTimeout: 15_000,
+    ...localMaxWorkers(),
   },
 });
