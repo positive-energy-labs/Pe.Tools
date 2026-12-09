@@ -177,3 +177,9 @@ The write spec was built around one module-scope registry with `press(name, by)`
 - **Control state is ground's:** write's unscoped `[aria-disabled="true"]` rule scopes to `[data-control]` so list options are not greyed by write.
 - **Migration note for `ub-routes`:** `StateCell` has no one-to-one replacement; the app writes a small adapter from a cell handle to `value`, `staged`, `locked`, `commit`. The rename table is in `audit-write.md`.
 - **Drives:** the write drive was lost with its worktree; the fix round rebuilds W1–W7 into the main checkout.
+
+## Pane build, landed (2026-12-09, `653e7f1bb`, 298; compression round follows, ceiling lowers from its floor)
+
+- **Shapes as built:** `Work` (the root owner context the frame provides) and `FaultReport` export alongside the seven; `Split` has controlled `size`/`onSize`, `folded`/`onFold`, `collapseBelow` per side and `ground`; `Pane` has optional `id`/`title`, `head={false}`, `ground` over page, artifact, recess and desk; B4 stacking is CSS `flex-wrap` + `contain: size`, no `ResizeObserver`; a nested split's floor never widens its parent (rule 18).
+- **Not built:** B9 quiet seam chevrons (a `role="separator"` hides child buttons from assistive tech; fold is by drag and Enter on the seam); B16 breadcrumb title (no caller).
+- **Proven in the drive (`pane-drive/results.json`, copied to the main checkout):** drag preview without React render, fold at `collapseBelow` with `data-folded` on the wrapper, state kept across fold, body scroll through list's `Scroll` with page scroll 0, busy sweep without layout shift, artifact-in-page planes, keyboard resize on the seam. Not proven: the real frame (`r4.tsx`), a viewport sweep, descendant re-renders during drag.
